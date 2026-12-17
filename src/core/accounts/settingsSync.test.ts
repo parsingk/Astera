@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { isHomeClaudeDir, syncClaudeSettings, syncCodexSettings, syncCopilotSettings } from './settingsSync'
+import { isHomeClaudeDir, syncClaudeSettings, syncCodexSettings, syncHomeSettings } from './settingsSync'
 import { readTomlObject } from '../providers/configWrite'
 import { foldsCaseHere } from '../testPaths'
 
@@ -511,13 +511,49 @@ describe('syncCodexSettings', () => {
 })
 
 // Copilot's settings are JSON with comments (its documentation)
-describe('syncCopilotSettings', () => {
+describe('syncHomeSettings', () => {
   it('reads both sides with their comments, and keeps what only the account has', async () => {
     const src = path.join(home, '.copilot')
     await fs.mkdir(src, { recursive: true })
     await fs.writeFile(path.join(src, 'settings.json'), '{\n  "theme": "dark", // at night\n}\n', 'utf8')
     await fs.writeFile(path.join(target, 'settings.json'), '{\n  // ask me\n  "defaultPermissionMode": "manual",\n  "theme": "light"\n}\n', 'utf8')
-    expect(await syncCopilotSettings(src, target)).toBe(true)
+    expect(await syncHomeSettings('copilot', src, target)).toBe(true)
     expect(await readTarget('settings.json')).toEqual({ defaultPermissionMode: 'manual', theme: 'dark' })
+  })
+
+  it.each([
+    ['grok', ['AGENTS.md', 'pager.toml', 'skills/a/SKILL.md', 'agents/r.md', 'commands/c.md'], ['config.toml', 'auth.json', 'mcp_credentials.json', 'trusted_folders.toml', 'sessions/x/y/summary.json']],
+    ['kimi', ['AGENTS.md', 'tui.toml', 'mcp.json', 'skills/a/SKILL.md'], ['config.toml', 'credentials/kimi-code.json', 'session_index.jsonl', 'workspace-trust/a.json']],
+    ['qwen', ['QWEN.md', 'settings.json', 'skills/a/SKILL.md', 'agents/r.md', 'commands/c.md'], ['oauth_creds.json', '.env', 'trustedFolders.json', 'projects/x/chats/a.jsonl']],
+    ['pi', ['AGENTS.md', 'settings.json', 'skills/a/SKILL.md', 'extensions/e.ts', 'prompts/p.md', 'themes/t.json'], ['auth.json', 'models.json', 'trust.json', 'mcp-auth.json', 'sessions/x/a.jsonl']]
+  ] as const)('%s: its settings, instructions and personal content, and none of its sign-in, keys, trust or conversations', async (preset, copied, left) => {
+    const src = path.join(home, 'pc')
+    for (const f of [...copied, ...left]) {
+      await fs.mkdir(path.dirname(path.join(src, f)), { recursive: true })
+      await fs.writeFile(path.join(src, f), f.endsWith('.json') ? '{"a":1}' : 'x', 'utf8')
+    }
+    expect(await syncHomeSettings(preset, src, target)).toBe(true)
+    const there = (await fs.readdir(target, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.relative(target, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
+    expect(there.sort()).toEqual([...copied].sort())
+  })
+
+  it('Qwen: the sign-in, keys and models in its settings file stay behind, and the account’s own stay as they are', async () => {
+    const src = path.join(home, '.qwen')
+    await fs.mkdir(src, { recursive: true })
+    await fs.writeFile(path.join(src, 'settings.json'), JSON.stringify({
+      security: { auth: { selectedType: 'openai', apiKey: 'pc' } }, env: { KEY: 'pc' }, modelProviders: { openai: [] }, model: { name: 'pc' }, ui: { theme: 'dark' }, mcpServers: { a: {} },
+      channels: { slack: { clientSecret: 'pc' } }, experimental: { liveVoice: { apiKey: 'pc' } }, advanced: { runtimeOutputDir: 'D:/runs', other: 1 }
+    }), 'utf8')
+    await fs.writeFile(path.join(target, 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'qwen-oauth' } }, mcpServers: { b: {} } }), 'utf8')
+    expect(await syncHomeSettings('qwen', src, target)).toBe(true)
+    expect(await readTarget('settings.json')).toEqual({ security: { auth: { selectedType: 'qwen-oauth' } }, ui: { theme: 'dark' }, mcpServers: { a: {}, b: {} }, advanced: { other: 1 } })
+  })
+
+  it('Pi: an account keeps its conversations in its own folder, wherever the PC keeps its', async () => {
+    const src = path.join(home, '.pi', 'agent')
+    await fs.mkdir(src, { recursive: true })
+    await fs.writeFile(path.join(src, 'settings.json'), JSON.stringify({ sessionDir: 'D:/pi', theme: 'dark' }), 'utf8')
+    expect(await syncHomeSettings('pi', src, target)).toBe(true)
+    expect(await readTarget('settings.json')).toEqual({ theme: 'dark' })
   })
 })

@@ -43,6 +43,20 @@ describe('registration env rules', () => {
     expect(env.PATH).toBe('D:\\mine')
     expect(applyRegistrationEnv({ Path: 'a' }, { PATH: 'b' }, 'linux')).toEqual({ Path: 'a', PATH: 'b' })
   })
+  // Kimi reads a model named by these before its folder's settings, sign-in included (measured, 2.10.1)
+  it('a Kimi account of its own starts without the PC\'s model variables, its own aside', () => {
+    const pc = { KIMI_MODEL_NAME: 'a', Kimi_Model_Api_Key: 'b', KIMI_SHELL_PATH: 'c' }
+    expect(applyRegistrationEnv({ ...pc }, { KIMI_CODE_HOME: 'C:\\x' }, 'win32')).toEqual({ KIMI_SHELL_PATH: 'c', KIMI_CODE_HOME: 'C:\\x' })
+    expect(applyRegistrationEnv({ KIMI_MODEL_NAME: 'a' }, { KIMI_CODE_HOME: '/x', KIMI_MODEL_NAME: 'mine' }, 'linux')).toEqual({ KIMI_CODE_HOME: '/x', KIMI_MODEL_NAME: 'mine' })
+    expect(applyRegistrationEnv({ ...pc }, { OTHER: '1' }, 'win32')).toEqual({ ...pc, OTHER: '1' })
+  })
+
+  // The PC's place for conversations, which these take before the account's folder: its history would not be found
+  it.each([['QWEN_RUNTIME_DIR', 'QWEN_HOME'], ['PI_CODING_AGENT_SESSION_DIR', 'PI_CODING_AGENT_DIR']])('an account of its own starts without the PC\'s %s', (pc, own) => {
+    expect(applyRegistrationEnv({ [pc]: 'D:\\runs' }, { [own]: 'C:\\x' }, 'win32')).toEqual({ [own]: 'C:\\x' })
+    expect(applyRegistrationEnv({ [pc]: 'D:\\runs' }, { OTHER: '1' }, 'win32')).toEqual({ [pc]: 'D:\\runs', OTHER: '1' })
+  })
+
   // Copilot reads these before the sign-in a folder keeps (measured, 1.0.128), so the account would run as their user
   it('a Copilot account of its own starts without the PC\'s GitHub tokens, its own aside', () => {
     const pc = { COPILOT_GITHUB_TOKEN: 'a', Gh_Token: 'b', GITHUB_TOKEN: 'c', OTHER: '1' }

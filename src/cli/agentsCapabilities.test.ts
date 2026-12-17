@@ -53,7 +53,7 @@ describe('agents capabilities --json: the per-agent role matrix beside the table
     }
     expect(Object.keys(printed.data)).toEqual(['items', 'agents'])
     expect(printed.data.items).toEqual((JSON.parse(PINNED_JSON) as { data: { items: unknown } }).data.items)
-    expect(printed.data.agents.map((a) => a.agentId)).toEqual(['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli'])
+    expect(printed.data.agents.map((a) => a.agentId)).toEqual(['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi'])
     expect(printed.data.agents[0].instances).toEqual([{ kind: 'account', provider: 'claude', accountIds: ['acc_c'] }])
     expect(printed.data.agents[0].roles.coordinator).toEqual({ role: 'coordinator', eligible: true, status: 'supported' })
     // Antigravity's worker role rests on a real-account record (PoC-A); its interactive role on the S5 real run
@@ -64,7 +64,7 @@ describe('agents capabilities --json: the per-agent role matrix beside the table
     const done = await agentsCapabilities({ json: true, profileDir: dir, platform: 'linux' })
     if (!done.ok) throw new Error(done.error.message)
     const body = done.body as { agents: Array<{ instances: unknown[] }> }
-    expect(body.agents).toHaveLength(7)
+    expect(body.agents).toHaveLength(11)
     expect(body.agents.every((a) => a.instances.length === 0)).toBe(true)
   })
 

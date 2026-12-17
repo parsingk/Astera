@@ -4,9 +4,11 @@
 // slash commands that set them. Node-free.
 //
 // Copilot's is measured on Copilot CLI 1.0.128 and 1.0.106 (2026-12-16). Which of its commands switch it to approving by
-// itself, and where a command's exit code is, are also how Orca reads it (github.com/stablyai/orca, MIT).
+// itself, and where a command's exit code is, are also how Orca reads it (github.com/stablyai/orca, MIT). The others were
+// measured on 2026-12-17: Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen Code 0.30.5, Pi 1.10.0 through pi-acp 0.0.36.
 import type { PresetKey } from '../settings/externalReviewers'
 import type { AcpCommand, AcpConfigOption, AcpUpdate } from './connection'
+import { PI_ASK_CHOICES, PI_ASK_TITLE, PI_SHELL_TOOLS } from './piAsk'
 
 interface HeldOption {
   id: string
@@ -22,18 +24,80 @@ export interface AcpDialect {
   withheldCommands: readonly string[]
   /** An update as the other agents would have sent it. */
   update?(u: AcpUpdate['update']): AcpUpdate['update']
+  /** The same of what `session/request_permission` is given. */
+  permission?(p: Record<string, unknown>): Record<string, unknown>
 }
 
 const COPILOT_MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Copilot calls a command that ran `completed` whatever it exited with; the code is beside its output. */
-function failedExit(u: AcpUpdate['update']): AcpUpdate['update'] {
-  if (u.sessionUpdate !== 'tool_call_update' || u.status !== 'completed' || !isObj(u.rawOutput) || !Array.isArray(u.rawOutput.contents)) return u
-  const exit = u.rawOutput.contents.find((c) => isObj(c) && c.type === 'shell_exit')
-  return isObj(exit) && typeof exit.exitCode === 'number' && exit.exitCode !== 0 ? { ...u, status: 'failed' } : u
+/** These agents call a command that ran `completed` whatever it exited with; the code is beside its output, where
+ *  `exitOf` finds it. */
+const failedExit = (exitOf: (rawOutput: Record<string, unknown>) => unknown) => (u: AcpUpdate['update']): AcpUpdate['update'] => {
+  if (u.sessionUpdate !== 'tool_call_update' || u.status !== 'completed' || !isObj(u.rawOutput)) return u
+  const code = exitOf(u.rawOutput)
+  return typeof code === 'number' && code !== 0 ? { ...u, status: 'failed' } : u
 }
+
+function copilotExit({ contents }: Record<string, unknown>): unknown {
+  const exit = Array.isArray(contents) ? contents.find((c) => isObj(c) && c.type === 'shell_exit') : undefined
+  return isObj(exit) ? exit.exitCode : undefined
+}
+
+/** The card calls an `allow_always` "in this session", so one whose answer the agent keeps for longer is not offered. */
+const sessionOnly = (lasts: (optionId: string) => boolean) => (p: Record<string, unknown>): Record<string, unknown> =>
+  Array.isArray(p.options) ? { ...p, options: p.options.filter((o) => !isObj(o) || o.kind !== 'allow_always' || lasts(String(o.optionId))) } : p
+
+/** The texts of a tool call's content. */
+const textsOf = (content: unknown): string[] =>
+  Array.isArray(content) ? content.flatMap((c) => (isObj(c) && isObj(c.content) && typeof c.content.text === 'string' ? [c.content.text] : [])) : []
+
+/** An object written as JSON; null for anything else. */
+function objectIn(text: string | undefined): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(text ?? '')
+    return isObj(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+const KIMI_ASKS = 'Requesting approval to '
+/** What Kimi says it does, with a command by itself. */
+const kimiTitle = (title: string): string => title.replace(/^Running: /, '')
+
+/** Kimi titles a command `Bash` until it runs, so one that was refused would never say what it was. */
+function kimiUpdate(u: AcpUpdate['update']): AcpUpdate['update'] {
+  if (u.kind !== 'execute' || typeof u.title !== 'string') return u
+  const command = u.sessionUpdate === 'tool_call' ? objectIn(textsOf(u.content)[0])?.command : undefined
+  return { ...u, title: typeof command === 'string' && command !== '' ? command : kimiTitle(u.title) }
+}
+
+/** Its question has the tool's name for a title, no kind, and what it would do as the last of its texts. */
+function kimiPermission(p: Record<string, unknown>): Record<string, unknown> {
+  if (!isObj(p.toolCall)) return p
+  const what = textsOf(p.toolCall.content).find((t) => t.startsWith(KIMI_ASKS))?.slice(KIMI_ASKS.length)
+  if (what === undefined) return p
+  const kind = p.toolCall.title === 'Bash' ? 'execute' : p.toolCall.title === 'Write' || p.toolCall.title === 'Edit' ? 'edit' : undefined
+  return { ...p, toolCall: { ...p.toolCall, title: kimiTitle(what), ...(kind !== undefined ? { kind } : {}) } }
+}
+
+/** pi-acp hands on a question of an extension as a permission with a name for each choice. Astera's own (piAsk.ts) says in
+ *  its title what it asks about; any other is the person's and stays as it is. */
+function piPermission(p: Record<string, unknown>): Record<string, unknown> {
+  const title = isObj(p.toolCall) && typeof p.toolCall.title === 'string' ? p.toolCall.title : ''
+  const ask = title.startsWith(PI_ASK_TITLE) ? objectIn(title.slice(PI_ASK_TITLE.length)) : null
+  if (ask === null || typeof ask.tool !== 'string' || typeof ask.what !== 'string' || typeof ask.id !== 'string') return p
+  const shell = PI_SHELL_TOOLS.includes(ask.tool)
+  return {
+    ...p,
+    toolCall: { toolCallId: ask.id, title: shell ? ask.what : `${ask.tool} ${ask.what}`, kind: shell ? 'execute' : ask.tool === 'write' || ask.tool === 'edit' ? 'edit' : 'other' },
+    options: Array.isArray(p.options) ? p.options.map((o) => (isObj(o) && o.name === PI_ASK_CHOICES.session ? { ...o, kind: 'allow_always' } : o)) : p.options
+  }
+}
+
+const ASKING_OR_PLANNING: HeldOption = { id: 'mode', allows: (v) => v === 'default' || v === 'plan', back: 'default' }
 
 const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
   copilot: {
@@ -43,8 +107,24 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
       { id: 'allow_all', allows: (v) => v === 'off', back: 'off' }
     ],
     withheldCommands: ['allow-all', 'yolo', 'permissions', 'autopilot', 'goal'],
-    update: failedExit
-  }
+    update: failedExit(copilotExit)
+  },
+  grok: {
+    // Its mode is none of its options: its start says it (REVIEWER_PRESETS), over what its settings say
+    held: [],
+    withheldCommands: ['always-approve', 'auto-review', 'auto', 'yolo'],
+    update: failedExit((o) => o.exit_code),
+    permission: sessionOnly((id) => id.endsWith('-session'))
+  },
+  kimi: { held: [ASKING_OR_PLANNING], withheldCommands: ['auto', 'yolo', 'permission'], update: kimiUpdate, permission: kimiPermission },
+  qwen: {
+    held: [ASKING_OR_PLANNING],
+    // The last three put another conversation in the place of this one
+    withheldCommands: ['approval-mode', 'clear', 'reset', 'new'],
+    update: failedExit((o) => o.exitCode),
+    permission: sessionOnly(() => false)
+  },
+  pi: { held: [], withheldCommands: [], permission: piPermission }
 }
 
 export const dialectOf = (preset: PresetKey | null): AcpDialect | undefined => (preset === null ? undefined : DIALECTS[preset])

@@ -23,6 +23,7 @@ import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
+import { dialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
 import { signInStep } from '../../agents/agentAccount'
@@ -31,6 +32,7 @@ import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
+import { presetOf } from '../../settings/externalReviewers'
 import type { AgentPermissionMode } from '../../types'
 import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
@@ -491,7 +493,7 @@ export function createExternalWorks(c: {
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
-      let env = applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform)
+      let env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform), ...resolved.env }
       // The Task's model profile (model profiles design 3.7), read as it is now and its Ollama checked, after the version
       // gate and before the spawn: a refusal fails this attempt, and none starts without it. The binding is recorded first.
       if (task.modelProfileId !== undefined) {
@@ -526,6 +528,7 @@ export function createExternalWorks(c: {
         clientVersion: ext.clientVersion,
         log,
         worker: { decide },
+        dialect: dialectOf(presetOf(agent)),
         ...(ext.cancelMs !== undefined ? { timeouts: { cancelMs: ext.cancelMs } } : {})
       })
       checkpoint()

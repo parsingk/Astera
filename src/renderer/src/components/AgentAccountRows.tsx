@@ -21,7 +21,7 @@ interface RowProps {
   onRemove?: () => void
 }
 
-/** An Antigravity or Copilot account or a found OpenCode in an account list (Settings > Accounts, the sidebar), drawn as
+/** An agent's account or a found OpenCode in an account list (Settings > Accounts, the sidebar), drawn as
  *  AccountRow draws a Claude/Codex account. An account's sign-in, who it is, `default` badge (the PC's own, which settings are
  *  imported from) and settings import are as a Claude account's. OpenCode needs no sign-in, so its login dot keeps its
  *  place with nothing drawn, and its remove button takes it out of the list. */

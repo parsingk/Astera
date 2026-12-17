@@ -2,7 +2,8 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { copilotHome, copilotLastAnswer, listCopilotConversations, readCopilotTranscript } from './copilotStore'
+import { copilotStore } from './copilotStore'
+import { homeLastAnswer, readHomeTranscript } from './homeStores'
 
 let home: string
 beforeEach(() => {
@@ -25,18 +26,10 @@ const user = (content: string, more: Record<string, unknown> = {}): unknown => (
 const answer = (content: string, more: Record<string, unknown> = {}): unknown => ({ type: 'assistant.message', data: { content, toolRequests: [] }, timestamp: '2026-12-16T13:33:40.000Z', ...more })
 const START = { type: 'session.start', data: { sessionId: ID } }
 
-describe('copilotHome', () => {
-  it('is the account folder, what the environment names, or ~/.copilot', () => {
-    expect(copilotHome({}, '/h/me')).toBe(path.join('/h/me', '.copilot'))
-    expect(copilotHome({ COPILOT_HOME: '/c' }, '/h/me')).toBe('/c')
-    expect(copilotHome({ COPILOT_HOME: '/c' }, '/h/me', '/h/me/.copilot-accounts/work')).toBe('/h/me/.copilot-accounts/work')
-  })
-})
-
-describe('listCopilotConversations', () => {
+describe('the conversations of Copilot', () => {
   it('lists what was asked, under its name and folder, dated by its last line', async () => {
     write(ID, { cwd: 'F:\\work\\쿠폰', name: "'Fix: the coupon'", updated_at: '2026-12-16T13:33:10.156Z' }, [START, user('Fix: the coupon')], '2026-12-16T14:00:00.000Z')
-    expect(await listCopilotConversations(home, {})).toEqual([
+    expect(await copilotStore.list(home, {})).toEqual([
       { kind: 'copilot', store: 'copilot', id: ID, title: 'Fix: the coupon', folder: 'F:\\work\\쿠폰', updatedAt: '2026-12-16T14:00:00.000Z' }
     ])
   })
@@ -45,32 +38,32 @@ describe('listCopilotConversations', () => {
     write('11111111-2222-4333-8444-555555555555', { cwd: '/w' })
     write('22222222-2222-4333-8444-555555555555', { name: 'no folder' }, [START])
     fs.mkdirSync(path.join(home, 'session-state', 'empty'))
-    expect(await listCopilotConversations(home, {})).toEqual([])
+    expect(await copilotStore.list(home, {})).toEqual([])
   })
 
   it('is empty with no store, and rejects when the store is there but cannot be read', async () => {
-    expect(await listCopilotConversations(path.join(home, 'none'), {})).toEqual([])
+    expect(await copilotStore.list(path.join(home, 'none'), {})).toEqual([])
     fs.writeFileSync(path.join(home, 'session-state'), 'a file')
-    await expect(listCopilotConversations(home, {})).rejects.toThrow()
+    await expect(copilotStore.list(home, {})).rejects.toThrow()
   })
 })
 
 describe('what was said', () => {
   it('is the person\'s words and the agent\'s, without what Copilot or a sub-agent added', async () => {
     write(ID, { cwd: '/w' }, [START, user('hi'), user('a skill\'s text', { source: 'skill-pdf' }), answer(''), answer('sub', { agentId: 'a1' }), answer(' hello '), '{"half'])
-    expect(await readCopilotTranscript(home, ID, 10)).toEqual({
+    expect(await readHomeTranscript('copilot', home, ID, 10)).toEqual({
       messages: [{ role: 'user', text: 'hi', timestamp: '2026-12-16T13:33:10.173Z' }, { role: 'assistant', text: 'hello', timestamp: '2026-12-16T13:33:40.000Z' }],
       truncated: false
     })
-    expect(await readCopilotTranscript(home, ID, 1)).toMatchObject({ messages: [{ text: 'hello' }], truncated: true })
-    expect(await readCopilotTranscript(home, '../..', 10)).toEqual({ messages: [], truncated: false })
+    expect(await readHomeTranscript('copilot', home, ID, 1)).toMatchObject({ messages: [{ text: 'hello' }], truncated: true })
+    expect(await readHomeTranscript('copilot', home, '../..', 10)).toEqual({ messages: [], truncated: false })
   })
 
   it('the last answer is the newest turn\'s, none when that turn has none yet', async () => {
     write(ID, { cwd: '/w' }, [user('1'), answer('one'), user('2'), answer('two'), answer('')])
-    expect(await copilotLastAnswer(home, ID)).toBe('two')
+    expect(await homeLastAnswer('copilot', home, ID)).toBe('two')
     write(ID, { cwd: '/w' }, [user('1'), answer('one'), user('2')])
-    expect(await copilotLastAnswer(home, ID)).toBeNull()
-    expect(await copilotLastAnswer(home, 'missing')).toBeNull()
+    expect(await homeLastAnswer('copilot', home, ID)).toBeNull()
+    expect(await homeLastAnswer('copilot', home, 'missing')).toBeNull()
   })
 })

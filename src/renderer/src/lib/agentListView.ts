@@ -18,7 +18,7 @@ const SCREEN_NAMES: Readonly<Record<string, string>> = {
   'google-antigravity': 'Antigravity'
 }
 
-export function screenNameOf(row: AgentRow): string {
+export function screenNameOf(row: Pick<AgentRow, 'agentId' | 'name'>): string {
   return SCREEN_NAMES[row.agentId] ?? row.name
 }
 
@@ -75,7 +75,7 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
   }
   switch (state) {
     case 'not-installed': return ['install-guide']
-    // An Antigravity or a Copilot is an account, added in Accounts as a Claude one is (main/agentAccounts.ts)
+    // One with accounts of its own is an account, added in Accounts as a Claude one is (main/agentAccounts.ts)
     case 'found': return [signsInInSession(row.agentId) ? 'accounts' : 'register']
     case 'trust-unavailable': return []
     case 'untrusted': return ['confirm', 'details']

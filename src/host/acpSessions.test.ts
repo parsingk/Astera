@@ -28,6 +28,7 @@ import { TOOL_TEXT_MAX, type ProviderEventEnvelope } from '../core/acpSessions/e
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import { createAcpSessionManager, type AcpSessionDeps, type AcpSessionManager, type AcpSessionSignal } from './acpSessions'
 import { attachAcpSessionPush } from './acpSessionPush'
 import type { HostMessage } from '../core/host/protocol'
@@ -35,7 +36,7 @@ import type { ModelProfile, ModelProfilesPort } from '../core/modelProfiles/type
 import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
-import { copilotAccountFields } from '../core/agents/copilotAccount'
+import { accountFields } from '../core/agents/agentAccount'
 import { plainEnvOf } from '../core/agents/registrationEnv'
 import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
 import { agentTrust } from '../core/agents/trust'
@@ -1563,6 +1564,21 @@ describe('the launch gate', () => {
     // Asked once for the one start, with the id the session gets (ruling R16)
     expect(asked).toEqual([{ sessionId: row.id }])
     await m.stop(row.id)
+  })
+
+  it('opens a chat with Pi through the adapter, the fake agent in its place', async () => {
+    const { f, rec } = registered({ turns: [] })
+    usePiAdapter({ script: f.args[0], dir: path.join(profileDir, 'agent-terminals') })
+    try {
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'Pi', command: process.execPath, args: ['acp'], preset: 'pi' }
+      const { m, spawns } = managerOf([reg], { spawn: (file, args, o) => nodeProcFactory(file, [...args, ...f.args.slice(1)], o), checkVersion: async () => null })
+      const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      expect(spawns[0]).toMatchObject({ file: process.execPath, args: [f.args[0]], opts: { env: { ELECTRON_RUN_AS_NODE: '1', PI_ACP_PI_COMMAND: process.execPath, ASTERA_PI_ASK: 'acp' } } })
+      expect(methods(rec())).toContain('session/new')
+      await m.stop(row.id)
+    } finally {
+      usePiAdapter(null)
+    }
   })
 
   it('keeps env and secret values out of the binding and the journal', async () => {
@@ -3693,7 +3709,7 @@ describe('a Copilot chat', () => {
     const f = fakeAgent(s, fakes)
     const program = path.join(fakes, 'copilot.exe')
     fs.writeFileSync(program, '')
-    const reg: ExternalReviewer = { id: AGENT_ID, name: 'work', command: program, preset: 'copilot', ...copilotAccountFields(path.join(root, 'copilot-home')) }
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'work', command: program, preset: 'copilot', ...accountFields('copilot', path.join(root, 'copilot-home')) }
     const started: { args: string[]; env: Record<string, string | undefined> }[] = []
     const spawn: ProcFactory = (file, args, opts) => {
       if (!file.endsWith('copilot.exe')) return nodeProcFactory(file, args, opts)

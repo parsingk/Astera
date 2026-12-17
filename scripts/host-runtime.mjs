@@ -118,6 +118,10 @@ async function main() {
   if (!existsSync(join(built, 'sandbox-check.js'))) {
     throw new Error('out/main/sandbox-check.js is missing — run `electron-vite build` before this script')
   }
+  // What a chat with Pi runs (src/piAcp/index.ts): the Host starts it from beside host.js, for the same reason
+  if (!existsSync(join(built, 'pi-acp.js'))) {
+    throw new Error('out/main/pi-acp.js is missing — run `electron-vite build` before this script')
+  }
 
   // node-pty ships its native binaries as prebuilds keyed by platform and architecture alone, with no
   // Node-ABI directory, because it is built on node-addon-api (N-API). That is what makes this whole
@@ -157,7 +161,7 @@ async function main() {
   // app does. Type-only packages (@types/*, undici-types) are left out (P14). A native module is refused,
   // loudly here rather than on a user's machine: node-pty above is the one native half this runtime
   // ships, as a prebuild, and it is handled apart.
-  const packages = bundlePackages(join(built, 'host.js')).filter((name) => name !== 'node-pty')
+  const packages = [...new Set([...bundlePackages(join(built, 'host.js')), ...bundlePackages(join(built, 'pi-acp.js'))])].filter((name) => name !== 'node-pty')
   for (const rel of dependencyClosure(ROOT, packages)) {
     const from = join(ROOT, ...rel.split('/'))
     // A package's own nested node_modules is not copied with it: each nested package is an entry of the
@@ -177,6 +181,7 @@ async function main() {
   cpSync(join(built, 'host.js'), join(buildOut, 'host.js'))
   cpSync(join(built, 'plugin-host.js'), join(buildOut, 'plugin-host.js'))
   cpSync(join(built, 'sandbox-check.js'), join(buildOut, 'sandbox-check.js'))
+  cpSync(join(built, 'pi-acp.js'), join(buildOut, 'pi-acp.js'))
   if (existsSync(join(built, 'chunks'))) {
     cpSync(join(built, 'chunks'), join(buildOut, 'chunks'), { recursive: true })
   }

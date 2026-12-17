@@ -1,15 +1,18 @@
-// Finding Antigravity (`agy`) and Copilot, which a person adds as accounts (agentAccount.ts), and OpenCode, which needs no
-// account and is registered by the search itself (S5c). Node-free: platform, environment and
+// Finding the agents that open in a terminal: those a person adds as accounts (agentAccount.ts), and OpenCode, which needs
+// no account and is registered by the search itself (S5c). Node-free: platform, environment and
 // the file check come in as arguments. Nothing here runs a program; main/agentDetect.ts asks the OS where one is.
 import {
   MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, presetOf,
   type ExternalReviewer, type PresetKey, type ReviewerSettings
 } from '../settings/externalReviewers'
 import { registrationsForPreset } from '../agentTerminals/ids'
+import type { SearchProgram } from './agentSearch'
 
-export type TerminalPresetKey = 'antigravity' | 'copilot' | 'opencode'
-export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'opencode']
-export const DETECTED_NAME: Record<TerminalPresetKey, string> = { antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode' }
+export type TerminalPresetKey = 'antigravity' | 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'opencode'
+export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode']
+export const DETECTED_NAME: Record<TerminalPresetKey, string> = {
+  antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok Build', kimi: 'Kimi Code', qwen: 'Qwen Code', pi: 'Pi', opencode: 'OpenCode'
+}
 export const isTerminalPreset = (key: string | null | undefined): key is TerminalPresetKey => (TERMINAL_PRESET_ORDER as readonly unknown[]).includes(key)
 
 export interface AgentDetection {
@@ -23,11 +26,16 @@ const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/
 const SHIM_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd']
 const LAUNCHER_EXTENSION = /\.(?:com|exe|bat|cmd)$/i
 
-/** Where agy installs itself on Windows; no other default place is assumed. */
-export function agyDefaultPath(platform: string, env: Record<string, string | undefined>): string | null {
-  if (platform !== 'win32') return null
-  const base = env.LOCALAPPDATA
-  return base ? `${base.replace(/[\\/]+$/, '')}\\agy\\bin\\agy.exe` : null
+/** Where a program's own installer puts it, for one PATH does not name yet (an app started before the install has the old
+ *  one): agy's on Windows, and Grok Build's and Kimi Code's, which is in their own folder. No other is assumed. */
+export function defaultPathOf(program: SearchProgram, platform: string, env: Record<string, string | undefined>): string | null {
+  const win = platform === 'win32'
+  const under = (base: string | undefined, ...rest: string[]): string | null => (base ? [base.replace(/[\\/]+$/, ''), ...rest].join(win ? '\\' : '/') : null)
+  const exe = `${program}${win ? '.exe' : ''}`
+  if (program === 'agy') return win ? under(env.LOCALAPPDATA, 'agy', 'bin', exe) : null
+  const home = win ? env.USERPROFILE : env.HOME
+  if (program === 'grok') return under(home, '.grok', 'bin', exe)
+  return program === 'kimi' ? under(home, '.kimi-code', 'bin', exe) : null
 }
 
 /** A located program as a registration's command: an absolute path only. A Windows `.ps1` becomes the launcher beside it
@@ -42,8 +50,7 @@ export function detectedCommandOf(found: string | null, platform: string, exists
   return found
 }
 
-/** What the search registers when it finds it. Not Antigravity or Copilot: each is an account, so a person names it and
- *  signs it in. */
+/** What the search registers when it finds it. Any other is an account, so a person names it and signs it in. */
 const SEARCH_REGISTERS: readonly TerminalPresetKey[] = ['opencode']
 
 /** Adds a registration for each preset of SEARCH_REGISTERS found that has none (hidden ones count). Returns `s` itself when
@@ -64,7 +71,7 @@ export function withDetectedRegistrations(
   return added.length === 0 ? s : { ...s, reviewers: [...s.reviewers, ...added] }
 }
 
-export const NONE_FOUND: AgentDetection['presets'] = { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }
+export const NONE_FOUND = Object.fromEntries(TERMINAL_PRESET_ORDER.map((p) => [p, { found: false, path: null }])) as AgentDetection['presets']
 
 /** A registration the search made (`source: 'detected'`, an absolute path) whose program is gone, pointed at the path the
  *  search just found for its agent (the person's answer, 2026-12-12: a moved program is followed when the app starts).

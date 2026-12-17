@@ -990,7 +990,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const resolved = await resolveAgentCommand(registration, d.platform)
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     // The registration's env over agentChildEnv's, before the model profile's inline config
-    const env = applyRegistrationEnv(agentChildEnv(baseEnv, d.platform), allowed.env, d.platform)
+    const env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, d.platform), allowed.env, d.platform), ...resolved.env }
     if (model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
     // The model profile's Ollama, a request: after the folder, the version gate and the command
     await model.check()

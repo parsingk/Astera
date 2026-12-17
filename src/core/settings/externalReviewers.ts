@@ -6,7 +6,7 @@
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 import { cleanEnv } from '../agents/registrationEnv'
 
-export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness'
+export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness' | 'grok' | 'kimi' | 'qwen' | 'pi'
 /** One environment variable of a registration: a plain one keeps its value in the settings file; a secret keeps none here
  *  (its value is in the secret store). */
 export type AgentEnvVar = { name: string; secret: false; value: string } | { name: string; secret: true }
@@ -37,7 +37,8 @@ export interface ReviewerSettings {
   reviewRequireDifferentModel?: true
 }
 
-export const MAX_EXTERNAL_REVIEWERS = 10
+/** An account of an agent is a registration, so this is also how many of those there can be. */
+export const MAX_EXTERNAL_REVIEWERS = 50
 export const MAX_REVIEWER_NAME = 40
 const MAX_ARGS = 20
 /** An external agent's id as Settings, Agents makes it: `ext_` and 8 hex. What reads one from a caller checks it with this. */
@@ -55,6 +56,12 @@ export const OPENCODE_MIN_VERSION = '1.19.6'
  *  holds its approvals back. A chat and a terminal turn were run on it, and on 1.0.128 (measured 2026-12-16). */
 export const COPILOT_MIN_VERSION = '1.0.106'
 
+/** The oldest of each Astera starts, 2026-12-17: the first found to say in its terminal where it stands (OSC 7501). */
+export const GROK_MIN_VERSION = '1.0.112'
+export const KIMI_MIN_VERSION = '2.5.0'
+export const QWEN_MIN_VERSION = '0.28.0'
+export const PI_MIN_VERSION = '1.6.1'
+
 /** `version`: how to ask the agent's version, and the oldest Astera starts where one is known (acp/version.ts). */
 export interface ReviewerPreset { key: PresetKey; name: string; command: string; args: string[]; version?: { args: string[]; min?: string } }
 
@@ -64,7 +71,13 @@ export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
   // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
   { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
-  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
+  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } },
+  // The mode goes before the subcommand, and has it ask even when its settings say not to (measured, 1.0.112 and 2.0.21)
+  { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
+  { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },
+  { key: 'qwen', name: 'Qwen Code', command: 'qwen', args: ['--acp'], version: { args: ['--version'], min: QWEN_MIN_VERSION } },
+  // Pi speaks no ACP: `acp` is Astera's word for starting it through the adapter it carries (acp/piAdapter.ts)
+  { key: 'pi', name: 'Pi', command: 'pi', args: ['acp'], version: { args: ['--version'], min: PI_MIN_VERSION } }
 ]
 
 const PRESET_KEYS: ReadonlySet<string> = new Set(REVIEWER_PRESETS.map((p) => p.key))

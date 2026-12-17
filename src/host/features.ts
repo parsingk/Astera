@@ -1,6 +1,7 @@
 import {
   HOST_FEATURE_AGY_ACCOUNTS,
   HOST_FEATURE_COPILOT,
+  HOST_FEATURE_MORE_AGENTS,
   HOST_FEATURE_BLOCKS,
   HOST_FEATURE_CHAT_TAKEOVER,
   HOST_FEATURE_COORDINATOR_IDLE,
@@ -72,6 +73,8 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_AGY_ACCOUNTS,
     // Every Host opens a Copilot as a terminal session, on its account's own sign-in
     HOST_FEATURE_COPILOT,
+    // Every Host opens Grok Build, Kimi Code, Qwen Code and Pi
+    HOST_FEATURE_MORE_AGENTS,
     // Only a Host that can start an agent coordinator (agent terminals and a specs folder, as orchDeps asks) takes one (release step 2)
     ...(a.agentCoordinator === true ? [HOST_FEATURE_AGENT_COORDINATOR] : []),
     // Only a Host that can start a chat coordinator (a spawner: the chat's tools come through the `astera mcp serve` stdio shuttle, which reaches this Host's connection) takes one

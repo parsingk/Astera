@@ -110,6 +110,8 @@ interface RigOpts {
   env?: ExternalReviewDeps['env']
   /** More arguments for the fake agent */
   agentArgs?: string[]
+  /** The variables the agent's start needs (resolveAgentCommand) */
+  startEnv?: Record<string, string>
   /** Replaces `trees`: the folder's tracked state as the driver reads it */
   treeState?: ExternalReviewDeps['treeState']
   /** The drivers' own file writes (externalReviewIo) instead of the rig's capture */
@@ -287,6 +289,7 @@ function rig(o: RigOpts = {}) {
       return {
         ok: true,
         file: process.execPath,
+        ...(o.startEnv ? { env: o.startEnv } : {}),
         args: [AGENT, o.mode ?? 'approve', '--message', o.message ?? APPROVED, ...(o.retryMessage ? ['--retry-message', o.retryMessage] : []), '--record', record, ...(o.agentArgs ?? [])]
       }
     }
@@ -621,6 +624,14 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.state().dispatches.filter((d) => d.review)).toEqual([])
   })
 
+  it('an agent that approves by itself and cannot be set to ask reviews nothing', async () => {
+    const h = rig({ mode: 'auto-option', reviewer: { command: 'kimi', args: ['acp'], preset: 'kimi' }, fakeCommand: 'kimi' })
+    await h.run()
+    expect(h.task().status).toBe('blocked')
+    expect(h.prompts()).toEqual([])
+    await gone(h.pid())
+  })
+
   it('an agent that does not finish in time makes a Gate, and the process is gone', async () => {
     const h = rig({ mode: 'hang-prompt', timeoutMs: 600 })
     await h.run()
@@ -827,6 +838,12 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.run()
     expect(h.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
     expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
+  })
+
+  it("gives the review the variables its start needs, over the registration's", async () => {
+    const h = rig({ startEnv: { START: 'needed' }, launch: { check: async () => ({ ok: true as const, env: { START: 'registered' }, secretNames: [] }) } })
+    await h.run()
+    expect(h.spawned[0].env?.START).toBe('needed')
   })
 
   it('work that ran in a sandbox makes a Gate before anything is spawned', async () => {

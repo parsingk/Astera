@@ -22,6 +22,7 @@ import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
+import { dialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
 import { signInStep } from '../../agents/agentAccount'
@@ -30,7 +31,7 @@ import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
-import type { ExternalReviewer } from '../../settings/externalReviewers'
+import { presetOf, type ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
@@ -360,7 +361,7 @@ export function createExternalReviews(c: {
       if (dropped()) return
       if (gate?.refusal) return await fail(`the external reviewer ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
-      let env = applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform)
+      let env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform), ...resolved.env }
       // The review's model profile (model profiles design 3.7), as for a worker's attempt (externalProfile.ts): read as
       // it is now and checked after the version gate, recorded before the spawn, and a refusal fails the review
       let binding: ModelIdentity | null = null
@@ -417,7 +418,7 @@ export function createExternalReviews(c: {
         abort(d.id, false)
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
-      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log })
+      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log, dialect: dialectOf(presetOf(reviewer)) })
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 

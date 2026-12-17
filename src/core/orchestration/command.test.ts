@@ -11764,7 +11764,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       expect(r.status).toBe(200)
       const rows = r.body as Array<{ agentId: string; instances: unknown[] }>
       expect(rows.map((x) => x.agentId)).toEqual([
-        'claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'custom.ext_00c0ffee'
+        'claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'custom.ext_00c0ffee'
       ])
       // makeDeps' one account is a Codex account
       expect(rows[1].instances).toEqual([{ kind: 'account', provider: 'codex', accountIds: ['acc1'] }])
@@ -12012,7 +12012,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(r.status).toBe(200)
         const m = r.body as Matrix
         // Every row of agents-list is a coordinator and a worker, none left out
-        expect(m.pairs).toHaveLength(8 * 8)
+        expect(m.pairs).toHaveLength(12 * 12)
         // makeDeps' one account is a Codex account: claude has none, and its pairs say so
         expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
         // Antigravity coordinates from its terminal session: its pair follows the worker side, and release step 3's real
@@ -12254,7 +12254,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
 
   it('refuses --coordinator-agent beside --agent-profile (3)', async () => {
     const { deps, as } = setup()
-    const message = 'an Antigravity, Copilot or OpenCode coordinator takes --worker-account, not --agent-profile'
+    const message = 'an agent coordinator takes --worker-account, not --agent-profile'
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', agentProfileId: 'Reviewer' }))).toEqual([400, message])
     expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy', agentProfile: 'Reviewer' }, 'jobs-create'))).toEqual([400, message])
     expect(deps.getState().jobs).toEqual([])
@@ -12262,13 +12262,13 @@ describe('run-create --coordinator-agent and --worker-account', () => {
 
   it('refuses --coordinator-agent where no Host starts agent terminals (4)', async () => {
     const { deps, as } = setup({ terminals: false })
-    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an agent coordinator is started by the Astera Host'])
     expect(deps.getState().jobs).toEqual([])
   })
 
   it('refuses --coordinator-agent where the Host has terminals but cannot start an agent coordinator (final review M2)', async () => {
     const { deps, as } = setup({ cannotStart: true })
-    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host'])
+    expect(said(await as(person, { ...base, coordinatorAgent: 'ext_agy' }))).toEqual([409, 'an agent coordinator is started by the Astera Host'])
     expect(deps.getState().jobs).toEqual([])
   })
 
@@ -12378,7 +12378,7 @@ describe('run-create --coordinator-agent and --worker-account', () => {
   it('run-create from a sandboxed caller refuses --coordinator-agent', async () => {
     const { deps, as } = setup({ sandboxed: 'boxed' })
     const r = await as({ sessionId: 'boxed', role: 'cli' }, { ...base, coordinatorAgent: 'ext_agy', workerAccount: 'acc_c' })
-    expect(said(r)).toEqual([409, 'a sandboxed session cannot start an Antigravity, Copilot or OpenCode coordinator'])
+    expect(said(r)).toEqual([409, 'a sandboxed session cannot start an agent coordinator'])
     expect(deps.getState().jobs).toEqual([])
     // A session outside the sandbox is not refused
     expect((await as({ sessionId: 'free', role: 'cli' }, { ...base, coordinatorAgent: 'ext_agy' })).status).toBe(200)
@@ -12731,7 +12731,7 @@ describe('an agent coordinator is started where an account coordinator is', () =
     await deps.setState({ ...s, jobs: s.jobs.map((j) => ({ ...j, sandboxed: true as const })) })
     const r = await as(deps, 'run-start', { run: jobId })
     expect(r.status).toBe(409)
-    expect((r.body as { error: string }).error).toBe('a sandboxed Job cannot be coordinated by an Antigravity, Copilot or OpenCode agent')
+    expect((r.body as { error: string }).error).toBe('a sandboxed Job cannot be coordinated by a registered agent')
     expect(deps.startCoordinator).not.toHaveBeenCalled()
     expect(deps.made).toEqual([])
     expect(deps.getState().runs).toEqual([])

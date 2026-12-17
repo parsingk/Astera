@@ -8,10 +8,12 @@ import { ensureOnWindowsPath } from '../sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../sessions/installDirPath'
 import type { InstallableCli } from '../install/cliInstall'
 import { COPILOT_APPROVES } from '../agents/copilotAccount'
+import { GROK_APPROVES } from '../agents/homeAgents'
 import { copilotAcpArgs } from '../agents/copilotSignIn'
-import { isRelativeCommandPath, type ExternalReviewer } from '../settings/externalReviewers'
+import { isRelativeCommandPath, presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import { isPiChat, piArgsOf, piChatStart } from './piAdapter'
 
-const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES])
+const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES, GROK_APPROVES])
 
 /** The environment an external agent gets: `base` without what Astera plants for its own sessions, the parent session's
  *  identity and the Host's own switches, so the agent is never taken for one of them or handed their tokens. NO_BROWSER:
@@ -44,6 +46,8 @@ const ensureFound = async (name: string): Promise<void> => {
   await ensureInstallDirOnPath([name as InstallableCli])
 }
 
+export type ResolvedCommand = { ok: true; file: string; args: string[]; env?: Record<string, string> } | { ok: false; error: string }
+
 /** What to hand child_process for `r`. A bare name is looked up on the PATH of this process after checking for a CLI
  *  installed since it started; on win32 a `.cmd` shim goes through cmd.exe as windowsSpawn does for every tool.
  *  An absolute command is a path and is not looked up (findOnWindowsPath), but npm writes `gemini`, `gemini.cmd` and
@@ -51,24 +55,29 @@ const ensureFound = async (name: string): Promise<void> => {
  *  absolute command with none of cmd.exe's extensions takes the first of them that exists beside it.
  *  Refused (final fix wave A2): a relative path, which the settings refuse too but a hand-edited file can hold between a
  *  save and a review; and, for a command that runs through cmd.exe, an argument holding what cmd.exe reads as syntax.
- *  A registration is given whole: its ACP start may need an argument more (copilotAcpArgs). */
+ *  A registration is given whole: its ACP start may need an argument more (copilotAcpArgs), a variable that goes over the
+ *  registration's own (`env`), or another program in front of it (piAdapter.ts). */
 export async function resolveAgentCommand(
   r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env'>,
   platform: NodeJS.Platform,
   o: { ensure?: (name: string) => Promise<void>; resolve?: (name: string) => string | null; exists?: (p: string) => boolean } = {}
-): Promise<{ ok: true; file: string; args: string[] } | { ok: false; error: string }> {
+): Promise<ResolvedCommand> {
   if (isRelativeCommandPath(r.command))
     return { ok: false, error: `the command ${r.command} is a relative path, which would run from the reviewed folder. Use a name found on PATH or an absolute path.` }
   if (!/[\\/]/.test(r.command)) await (o.ensure ?? ensureFound)(r.command)
   const args = await copilotAcpArgs(r)
-  if (platform !== 'win32') return { ok: true, file: r.command, args }
+  // Its own settings can let a command run unasked where a sandbox of its own is on
+  const env = presetOf(r) === 'grok' ? { env: { [GROK_APPROVES]: '0' } } : {}
+  if (platform !== 'win32') return isPiChat(r) ? piChatStart(r.command, piArgsOf(args)) : { ok: true, file: r.command, args, ...env }
   let command = r.command
   if (path.win32.isAbsolute(command) && !SHIM_EXTENSIONS.includes(path.win32.extname(command).toLowerCase())) {
     const exists = o.exists ?? existsSync
     const sibling = SHIM_EXTENSIONS.map((ext) => command + ext).find((p) => exists(p))
     if (sibling !== undefined) command = sibling
   }
-  const spawnable = windowsSpawn(command, args, o.resolve ?? resolveWindowsExecutable)
+  const resolve = o.resolve ?? resolveWindowsExecutable
+  if (isPiChat(r)) return piChatStart(resolve(command) ?? command, piArgsOf(args))
+  const spawnable = windowsSpawn(command, args, resolve)
   if (spawnable.file === 'cmd.exe') {
     for (const a of args) {
       const unsafe = CMD_UNSAFE.exec(a)?.[0]
@@ -78,5 +87,5 @@ export async function resolveAgentCommand(
   }
   if (!fitsWindowsCommandLine(spawnable.file, spawnable.args))
     return { ok: false, error: `The command line for ${r.command} is longer than Windows can run. Shorten its arguments.` }
-  return { ok: true, file: spawnable.file, args: spawnable.args }
+  return { ok: true, file: spawnable.file, args: spawnable.args, ...env }
 }

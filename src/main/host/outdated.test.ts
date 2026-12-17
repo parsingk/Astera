@@ -196,6 +196,20 @@ describe('hostCannotRunAccount', () => {
     expect(hostCannotRunAccount('copilot', true, { connected: true, features: ['agy-accounts'] })).toBe(true)
     expect(hostCannotRunAccount('copilot', false, { connected: true, features: ['agy-accounts'] })).toBe(true)
     expect(hostCannotRunAccount('copilot', true, { connected: true, features: ['copilot'] })).toBe(false)
+    for (const p of ['grok', 'kimi', 'qwen', 'pi'] as const)
+      for (const own of [true, false]) {
+        expect(hostCannotRunAccount(p, own, { connected: true, features: ['agy-accounts', 'copilot'] }), p).toBe(true)
+        expect(hostCannotRunAccount(p, own, { connected: true, features: ['more-agents'] }), p).toBe(false)
+      }
+  })
+  // It reads the first ten registrations only (MAX_EXTERNAL_REVIEWERS was 10 until these agents came)
+  it('holds for any registration past the tenth on a Host from before there could be more', () => {
+    for (const p of ['antigravity', 'copilot', null] as const) {
+      const has = { connected: true, features: ['agy-accounts', 'copilot'] }
+      expect(hostCannotRunAccount(p, true, has, 9), String(p)).toBe(false)
+      expect(hostCannotRunAccount(p, true, has, 10), String(p)).toBe(true)
+      expect(hostCannotRunAccount(p, true, { ...has, features: [...has.features, 'more-agents'] }, 10), String(p)).toBe(false)
+    }
   })
   it('does not hold with no Host: the next one this app starts is its own version', () => {
     expect(hostCannotRunAccount('antigravity', true, { connected: false, features: [] })).toBe(false)

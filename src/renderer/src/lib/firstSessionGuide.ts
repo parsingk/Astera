@@ -14,7 +14,7 @@ export interface GuideAgent {
 }
 
 /** Natives in state `accounts` or `no-account` (`noAccount` for the latter); ACP agents with a registration in
- *  `pickable` (see sessionPick's pickableIds), and Antigravity or Copilot installed with none, an account to add as Claude's is. A hidden
+ *  `pickable` (see sessionPick's pickableIds), and one with accounts of its own installed with none, an account to add as Claude's is. A hidden
  *  catalog row without a registration is dropped. */
 export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<string>): GuideAgent[] {
   const out: GuideAgent[] = []

@@ -61,6 +61,14 @@ describe('probeReviewer', () => {
     expect(caps).toEqual([JSONRPC_LINE_MAX_CHARS])
   }, 20_000)
 
+  it("gives the agent the variables its start needs, over the registration's", async () => {
+    let env: Record<string, string | undefined> | undefined
+    const spy: ProcFactory = (f, a, o) => ((env = o.env), nodeProcFactory(f, a, o))
+    const r = await probeReviewer({ ...base, baseEnv: { ...process.env, START: 'registered' }, spawn: spy, reviewer: fake('approve'), resolve: async (x) => ({ ok: true, file: x.command, args: x.args, env: { START: 'needed' } }) })
+    expect(r).toMatchObject({ ok: true })
+    expect(env?.START).toBe('needed')
+  }, 20_000)
+
   it('never throws when the spawn itself throws', async () => {
     const r = await probeReviewer({ ...base, spawn: () => { throw new Error('boom') }, reviewer: fake('approve') })
     expect(r).toMatchObject({ ok: false, kind: 'protocol', message: expect.stringContaining('boom') })
@@ -92,6 +100,13 @@ describe('probeReviewer', () => {
   it('answers the version it found beside the agent info', async () => {
     const r = await probeReviewer({ ...base, reviewer: fake('approve'), version: async () => ({ version: '2.0.0', min: '1.0.0', refusal: null }) })
     expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' }, cliVersion: '2.0.0' })
+  }, 20_000)
+
+  it('names Pi and its own version, not the adapter that answers for it', async () => {
+    const pi = { ...fake('approve'), command: 'pi', preset: 'pi' as const, args: ['acp'] }
+    const resolve = async (): Promise<{ ok: true; file: string; args: string[] }> => ({ ok: true, file: fake('approve').command, args: fake('approve').args })
+    const r = await probeReviewer({ ...base, reviewer: pi, resolve, version: async () => ({ version: '1.10.0', min: '1.6.1', refusal: null }) })
+    expect(r).toEqual({ ok: true, agent: { name: 'pi', title: 'Pi', version: '1.10.0' }, cliVersion: '1.10.0' })
   }, 20_000)
 
   it('starts the agent as the leader of its own process group', async () => {

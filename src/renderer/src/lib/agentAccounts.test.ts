@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome } from './agentAccounts'
+import { agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSignOutNote } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
 import { REVIEWER_PRESETS } from '../../../core/settings/externalReviewers'
-import { commandExistsOf } from '../../../core/agents/detect'
+import { commandExistsOf, NONE_FOUND } from '../../../core/agents/detect'
 import type { HistoryEntry } from '../../../core/types'
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -16,7 +16,7 @@ const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args:
 const GEMINI = { id: 'ext_00000010', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' as const }
 const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
 const DET = {
-  presets: { antigravity: { found: true, path: 'C:\\agy\\agy.exe' }, copilot: { found: false, path: null }, opencode: { found: false, path: null } },
+  presets: { ...NONE_FOUND, antigravity: { found: true, path: 'C:\\agy\\agy.exe' } },
   commandExists: { ext_0000000c: false },
   searchedAt: '2026-12-11T03:00:00.000Z'
 }
@@ -33,7 +33,7 @@ describe('agentAccounts', () => {
   })
   it('every preset always has a row, a registered one per registration', () => {
     expect(agentAccountRows([AGY, AGY2, GEMINI], DET).map((r) => [r.key, r.status, r.source])).toEqual([
-      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ['preset:copilot', 'missing', null], ['preset:opencode', 'missing', null]
+      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ...['copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode'].map((p) => [`preset:${p}`, 'missing', null])
     ])
   })
   it('a registered command that is gone reads missing, and a hidden one is listed as hidden', () => {
@@ -162,7 +162,7 @@ describe('adding an agent again after it was taken out of the list', () => {
     expect(fresh.id).toBe(AGY.id)
     expect(fresh.hidden).toBeUndefined()
     // main's snapshot computes each registration's presence at each read: the bare `agy` by the search that found it
-    const presets = { antigravity: { found: true, path: AGY.command }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }
+    const presets = { ...NONE_FOUND, antigravity: { found: true, path: AGY.command } }
     const det = { presets, commandExists: Object.fromEntries(added.reviewers.map((r) => [r.id, commandExistsOf(r, presets, (f) => f === AGY.command, 'win32')])), searchedAt: '2026-12-12T00:00:00.000Z' }
     // Settings > 계정
     expect(foundAgentRows(added.reviewers, det).map((r) => r.reg.id)).toEqual([fresh.id])
@@ -197,5 +197,16 @@ describe('signInWatch', () => {
     expect(hook).toContain('const watch = signInWatch(tabs, signIn)')
     expect(hook).toMatch(/if \(watch !== ''\) rereadRef\.current\?\.changed\(\)\r?\n\s+\}, \[watch\]\)/)
     expect(readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')).toContain('useAgentAccounts(showSettings, agentTabs)')
+  })
+})
+
+describe('agentSignOutNote', () => {
+  const t = (k: string, p?: Record<string, unknown>): string => `${k} ${JSON.stringify(p ?? {})}`
+  it('says the sign-in stays, and how to end it where the agent has a command for it', () => {
+    const of = (preset: string): string | undefined => agentSignOutNote({ name: 'x', command: preset, args: [], preset } as never, t as never)
+    for (const [preset, agent] of [['copilot', 'Copilot'], ['grok', 'Grok Build'], ['kimi', 'Kimi Code'], ['pi', 'Pi']]) expect(of(preset)).toBe(`account.agent.logoutNote {"agent":"${agent}"}`)
+    expect(of('qwen')).toBe('account.agent.signInStays {"agent":"Qwen Code"}')
+    // Antigravity's window has the log-out box, and OpenCode's is not an account
+    for (const p of ['antigravity', 'opencode']) expect(of(p)).toBeUndefined()
   })
 })

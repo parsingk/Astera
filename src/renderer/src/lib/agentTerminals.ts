@@ -16,6 +16,7 @@ import { callErrorText } from './remoteSessions'
 import { agentTerminalCodeMessage } from './spawnErrors'
 import type { AgentHistoryStore } from '../../../core/agentHistory/types'
 import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
+import { terminalPresetOf } from '../../../core/agents/catalog'
 import type { TerminalPresetKey } from '../../../core/agents/detect'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
@@ -24,8 +25,6 @@ export type AgentTerminalPreset = TerminalPresetKey
 export type SessionState = AgentTerminalState['state']
 export type AgentTerminalPrompt = AgentTerminalState['prompt']
 
-/** The catalog id a terminal agent's row carries (`agent.id`, core/agents/catalog.ts), as its preset. */
-const PRESET_OF_CATALOG: Readonly<Record<string, AgentTerminalPreset>> = { 'google-antigravity': 'antigravity', 'github-copilot-cli': 'copilot', opencode: 'opencode' }
 const STATES: ReadonlySet<string> = new Set(['working', 'waiting', 'unknown'])
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -108,7 +107,7 @@ export function agentTerminalRowsOf(body: unknown): AgentTerminalRow[] {
   return body.filter((r): r is AgentTerminalRow => {
     if (!isRecord(r) || typeof r.id !== 'string' || !isAgentTerminalId(r.id) || r.kind !== 'terminal' || typeof r.alive !== 'boolean') return false
     const a = r.agent
-    return isRecord(a) && a.adapter === 'pty' && typeof a.name === 'string' && typeof a.id === 'string' && PRESET_OF_CATALOG[a.id] !== undefined
+    return isRecord(a) && a.adapter === 'pty' && typeof a.name === 'string' && typeof a.id === 'string' && terminalPresetOf(a.id) !== null
   })
 }
 
@@ -121,7 +120,7 @@ export function agentTerminalTabOf(row: AgentTerminalRow, termId: string, route:
     sessionId: row.id,
     termId,
     name: row.agent.name,
-    preset: PRESET_OF_CATALOG[row.agent.id] ?? 'antigravity',
+    preset: terminalPresetOf(row.agent.id) ?? 'antigravity',
     cwd: row.cwd ?? route,
     title: row.title,
     alive: row.alive,

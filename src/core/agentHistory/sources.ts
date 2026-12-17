@@ -6,16 +6,24 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { isProbeFolder } from '../acp/probeFolders'
 import type { AccountPreset } from '../agents/agentAccount'
+import { HOME_PRESETS, type HomePreset } from '../agents/homeAgents'
+import { homeOf } from '../agents/homeSignIn'
 import type { HistoryEntry, ProjectSummary } from '../types'
 import { agyHome, listAgyConversations, readAgyTranscript } from './agyStore'
-import { copilotHome, listCopilotConversations, readCopilotTranscript } from './copilotStore'
+import { HOME_STORES, readHomeTranscript } from './homeStores'
 import { listOpencodeSessions, opencodeDbPath, readOpencodeSession } from './opencodeStore'
-import type { AgentConversation, AgentHistoryKind, AgentTranscript } from './types'
+import { AGENT_HISTORY_KINDS, type AgentConversation, type AgentHistoryKind, type AgentTranscript } from './types'
 
-export const AGENT_SOURCE_IDS = { antigravity: 'agent:antigravity', copilot: 'agent:copilot', opencode: 'agent:opencode' } as const
+export const AGENT_SOURCE_IDS = Object.fromEntries(AGENT_HISTORY_KINDS.map((k) => [k, `agent:${k}`])) as { readonly [K in AgentHistoryKind]: `agent:${K}` }
 
 /** The preview asks for this many messages and the index keeps the last PREVIEW_TURNS turns of them. */
 const PREVIEW_MESSAGES = 200
+
+export interface WatchedFolder {
+  dir: string
+  names: RegExp
+  recursive?: true
+}
 
 export interface AgentHistorySource {
   id: string
@@ -25,8 +33,9 @@ export interface AgentHistorySource {
   /** Rejects when the store is there but cannot be read: never answered as no conversations. */
   list(): Promise<AgentConversation[]>
   preview(conversationId: string): Promise<AgentTranscript>
-  /** Folders to watch (not recursive) and the file names in them whose change means a new list. */
-  watch(): { dir: string; names: RegExp }[]
+  /** Folders to watch and the file names in them whose change means a new list; `recursive`: of every folder below too,
+   *  each named by its path from `dir`. */
+  watch(): WatchedFolder[]
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -68,23 +77,21 @@ export function agentHistorySources(o: {
       watch: () => [{ dir: home, names: /^conversation_summaries\.db(-wal)?$/ }]
     }
   }
-  const copilotSource = (accountDir: string | null): AgentHistorySource => {
-    const home = copilotHome(o.env, o.homedir, accountDir)
+  const homeSource = (kind: HomePreset, accountDir: string | null): AgentHistorySource => {
+    const home = homeOf(kind, o.env, o.homedir, accountDir)
     return {
-      id: accountDir === null ? AGENT_SOURCE_IDS.copilot : `${AGENT_SOURCE_IDS.copilot}@${accountDir}`,
-      kind: 'copilot',
+      id: accountDir === null ? AGENT_SOURCE_IDS[kind] : `${AGENT_SOURCE_IDS[kind]}@${accountDir}`,
+      kind,
       ...(accountDir !== null ? { home: accountDir } : {}),
-      list: async () => withoutProbes(await listCopilotConversations(home, { log: o.log })),
-      preview: (id) => readCopilotTranscript(home, id, PREVIEW_MESSAGES, { log: o.log }),
-      // Its own index of the conversations, written to at every turn (measured): their folders are not watched one by one
-      watch: () => [{ dir: home, names: /^session-store\.db(-wal)?$/ }]
+      list: async () => withoutProbes(await HOME_STORES[kind].list(home, { platform: o.platform, log: o.log })),
+      preview: (id) => readHomeTranscript(kind, home, id, PREVIEW_MESSAGES, { log: o.log }),
+      watch: () => HOME_STORES[kind].watch(home)
     }
   }
   return [
     agySource(null),
     ...(o.accountDirs?.antigravity ?? []).map(agySource),
-    copilotSource(null),
-    ...(o.accountDirs?.copilot ?? []).map(copilotSource),
+    ...HOME_PRESETS.flatMap((kind) => [null, ...(o.accountDirs?.[kind] ?? [])].map((dir) => homeSource(kind, dir))),
     {
       id: AGENT_SOURCE_IDS.opencode,
       kind: 'opencode',

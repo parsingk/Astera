@@ -1,6 +1,7 @@
 // The built-in agents and what each can do, mirroring docs/universal-agents/provider-capability-baseline.json. Every
 // status goes through statusFrom, so nothing is supported without a real-account record.
 import { signsInInSession } from './agentAccount'
+import { isTerminalPreset, type TerminalPresetKey } from './detect'
 import { EVIDENCE, recordsOf, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, InstallGuide, Role } from './types'
 import { ROLES } from './types'
@@ -21,10 +22,14 @@ function cap<T = boolean>(agentId: string, key: Key, implemented: boolean, value
 /** Why an ACP agent's coordinator role (a terminal session) is unsupported: it coordinates from a chat session instead (`chatCoordinator`). */
 const NO_TERMINAL_COORDINATOR = 'no terminal session: this agent coordinates from a chat session'
 
-/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so only Antigravity's and Copilot's coordinators still carry it. */
+/** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so every other terminal agent's coordinator still carries it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
-const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'opencode']
+const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'opencode']
+
+/** The agents whose chat takes no MCP server, so none of Astera's tools: pi-acp reads the list it is handed and passes Pi none of it. */
+const NO_MCP_AGENTS: readonly string[] = ['pi']
+const NO_MCP_REASON = 'the adapter Pi speaks ACP through hands it no MCP server'
 
 /** The ACP agents measured to offer no `thought_level` config option. The chat draws a thought level row from the handshake for any agent that offers one, so every other ACP agent (and a custom one) is implemented and, with no real-account record, unverified. */
 const NO_REASONING_AGENTS: readonly string[] = ['opencode']
@@ -88,14 +93,14 @@ function acpCaps(id: string): AgentCapabilities {
     configOptions: cap(id, 'configOptions', true),
     // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage; the other ACP agents report none.
     usage: id === 'opencode' ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
-    // Antigravity and Copilot have accounts of their own in Astera (agentAccount.ts); OpenCode needs none, and the others run on their own sign-in.
+    // The terminal agents have accounts of their own in Astera (agentAccount.ts) but for OpenCode, which needs none; the others run on their own sign-in.
     accountSelection: cap(id, 'accountSelection', signsInInSession(id)),
     accountRolling: cap(id, 'accountRolling', false),
     // Only Antigravity's terminal sessions are built to wait out a limit; with no real record it reads unverified, and the other ACP agents report no quota.
     limitResume: cap<boolean>(id, 'limitResume', id === 'google-antigravity', undefined, id === 'google-antigravity' ? LIMIT_RESUME_PREVIEW : 'the agent reports no quota'),
     // The chat's session is handed the Astera MCP server (stdio), which is what a chat coordinator works through.
-    mcp: cap(id, 'mcp', true),
-    chatCoordinator: cap(id, 'chatCoordinator', true),
+    mcp: cap<boolean>(id, 'mcp', !NO_MCP_AGENTS.includes(id), undefined, NO_MCP_AGENTS.includes(id) ? NO_MCP_REASON : undefined),
+    chatCoordinator: cap<boolean>(id, 'chatCoordinator', !NO_MCP_AGENTS.includes(id), undefined, NO_MCP_AGENTS.includes(id) ? NO_MCP_REASON : undefined),
     // Files go as resource_link and a pasted image as an image block only when the agent's prompt capabilities say image.
     attachments: cap(id, 'attachments', true),
     cancel: cap(id, 'cancel', true),
@@ -176,6 +181,42 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     install: npmInstall('https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli', '@github/copilot'),
     upstream: { docs: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server', registryId: 'github-copilot-cli' },
   }),
+  acp({
+    id: 'grok-build', name: 'Grok Build', publisher: 'xAI', stage: 'stable', presetKey: 'grok',
+    launch: { command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], transport: 'stdio' },
+    install: { docs: 'https://x.ai/cli', commands: {
+      win32: 'irm https://x.ai/cli/install.ps1 | iex',
+      darwin: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+      linux: 'curl -fsSL https://x.ai/cli/install.sh | bash' } },
+    upstream: { docs: 'https://docs.grok.com/overview', registryId: 'grok-build' },
+    modelProviderHints: ['xai'],
+  }),
+  acp({
+    id: 'kimi-code', name: 'Kimi Code', publisher: 'Moonshot AI', stage: 'stable', presetKey: 'kimi',
+    launch: { command: 'kimi', args: ['acp'], transport: 'stdio' },
+    install: { docs: 'https://moonshotai.github.io/kimi-code/', commands: {
+      win32: 'irm https://code.kimi.ai/kimi-code/install.ps1 | iex',
+      darwin: 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash',
+      linux: 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash' } },
+    upstream: { docs: 'https://moonshotai.github.io/kimi-code/', registryId: 'kimi-code' },
+    modelProviderHints: ['moonshotai'],
+  }),
+  acp({
+    id: 'qwen-code', name: 'Qwen Code', publisher: 'Alibaba', stage: 'stable', presetKey: 'qwen',
+    launch: { command: 'qwen', args: ['--acp'], transport: 'stdio' },
+    install: npmInstall('https://qwenlm.github.io/qwen-code-docs/en/users/overview', '@qwen-code/qwen-code@latest'),
+    upstream: { docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview', registryId: 'qwen-code' },
+    modelProviderHints: ['alibaba'],
+  }),
+  acp({
+    id: 'pi', name: 'Pi', publisher: 'Earendil Works', stage: 'stable', presetKey: 'pi',
+    launch: { command: 'pi', args: ['acp'], transport: 'stdio' },
+    install: { docs: 'https://pi.dev', commands: {
+      win32: 'irm https://pi.dev/install.ps1 | iex',
+      darwin: 'curl -fsSL https://pi.dev/install.sh | sh',
+      linux: 'curl -fsSL https://pi.dev/install.sh | sh' } },
+    upstream: { docs: 'https://github.com/svkozak/pi-acp', registryId: 'pi-acp' },
+  }),
 ]
 
 /** The catalog-shaped entry of a registered agent that matches no preset (`custom.<ext id>`); takes the ext id or the catalogIdOf result. */
@@ -189,6 +230,12 @@ export function customEntry(agentId: string, name: string): CatalogEntry {
 
 export function catalogEntry(id: string): CatalogEntry | undefined {
   return BUILTIN_CATALOG.find(e => e.id === id)
+}
+
+/** The preset of a catalog id whose agent opens as a terminal session; null for any other agent. */
+export function terminalPresetOf(catalogId: string): TerminalPresetKey | null {
+  const key = catalogEntry(catalogId)?.presetKey
+  return isTerminalPreset(key) ? key : null
 }
 
 /** The install page of an entry and the command for this platform; the page alone where the platform has no command, nothing for an entry without a guide. */

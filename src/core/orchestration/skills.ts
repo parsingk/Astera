@@ -1,9 +1,19 @@
 // The shapes `astera skills list` and `astera skills install` answer with, and the settings that
-// gate the skills. Types only.
+// gate the skills, and the mark of a skill file that is Astera's own.
 //
 // **Here in core, not beside the code that builds them** (src/cli/skills.ts, src/main/orchestration/
 // stub.ts), because cliPublic.ts allowlists these shapes and core does not import from cli or main.
 import type { Provider, ResumeStrategy } from '../types'
+
+/** Marks the file as owned by the app. It sits in the first line of the body of
+ *  `resources/skills/orchestration-stub.md`, and when a target file lacks it the file is **left
+ *  untouched** (main/orchestration/stub.ts installStub).
+ *
+ *  Why after the front matter rather than before it: a skill file must start with its YAML front
+ *  matter for the loader to register it. A comment in front makes registration fail silently, which
+ *  removes the very discovery path this stub exists to provide. Detection is by containment, not
+ *  position, so the first line of the body is enough. */
+export const STUB_MARKER = 'managed by Astera'
 
 /** What is at one stub's target, judged by the ownership rule `installStub` acts on. `stale` is a
  *  file of ours that install would rewrite; `not-ours` is one it leaves alone. */

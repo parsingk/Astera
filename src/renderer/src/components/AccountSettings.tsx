@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Account } from '../../../core/types'
-import { accountDirOf, isAccountPreset, isPcLogin } from '../../../core/agents/agentAccount'
+import { accountDirOf, isAccountPreset, isPcLogin, type AccountPreset } from '../../../core/agents/agentAccount'
 import { DETECTED_NAME } from '../../../core/agents/detect'
+import type { MessageKey } from '../../../core/i18n'
 import { providerOf } from '../../../core/providers/meta'
 import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { useAccountStatus } from '../hooks/useAccountStatus'
@@ -11,11 +12,21 @@ import { AccountRow } from './AccountRow'
 import { AgentAccountRowList, SettingsImportButton } from './AgentAccountRows'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
-import { agentInUseText } from '../lib/agentAccounts'
+import { agentInUseText, agentSignOutNote } from '../lib/agentAccounts'
 import { backdropProps } from '../lib/backdrop'
 
+/** What the settings import of an agent's account merges. */
+const MERGE_NOTE: Record<AccountPreset, MessageKey> = {
+  antigravity: 'account.agy.mergeNote',
+  copilot: 'account.copilot.mergeNote',
+  grok: 'account.agent.mergeNote',
+  kimi: 'account.agent.mergeNote',
+  qwen: 'account.agent.mergeNote',
+  pi: 'account.agent.mergeNote'
+}
+
 /** The 등록 해제 window a row's × opens, as c102087c drew it: a Claude/Codex or Antigravity account's with its log-out box
- *  (`logout`, whose `warning` says what the log-out reaches when it is not Claude's and Codex's), a Copilot account's with
+ *  (`logout`, whose `warning` says what the log-out reaches when it is not Claude's and Codex's), another agent's account's with
  *  `note` in its place, and OpenCode's (review I2, the person's answer "확인 후 숨기기") with neither, since it has no account. The backdrop and 취소 close it
  *  unless a removal is under way. Exported for the tests. */
 export function RemoveAccountConfirm({
@@ -87,7 +98,7 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
   const [removeTarget, setRemoveTarget] = useState<Account | null>(null)
   const [logoutToo, setLogoutToo] = useState(false)
   const [removing, setRemoving] = useState(false)
-  // The Antigravity and Copilot accounts and OpenCode, each a registration (agentAccount.ts): the one whose × or ⤓ was pressed
+  // The agents' accounts and OpenCode, each a registration (agentAccount.ts): the one whose × or ⤓ was pressed
   const agents = useAgentAccounts()
   const [agentRemove, setAgentRemove] = useState<ExternalReviewer | null>(null)
   const [agentSync, setAgentSync] = useState<ExternalReviewer | null>(null)
@@ -251,7 +262,7 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
                 }
               : undefined
           }
-          note={presetOf(agentRemove) === 'copilot' ? t('account.copilot.logoutNote') : undefined}
+          note={agentSignOutNote(agentRemove, t)}
           onCancel={() => setAgentRemove(null)}
           onConfirm={() => void confirmAgentRemove()}
         />
@@ -269,9 +280,11 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
               })}
             </p>
             {/* Both CLIs merge now; codex keeps the account's own trusted folders and hook approvals, so it gets
-                its own sentence. Antigravity's and Copilot's files are others, and nothing is shared into them. */}
+                its own sentence. An agent's files are its own, and nothing is shared into them. */}
             <p className="confirm-text">
-              {t(!syncTarget ? (syncPreset === 'copilot' ? 'account.copilot.mergeNote' : 'account.agy.mergeNote') : providerOf(syncTarget) === 'codex' ? 'account.sync.codexMergeNote' : 'account.sync.mergeNote')}
+              {syncTarget
+                ? t(providerOf(syncTarget) === 'codex' ? 'account.sync.codexMergeNote' : 'account.sync.mergeNote')
+                : isAccountPreset(syncPreset) && t(MERGE_NOTE[syncPreset])}
             </p>
             {syncTarget && <p className="confirm-text">{t('account.sync.extensionsNote')}</p>}
             {syncTarget && providerOf(syncTarget) !== 'codex' && <p className="confirm-text">{t('account.sync.pluginsNote')}</p>}

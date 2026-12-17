@@ -54,6 +54,7 @@ import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
 import { defaultCwdProbe, setProbeLog } from '../core/sessions/pathProbe'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -234,6 +235,7 @@ async function main(): Promise<void> {
   const log = openHostLog({ path: process.env.ASTERA_HOST_LOG ?? path.join(profileDir, 'host', 'host.log') })
   // Path probes that time out (an offline drive on PATH, or a session folder on one) are told here.
   setProbeLog((m) => log.write(m))
+  usePiAdapter({ script: path.join(__dirname, 'pi-acp.js'), dir: profilePaths(profileDir).agentTerminals })
   // Final review C1, the belt: a rejection nobody handled is logged and never ends the Host (and every
   // session in it). Each path keeps its own catch; this only keeps a miss from being fatal.
   logUnhandledRejections(process, log)
@@ -897,6 +899,11 @@ async function main(): Promise<void> {
     conversationBinding: (c) => acpSessions?.conversationBinding(c),
     modelProfiles: modelProfilePort,
     launch,
+    // Typed once, as no person's; `agentInput` is made below
+    deliver: (id, text) =>
+      void agentInput.deliver(id, text, 'news').then((r) => {
+        if (!r.ok) log.write(`agent terminal ${id}: its first prompt was not given (${r.code})`)
+      }, (e: unknown) => log.write(`agent terminal ${id}: its first prompt was not given (${e instanceof Error ? e.message : String(e)})`)),
     log: (m) => log.write(m)
   })
   // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRow } from '../../../core/agents/view'
-import type { AgentDetection } from '../../../core/agents/detect'
+import { NONE_FOUND, type AgentDetection } from '../../../core/agents/detect'
 import type { CoreApi } from '../../../core/types'
 import { browserTab, fileTab, sessionTab } from '../../../core/panes/tabId'
 import { createGroup, createSplit } from '../../../core/panes/tree'
@@ -50,7 +50,7 @@ describe('readGuideAgents', () => {
     const promise = new Promise<T>((r) => (resolve = r))
     return { promise, resolve }
   }
-  const NONE: AgentDetection = { presets: { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
+  const NONE: AgentDetection = { presets: NONE_FOUND, commandExists: {}, searchedAt: null }
   const fakeApi = (state: Promise<AgentDetection>, read: () => Promise<Awaited<ReturnType<CoreApi['agentList']['read']>>>) => {
     const calls: string[] = []
     const api = {

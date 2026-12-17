@@ -12,11 +12,12 @@ import { createLaunchGate, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv, secretNamesOf, secretValueProblem } from '../core/agents/registrationEnv'
 import { AgentTrustUnavailable, agentTrust } from '../core/agents/trust'
 import { canonicalOf, type AgentConfirmAnswer, type AgentSecretWrite, type AgentStates } from '../core/agents/trustView'
+import { accountDirOf, isAccountPreset, type AccountPreset } from '../core/agents/agentAccount'
 import type { CredentialUse } from '../core/audit/types'
 import { redactSecrets } from '../core/remote/redact'
 import type { SecretStore } from '../core/secrets/secretStore'
 import {
-  EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings
+  EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, presetOf, type ExternalReviewer, type ReviewerSettings
 } from '../core/settings/externalReviewers'
 
 export type AgentUse = Omit<CredentialUse, 'id' | 'at' | 'requestId'>
@@ -32,7 +33,7 @@ export interface AgentRegistrations {
   setSettings(next: ReviewerSettings): Promise<ReviewerSettings>
   save(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
   /** One change of the saved list as it stands at its turn in the queue, saved as setSettings saves, or as save does when
-   *  `confirm` names registrations a person added (Antigravity and Copilot accounts, agentAccounts.ts). */
+   *  `confirm` names registrations a person added (accounts of their agents, agentAccounts.ts). */
   change(fn: (s: ReviewerSettings) => { next: ReviewerSettings; confirm?: string[] }): Promise<ReviewerSettings>
   /** Signs the saved registration `id` only when it is the content the person's confirm showed (`shown`, its canonicalOf):
    *  otherwise nothing is signed and the answer says it changed (ruling R11). */
@@ -59,6 +60,8 @@ export function createAgentRegistrations(d: {
    *  them no longer says anything about the new values. The save answers after what it returns settles, so a list read
    *  after the answer no longer shows that record; a failure there is logged and the save still answers. */
   onSecretsSaved?: (ids: string[]) => void | Promise<void>
+  /** Whether the Host attached now is too old for an agent (hostCannotRunAccount): a person's save that adds one is refused. */
+  hostCannot?: (preset: AccountPreset | null, ownFolder: boolean, before: number) => boolean
   /** Test injection: the agent store, else the profile's (agentSecretStore). */
   store?: SecretStore
 }): AgentRegistrations {
@@ -153,11 +156,28 @@ export function createAgentRegistrations(d: {
     return { settings, states: await states() }
   }
 
+  /** Refuses a list holding an agent that is new in it, or was another agent, and that the Host attached now cannot start.
+   *  The renderer knows the refusal by its first word. */
+  const hostTakes = (next: ReviewerSettings): void => {
+    const was = new Map(saved().map((r) => [r.id, presetOf(r)]))
+    narrowedReviewerSettings(next).reviewers.forEach((r, before) => {
+      const preset = presetOf(r)
+      if (was.has(r.id) && was.get(r.id) === preset) return
+      if (d.hostCannot?.(isAccountPreset(preset) ? preset : null, accountDirOf(r) !== null, before)) throw new Error(`AGENT_HOST_OLD: ${r.name}`)
+    })
+  }
+
   return {
     gate,
     states,
-    setSettings: (next) => queued(() => setSettings(next)),
-    save: (next, o) => queued(() => save(next, o)),
+    setSettings: (next) => queued(async () => {
+      hostTakes(next)
+      return setSettings(next)
+    }),
+    save: (next, o) => queued(async () => {
+      hostTakes(next)
+      return save(next, o)
+    }),
     change: (fn) => queued(async () => {
       const { next, confirm } = fn(d.appSettings.getReviewerSettings())
       return confirm === undefined || confirm.length === 0 ? setSettings(next) : (await save(next, { confirm, secrets: [] })).settings

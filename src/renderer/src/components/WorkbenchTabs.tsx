@@ -295,6 +295,11 @@ export function WorkbenchTabs({
     if (changed || Object.keys(next).length !== Object.keys(floors).length) setFloors(next)
   })
 
+  // 탭이 많으면 탭 줄이 옆으로 스크롤된다. 새로 연 탭이나 고른 탭이 줄 밖에 있으면 보이는 자리로 데려온다
+  useEffect(() => {
+    stripRef.current?.querySelector(':scope > .tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeTabId])
+
   // React 의 onWheel 로 받지 않는다 — React 는 wheel 을 passive 로 달아서 preventDefault 가 듣지 않는다
   useEffect(() => {
     const strip = stripRef.current

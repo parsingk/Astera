@@ -16,19 +16,23 @@ import { AccountRow } from './AccountRow'
 import { AgentAccountRowList } from './AgentAccountRows'
 import { backdropProps } from '../lib/backdrop'
 
-/** Antigravity and Copilot beside the two providers: theirs is a registration, not an `Account` (agentAccount.ts). */
+/** The agents with accounts of their own beside the two providers: theirs is a registration, not an `Account` (agentAccount.ts). */
 type AccountKind = Provider | AccountPreset
 const ACCOUNT_KINDS: readonly AccountKind[] = [...PROVIDERS, ...ACCOUNT_PRESETS]
 const kindName = (k: AccountKind): string => (isAccountPreset(k) ? DETECTED_NAME[k] : PROVIDER_META[k].displayName)
 const KindBadge = ({ kind }: { kind: AccountKind }): React.JSX.Element =>
   isAccountPreset(kind) ? <AgentBadge kind={kind} /> : <ProviderBadge provider={kind} />
 
-/** How a new account signs in. Per-kind prose, so adding one means writing its sentence. */
-const LOGIN_HINT: Record<AccountKind, MessageKey> = {
+/** How a new account signs in: the agent's `/login`, or the steps its own first screen says. Exported for the tests. */
+export const LOGIN_HINT: Record<AccountKind, MessageKey> = {
   claude: 'account.add.loginHintClaude',
   codex: 'account.add.loginHintCodex',
   antigravity: 'account.add.loginHintAntigravity',
-  copilot: 'account.add.loginHintCopilot'
+  copilot: 'account.add.loginHintCommand',
+  grok: 'account.add.loginHintScreen',
+  kimi: 'account.add.loginHintCommand',
+  qwen: 'account.add.loginHintScreen',
+  pi: 'account.add.loginHintPi'
 }
 
 interface DetectItem {
@@ -72,7 +76,7 @@ export function AccountKindPicker<K extends AccountKind>({
   )
 }
 
-/** `agents`: the Antigravity, Copilot and OpenCode found on this PC, listed after the accounts as Settings > 계정 lists them. */
+/** `agents`: the registered agents found on this PC, listed after the accounts as Settings > 계정 lists them. */
 export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents: AgentAccounts }): React.JSX.Element {
   const { t, tm } = useI18n()
   const { loginMap, emailMap, defaultIdByProvider } = useAccountStatus(accounts)

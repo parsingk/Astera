@@ -1464,8 +1464,8 @@ export const ja: Catalog = {
   'settings.history.deleteBusy': '{name} が実行中のため {count} 件をスキップしました。',
   'history.delete.inUseUnknown': 'このプロジェクトフォルダーを使っているセッションがないことを確認できなかったため、削除しませんでした。少し待ってからもう一度お試しください。',
   'settings.history.deleteFailed': '{count} 件は削除できませんでした。',
-  'settings.history.deleteAgentKept': 'Antigravity・Copilot・OpenCode の会話は削除しないため、{count} 件は非表示のままにします。',
-  'settings.history.deleteAgentUnchecked': 'Antigravity・Copilot・OpenCode の会話があるか確認できなかったため、{count} 件は非表示のままにします。',
+  'settings.history.deleteAgentKept': 'Claude・Codex 以外のエージェントの会話は削除しないため、{count} 件は非表示のままにします。',
+  'settings.history.deleteAgentUnchecked': 'Claude・Codex 以外のエージェントの会話があるか確認できなかったため、{count} 件は非表示のままにします。',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'テーマ',
   'settings.theme.hint': '色・角丸・書体がまとめて変わります。ターミナルのフォントは下で個別に選びます。',
@@ -2120,8 +2120,12 @@ export const ja: Catalog = {
     'ログインはセッションのターミナルで codex のログイン案内に従って行います。',
   'account.add.loginHintAntigravity':
     'ログインは、このアカウントで開いたセッションのターミナルで、Google ログインの案内に沿って行います。',
-  'account.add.loginHintCopilot':
+  'account.add.loginHintCommand':
     'ログインは、このアカウントで開いたセッションのターミナルで /login と入力して行います。',
+  'account.add.loginHintScreen':
+    'ログインは、このアカウントで開いたセッションのターミナルで、画面の案内に沿って行います。',
+  'account.add.loginHintPi':
+    'ログインは、このアカウントで開いたセッションのターミナルで /login と入力して行います。Pi には実行前に確認する機能がないため、Astera が代わりに確認します。',
   'account.add.syncFailed': 'アカウントは追加されましたが、設定の取り込みに失敗しました: {detail}',
   'account.import.title': 'アカウントの取り込み',
   'account.import.button': '取り込む',
@@ -2162,8 +2166,11 @@ export const ja: Catalog = {
     'ログアウトすると、この PC の Antigravity ログインが消えます。Astera の外で使っている Antigravity も、もう一度ログインが必要です。',
   'account.copilot.mergeNote':
     '指示文 (copilot-instructions.md)、スキルとエージェント、MCP サーバー、設定ファイルをまとめます。同じ項目は元の値で上書きし、このアカウントだけの項目と信頼したフォルダーは残ります。ログインと会話履歴はコピーしません。',
-  'account.copilot.logoutNote':
-    'Copilot のログインはそのまま残ります。ログアウトするには、先にこのアカウントで開いたセッションで /logout と入力してください。',
+  'account.agent.mergeNote':
+    'ログイン情報と API キーを含まない指示文、スキル、エージェント、設定ファイルをまとめます。同じ項目は元の値で上書きし、このアカウントだけの項目は残ります。ログイン、API キー、会話履歴はコピーしません。',
+  'account.agent.logoutNote':
+    '{agent} のログインはそのまま残ります。ログアウトするには、先にこのアカウントで開いたセッションで /logout と入力してください。',
+  'account.agent.signInStays': '{agent} のログインはそのまま残ります。',
   'account.agent.notInstalled': '{agent} が見つかりません。インストールしてから、設定 › エージェントで「もう一度探す」を押してください。',
   'account.agent.hostOld': '以前のバージョンの Host がまだ動いているため、{agent} アカウントを正しく開けません。下のステータスバーの「Host の更新」を押して再起動してから追加してください。',
   'account.agent.nameTooLong': '名前は {max} 文字までです。',
@@ -2259,16 +2266,14 @@ export const ja: Catalog = {
   'setup.body': '下のどれか 1 つをインストールすれば始められます。インストールボタンがないものは、インストール方法を見て自分でインストールしてから「もう一度探す」を押してください。',
   'setup.claudeWhat': 'Anthropic のコーディングエージェント',
   'setup.codexWhat': 'OpenAI のコーディングエージェント',
-  'setup.agyWhat': 'Google のコーディングエージェント',
-  'setup.copilotWhat': 'GitHub のコーディングエージェント',
-  'setup.opencodeWhat': '複数のモデルを使えるコーディングエージェント',
+  'setup.manyModels': '複数のモデル',
   'setup.source': '{host} からダウンロードしてインストールします',
   'setup.install': 'インストール',
   'setup.installing': 'インストール中…',
   'setup.showCommand': 'コマンドを表示',
   'setup.hideCommand': 'コマンドを隠す',
-  'setup.showGuide': 'インストール方法を表示',
-  'setup.hideGuide': 'インストール方法を隠す',
+  'setup.showGuide': 'インストール方法',
+  'setup.hideGuide': '閉じる',
   'setup.showLog': '詳細',
   'setup.hideLog': '詳細を隠す',
   'setup.notFoundYet': '{name} のインストールは終わりましたが、まだ見つかりません。アプリを再起動してください。',
@@ -3239,11 +3244,11 @@ export const ja: Catalog = {
   'jobs.new.coordinatorPick': 'アカウントを選んでください',
   'jobs.new.coordinatorPickAny': 'コーディネーターを選んでください',
   'jobs.new.coordinatorHint': 'このジョブを管理するエージェントセッションのアカウントです。',
-  'jobs.new.coordinatorAgentsHint': 'このジョブを管理するエージェントセッションです。Antigravity・Copilot・OpenCode のコーディネーターはターミナルセッションとして開き、タブで進行を確認できます。',
+  'jobs.new.coordinatorAgentsHint': 'このジョブを管理するエージェントセッションです。Claude・Codex 以外のコーディネーターはターミナルセッションとして開き、タブで進行を確認できます。',
   'jobs.new.coordinatorKind': 'コーディネーターのセッションの種類',
   'jobs.new.coordinatorChatHint': 'このジョブを管理するエージェントのセッションです。エージェントのコーディネーターはターミナルかチャットのセッションで開き、タブで進み具合を見られます。',
   'jobs.new.workerAccount': 'Claude・Codex のワーカーアカウント',
-  'jobs.new.workerAccountHint': '{agent} コーディネーターは、このアカウントと登録済みのエージェント(Antigravity・Copilot・OpenCode)にのみ作業を任せます。別のアカウントを使おうとするコマンドは拒否します。上限に達しても別のアカウントには切り替わりません。',
+  'jobs.new.workerAccountHint': '{agent} コーディネーターは、このアカウントと登録済みのエージェントにのみ作業を任せます。別のアカウントを使おうとするコマンドは拒否します。上限に達しても別のアカウントには切り替わりません。',
   'jobs.new.concurrency': '同時実行',
   'jobs.new.concurrencyHint': 'この作業が同時に開くワーカー数',
   'jobs.new.schedule': '予約実行',
@@ -3541,7 +3546,7 @@ export const ja: Catalog = {
   'agentTerminal.noConversation': '{agent} がこのセッションの会話を報告しなかったため、再開する会話がありません。新しいセッションを始めてください。',
   'agentTerminal.busy': 'セッションは今起動中か実行中のため、それは行われませんでした。少ししてからもう一度試してください。',
   'agentTerminal.conversationOpen': 'この会話はすでに開いているセッションで続いています。',
-  'agentTerminal.unsupportedAgent': '{agent} はターミナルセッションとして開きません。開けるのは Google Antigravity、GitHub Copilot、OpenCode だけです。これらなのに開けない場合は、以前のバージョンの Host がまだ動いている可能性があります。下のステータスバーの「Host の更新」を押してください。',
+  'agentTerminal.unsupportedAgent': '{agent} はターミナルセッションとして開きません。開けるのは Google Antigravity、GitHub Copilot、Grok Build、Kimi Code、Qwen Code、Pi、OpenCode だけです。これらなのに開けない場合は、以前のバージョンの Host がまだ動いている可能性があります。下のステータスバーの「Host の更新」を押してください。',
   'jobs.changes.show': '変更されたファイルを表示',
   'jobs.changes.hide': '変更されたファイルを閉じる',
   'jobs.changes.failed': '変更されたファイルを読めませんでした: {message}',

@@ -15,10 +15,10 @@ import { cachedByStamp } from '../core/stampCache'
 import fsSync, { promises as fs, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { agyHome, agyLastAnswer } from '../core/agentHistory/agyStore'
+import { agentLastAnswer } from '../core/agentHistory/lastAnswer'
 import { accountDirOf } from '../core/agents/agentAccount'
-import { copilotHome, copilotLastAnswer } from '../core/agentHistory/copilotStore'
-import { opencodeDbPath, opencodeLastAnswer } from '../core/agentHistory/opencodeStore'
+import { HOME_PRESETS } from '../core/agents/homeAgents'
+import { homeOf } from '../core/agents/homeSignIn'
 import { createThisMachineControl } from './remote/thisMachineControl'
 import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
@@ -2332,7 +2332,7 @@ export function registerIpc(
       dir: tabResumeDir,
       entry: (id) => core.history.entry(id),
       accounts: [...core.accounts.list(), ...core.ghostAccounts()],
-      agentDirs: [path.join(os.homedir(), '.gemini'), copilotHome(process.env, os.homedir()), ...Object.values(core.agentAccountStore.accountDirs()).flat()],
+      agentDirs: [path.join(os.homedir(), '.gemini'), ...HOME_PRESETS.map((p) => homeOf(p, process.env, os.homedir())), ...Object.values(core.agentAccountStore.accountDirs()).flat()],
       preview: (id) => core.history.preview(id),
       homedir: os.homedir(),
       log: orchLog,
@@ -5358,7 +5358,7 @@ export function registerIpc(
       return agent === undefined || x.endedAt !== undefined ? [] : [{ agentId: agent.id, title: s?.tasks.find((t) => t.id === x.taskId)?.title ?? agent.name }]
     })
     return [...sessions, ...working]
-  }, (preset, ownFolder) => hostCannotRunAccount(preset, ownFolder, hostClient?.status() ?? { connected: false, features: [] }))
+  }, (preset, ownFolder, before) => hostCannotRunAccount(preset, ownFolder, hostClient?.status() ?? { connected: false, features: [] }, before))
   const orchLocalCommand = async (projectPath: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
       // A person's agent session start in the folder they picked goes through as a Claude start does (sessions.spawn):
       // the folder may be one nothing here knows yet. Once the Host holds the session, assertAllowedPath allows its folder
@@ -8066,14 +8066,10 @@ export function registerIpc(
         // main's own environment: the one an agent terminal of this app's own Host inherits. A store that cannot be read
         // answers null and is told in the same log as the feed
         terminalAnswer: (id, c) => {
-          const o = { log: (m: string) => hostWiring?.log(`host: ${m}`) }
           const agentId = core.terminal.agentOf(id)?.agentId
           const registration = core.appSettings.getReviewerSettings().reviewers.find((r) => r.id === agentId)
-          const own = registration && accountDirOf(registration)
-          if (c.agentKind === 'copilot') return copilotLastAnswer(copilotHome(process.env, os.homedir(), own), c.conversationId, o)
-          return c.agentKind === 'antigravity'
-            ? agyLastAnswer(agyHome(os.homedir(), own), c.conversationId, o)
-            : opencodeLastAnswer(opencodeDbPath(process.env, os.homedir()), c.conversationId, o)
+          const ownDir = registration === undefined ? null : accountDirOf(registration)
+          return agentLastAnswer(c.agentKind, c.conversationId, { env: process.env, homedir: os.homedir(), ownDir, log: (m) => hostWiring?.log(`host: ${m}`) })
         },
         log: (m) => hostWiring?.log(`host: ${m}`)
       })

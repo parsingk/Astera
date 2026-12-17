@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { copilotAccountFields } from '../agents/copilotAccount'
+import { accountFields } from '../agents/agentAccount'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import { MANAGED_ENV_KEYS, INHERITED_AGENT_ENV_KEYS } from '../sessions/cliEnv'
 
@@ -56,7 +56,7 @@ describe('resolveAgentCommand', () => {
     expect(r).toEqual({ ok: true, file: 'cmd.exe', args: ['/d', '/c', 'call', 'C:/Users/x/AppData/Roaming/npm/gemini.cmd'] })
   })
   it('starts a Copilot account nobody signed in to so that it says so', async () => {
-    const reg = { command: 'copilot', preset: 'copilot' as const, ...copilotAccountFields('/no/such/copilot-home') }
+    const reg = { command: 'copilot', preset: 'copilot' as const, ...accountFields('copilot', '/no/such/copilot-home') }
     expect(await resolveAgentCommand(reg, 'linux', noEnsure)).toEqual({ ok: true, file: 'copilot', args: ['--acp', '--no-auto-login'] })
     expect(await resolveAgentCommand(reg, 'win32', { ...noEnsure, resolve: () => 'C:/t/copilot.exe' })).toEqual({ ok: true, file: 'C:/t/copilot.exe', args: ['--acp', '--no-auto-login'] })
   })

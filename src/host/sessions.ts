@@ -9,7 +9,7 @@
 // **Which notes are sessions.** Five kinds reach the Host (core/host/protocol.ts `PtyMeta`):
 // - `session` — an agent CLI in a pty (core/sessions/manager.ts). Listed, as `terminal`.
 // - `chat` — a chat session's line process, in the other registry (core/chat/manager.ts). Listed.
-// - `agent` — an Antigravity or OpenCode terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
+// - `agent` — a registered agent's terminal session the Host started (host/agentTerminals.ts). Listed as `terminal`,
 //   from that manager's own rows (`agentTerminals`), which know its agent and its sources; never from the note. Read and
 //   typed into through its note, as a `session` pty is; its screen is read redacted (redactedScreen), since its agent
 //   was handed its registration's secret values and can print them.
@@ -35,6 +35,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } from '../core/orchestration/command'
+import { TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import type { TerminalLaunch } from '../core/agentTerminals/launch'
 import type { PresetKey } from '../core/settings/externalReviewers'
 import { hookEventPrompt, hookEventsFileIn, latestEventLine, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
@@ -112,8 +113,8 @@ export function sourcesOf(
       const source = agent.status === 'osc7501' ? 'osc7501' : 'plugin'
       return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
     }
-    if (agent.preset === 'copilot') return { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' }
-    return { ...NO_SOURCES }
+    // Every other agent that opens in a terminal says its state there itself
+    return wired && TERMINAL_PRESETS.has(agent.preset) ? { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } : { ...NO_SOURCES }
   }
   if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }

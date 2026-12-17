@@ -16,7 +16,7 @@ const contract = (ref: string): Evidence => ({ kind: 'contract', ref, date: '202
 
 type Cap = EvidenceRecord['capability']
 const NATIVE = ['claude', 'codex'] as const
-const ACP_IDS = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli'] as const
+const ACP_IDS = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi'] as const
 
 // Shipped native features the baseline's capabilities block marks present (usageMeter only for claude), and two long-standing Astera
 // features the baseline did not measure: the account chosen per session and the MCP servers shared with the sessions; and sessions on a paired Runtime (Remote Runtime).
@@ -228,6 +228,16 @@ const RECORDS: readonly EvidenceRecord[] = [
     ['terminalSession', 'agt_0576f91ea5af', 'session tab from New Session › Terminal; it asked before a command that writes a file, with the needs-you mark on the tab, and ran it once allowed; stop and resume were not tried with this account'],
     ['accountSelection', 'agt_66b654788337, acp_9dc2b18fa1c9', 'two accounts added; signed in to one from its terminal with a device code, the other stayed signed out; /logout left no sign-in behind and the account list said so'],
   ] as const).map(([capability, session, note]): EvidenceRecord => ({ agentId: 'github-copilot-cli', capability, evidence: copilotRun(session, note) })),
+  // Grok Build, Kimi Code, Qwen Code and Pi (2026-12-17), as Copilot's above: their own programs were run by hand on a local model, with no vendor account.
+  ...(['grok-build', 'kimi-code', 'qwen-code', 'pi'] as const).flatMap((agentId) => [
+    ...([
+      ['role:coordinator', 'src/host/agentTerminals.commands.test.ts'],
+      ['terminalSession', 'src/core/agentTerminals/launch.test.ts'],
+      ['terminalSession', 'src/host/agentTerminals.test.ts'],
+      ['terminalSession', 'src/renderer/src/lib/agentTerminals.test.ts'],
+    ] as const).map(([capability, ref]): EvidenceRecord => ({ agentId, capability, evidence: { kind: 'contract', ref, date: '2026-12-17', note: 'fake pty and fake status channel; no real agent or account' } })),
+    ...(['src/main/agentAccounts.test.ts', 'src/core/agents/homeSignIn.test.ts'] as const).map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-17', note: 'sign-in files written by the test; no real sign-in in an account folder' } })),
+  ]),
   // Antigravity and Copilot accounts (2026-12-16): added, asked who is signed in, picked and removed with a stand-in program or folder; no Google or GitHub account signed in.
   ...([['google-antigravity', 'fake agy; no real Google sign-in in an account folder'], ['github-copilot-cli', 'a config.json written by the test; no real GitHub sign-in in an account folder']] as const).flatMap(([agentId, note]) =>
     ['src/main/agentAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'].map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note } }))),

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { LANGS, t as translate, type Lang } from '../../../core/i18n'
 import type { AgentRow } from '../../../core/agents/view'
 import type { AgentCheck } from '../../../core/agents/agentChecks'
-import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
+import { MAX_EXTERNAL_REVIEWERS, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AgentSecretWrite, AgentStates } from '../../../core/agents/trustView'
 
 const hooks = vi.hoisted(() => {
@@ -485,11 +485,11 @@ describe('Settings › 에이전트 목록 [등록]', () => {
     expect(actionsOf(lineOf(tree, 'GitHub Copilot'))).toEqual(['agentList.action.accounts'])
   })
 
-  it('says the limit when ten are registered already', async () => {
+  it('says the limit when no more can be registered', async () => {
     regs.register.mockImplementation(async () => 'limit')
     const tree = await shown([found])
     await press(lineOf(tree, 'Gemini'), 'agentList.action.register')
-    expect(mocks.toastError).toHaveBeenCalledWith('settings.reviewer.limit {"max":10}')
+    expect(mocks.toastError).toHaveBeenCalledWith(`settings.reviewer.limit {"max":${MAX_EXTERNAL_REVIEWERS}}`)
   })
 
   it('offers no [등록] for an agent without a preset', async () => {

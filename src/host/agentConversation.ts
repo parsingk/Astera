@@ -1,4 +1,4 @@
-// A past conversation of Antigravity, Copilot or OpenCode opened by a new session of a registered agent: in its own terminal
+// A past conversation of a registered agent opened by a new session of it: in its own terminal
 // (release step 6, host/agentTerminals.ts) or in a chat (round 3, R10, host/acpSessions.ts). Both starts refuse the same
 // things with the same codes, so the checks live here once.
 import { opencodeMajor } from '../core/agentTerminals/launch'
@@ -12,7 +12,19 @@ function refusal(message: string, code: string, agent?: string, details?: Record
 }
 
 /** Which agent each store's conversations are of. */
-const AGENT_OF_STORE: Record<AgentHistoryStore, PresetKey> = { agy: 'antigravity', copilot: 'copilot', 'opencode-v1': 'opencode', 'opencode-v2': 'opencode' }
+const AGENT_OF_STORE: Record<AgentHistoryStore, PresetKey> = {
+  agy: 'antigravity',
+  copilot: 'copilot',
+  'grok-v1': 'grok',
+  'grok-v2': 'grok',
+  kimi: 'kimi',
+  qwen: 'qwen',
+  pi: 'pi',
+  'opencode-v1': 'opencode',
+  'opencode-v2': 'opencode'
+}
+/** The stores an agent of 2.x keeps its own in, beside the ones its 1.x did. */
+const SECOND_STORES: ReadonlySet<AgentHistoryStore> = new Set(['opencode-v2', 'grok-v2'])
 
 /** A past conversation's store against the agent alone, with no version read: an agent opens only its own stores. Throws CONVERSATION_AGENT_MISMATCH naming the agent. A chat's
  *  start on a conversation checks it first (round 3 fix round, H6), where an agent terminal's start refuses an agent it
@@ -23,17 +35,17 @@ export function checkConversationAgent(reg: ExternalReviewer, store: AgentHistor
 }
 
 /** A past conversation's store against the agent and its version (release step 6): the agent as checkConversationAgent
- *  checks it, then OpenCode 1.x opens only 'opencode-v1' and 2.x only 'opencode-v2', since each keeps its sessions where
- *  its own version reads them. An unreadable OpenCode version cannot say which, so nothing is guessed. Throws
+ *  checks it, then an OpenCode or Grok Build of 1.x opens only its '-v1' store and one of 2.x only its '-v2', since each
+ *  keeps its sessions where its own version reads them. An unreadable version cannot say which, so nothing is guessed. Throws
  *  CONVERSATION_AGENT_MISMATCH, CONVERSATION_VERSION_UNKNOWN or CONVERSATION_STORE_MISMATCH (`details`: the store and the
  *  agent's major), each naming the agent. */
 export function checkConversationStore(reg: ExternalReviewer, store: AgentHistoryStore, version: string | null): void {
   checkConversationAgent(reg, store)
-  if (presetOf(reg) !== 'opencode') return
+  if (store !== 'opencode-v1' && store !== 'grok-v1' && !SECOND_STORES.has(store)) return
   const major = opencodeMajor(version)
   if (major === null)
     throw refusal(`${reg.name}'s version could not be read, so it cannot be told whether it opens a conversation from the ${store} store`, 'CONVERSATION_VERSION_UNKNOWN', reg.name)
-  if ((store === 'opencode-v2') !== (major >= 2))
+  if (SECOND_STORES.has(store) !== (major >= 2))
     throw refusal(`${reg.name} ${version ?? ''} cannot open a conversation from the ${store} store`, 'CONVERSATION_STORE_MISMATCH', reg.name, { store, agentMajor: major })
 }
 

@@ -32,7 +32,7 @@ export default defineConfig({
       'src/renderer/**/*.test.ts',
       'src/cli/**/*.test.ts',
       'src/pluginHost/**/*.test.ts',
-      'src/sandboxCheck/**/*.test.ts',
+      'src/sandboxCheck/**/*.test.ts', 'src/piAcp/**/*.test.ts',
       'packages/*/src/**/*.test.ts',
       'examples/**/*.test.ts',
       // The official plugins (plugins/README.md): their DOM-free modules, tested in Node as the app is

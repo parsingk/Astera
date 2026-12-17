@@ -434,6 +434,89 @@ describe('terminalLaunchOf', () => {
     })
   })
 
+  // Measured on 2026-12-17 with Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen Code 0.30.5 and Pi 1.10.0
+  describe('Grok Build, Kimi Code, Qwen Code and Pi', () => {
+    const ID = '11111111-2222-4333-8444-555555555555'
+    const guideDir = path.join(os.tmpdir(), 'guide')
+    const facts = { sessionId: ID, resumeToken: 'tok', kimiMode: 'manual', piAsk: '/p/ask.js' }
+    const of = (key: string, o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}): TerminalLaunch => ok(terminalLaunchOf(reviewer(key), { ...base, home: facts, ...o }))
+
+    it('say their state themselves and need no file', () => {
+      for (const key of ['grok', 'kimi', 'qwen', 'pi']) expect(of(key), key).toMatchObject({ status: 'osc7501', files: [] })
+      expect(of('grok').env).toEqual({ REX_SESSION: ID, REX_BLOCK: ID, GROK_CLIPBOARD_NO_OSC52: '1' })
+      expect(of('grok', { ask: true }).env).toMatchObject({ GROK_SANDBOX_AUTO_ALLOW_BASH: '0' })
+      expect(of('kimi').env).toEqual({ PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: 'tok' })
+      expect(of('qwen').env).toEqual({})
+      expect(of('pi').env).toEqual({ PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: 'tok' })
+    })
+
+    it('start a conversation under an id Astera chose, but for Kimi, which says its own', () => {
+      for (const key of ['grok', 'qwen', 'pi']) {
+        expect(of(key).args.slice(0, 2), key).toEqual(['--session-id', ID])
+        expect(of(key).conversationId).toBe(ID)
+      }
+      expect(of('kimi').args).toEqual([])
+      expect(of('kimi').conversationId).toBeUndefined()
+    })
+
+    it('go back into the one named, without a first prompt', () => {
+      const back = { resume: 'old', initialPrompt: 'go' }
+      expect(of('grok', back).args).toEqual(['--resume', 'old'])
+      expect(of('kimi', back).args).toEqual(['--session', 'old'])
+      expect(of('qwen', back).args).toEqual(['--resume', 'old'])
+      expect(of('pi', back).args).toEqual(['--session', 'old'])
+      for (const key of ['grok', 'kimi', 'qwen', 'pi']) {
+        expect(of(key, back).conversationId, key).toBe('old')
+        expect(of(key, back).typed, key).toBeUndefined()
+      }
+    })
+
+    it('ask before they act when the session is to ask', () => {
+      expect(of('grok', { ask: true }).args).toEqual(['--session-id', ID, '--permission-mode', 'default'])
+      expect(of('qwen', { ask: true }).args).toEqual(['--session-id', ID, '--approval-mode', 'default'])
+      expect(of('kimi', { ask: true }).args).toEqual([])
+      expect(of('pi', { ask: true }).args).toEqual(['--session-id', ID, '-e', '/p/ask.js'])
+    })
+
+    it('do not when they are told to go on without asking', () => {
+      const skip = { skipPermissions: true }
+      expect(of('grok', skip).args).toEqual(['--session-id', ID, '--always-approve'])
+      expect(of('qwen', skip).args).toEqual(['--session-id', ID, '--approval-mode', 'yolo'])
+      expect(of('kimi', skip).args).toEqual(['--auto'])
+      expect(of('pi', skip).args).toEqual(['--session-id', ID])
+      // ask wins over it
+      expect(of('grok', { ...skip, ask: true }).args).toEqual(of('grok', { ask: true }).args)
+    })
+
+    it('Kimi is not opened to ask where it would not, since no argument makes it', () => {
+      for (const kimiMode of ['auto', 'yolo', null]) {
+        const o = { ...base, ask: true, home: { ...facts, kimiMode } }
+        expect(terminalLaunchOf(reviewer('kimi'), o), String(kimiMode)).toMatchObject({ error: expect.stringContaining('default_permission_mode') })
+        expect(terminalLaunchOf(reviewer('kimi'), { ...o, resume: 'old' }), String(kimiMode)).toMatchObject({ error: expect.stringContaining('conversation') })
+        expect(of('kimi', { home: { ...facts, kimiMode }, skipPermissions: true }).args).toEqual(['--auto'])
+      }
+    })
+
+    it('Pi is not opened to ask without what asks', () => {
+      expect(terminalLaunchOf(reviewer('pi'), { ...base, ask: true, home: { ...facts, piAsk: undefined } })).toHaveProperty('error')
+    })
+
+    it('take a first prompt, which Kimi is given once it is open', () => {
+      const o = { initialPrompt: '-go "now"', guideDir }
+      // These two read skills in their own folder alone, where the Host puts the guide (homeGuideOf)
+      expect(of('grok', o).args).toEqual(['--session-id', ID, '--', '-go "now"'])
+      expect(of('kimi', o)).toMatchObject({ args: [], typed: { text: '-go "now"', after: 'Welcome to Kimi Code' } })
+      // In one word: Qwen takes the next one for an option when it begins with a dash
+      expect(of('qwen', o).args).toEqual(['--session-id', ID, '--add-dir', guideDir, '--prompt-interactive=-go "now"'])
+      expect(of('pi', o).args).toEqual(['--session-id', ID, '--skill', path.join(guideDir, '.agents', 'skills', 'astera-orchestration'), '--', '-go "now"'])
+      expect(of('pi', { initialPrompt: '@a.txt' }).args.at(-1)).toBe(' @a.txt')
+    })
+
+    it('are refused without what their start depends on', () => {
+      for (const key of ['grok', 'kimi', 'qwen', 'pi']) expect(terminalLaunchOf(reviewer(key), base), key).toHaveProperty('error')
+    })
+  })
+
   it('a copilot or custom registration is refused', () => {
     expect(terminalLaunchOf(reviewer('copilot'), base)).toHaveProperty('error')
     expect(terminalLaunchOf({ id: 'ext_00000002', name: 'x', command: 'mine', args: [] }, base)).toHaveProperty('error')

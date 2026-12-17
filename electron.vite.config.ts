@@ -35,7 +35,9 @@ export default defineConfig({
           // Astera's check runner (Task K), run by the app's or the Host's own executable as node: a sandboxed Claude Task's
           // check under srt on macOS and Linux (core/sandbox/srtCheck.ts), and a sandboxed Codex Task's check on Windows
           // (core/sandbox/checkRunner.ts), which the Windows Host runs from its runtime's copy (scripts/host-runtime.mjs)
-          'sandbox-check': 'src/sandboxCheck/index.ts'
+          'sandbox-check': 'src/sandboxCheck/index.ts',
+          // What a chat with Pi runs (core/acp/piAdapter.ts), run the same way: pi-acp, in one file with all it needs
+          'pi-acp': 'src/piAcp/index.ts'
         }
       }
     }

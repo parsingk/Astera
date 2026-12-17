@@ -31,6 +31,10 @@ const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretN
 const AGY: ExternalReviewer = { id: 'ext_0000a9a9', name: 'Google Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const OPENCODE: ExternalReviewer = { id: 'ext_0000c0de', name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
 const COPILOT: ExternalReviewer = { id: 'ext_0000c0b0', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' }
+const GROK: ExternalReviewer = { id: 'ext_0000c0b2', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], preset: 'grok' }
+const KIMI: ExternalReviewer = { id: 'ext_0000c0b3', name: 'Kimi Code', command: 'kimi', args: ['acp'], preset: 'kimi' }
+const QWEN: ExternalReviewer = { id: 'ext_0000c0b4', name: 'Qwen Code', command: 'qwen', args: ['--acp'], preset: 'qwen' }
+const PI: ExternalReviewer = { id: 'ext_0000c0b5', name: 'Pi', command: 'pi', args: ['acp'], preset: 'pi' }
 const GEMINI: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Gemini CLI', command: 'gemini', args: ['--acp'], preset: 'gemini' }
 
 /** An OSC 7501 record as agy prints it with AGY_CLI_OSC7501=on. */
@@ -115,7 +119,7 @@ function rig(version?: string, o: { agents?: ExternalReviewer[]; gate?: (profile
     profileDir,
     platform: process.platform,
     ptys,
-    agents: async () => o.agents ?? [AGY, COPILOT, OPENCODE, GEMINI],
+    agents: async () => o.agents ?? [AGY, COPILOT, OPENCODE, GROK, KIMI, QWEN, PI, GEMINI],
     bypass: async () => true,
     policyMode: async () => 'compatibility',
     env: () => ({ PATH: '/usr/bin' }),
@@ -314,11 +318,15 @@ describe('sessions list, read and send of an agent terminal session (S5b Task 7)
   })
 })
 
-// The evidence records of both agents cite this test, so it runs for each preset: the command layer does not depend on which
+// The evidence records of every agent here cite this test, so it runs for each preset: the command layer does not depend on which
 describe.each([
   ['Antigravity', AGY],
   ['Copilot', COPILOT],
-  ['OpenCode', OPENCODE]
+  ['OpenCode', OPENCODE],
+  ['Grok Build', GROK],
+  ['Kimi Code', KIMI],
+  ['Qwen Code', QWEN],
+  ['Pi', PI]
 ])('an agent terminal session coordinates a Run on its own (UA R1 Task 4), %s', (_name, agent) => {
   it("an agent terminal session that runs run-create becomes the Run's external coordinator, and check --run keeps it", async () => {
     const h = rig()

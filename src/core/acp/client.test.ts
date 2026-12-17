@@ -7,6 +7,7 @@ import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
 import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { dialectOf } from './dialect'
 import { fakeAgent } from './__fixtures__/fakeAcpV1.js'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
@@ -118,6 +119,18 @@ describe('openAcpSession over a scripted process', () => {
     })
     const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
     expect(written[2]).toMatchObject({ method: 'session/set_mode', params: { sessionId: 's9', modeId: 'default' } })
+    s.close()
+  })
+
+  // As a chat does (connection.ts): an agent that approves by itself and cannot be set to ask works on nothing
+  it('refuses an agent that stays in the mode that approves by itself, and hands its questions on in words', async () => {
+    const options = (v: string): unknown => ({ configOptions: [{ id: 'mode', name: 'Mode', type: 'select', currentValue: v, options: [{ value: 'default', name: 'Default' }, { value: 'auto', name: 'Auto' }] }] })
+    const kimi = (after: string): ReturnType<typeof scripted> => scripted((m) => (m.method === 'initialize' ? INIT : m.method === 'session/new' ? { sessionId: 's9', ...(options('auto') as object) } : options(after)))
+    const open = (proc: ProcLike): Promise<AcpSession> => openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {}, worker: { decide: async () => null }, dialect: dialectOf('kimi') })
+    await expect(open(kimi('auto').proc)).rejects.toMatchObject({ kind: 'unsupported-capability' })
+    const asks = kimi('default')
+    const s = await open(asks.proc)
+    expect(asks.written[2]).toMatchObject({ method: 'session/set_config_option', params: { configId: 'mode', value: 'default' } })
     s.close()
   })
 

@@ -61,7 +61,7 @@ export interface WaitOptions {
 /** A Job's state as `jobs.list` filters it (the CLI's `jobs list --status`). */
 export type JobState = 'pending' | 'paused' | 'scheduled' | 'waiting' | 'running' | 'completed' | 'failed'
 
-/** Who coordinates a Job's Runs: one account, a provider's default account, or a registered Antigravity, Copilot or OpenCode agent
+/** Who coordinates a Job's Runs: one account, a provider's default account, or a registered agent that opens in a terminal
  *  (its `ext_` id, from `agents.list`) with the Claude or Codex account its workers run on. An agent needs a Host that
  *  announces `agent-coordinator`. */
 export type Coordinator =

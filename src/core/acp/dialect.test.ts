@@ -53,3 +53,105 @@ describe('the Copilot dialect', () => {
     expect(copilot.update!(other)).toEqual(other)
   })
 })
+
+const ALLOW = { optionId: 'approve_once', name: 'Approve once', kind: 'allow_once' }
+const REJECT = { optionId: 'reject', name: 'Reject', kind: 'reject_once' }
+const title = (p: Record<string, unknown>): unknown => (p.toolCall as Record<string, unknown>).title
+
+// What follows is what Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen Code 0.30.5 and Pi 1.10.0 (through pi-acp 0.0.36) sent on 2026-12-17
+describe('the Grok Build dialect', () => {
+  const grok = dialectOf('grok')!
+  it('takes none of the commands that turn approvals on', () => {
+    for (const text of ['/always-approve', '/auto-review', '/auto', '/yolo']) expect(withheldCommandIn(grok, text), text).toBe(text)
+    expect(withheldCommandIn(grok, '/compact')).toBeNull()
+  })
+  it('reads a command that exited with a code other than 0 as failed', () => {
+    const done = (exit_code: number): Record<string, unknown> & { sessionUpdate: string } => ({ sessionUpdate: 'tool_call_update', toolCallId: 't', status: 'completed', rawOutput: { type: 'Bash', exit_code, command: 'x' } })
+    expect(grok.update!(done(1)).status).toBe('failed')
+    expect(grok.update!(done(0))).toEqual(done(0))
+  })
+  // Its other allow_always is kept for the project in Grok's own folder, and the card calls the choice "in this session"
+  it('offers for the session only what lasts for the session', () => {
+    const lasting = { optionId: 'always-allow', name: "Yes, and don't ask again for bash commands", kind: 'allow_always' }
+    const session = { optionId: 'allow-edits-session', name: 'Allow edits', kind: 'allow_always' }
+    const p = grok.permission!({ sessionId: 's', toolCall: { title: 'Execute `x`' }, options: [lasting, session, ALLOW, REJECT, { optionId: 'reject-always', kind: 'reject_always' }] })
+    expect((p.options as { optionId: string }[]).map((o) => o.optionId)).toEqual(['allow-edits-session', 'approve_once', 'reject', 'reject-always'])
+    expect(title(p)).toBe('Execute `x`')
+  })
+})
+
+describe('the Kimi Code dialect', () => {
+  const kimi = dialectOf('kimi')!
+  const text = (t: string): unknown => ({ type: 'content', content: { type: 'text', text: t } })
+  it('stands on asking or planning, and goes back to asking', () => {
+    const m = (now: string): AcpConfigOption => select('mode', now, ['default', 'plan', 'auto', 'yolo'])
+    expect(shownOptions(kimi, [m('default')])[0].options?.map((o) => o.value)).toEqual(['default', 'plan'])
+    expect(heldBack(kimi, [m('plan')])).toEqual([])
+    for (const v of ['auto', 'yolo', 'new-one']) expect(heldBack(kimi, [m(v)]), v).toEqual([{ id: 'mode', value: 'default' }])
+    for (const c of ['/auto', '/yolo', '/permission']) expect(withheldCommandIn(kimi, c)).toBe(c)
+  })
+  it('names what is asked, which its title does not', () => {
+    const bash = { toolCallId: '0:1', title: 'Bash', content: [text('mkdir made-dir'), text('Working directory\nF:\\x'), text('Requesting approval to Running: mkdir made-dir')] }
+    const p = kimi.permission!({ sessionId: 's', options: [ALLOW, { optionId: 'approve_always', kind: 'allow_always' }, REJECT], toolCall: bash })
+    expect(p.toolCall).toMatchObject({ toolCallId: '0:1', title: 'mkdir made-dir', kind: 'execute' })
+    expect(p.options).toHaveLength(3)
+    expect(kimi.permission!({ toolCall: { title: 'Write', content: [text('Requesting approval to Writing note.txt')] }, options: [] }).toolCall).toMatchObject({ title: 'Writing note.txt', kind: 'edit' })
+    const bare = { toolCall: { title: 'Agent' }, options: [] }
+    expect(kimi.permission!(bare)).toEqual(bare)
+    expect(kimi.permission!({ options: [] })).toEqual({ options: [] })
+  })
+  it('calls a command by itself in its row too, refused or run', () => {
+    const asked = kimi.update!({ sessionUpdate: 'tool_call', toolCallId: '0:1', title: 'Bash', kind: 'execute', status: 'pending', content: [text('{"command":"mkdir made-dir","description":"run it"}')] })
+    expect(asked.title).toBe('mkdir made-dir')
+    expect(kimi.update!({ sessionUpdate: 'tool_call_update', toolCallId: '0:1', title: 'Running: mkdir made-dir', kind: 'execute' }).title).toBe('mkdir made-dir')
+    const write = { sessionUpdate: 'tool_call', toolCallId: '0:2', title: 'Write', kind: 'edit', content: [text('{"path":"a"}')] }
+    expect(kimi.update!(write)).toEqual(write)
+    const broken = { sessionUpdate: 'tool_call', toolCallId: '0:3', title: 'Bash', kind: 'execute', content: [text('{"comm')] }
+    expect(kimi.update!(broken)).toEqual(broken)
+  })
+})
+
+describe('the Qwen Code dialect', () => {
+  const qwen = dialectOf('qwen')!
+  it('stands on asking or planning, and goes back to asking', () => {
+    const m = (now: string): AcpConfigOption => select('mode', now, ['plan', 'default', 'auto-edit', 'auto', 'yolo'])
+    expect(shownOptions(qwen, [m('default')])[0].options?.map((o) => o.value)).toEqual(['plan', 'default'])
+    for (const v of ['auto', 'auto-edit', 'yolo']) expect(heldBack(qwen, [m(v)]), v).toEqual([{ id: 'mode', value: 'default' }])
+  })
+  it('takes neither the command that sets the mode nor those that start another conversation in the place of this one', () => {
+    for (const c of ['/approval-mode', '/clear', '/reset', '/new']) expect(withheldCommandIn(qwen, `${c} x`)).toBe(c)
+    expect(shownCommands(qwen, [{ name: 'clear' }, { name: 'compress' }])).toEqual([{ name: 'compress' }])
+  })
+  it('offers no rule that outlives the session, which is all its allow_always are', () => {
+    const p = qwen.permission!({ toolCall: { title: 'node -e 1 (run it)' }, options: [{ optionId: 'proceed_always_project', kind: 'allow_always' }, { optionId: 'proceed_always_user', kind: 'allow_always' }, ALLOW, REJECT] })
+    expect(p.options).toEqual([ALLOW, REJECT])
+  })
+  it('reads a command that exited with a code other than 0 as failed', () => {
+    const done = (exitCode: number | null): Record<string, unknown> & { sessionUpdate: string } => ({ sessionUpdate: 'tool_call_update', toolCallId: 't', status: 'completed', rawOutput: { type: 'shell_result', version: 1, exitCode, text: 'x' } })
+    expect(qwen.update!(done(3)).status).toBe('failed')
+    for (const ok of [0, null]) expect(qwen.update!(done(ok))).toEqual(done(ok))
+  })
+})
+
+describe('the Pi dialect', () => {
+  const pi = dialectOf('pi')!
+  /** A question of Astera's own extension, as pi-acp hands it on. */
+  const asked = (what: unknown): Record<string, unknown> => ({
+    sessionId: 's',
+    toolCall: { toolCallId: 'pi-ui-1', title: `astera-ask ${JSON.stringify(what)}`, kind: 'other', status: 'pending' },
+    options: [{ optionId: 'choice-0', name: 'Allow', kind: 'allow_once' }, { optionId: 'choice-1', name: 'Allow for this session', kind: 'allow_once' }, { optionId: 'choice-2', name: 'Reject', kind: 'reject_once' }]
+  })
+  it('reads what is asked about, and which choice is for the session', () => {
+    const p = pi.permission!(asked({ id: 'call_1', tool: 'bash', what: 'mkdir made-dir' }))
+    expect(p.toolCall).toEqual({ toolCallId: 'call_1', title: 'mkdir made-dir', kind: 'execute' })
+    expect((p.options as { kind: string }[]).map((o) => o.kind)).toEqual(['allow_once', 'allow_always', 'reject_once'])
+    expect(pi.permission!(asked({ id: 'c', tool: 'write', what: 'note.txt' })).toolCall).toEqual({ toolCallId: 'c', title: 'write note.txt', kind: 'edit' })
+    expect(pi.permission!(asked({ id: 'c', tool: 'deploy', what: '{"to":"prod"}' })).toolCall).toEqual({ toolCallId: 'c', title: 'deploy {"to":"prod"}', kind: 'other' })
+  })
+  it('leaves a question of another extension as it is', () => {
+    for (const t of ['Deploy now?', 'astera-ask {broken', 'astera-ask []']) {
+      const p = { toolCall: { toolCallId: 'pi-ui-2', title: t, kind: 'other' }, options: [{ optionId: 'choice-0', name: 'Allow for this session', kind: 'allow_once' }] }
+      expect(pi.permission!(p)).toEqual(p)
+    }
+  })
+})

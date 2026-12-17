@@ -4,6 +4,7 @@
 // Newline-delimited JSON, one object per line. Terminal data is not here yet — slice 2 adds it, and
 // JSON string escaping is what will carry it, the same way the app already ships PTY output to the
 // renderer.
+import type { AgentHistoryKind } from '../agentHistory/types'
 import type { GatewayState } from '../remote/gatewayState'
 import type { OrchState } from '../orchestration/state'
 import type { HostDriverReport, RollStateEvent, SessionInfo, WorktreeInfo } from '../types'
@@ -192,8 +193,12 @@ export const HOST_FEATURE_AGY_ACCOUNTS = 'agy-accounts'
  *  account's on that account's own sign-in. Announced by every Host. The app checks for it before it adds a Copilot
  *  account: an older Host opens no terminal for one, and its chat runs a folder nobody signed in to as the GitHub CLI's user. */
 export const HOST_FEATURE_COPILOT = 'copilot'
+/** Grok Build, Kimi Code, Qwen Code and Pi (2026-12-17): this Host opens them as terminal sessions, speaks with each in a
+ *  chat as it does, and starts an account's on that account's own folder. Announced by every Host. The app checks for it
+ *  before it adds one: an older Host opens no terminal for them and has no way to speak with Pi. */
+export const HOST_FEATURE_MORE_AGENTS = 'more-agents'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
- *  take `coordinatorAgent` (a registered Antigravity or OpenCode agent coordinates the Job instead of an account) and
+ *  take `coordinatorAgent` (a registered agent coordinates the Job instead of an account) and
  *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent
  *  coordinator (`canStartAgentCoordinator`), not by every Host. A
  *  client checks for it first: an older Host ignores both and makes a Job with no coordinator. */
@@ -559,7 +564,7 @@ export type HostMessage =
       /** The agent's own conversation, once it has one, and whose history it is in (release step 6): the app's own Slack
        *  reads a terminal's last answer from it. */
       conversationId?: string
-      agentKind?: 'antigravity' | 'copilot' | 'opencode'
+      agentKind?: AgentHistoryKind
       /** The name a person gave the session (release step 7, `agent-rename`), from its record; null for none, so a clear is
        *  told too. A rename is told as the state the session is in again, `notify` false. An older Host says nothing of it,
        *  and has none to say. */

@@ -18,6 +18,20 @@ describe('ProviderBadge and AgentBadge', () => {
     const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'copilot' }))
     for (const s of ['class="provider-badge copilot"', 'title="Copilot"', 'viewBox="103 103 618 618"', 'd="M662.29 384.036L659.741 382.761', 'fill="currentColor"']) expect(html).toContain(s)
   })
+  it('Grok Build, Kimi Code, Qwen Code and Pi each draw their own mark', () => {
+    for (const [kind, title, viewBox, d] of [
+      ['grok', 'Grok Build', '0 0 16 16', 'M0.58392448,14.9254204'],
+      ['kimi', 'Kimi Code', '0 0 24 24', 'M19.514 7.342'],
+      ['qwen', 'Qwen Code', '0 0 141.38 140', 'm140.93 85-16.35-28.33'],
+      ['pi', 'Pi', '1 1 14 14', 'M1 1H11.7692']
+    ] as const) {
+      const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind }))
+      for (const s of [`class="provider-badge ${kind}"`, `title="${title}"`, `viewBox="${viewBox}"`, `d="${d}`, 'fill="currentColor"']) expect(html, kind).toContain(s)
+    }
+  })
+  it('an agent of another program draws a bot', () => {
+    expect(renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'custom' }))).toContain('class="provider-badge custom"')
+  })
   it('OpenCode draws its logo-mark, the outer O evenodd and the inner shade', () => {
     const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'opencode' }))
     for (const s of ['title="OpenCode"', 'viewBox="0 0 16 20"', 'd="M12 4H4V16H12V4ZM16 20H0V0H16V20Z"', 'fill-rule="evenodd"', 'd="M12 16H4V8H12V16Z"']) expect(html).toContain(s)

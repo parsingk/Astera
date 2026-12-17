@@ -2,6 +2,7 @@
 // or the install screen. The install screen covers the app only when Claude Code and Codex are both missing and New Session
 // has no agent to pick, and a person never sees the install screen or the workbench drawn on an answer the search changes.
 import { describe, it, expect } from 'vitest'
+import { NONE_FOUND } from '../../../core/agents/detect'
 import { entryOf, type EntryFacts } from './appEntry'
 import { pickableAtOnce } from './sessionPick'
 
@@ -65,7 +66,7 @@ describe('entryOf', () => {
       ({
         settings: { getReviewerSettings: async () => ({ reviewers: [reg], reviewBy: null }) },
         agentAccounts: {
-          peek: async () => ({ presets: { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: { [reg.id]: file }, searchedAt: null }),
+          peek: async () => ({ presets: NONE_FOUND, commandExists: { [reg.id]: file }, searchedAt: null }),
           state: () => new Promise(() => {})
         }
       }) as never

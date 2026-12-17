@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createAgentDetection } from './agentDetect'
-import type { AgentSearchRecord } from '../core/agents/agentSearch'
+import { SEARCH_PROGRAMS, type AgentSearchRecord, type SearchProgram } from '../core/agents/agentSearch'
 import { reviewerSettingsOf, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 
 const AGY = 'C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe'
@@ -11,8 +11,8 @@ const seq = (): (() => string) => {
 }
 const detectedAgy: ExternalReviewer = { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
 
-type Acp = 'agy' | 'opencode' | 'gemini' | 'copilot' | 'dsh'
-function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<Acp, string | null>>; native?: Partial<Record<'claude' | 'codex', string | null>>; files?: string[]; failSave?: boolean; failSearch?: boolean; reverse?: boolean } = {}) {
+type Acp = Exclude<SearchProgram, 'claude' | 'codex'>
+function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<Acp, string | null>>; native?: Partial<Record<'claude' | 'codex', string | null>>; files?: string[]; failSave?: boolean; failSearch?: boolean; reverse?: boolean; env?: NodeJS.ProcessEnv } = {}) {
   let settings: ReviewerSettings = { reviewers: o.reviewers ?? [], reviewBy: null }
   const located: Partial<Record<Acp, string | null>> = { agy: AGY, opencode: OC, ...o.located }
   const calls: string[] = []
@@ -24,7 +24,7 @@ function harness(o: { reviewers?: ExternalReviewer[]; located?: Partial<Record<A
   const files = new Set(o.files ?? [AGY, OC])
   const port = createAgentDetection({
     platform: 'win32',
-    env: { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+    env: o.env ?? { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
     locate: (p) => { calls.push(p); return later(located[p] ?? null) },
     locateNative: (c) => { calls.push(c); return later(native[c]) },
     writeSearch: async (r) => { if (o.failSearch) throw new Error('nope'); written.push(r) },
@@ -117,11 +117,11 @@ describe('createAgentDetection', () => {
     expect(peek.commandExists).toEqual({ [there.id]: true, [gone.id]: false, [bare.id]: false })
     expect(peek.searchedAt).toBeNull()
     // The search's own seven lookups, and nothing asked for peek; state still waits for the search
-    expect(h.calls).toHaveLength(7)
+    expect(h.calls).toHaveLength(SEARCH_PROGRAMS.length)
     expect(stateAnswered).toBe(false)
     h.pending.splice(0).forEach((r) => r())
     await search
-    expect(h.calls).toHaveLength(7)
+    expect(h.calls).toHaveLength(SEARCH_PROGRAMS.length)
   })
   it('a second refresh while one runs shares it, and state waits for it without a search of its own', async () => {
     const h = harness()
@@ -129,14 +129,14 @@ describe('createAgentDetection', () => {
     const b = h.port.refresh()
     const s = h.port.state()
     await Promise.all([a, b, s])
-    expect(h.calls).toHaveLength(7)
+    expect(h.calls).toHaveLength(SEARCH_PROGRAMS.length)
   })
-  it('at ten registrations it adds nothing and logs it', async () => {
-    const reviewers = Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] }))
+  it('at the most registrations it adds nothing and logs it', async () => {
+    const reviewers = Array.from({ length: 50 }, (_, i) => ({ id: `ext_100000${String(i).padStart(2, '0')}`, name: `C${i}`, command: 'copilot', args: ['--acp'] }))
     const h = harness({ reviewers })
     await h.port.refresh()
-    expect(h.settings.reviewers).toHaveLength(10)
-    expect(h.log.some((l) => l.includes('10'))).toBe(true)
+    expect(h.settings.reviewers).toHaveLength(50)
+    expect(h.log.some((l) => l.includes('50'))).toBe(true)
   })
   it('a settings save that fails is logged and refresh still answers what it found', async () => {
     const h = harness({ failSave: true })
@@ -146,19 +146,27 @@ describe('createAgentDetection', () => {
     expect(h.log.some((l) => l.includes('could not be saved') && l.includes('EIO'))).toBe(true)
     await expect(h.port.state()).resolves.toBeTruthy()
   })
-  it('all seven lookups start before any finishes, and the record holds found paths and nulls', async () => {
+  it('all the lookups start before any finishes, and the record holds found paths and nulls', async () => {
     const GEM = 'C:\\Users\\me\\AppData\\Roaming\\npm\\gemini.exe'
     const h = harness({ reverse: true, located: { gemini: GEM }, files: [AGY, OC, GEM], native: { claude: 'C:\\bin\\claude.exe' } })
     const p = h.port.refresh()
     await Promise.resolve()
-    expect(h.calls).toHaveLength(7)
-    expect(new Set(h.calls)).toEqual(new Set(['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh']))
+    expect(h.calls).toHaveLength(11)
+    expect(new Set(h.calls)).toEqual(new Set(['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh', 'grok', 'kimi', 'qwen', 'pi']))
     for (const done of [...h.pending].reverse()) done()
     await p
     expect(h.written).toEqual([{
       searchedAt: '2026-12-11T00:00:00.000Z',
-      programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: AGY, opencode: OC, gemini: GEM, copilot: null, dsh: null }
+      programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: AGY, opencode: OC, gemini: GEM, copilot: null, dsh: null, grok: null, kimi: null, qwen: null, pi: null }
     }])
+  })
+  it('Grok Build, Kimi Code, Qwen Code and Pi are found and said, and never registered: each is an account', async () => {
+    const KIMI = 'C:\\Users\\me\\.kimi-code\\bin\\kimi.exe'
+    const QWEN = 'C:\\Users\\me\\AppData\\Roaming\\npm\\qwen.cmd'
+    const h = harness({ located: { agy: null, opencode: null, qwen: QWEN, grok: null, pi: null }, files: [KIMI, QWEN], env: { USERPROFILE: 'C:\\Users\\me' } })
+    const { presets } = await h.port.refresh()
+    expect(presets).toMatchObject({ kimi: { found: true, path: KIMI }, qwen: { found: true, path: QWEN }, grok: { found: false, path: null }, pi: { found: false, path: null } })
+    expect(h.settings.reviewers).toEqual([])
   })
   it('a found gemini is written but never registered', async () => {
     const GEM = 'C:\\tools\\gemini.exe'

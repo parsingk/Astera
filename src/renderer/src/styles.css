@@ -671,7 +671,7 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 /* provider badge — shared by account rows, the detection list, and history entries */
 .provider-badge { flex: none; display: inline-flex; align-items: center; line-height: 1; opacity: 0.85; }
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
-.provider-badge.antigravity, .provider-badge.copilot, .provider-badge.opencode, .provider-badge.custom { color: var(--text); }
+.provider-badge:not(.claude, .codex) { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
@@ -1139,12 +1139,12 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
-/* The kind of an account to add or import: one card a kind, its logo over its name, sharing the row. The radio inside is
+/* The kind of an account to add or import: one card a kind, its logo over its name, four a row. The radio inside is
    there for the keyboard and a screen reader (.sr-only); the card shows it picked and focused. `label.account-kind` to win
    over `.field label`, which would draw it as a field's small caption. */
-.account-kinds { display: flex; gap: 8px; }
+.account-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
 label.account-kind {
-  position: relative; flex: 1; min-width: 0; margin: 0; padding: 14px 8px 11px;
+  position: relative; flex: 1 1 calc(25% - 6px); min-width: 0; margin: 0; padding: 14px 8px 11px;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   font-size: 12px; color: var(--text-dim); background: var(--bg);
   border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer;
@@ -2813,8 +2813,16 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .cli-missing-name { font-weight: 600; }
 .cli-missing-what { font-size: 12px; color: var(--text-dim); }
 .cli-missing-head button { flex: none; min-width: 92px; }
+/* The agents a person installs themselves: two a row, each its logo, its name, who makes it and the way to its guide */
+.cli-missing-agents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.cli-missing-agents .cli-missing-who { flex: 1; min-width: 0; }
+.cli-missing-agents .cli-missing-name { font-size: 13px; }
+.cli-missing-agents .cli-missing-head { gap: 10px; }
+.cli-missing-agents .cli-missing-head button { min-width: 0; }
+.cli-missing-agents .provider-badge { width: 18px; justify-content: center; }
+.cli-missing-agents .provider-badge svg { width: auto; height: 18px; }
 .cli-missing-source { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-faint); }
-.cli-missing-row code { background: var(--elevated); color: var(--text); padding: 6px 8px; border-radius: var(--radius-sm); font-size: 12px; word-break: break-all; }
+.cli-missing-row code { background: var(--elevated); color: var(--text); padding: 6px 8px; border-radius: var(--radius-sm); font-size: 12px; overflow-wrap: anywhere; }
 /* A plain-text button: it opens or closes something on this screen, and a second filled button beside
    the real one would compete with it. */
 .cli-missing-link { background: none; border: none; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; }

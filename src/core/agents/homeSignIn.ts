@@ -1,0 +1,60 @@
+// Where an agent of homeAgents.ts keeps its data, and whether that folder is signed in. Copilot says as whom too
+// (copilotSignIn.ts); Grok Build, Kimi Code, Qwen Code and Pi keep no name, so theirs is a yes or a no. Only whether a file
+// is there and has anything in it is looked at; no token is read out of one, and nothing is written.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { parseJsonc } from '../jsonc'
+import { readTomlObject } from '../providers/configWrite'
+import { HOME_AGENTS, type HomePreset } from './homeAgents'
+
+/** The folder an agent keeps its data in: an account's own, else the one the environment names, else the PC's. */
+export function homeOf(preset: HomePreset, env: Record<string, string | undefined>, homedir: string, own?: string | null): string {
+  return own ?? (env[HOME_AGENTS[preset].env] || path.join(homedir, HOME_AGENTS[preset].pcDir))
+}
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** A settings file's content; empty when it is not there or cannot be read. */
+async function readObject(file: string, parse: (text: string) => unknown): Promise<Obj> {
+  try {
+    const v = parse(await fs.readFile(file, 'utf8'))
+    return isObj(v) ? v : {}
+  } catch {
+    return {}
+  }
+}
+const some = (v: unknown): boolean => isObj(v) && Object.keys(v).length > 0
+
+interface Signs {
+  signedIn(dir: string): Promise<boolean>
+  /** Whether the folder names models of the person's own, with a key or none: it may then need no sign-in. */
+  ownModels(dir: string): Promise<boolean>
+}
+
+const authJson = async (dir: string): Promise<boolean> => some(await readObject(path.join(dir, 'auth.json'), JSON.parse))
+const tomlHas = async (dir: string, key: string): Promise<boolean> => some((await readObject(path.join(dir, 'config.toml'), readTomlObject))[key])
+
+const SIGNS: Record<Exclude<HomePreset, 'copilot'>, Signs> = {
+  grok: { signedIn: authJson, ownModels: (dir) => tomlHas(dir, 'model') },
+  kimi: {
+    // One file a sign-in; those of its MCP servers are in a folder beside them
+    signedIn: async (dir) => (await fs.readdir(path.join(dir, 'credentials'), { withFileTypes: true }).catch(() => [])).some((e) => e.isFile() && e.name.endsWith('.json')),
+    ownModels: (dir) => tomlHas(dir, 'providers')
+  },
+  qwen: {
+    signedIn: async (dir) => {
+      const { security } = await readObject(path.join(dir, 'settings.json'), parseJsonc)
+      const auth = isObj(security) ? security.auth : undefined
+      return isObj(auth) && typeof auth.selectedType === 'string' && auth.selectedType !== ''
+    },
+    ownModels: async (dir) => some((await readObject(path.join(dir, 'settings.json'), parseJsonc)).modelProviders)
+  },
+  pi: { signedIn: authJson, ownModels: async (dir) => some((await readObject(path.join(dir, 'models.json'), parseJsonc)).providers) }
+}
+
+/** Whether a folder is signed in; null where its own models mean nobody can say. */
+export async function homeSignInOf(preset: Exclude<HomePreset, 'copilot'>, dir: string): Promise<boolean | null> {
+  if (await SIGNS[preset].signedIn(dir)) return true
+  return (await SIGNS[preset].ownModels(dir)) ? null : false
+}

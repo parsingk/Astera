@@ -3,9 +3,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createAgentAccounts, type AgentAccountsDeps } from './agentAccounts'
-import { accountFields } from '../core/agents/agentAccount'
+import { accountDirOf, accountFields, type AccountPreset } from '../core/agents/agentAccount'
 import { agyAccountDirOf, agyAccountFields } from '../core/agents/agyAccount'
-import { copilotAccountDirOf } from '../core/agents/copilotAccount'
 import type { AgentAccountInput } from '../core/types'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 
@@ -136,8 +135,8 @@ describe('adding an Antigravity account', () => {
     expect(await make({ command: async () => null }).add({ label: 'a' })).toEqual({ ok: false, message: { key: 'account.agent.notInstalled', params: { agent: 'Antigravity' } } })
     expect(await make().add({ label: 'x'.repeat(41) })).toEqual({ ok: false, message: { key: 'account.agent.nameTooLong', params: { max: 40 } } })
     expect(await make().add({ label: '  ' })).toMatchObject({ ok: false })
-    current = { reviewers: Array.from({ length: 10 }, (_, i) => ({ id: `ext_1000000${i}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
-    expect(await make().add({ label: 'a' })).toEqual({ ok: false, message: { key: 'settings.reviewer.limit', params: { max: 10 } } })
+    current = { reviewers: Array.from({ length: 50 }, (_, i) => ({ id: `ext_100000${String(i).padStart(2, '0')}`, name: `C${i}`, command: 'copilot', args: ['--acp'] })), reviewBy: null }
+    expect(await make().add({ label: 'a' })).toEqual({ ok: false, message: { key: 'settings.reviewer.limit', params: { max: 50 } } })
     await expect(fs.access(root())).rejects.toThrow()
   })
   it('a save that fails says why and leaves no folder, so the nickname is free again', async () => {
@@ -357,7 +356,7 @@ describe('the folders History reads', () => {
     await fs.mkdir(b, { recursive: true })
     const elsewhere = path.join(home, 'elsewhere')
     current = { reviewers: [pc, { ...pc, id: 'ext_00000003', ...agyAccountFields(a) }, { ...pc, id: 'ext_00000004', ...agyAccountFields(elsewhere) }], reviewBy: null }
-    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [] })
+    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [], grok: [], kimi: [], qwen: [], pi: [] })
   })
 })
 
@@ -382,6 +381,13 @@ describe('Copilot accounts', () => {
     expect(current.reviewers[0]).toEqual({ id: 'ext_aaaa0001', name: 'work', command: COPILOT, preset: 'copilot', source: 'detected', args: ['--acp'], env: [{ name: 'COPILOT_HOME', secret: false, value: dir }] })
     expect(agyAccountDirOf(current.reviewers[1])).toBe(path.join(root(), 'work'))
     expect(confirmed).toEqual(['ext_aaaa0001', 'ext_aaaa0002'])
+  })
+  it('tell the Host check where in the list they would be', async () => {
+    const asked: number[] = []
+    const p = makeAll({ hostCannot: (_preset, _own, before) => asked.push(before) > 2 })
+    for (const label of ['a', 'b']) expect(await p.add({ preset: 'copilot', label })).toMatchObject({ ok: true })
+    expect(await p.add({ preset: 'copilot', label: 'a', dir: path.join(rootOf(), 'a') })).toMatchObject({ ok: false })
+    expect(asked).toEqual([0, 1, 0])
   })
   it('are refused by name where the Host cannot hold them or the program is not there', async () => {
     expect(await makeAll({ hostCannot: (preset) => preset === 'copilot' }).add({ preset: 'copilot', label: 'work', dir: null })).toEqual({ ok: false, message: { key: 'account.agent.hostOld', params: { agent: 'Copilot' } } })
@@ -445,7 +451,51 @@ describe('Copilot accounts', () => {
     const dir = path.join(rootOf(), 'work')
     await fs.mkdir(dir, { recursive: true })
     current = { reviewers: [pcCopilot, work(dir)], reviewBy: null }
-    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir] })
-    expect(copilotAccountDirOf(current.reviewers[0])).toBeNull()
+    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir], grok: [], kimi: [], qwen: [], pi: [] })
+    expect(accountDirOf(current.reviewers[0])).toBeNull()
+  })
+})
+
+// Grok Build, Kimi Code, Qwen Code and Pi: one folder each, whose files say whether somebody is signed in and never who
+describe.each<[AccountPreset, string, string, string, string, string]>([
+  ['grok', '.grok-accounts', '.grok', 'GROK_HOME', 'auth.json', '{"a":{}}'],
+  ['kimi', '.kimi-accounts', '.kimi-code', 'KIMI_CODE_HOME', 'credentials/kimi-code.json', '{}'],
+  ['qwen', '.qwen-accounts', '.qwen', 'QWEN_HOME', 'settings.json', '{"security":{"auth":{"selectedType":"openai"}}}'],
+  ['pi', '.pi-accounts', '.pi/agent', 'PI_CODING_AGENT_DIR', 'auth.json', '{"anthropic":{}}']
+])('%s accounts', (preset, rootName, pcName, variable, signInFile, signedInText) => {
+  const program = path.resolve(`/tools/${preset}`)
+  const store = (o: Partial<AgentAccountsDeps> = {}) => makeAll({ command: async () => program, run: async () => { throw new Error('nothing is run') }, ...o })
+  const signInAt = async (dir: string): Promise<void> => {
+    await fs.mkdir(path.dirname(path.join(dir, signInFile)), { recursive: true })
+    await fs.writeFile(path.join(dir, signInFile), signedInText)
+  }
+
+  it('are added in a folder of their own, and say from it whether somebody is signed in', async () => {
+    const p = store()
+    expect(await p.add({ preset, label: 'work' })).toEqual({ ok: true, id: 'ext_aaaa0001' })
+    const dir = path.join(home, rootName, 'work')
+    expect(accountDirOf(current.reviewers[0])).toBe(dir)
+    expect(current.reviewers[0].env).toEqual([{ name: variable, secret: false, value: dir }])
+    expect(await p.signIn()).toEqual({ states: { ext_aaaa0001: { loggedIn: false, who: null } }, renamed: false })
+    await signInAt(dir)
+    expect(await p.signIn()).toEqual({ states: { ext_aaaa0001: { loggedIn: true, who: null } }, renamed: false })
+  })
+
+  it('the PC login is offered under the agent’s name, and is not known to be signed out: a key in the environment is one too', async () => {
+    const pcDir = path.join(home, pcName)
+    expect(await store().candidates(false)).toEqual([])
+    await fs.mkdir(pcDir, { recursive: true })
+    expect((await store().candidates(false)).filter((c) => c.preset === preset)).toEqual([expect.objectContaining({ preset, dir: null, path: pcDir, loggedIn: null })])
+    await signInAt(pcDir)
+    expect((await store().candidates(false)).filter((c) => c.preset === preset)).toEqual([expect.objectContaining({ dir: null, loggedIn: true })])
+  })
+
+  it('are taken out without signing anybody out', async () => {
+    const p = store()
+    await p.add({ preset, label: 'work' })
+    const dir = path.join(home, rootName, 'work')
+    await signInAt(dir)
+    expect(await p.remove('ext_aaaa0001', true)).toEqual({ ok: true, titles: [] })
+    expect(await fs.readFile(path.join(dir, signInFile), 'utf8')).toBe(signedInText)
   })
 })

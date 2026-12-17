@@ -1,4 +1,4 @@
-// The app's side of an agent's accounts, Antigravity's and Copilot's (agy accounts and Copilot designs, 2026-12-16): adding
+// The app's side of an agent's accounts, every terminal agent's but OpenCode's (agy accounts design, 2026-12-16): adding
 // one under a nickname, who is signed in to each, taking one out, and importing the PC login's settings, as accounts.* does
 // for Claude and Codex. An account is a registration whose agent runs on a folder of its own (core/agents/agentAccount.ts).
 // Signing in is the person's own step in a session's terminal; nothing here reads a sign-in, and `agy logout` runs only for
@@ -7,13 +7,14 @@ import { execFile } from 'node:child_process'
 import { existsSync, promises as fs, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { slugify, uniqueDir } from '../core/accounts/registry'
-import { syncAgySettings, syncCopilotSettings } from '../core/accounts/settingsSync'
+import { syncAgySettings, syncHomeSettings } from '../core/accounts/settingsSync'
 import { resolveAgentCommand } from '../core/acp/spawn'
-import { copilotHome } from '../core/agentHistory/copilotStore'
 import { ACCOUNT_PRESETS, ACCOUNT_ROOT, accountDirOf, accountFields, isAccountPreset, isPcLogin, namedBySignIn, nameOfSignIn, type AccountPreset } from '../core/agents/agentAccount'
 import { AGY_LOGIN_MIN_VERSION, AGY_SIGN_IN_DIR, agyDirFlag, agyEmailOf, isAgySignInFile } from '../core/agents/agyAccount'
 import { copilotLoginOf } from '../core/agents/copilotSignIn'
 import { DETECTED_NAME } from '../core/agents/detect'
+import { HOME_PRESETS, type HomePreset } from '../core/agents/homeAgents'
+import { homeOf, homeSignInOf } from '../core/agents/homeSignIn'
 import { canonicalOf } from '../core/agents/trustView'
 import { comparablePath } from '../core/files/tree'
 import type { Message } from '../core/i18n'
@@ -60,7 +61,7 @@ export interface AgentAccountsDeps {
   /** Who runs on which registration now; 'unknown' when the Host did not answer. */
   users(): Promise<ReadonlyArray<{ agentId: string; title: string }> | 'unknown'>
   /** Whether the attached Host is an older one that could not run the account: one on its own folder, or the PC's login. */
-  hostCannot(preset: AccountPreset, ownFolder: boolean): boolean
+  hostCannot(preset: AccountPreset, ownFolder: boolean, before: number): boolean
   /** Whether the person took an agent's PC login out of the list, so it is not offered by itself again. A folder left under
    *  the accounts' root needs no such record: it is there because it was an account (core/accounts/suggest.ts). */
   pcLoginDismissed: { get(preset: AccountPreset): boolean; set(preset: AccountPreset, v: boolean): Promise<void> }
@@ -144,25 +145,27 @@ function antigravityKind(d: AgentAccountsDeps): AccountKind {
   }
 }
 
-/** Copilot's token is in the operating system's store under its GitHub user, shared by every folder signed in as them, so
- *  signing one account out could sign others out: that is left to `/logout` in a session of it. */
-function copilotKind(d: AgentAccountsDeps): AccountKind {
-  const pcDir = (): string => copilotHome(d.baseEnv(), d.homedir)
+/** An agent whose folder says whether it is signed in (homeAgents.ts). Nobody is signed out of one: Copilot's token is in
+ *  the operating system's store under its GitHub user, shared by every folder signed in as them, and what the others' own
+ *  `/logout` does besides is theirs to know. That is left to it, in a session of the account. */
+function homeKind(d: AgentAccountsDeps, preset: HomePreset): AccountKind {
+  const pcDir = (): string => homeOf(preset, d.baseEnv(), d.homedir)
   return {
     pcDir,
     pcUsed: () => existsSync(pcDir()),
     async signInOf(_command, dir) {
-      const who = await copilotLoginOf(dir ?? pcDir())
-      // The PC's Copilot also runs on a token variable or the GitHub CLI's user, which its folder does not say
-      return who === null && dir === null ? null : { loggedIn: who !== null, who }
+      const who = preset === 'copilot' ? await copilotLoginOf(dir ?? pcDir()) : null
+      const loggedIn = preset === 'copilot' ? who !== null : await homeSignInOf(preset, dir ?? pcDir())
+      // The PC's own also runs on a key or a token of the environment, or the GitHub CLI's user, which its folder does not say
+      return loggedIn === null || (!loggedIn && dir === null) ? null : { loggedIn, who }
     },
-    syncSettings: syncCopilotSettings
+    syncSettings: (from, to) => syncHomeSettings(preset, from, to)
   }
 }
 
 export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
   const newId = d.newId ?? newExternalReviewerId
-  const kinds: Record<AccountPreset, AccountKind> = { antigravity: antigravityKind(d), copilot: copilotKind(d) }
+  const kinds = { antigravity: antigravityKind(d), ...Object.fromEntries(HOME_PRESETS.map((p) => [p, homeKind(d, p)])) } as Record<AccountPreset, AccountKind>
   const rootOf = (preset: AccountPreset): string => path.join(d.homedir, ACCOUNT_ROOT[preset])
   const presetOfAccount = (r: ExternalReviewer): AccountPreset | null => {
     const preset = presetOf(r)
@@ -241,13 +244,18 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     const name = input.label.trim()
     if (name === '') return raw('an account needs a name')
     if (name.length > MAX_REVIEWER_NAME) return { ok: false, message: { key: 'account.agent.nameTooLong', params: { max: MAX_REVIEWER_NAME } } }
+    const inList = (s: ReviewerSettings): ExternalReviewer | undefined =>
+      input.dir === undefined ? undefined : input.dir === null ? pcLoginIn(s, preset) : hasDir(s, preset, input.dir)
     // Refused here, where every account of its own begins, so no session, Job or CLI start can run one on the wrong sign-in
-    if (d.hostCannot(preset, input.dir !== null)) return { ok: false, message: { key: 'account.agent.hostOld', params: { agent } } }
+    const { reviewers } = d.settings()
+    const there = inList(d.settings())
+    if (d.hostCannot(preset, input.dir !== null, there === undefined ? reviewers.length : reviewers.findIndex((r) => r.id === there.id)))
+      return { ok: false, message: { key: 'account.agent.hostOld', params: { agent } } }
     const command = await d.command(preset)
     if (command === null) return { ok: false, message: { key: 'account.agent.notInstalled', params: { agent } } }
 
     const now = d.settings()
-    const known = input.dir === undefined ? undefined : input.dir === null ? pcLoginIn(now, preset) : hasDir(now, preset, input.dir)
+    const known = inList(now)
     if (known === undefined && now.reviewers.length >= MAX_EXTERNAL_REVIEWERS)
       return { ok: false, message: { key: 'settings.reviewer.limit', params: { max: MAX_EXTERNAL_REVIEWERS } } }
 
@@ -374,7 +382,7 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
           return true
         })
       }
-      return { antigravity: dirsOf('antigravity'), copilot: dirsOf('copilot') }
+      return Object.fromEntries(ACCOUNT_PRESETS.map((p) => [p, dirsOf(p)])) as Record<AccountPreset, string[]>
     }
   }
 }

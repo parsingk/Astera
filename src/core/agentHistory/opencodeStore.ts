@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { TranscriptMessage } from '../types'
 import { withDbSnapshot } from './snapshot'
+import { folderOf, oneLine } from './storeFiles'
 import type { AgentConversation, AgentHistoryStore, AgentTranscript } from './types'
 
 export function opencodeDbPath(env: Record<string, string | undefined>, homedir: string): string {
@@ -25,10 +26,6 @@ export function storeOf(db: DatabaseSync): AgentHistoryStore | null {
   if (hasTable(db, 'session_v2')) return 'opencode-v2'
   if (hasTable(db, 'session')) return 'opencode-v1'
   return null
-}
-
-function folderOf(directory: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? directory.replace(/\//g, '\\') : directory
 }
 
 /** A row's JSON `data` as an object; {} for anything else, a line that is not JSON included. */
@@ -58,14 +55,6 @@ interface SessionRow {
   time_updated: number
   /** The conversation's first user message as one line, read for an untitled conversation only. */
   first?: string
-}
-
-function oneLine(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim()
-  if (line.length <= 80) return line
-  // A cut between the two halves of a surrogate pair would leave a broken glyph
-  const high = line.charCodeAt(79)
-  return `${line.slice(0, high >= 0xd800 && high <= 0xdbff ? 79 : 80)}…`
 }
 
 /** The first user message that has text, by name and with a limit, so a conversation with a long history costs little. */
@@ -142,7 +131,7 @@ export async function listOpencodeSessions(dbPath: string, o: { log?: (m: string
       store: found.store,
       id: r.id,
       title: r.title?.trim() || r.first || r.id,
-      folder: folderOf(r.directory, o.platform ?? process.platform),
+      folder: folderOf(r.directory, o.platform),
       updatedAt
     })
   }

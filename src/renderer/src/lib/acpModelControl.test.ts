@@ -99,6 +99,14 @@ describe('acpModelControlOf', () => {
     expect(acpModelControlOf(plan)!.currentMode).toBe('plan')
   })
 
+  it('an agent with a mode called default is not lit in it, wherever it lists it', () => {
+    const qwen = (currentValue: string): Parameters<typeof acpModelControlOf>[0] => [
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue, options: [{ value: 'plan', name: 'Plan' }, { value: 'default', name: 'Default' }] }
+    ]
+    expect(acpModelControlOf(qwen('default'))!.modeLit).toBe(false)
+    expect(acpModelControlOf(qwen('plan'))!.modeLit).toBe(true)
+  })
+
   it('shows a held pick in place of the agent\'s value', () => {
     const c = acpModelControlOf(agy, new Map([['thought_level', 'low'], ['mode', 'plan']]))!
     expect(c.currentEffort).toBe('low')

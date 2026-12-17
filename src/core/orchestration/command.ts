@@ -164,7 +164,7 @@ import { RepairNeeded } from '../settings/repairNeeded'
 import { EXTERNAL_AGENT_ID, presetOf, type ExternalReviewer, type ReviewerSettings } from '../settings/externalReviewers'
 import { findProfile, liveAccounts } from '../agentProfiles/store'
 import type { AgentProfile, AgentProfileStore } from '../agentProfiles/types'
-import type { AgentHistoryStore } from '../agentHistory/types'
+import { AGENT_HISTORY_STORES, type AgentHistoryStore } from '../agentHistory/types'
 import { findModelProfile } from '../modelProfiles/store'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../modelProfiles/types'
 import { modelUsageRowsOf, type ModelUsageTotal, type ObservedModel } from '../modelProfiles/usage'
@@ -1977,11 +1977,19 @@ function unconfirmedRefusal(r: Registration, agentId: string): Reply | null {
   return null
 }
 
-/** agy's and Copilot's. */
+/** What most agents name a conversation by. */
 const UUID_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // OpenCode 1.x and 2.x name a session alike: `ses_` and 26 base62 characters (a range, so a longer one is not turned away)
 const OPENCODE_CONVERSATION_ID = /^ses_[0-9A-Za-z]{20,40}$/
-const HISTORY_STORES: readonly AgentHistoryStore[] = ['agy', 'copilot', 'opencode-v1', 'opencode-v2']
+// Kimi's begins with `session_`, and Pi takes a name a person chose: never one that reads as an option or a path
+const NAMED_CONVERSATION_ID = /^[0-9A-Za-z][0-9A-Za-z_-]{0,99}$/
+/** What a conversation's id looks like in each store that does not name it by a UUID, and how that is said. */
+const CONVERSATION_IDS: Partial<Record<AgentHistoryStore, { shape: RegExp; says: string }>> = {
+  kimi: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
+  pi: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
+  'opencode-v1': { shape: OPENCODE_CONVERSATION_ID, says: '`ses_` and its letters and digits' },
+  'opencode-v2': { shape: OPENCODE_CONVERSATION_ID, says: '`ses_` and its letters and digits' }
+}
 
 /** The most a terminal agent's first prompt may hold (release step 7, Task 5): the continue memo's pointer is one line
  *  naming a file, far shorter. */
@@ -2019,14 +2027,14 @@ function firstPromptOf(v: unknown): string | { error: string } {
  *  with its id in its store's shape, or what is wrong with it. Both being given is checked by the caller. */
 function conversationOf(args: Record<string, unknown>): { id: string; store: AgentHistoryStore } | { error: string } | null {
   if (args.conversation === undefined && args.conversationStore === undefined) return null
-  const store = HISTORY_STORES.find((x) => x === args.conversationStore)
-  if (store === undefined) return { error: `--conversation-store is one of ${HISTORY_STORES.join(', ')}` }
+  const store = AGENT_HISTORY_STORES.find((x) => x === args.conversationStore)
+  if (store === undefined) return { error: `--conversation-store is one of ${AGENT_HISTORY_STORES.join(', ')}` }
   const id = str(args.conversation)
-  const uuid = store === 'agy' || store === 'copilot'
-  if (id === null || !(uuid ? UUID_CONVERSATION_ID : OPENCODE_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${uuid ? 'a UUID' : '`ses_` and its letters and digits'}` }
-  // agy and Copilot keep their ids lower-case (their folders are named by them), so an upper-case one is the same
-  // conversation; an OpenCode id is case-sensitive and passed as given
-  return { id: uuid ? id.toLowerCase() : id, store }
+  const other = CONVERSATION_IDS[store]
+  if (id === null || !(other?.shape ?? UUID_CONVERSATION_ID).test(id)) return { error: `--conversation is not a conversation id of the ${store} store: ${other?.says ?? 'a UUID'}` }
+  // An agent that names them by a UUID keeps it lower-case (its folders and files are named by them), so an upper-case one is
+  // the same conversation; any other id is case-sensitive and passed as given
+  return { id: other === undefined ? id.toLowerCase() : id, store }
 }
 
 /** What `sessions create --agent --kind terminal` answers when the Host's agent terminal manager refused or the agent did
@@ -2943,17 +2951,17 @@ async function coordinatorAgentArgs(
   if (args.coordinatorAccount !== undefined || args.coordinatorProvider !== undefined)
     return bad('--coordinator-agent cannot be combined with --coordinator-account or --coordinator-provider')
   // A profile brings its own accounts, which the worker-account rule would refuse (plan ruling)
-  if (args.agentProfileId !== undefined) return bad('an Antigravity, Copilot or OpenCode coordinator takes --worker-account, not --agent-profile')
+  if (args.agentProfileId !== undefined) return bad('an agent coordinator takes --worker-account, not --agent-profile')
   if (chat) {
     // A chat coordinator is chosen on the computer that runs it, and works through the Astera tools (chat coordinator)
     if (caller.role === 'controller') return denied('a chat coordinator is chosen on the computer that runs it, not from a paired computer')
     if (!deps.acpSessions || deps.canStartChatCoordinator !== true) return conflict('a chat coordinator is started by the Astera Host')
     if (!(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)
   } else if (!deps.agentTerminals || deps.canStartAgentCoordinator === false)
-    return conflict('an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host')
+    return conflict('an agent coordinator is started by the Astera Host')
   // eligibleAgents keeps a sandboxed caller out of the worker role only, and the agent runs outside any sandbox (Ruling P1)
   const callerSandboxed = await sandboxedCaller(deps, caller)
-  if (callerSandboxed) return conflict('a sandboxed session cannot start an Antigravity, Copilot or OpenCode coordinator')
+  if (callerSandboxed) return conflict('a sandboxed session cannot start an agent coordinator')
   const rows = await agentRows(deps)
   if (!Array.isArray(rows)) return rows
   const entry = eligibleAgents(s, { role: 'coordinator', rows, callerSandboxed }).find((e) => e.ref === agentId && e.instance.kind === 'external' && e.kind === (chat ? 'chat' : 'terminal'))
@@ -3568,7 +3576,7 @@ export async function handleCommand(
     // An agent runs outside any sandbox, so a sandboxed Job never starts one (run-create refuses to make such a Job; only a
     // hand-edited file holds one). Refused before the worktree, so there is nothing to clean up.
     if (coord.kind === 'agent' && job.sandboxed === true)
-      return conflict('a sandboxed Job cannot be coordinated by an Antigravity, Copilot or OpenCode agent')
+      return conflict('a sandboxed Job cannot be coordinated by a registered agent')
     // A chat coordinator works through the Astera tools: refused before the worktree when the MCP access was lowered since the Job
     const chatCoordinator = coord.kind === 'agent' && job.coordinatorAgentKind === 'chat'
     if (chatCoordinator && !(await mcpIsControl(deps))) return conflict(CHAT_COORDINATOR_NEEDS_MCP)

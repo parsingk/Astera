@@ -2,7 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { NONE_FOUND } from '../../../core/agents/detect'
 import {
+  PICK_KIND_LABEL,
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
   hasAgentToUse, hasPickableAgent, pickableAtOnce, pickableIds, type PickGroup
 } from './sessionPick'
@@ -15,7 +17,7 @@ const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'opencode', args: ['
 const COPILOT = { id: 'ext_0000000d', name: 'Copilot', command: 'copilot', args: ['--acp'], preset: 'copilot' as const }
 const GEMINI = { id: 'ext_00000010', name: 'Gemini', command: 'gemini', args: ['--acp'], preset: 'gemini' as const }
 const HIDDEN = { ...OC, id: 'ext_0000000e', hidden: true }
-const DET = { presets: { antigravity: { found: true, path: 'x' }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: null }
+const DET = { presets: { ...NONE_FOUND, antigravity: { found: true, path: 'x' } }, commandExists: {}, searchedAt: null }
 
 const base = {
   accounts: [CLAUDE, CODEX], regs: [AGY, AGY2, OC, COPILOT, GEMINI, HIDDEN], commandExists: {}, usage: {},
@@ -24,6 +26,12 @@ const base = {
 const ids = (gs: PickGroup[]) => gs.map((g) => [g.kind, g.items.map((i) => i.pick.id)])
 
 describe('sessionPick', () => {
+  it('lists Grok Build, Kimi Code, Qwen Code and Pi after Copilot, each a group with its name', () => {
+    const more = (['pi', 'qwen', 'kimi', 'grok'] as const).map((preset, i) => ({ id: `ext_0000002${i}`, name: preset, command: preset, args: [], preset }))
+    for (const sessionKind of ['terminal', 'chat'] as const)
+      expect(sessionPickGroups({ ...base, regs: [OC, COPILOT, ...more], sessionKind }).slice(2).map((g) => g.kind)).toEqual(['copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode'])
+    expect([PICK_KIND_LABEL.grok, PICK_KIND_LABEL.kimi, PICK_KIND_LABEL.qwen, PICK_KIND_LABEL.pi]).toEqual(['Grok Build', 'Kimi Code', 'Qwen Code', 'Pi'])
+  })
   it('terminal lists Claude, Codex, Antigravity(Gemini), Copilot and OpenCode in that order', () => {
     expect(ids(sessionPickGroups({ ...base, sessionKind: 'terminal' }))).toEqual([['claude', ['a1']], ['codex', ['a2']], ['antigravity', ['ext_0000000a', 'ext_0000000b']], ['copilot', ['ext_0000000d']], ['opencode', ['ext_0000000c']]])
     expect(sessionPickGroups({ ...base, sessionKind: 'terminal' })[2].items.map((i) => i.name)).toEqual(['Antigravity', 'Antigravity (work)'])
@@ -162,13 +170,13 @@ describe('hasPickableAgent', () => {
 
 // Antigravity and Copilot are accounts a person adds (agentAccounts.ts), so a search that found one registers nothing: the
 // gate lets a person whose only agent it is in, to add it, as it does a person with Claude installed and no account yet.
-const NO_PRESETS = { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }
 describe('hasAgentToUse', () => {
   it('is a registration to pick, or an agent with accounts found on this PC', () => {
-    expect(hasAgentToUse([AGY], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(true)
-    expect(hasAgentToUse([], { ...DET, presets: { ...NO_PRESETS, antigravity: { found: true, path: '/agy' } } })).toBe(true)
-    expect(hasAgentToUse([], { ...DET, presets: { ...NO_PRESETS, copilot: { found: true, path: '/copilot' } } })).toBe(true)
-    expect(hasAgentToUse([HIDDEN], { ...DET, commandExists: {}, presets: NO_PRESETS })).toBe(false)
+    expect(hasAgentToUse([AGY], { ...DET, commandExists: {}, presets: NONE_FOUND })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NONE_FOUND, antigravity: { found: true, path: '/agy' } } })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NONE_FOUND, copilot: { found: true, path: '/copilot' } } })).toBe(true)
+    expect(hasAgentToUse([], { ...DET, presets: { ...NONE_FOUND, pi: { found: true, path: '/pi' } } })).toBe(true)
+    expect(hasAgentToUse([HIDDEN], { ...DET, commandExists: {}, presets: NONE_FOUND })).toBe(false)
   })
 })
 

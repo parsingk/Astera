@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import type { HomePreset } from '../agents/homeAgents'
 import { comparablePath } from '../files/tree'
 import { parseJsonc } from '../jsonc'
 import { patchTomlFile, readTomlObject } from '../providers/configWrite'
@@ -192,8 +193,8 @@ export async function syncCodexSettings(srcConfigDir: string, targetConfigDir: s
   return result
 }
 
-/** An agent's settings below its folder. `json`: merged by top-level key and MCP servers by name; `keep`: the top-level keys
- *  the target account keeps. `text` and `dirs`: whole, over the same path. */
+/** An agent's settings below its folder. `json`: merged by top-level key and MCP servers by name; `keep`: the keys the target
+ *  account keeps, `a.b` for one below another. `text` and `dirs`: whole, over the same path. */
 interface AgentSettingsFiles {
   json: ReadonlyArray<{ file: string; keep?: readonly string[] }>
   text: readonly string[]
@@ -211,11 +212,19 @@ const AGY_SETTINGS: AgentSettingsFiles = {
   dirs: ['skills', 'config/skills', 'config/rules', 'config/plugins']
 }
 
-/** Not config.json, which holds the sign-in and the trusted folders, nor permissions-config.json, the approvals given. */
-const COPILOT_SETTINGS: AgentSettingsFiles = {
-  json: [{ file: 'settings.json' }, { file: 'mcp-config.json' }, { file: 'lsp-config.json' }],
-  text: ['copilot-instructions.md'],
-  dirs: ['skills', 'agents', 'instructions', 'hooks']
+/** Not the file that holds a sign-in, a key or the folders an account trusts, nor the approvals given in one: Copilot's
+ *  config.json and permissions-config.json, Grok's and Kimi's config.toml, Pi's models.json. Qwen keeps all in one file. Nor where
+ *  the PC has its conversations kept: an account's are in its own folder. */
+const HOME_SETTINGS: Record<HomePreset, AgentSettingsFiles> = {
+  copilot: {
+    json: [{ file: 'settings.json' }, { file: 'mcp-config.json' }, { file: 'lsp-config.json' }],
+    text: ['copilot-instructions.md'],
+    dirs: ['skills', 'agents', 'instructions', 'hooks']
+  },
+  grok: { json: [{ file: 'lsp.json' }], text: ['AGENTS.md', 'pager.toml', 'keybindings.toml'], dirs: ['skills', 'agents', 'commands', 'rules', 'hooks'] },
+  kimi: { json: [{ file: 'mcp.json' }], text: ['AGENTS.md', 'tui.toml'], dirs: ['skills'] },
+  qwen: { json: [{ file: 'settings.json', keep: ['security', 'env', 'modelProviders', 'model', 'channels', 'experimental', 'advanced.runtimeOutputDir'] }], text: ['QWEN.md'], dirs: ['skills', 'agents', 'commands'] },
+  pi: { json: [{ file: 'settings.json', keep: ['sessionDir'] }, { file: 'mcp.json' }, { file: 'keybindings.json' }], text: ['AGENTS.md'], dirs: ['skills', 'extensions', 'prompts', 'themes'] }
 }
 
 /** Copies the PC's settings of an agent into an account's own folder (main/agentAccounts.ts), as the two imports above do:
@@ -229,7 +238,15 @@ async function syncAgentSettings(files: AgentSettingsFiles, srcDir: string, targ
     const targetFile = path.join(targetDir, file)
     const target = (await readObjectOrNull(targetFile, parseJsonc)) ?? {}
     const incoming = { ...source }
-    for (const key of keep) delete incoming[key]
+    for (const key of keep) {
+      const [top, below] = key.split('.')
+      if (below === undefined) delete incoming[top]
+      else if (isPlainObject(incoming[top])) {
+        const { [below]: _pc, ...rest } = incoming[top]
+        const own = isPlainObject(target[top]) ? target[top][below] : undefined
+        incoming[top] = own === undefined ? rest : { ...rest, [below]: own }
+      }
+    }
     if (Object.keys(incoming).length === 0) continue
     if (isPlainObject(incoming.mcpServers) && isPlainObject(target.mcpServers)) incoming.mcpServers = { ...target.mcpServers, ...incoming.mcpServers }
     await fs.mkdir(path.dirname(targetFile), { recursive: true })
@@ -253,4 +270,4 @@ async function syncAgentSettings(files: AgentSettingsFiles, srcDir: string, targ
 }
 
 export const syncAgySettings = (srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(AGY_SETTINGS, srcDir, targetDir)
-export const syncCopilotSettings = (srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(COPILOT_SETTINGS, srcDir, targetDir)
+export const syncHomeSettings = (preset: HomePreset, srcDir: string, targetDir: string): Promise<boolean> => syncAgentSettings(HOME_SETTINGS[preset], srcDir, targetDir)

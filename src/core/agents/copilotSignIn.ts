@@ -6,7 +6,8 @@ import path from 'node:path'
 import { isPathWithin } from '../files/tree'
 import { parseJsonc } from '../jsonc'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
-import { COPILOT_SIGN_IN_FILE, COPILOT_TOKENS, copilotAccountDirOf } from './copilotAccount'
+import { COPILOT_SIGN_IN_FILE, COPILOT_TOKENS } from './copilotAccount'
+import { homeDirOf } from './homeAgents'
 
 /** One of Copilot's files of JSON with comments; empty when it is not there or not one. */
 async function readObject(file: string): Promise<Record<string, unknown>> {
@@ -43,7 +44,7 @@ export async function copilotAsksByDefault(home: string): Promise<boolean> {
  *  `--no-auto-login` has it answer that it needs a sign-in. Models of the person's own, which need no GitHub, start all the
  *  same (measured, 1.0.128 and 1.0.106). */
 export async function copilotSignedIn(r: Pick<ExternalReviewer, 'env'>): Promise<boolean> {
-  const dir = copilotAccountDirOf(r)
+  const dir = homeDirOf('copilot', r)
   return dir === null || r.env?.some((v) => COPILOT_TOKENS.includes(v.name.toUpperCase())) === true || (await copilotLoginOf(dir)) !== null
 }
 

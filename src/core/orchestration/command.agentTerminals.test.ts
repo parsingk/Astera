@@ -211,8 +211,8 @@ describe('sessions create --agent --kind terminal', () => {
       return handleCommand(deps, who, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', ...args }).then((r) => ({ r, terminals, deps }))
     }
 
-    it('passes the conversation and its store to the manager, from a person and from an agent alike, an agy or Copilot id lower-cased as they keep it', async () => {
-      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [UUID, 'copilot', UUID], [UUID.toUpperCase(), 'copilot', UUID], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES]] as const) {
+    it('passes the conversation and its store to the manager, from a person and from an agent alike, a UUID lower-cased as its agent keeps it', async () => {
+      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [UUID, 'copilot', UUID], [UUID.toUpperCase(), 'copilot', UUID], [UUID.toUpperCase(), 'grok-v1', UUID], [UUID, 'grok-v2', UUID], [UUID.toUpperCase(), 'qwen', UUID], [`session_${UUID}`, 'kimi', `session_${UUID}`], ['My-own_1', 'pi', 'My-own_1'], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES]] as const) {
         const { r, terminals } = await start({ conversation: id, conversationStore: store })
         expect(r.status).toBe(200)
         expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', conversation: { id: passed, store } }, { callerBoxed: false })
@@ -273,6 +273,9 @@ describe('sessions create --agent --kind terminal', () => {
         { conversation: SES, conversationStore: 'agy' },
         { conversation: SES, conversationStore: 'copilot' },
         { conversation: UUID, conversationStore: 'opencode-v2' },
+        { conversation: SES, conversationStore: 'grok-v2' },
+        { conversation: '--yolo', conversationStore: 'pi' },
+        { conversation: '../x', conversationStore: 'kimi' },
         { conversation: UUID.slice(1), conversationStore: 'agy' },
         { conversation: UUID + '0', conversationStore: 'agy' },
         { conversation: 'ses_short', conversationStore: 'opencode-v1' },

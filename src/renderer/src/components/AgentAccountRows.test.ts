@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { NONE_FOUND } from '../../../core/agents/detect'
 import { t as translate } from '../../../core/i18n'
 import type { Account, AccountUsage } from '../../../core/types'
 
@@ -33,8 +34,8 @@ const settingsSrc = readFileSync(path.join(here, 'AccountSettings.tsx'), 'utf8')
 
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode' as const, source: 'detected' as const }
-const FOUND = { presets: { antigravity: { found: true, path: AGY.command }, copilot: { found: false, path: null }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
-const NONE = { presets: { antigravity: { found: false, path: null }, copilot: { found: false, path: null }, opencode: { found: false, path: null } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const FOUND = { presets: { ...NONE_FOUND, antigravity: { found: true, path: AGY.command }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const NONE = { presets: NONE_FOUND, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
 const NOW = Date.parse('2026-12-12T00:00:00.000Z')
 const AGY_USAGE = { [AGY.id]: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2026-12-17T01:34:40Z' } } } }
 const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488ff', createdAt: '', provider: 'claude' }
@@ -231,11 +232,11 @@ describe('the × of a found Antigravity or OpenCode', () => {
     const html = confirm({ label: '회사', note: 'n' })
     expect(html).toContain('<p class="modal-hint">n</p>')
     expect(html).not.toContain('checkbox')
-    expect(settingsSrc).toContain("note={presetOf(agentRemove) === 'copilot' ? t('account.copilot.logoutNote') : undefined}")
+    expect(settingsSrc).toContain('note={agentSignOutNote(agentRemove, t)}')
   })
   it('the settings import names the PC’s account of the same agent, and what that agent’s is made of', () => {
     expect(settingsSrc).toContain('isPcLogin(r) && presetOf(r) === syncPreset && r.hidden !== true')
-    expect(settingsSrc).toContain("syncPreset === 'copilot' ? 'account.copilot.mergeNote' : 'account.agy.mergeNote'")
+    expect(settingsSrc).toContain('MERGE_NOTE[syncPreset]')
   })
 
   it('opens from the row’s ×: an agent’s account is removed by main, which says who holds it; OpenCode is hidden', () => {

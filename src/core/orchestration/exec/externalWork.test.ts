@@ -249,6 +249,15 @@ describe('external agent work — the launch gate', () => {
     expect(r.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
     expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
   })
+  it("gives the attempt the variables its start needs, over the registration's", async () => {
+    const r = rig({
+      launch: { check: async () => ({ ok: true as const, env: { START: 'registered' }, secretNames: [] }) },
+      resolve: async () => ({ ok: true as const, file: process.execPath, args: [AGENT_JS, 'works'], env: { START: 'needed' } })
+    })
+    const id = await r.start()
+    await until(() => r.dispatch(id).outcome !== undefined || r.task().status === 'blocked', 'the end')
+    expect(r.spawned[0].env?.START).toBe('needed')
+  })
   it('passes the Task, Run and Job ids to the gate', async () => {
     const seen: unknown[] = []
     const r = rig({ launch: { check: async (_a, ctx) => (seen.push(ctx), { ok: true as const, env: {}, secretNames: [] }) } })
@@ -303,6 +312,16 @@ describe('external agent work', () => {
     await until(() => r.task().status === 'completed', 'the Task to complete')
     expect(fs.existsSync(path.join(r.tree, 'work.txt'))).toBe(true)
     expect(r.state().messages.filter((m) => m.type === 'question')).toHaveLength(1)
+  })
+
+  it('asks in the words the agent has for it, as a chat with it does', async () => {
+    const r = rig({ mode: 'kimi-asks', permission: 'manual', agents: [{ ...AGENT, command: 'kimi', args: ['acp'], preset: 'kimi' }] })
+    const id = await r.start()
+    await until(() => r.state().messages.some((m) => m.type === 'question' && m.dispatchId === id), 'the permission question')
+    const q = r.state().messages.find((m) => m.type === 'question' && m.dispatchId === id)!
+    expect(q.body).toContain('mkdir a (execute)')
+    await handleCommand(r.deps, { sessionId: APP_CALLER }, 'reply', { id: q.id, body: 'Reject' })
+    await until(() => r.task().status === 'completed', 'the Task to complete')
   })
 
   it('asks two requests made at once one after the other, with the clock stopped while either waits', async () => {

@@ -4,7 +4,7 @@
 import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
 import { agentUsageView, type AgentUsageStore, type AgentUsageView } from '../../../core/agentTerminals/usage'
 import { ACCOUNT_PRESETS } from '../../../core/agents/agentAccount'
-import { isTerminalPreset, NONE_FOUND, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
+import { DETECTED_NAME, isTerminalPreset, NONE_FOUND, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
 import type { Message } from '../../../core/i18n'
 import { providerOf } from '../../../core/providers/meta'
 import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
@@ -14,7 +14,7 @@ import type { Account, CoreApi, DefaultAgent } from '../../../core/types'
 export type SessionPick = { kind: 'account'; id: string } | { kind: 'agent'; id: string }
 export type PickKind = 'claude' | 'codex' | TerminalPresetKey | 'custom'
 export const PICK_KIND_LABEL: Record<Exclude<PickKind, 'custom'>, string> = {
-  claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity(Gemini)', copilot: 'Copilot', opencode: 'OpenCode'
+  ...DETECTED_NAME, claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity(Gemini)'
 }
 export interface PickItem {
   pick: SessionPick
@@ -60,8 +60,8 @@ export function hasPickableAgent(
   return pickableIds(regs, commandExists).size > 0
 }
 
-/** Whether the person has an agent to work with: one New Session can start, or Antigravity or Copilot on this PC, which they
- *  add as an account (the entry gate lets them in to do it, as with Claude installed and no account yet). */
+/** Whether the person has an agent to work with: one New Session can start, or one with accounts of its own on this PC, which
+ *  they add as an account (the entry gate lets them in to do it, as with Claude installed and no account yet). */
 export function hasAgentToUse(regs: readonly Pick<ExternalReviewer, 'id' | 'hidden'>[], detection: Pick<AgentDetection, 'commandExists' | 'presets'>): boolean {
   return ACCOUNT_PRESETS.some((p) => detection.presets[p].found) || hasPickableAgent(regs, detection.commandExists)
 }
@@ -81,7 +81,7 @@ export function sessionPickGroups(o: {
   /** The registrations known not to be confirmed; absent when that is not known, so nothing is marked. */
   untrusted?: ReadonlySet<string>
 }): PickGroup[] {
-  const by: Record<PickKind, PickItem[]> = { claude: [], codex: [], antigravity: [], copilot: [], opencode: [], custom: [] }
+  const by = Object.fromEntries(ORDER.map((k) => [k, []])) as unknown as Record<PickKind, PickItem[]>
   if (o.sessionKind === 'terminal' || o.chatAccounts) {
     for (const a of o.accounts) {
       const kind: PickKind = providerOf(a)

@@ -5,7 +5,7 @@ import path from 'node:path'
 import {
   EMPTY_REVIEWER_SETTINGS,
   MAX_EXTERNAL_REVIEWERS,
-  COPILOT_MIN_VERSION, OPENCODE_MIN_VERSION,
+  COPILOT_MIN_VERSION, GROK_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
   narrowedReviewerSettings,
@@ -100,10 +100,11 @@ describe('reviewerSettingsOf', () => {
     const r = of([entry({ name: 'First' }), entry({ name: 'Second' })]).reviewers
     expect(r.map((x) => x.name)).toEqual(['First'])
   })
-  it('keeps at most 10', () => {
-    const many = Array.from({ length: 12 }, (_, i) => entry({ id: `ext_${i.toString(16).padStart(8, '0')}` }))
-    expect(MAX_EXTERNAL_REVIEWERS).toBe(10)
-    expect(of(many).reviewers).toHaveLength(10)
+  // An account is a registration: 10 were full with two accounts of five agents
+  it('keeps at most 50', () => {
+    const many = Array.from({ length: 52 }, (_, i) => entry({ id: `ext_${i.toString(16).padStart(8, '0')}` }))
+    expect(MAX_EXTERNAL_REVIEWERS).toBe(50)
+    expect(of(many).reviewers).toHaveLength(50)
   })
   it('reads reviewBy as null when it names no registered reviewer', () => {
     expect(of([entry()], 'ext_ffffffff').reviewBy).toBeNull()
@@ -213,7 +214,11 @@ describe('helpers', () => {
       { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], version: { args: ['--version'], min: COPILOT_MIN_VERSION } },
       { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
       { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
-      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } }
+      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } },
+      { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
+      { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },
+      { key: 'qwen', name: 'Qwen Code', command: 'qwen', args: ['--acp'], version: { args: ['--version'], min: QWEN_MIN_VERSION } },
+      { key: 'pi', name: 'Pi', command: 'pi', args: ['acp'], version: { args: ['--version'], min: PI_MIN_VERSION } }
     ])
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {

@@ -158,6 +158,7 @@ describe('what the bar shows of an agent tab', () => {
     expect(agentBadgeKindOf('google-antigravity')).toBe('antigravity')
     expect(agentBadgeKindOf('opencode')).toBe('opencode')
     expect(agentBadgeKindOf('github-copilot-cli')).toBe('copilot')
+    expect(['grok-build', 'kimi-code', 'qwen-code', 'pi'].map(agentBadgeKindOf)).toEqual(['grok', 'kimi', 'qwen', 'pi'])
     expect(agentBadgeKindOf('gemini-cli')).toBe('custom')
     expect(agentBadgeKindOf('custom.ext_0000abcd')).toBe('custom')
     expect(agentBadgeKindOf(undefined)).toBeNull()

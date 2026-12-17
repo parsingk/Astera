@@ -1475,8 +1475,8 @@ export const es: Catalog = {
   'settings.history.deleteBusy': 'Se omitieron {count}: {name} está en ejecución.',
   'history.delete.inUseUnknown': 'No se pudo confirmar que nada esté usando esta carpeta de proyecto, así que no se eliminó nada. Vuelve a intentarlo en un momento.',
   'settings.history.deleteFailed': 'No se pudieron eliminar {count}.',
-  'settings.history.deleteAgentKept': 'Las conversaciones de Antigravity, Copilot y OpenCode no se eliminan, así que {count} proyecto(s) siguen ocultos.',
-  'settings.history.deleteAgentUnchecked': 'No se pudo comprobar si hay conversaciones de Antigravity, Copilot y OpenCode, así que {count} proyecto(s) siguen ocultos.',
+  'settings.history.deleteAgentKept': 'Las conversaciones de los agentes que no son Claude ni Codex no se eliminan, así que {count} proyecto(s) siguen ocultos.',
+  'settings.history.deleteAgentUnchecked': 'No se pudo comprobar si hay conversaciones de agentes que no son Claude ni Codex, así que {count} proyecto(s) siguen ocultos.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Tema',
   'settings.theme.hint':
@@ -2133,8 +2133,12 @@ export const es: Catalog = {
     'Inicia sesión desde el terminal de la sesión siguiendo las indicaciones de codex.',
   'account.add.loginHintAntigravity':
     'Inicia sesión en la terminal de una sesión abierta con esta cuenta, siguiendo los pasos de Google.',
-  'account.add.loginHintCopilot':
+  'account.add.loginHintCommand':
     'Inicia sesión en la terminal de una sesión abierta con esta cuenta, escribiendo /login.',
+  'account.add.loginHintScreen':
+    'Inicia sesión en la terminal de una sesión abierta con esta cuenta, siguiendo los pasos de su pantalla.',
+  'account.add.loginHintPi':
+    'Inicia sesión en la terminal de una sesión abierta con esta cuenta, escribiendo /login. Pi no pregunta antes de actuar, así que Astera pregunta en su lugar.',
   'account.add.syncFailed': 'La cuenta se agregó, pero falló la importación de la configuración: {detail}',
   'account.import.title': 'Importar cuenta',
   'account.import.button': 'Importar',
@@ -2175,8 +2179,11 @@ export const es: Catalog = {
     'Al cerrar sesión se borra el inicio de sesión de Antigravity de este PC. Antigravity fuera de Astera también tendrá que iniciar sesión de nuevo.',
   'account.copilot.mergeNote':
     'Combina las instrucciones (copilot-instructions.md), habilidades y agentes, servidores MCP y archivos de ajustes. El mismo elemento toma el valor de origen; lo que solo tiene esta cuenta y sus carpetas de confianza se conservan. No se copian el inicio de sesión ni las conversaciones.',
-  'account.copilot.logoutNote':
-    'El inicio de sesión de Copilot se conserva. Para cerrarlo, escribe antes /logout en una sesión abierta con esta cuenta.',
+  'account.agent.mergeNote':
+    'Combina las instrucciones, habilidades, agentes y ajustes que no contienen inicio de sesión ni claves de API. El mismo elemento toma el valor de origen; lo que solo tiene esta cuenta se conserva. No se copian el inicio de sesión, las claves de API ni las conversaciones.',
+  'account.agent.logoutNote':
+    'El inicio de sesión de {agent} se conserva. Para cerrarlo, escribe antes /logout en una sesión abierta con esta cuenta.',
+  'account.agent.signInStays': 'El inicio de sesión de {agent} se conserva.',
   'account.agent.notInstalled': 'No se encontró {agent}. Instálalo y pulsa «Buscar de nuevo» en Ajustes › Agentes.',
   'account.agent.hostOld': 'Sigue en marcha el Host de la versión anterior, que no puede abrir bien una cuenta de {agent}. Pulsa «Actualización del Host» en la barra de estado para reiniciarlo y añade la cuenta después.',
   'account.agent.nameTooLong': 'El nombre puede tener como máximo {max} caracteres.',
@@ -2273,16 +2280,14 @@ export const es: Catalog = {
   'setup.body': 'Instala uno de estos para empezar. Si no tiene el botón Instalar, sigue los pasos de cómo instalarlo y después pulsa Buscar de nuevo.',
   'setup.claudeWhat': 'El agente de programación de Anthropic',
   'setup.codexWhat': 'El agente de programación de OpenAI',
-  'setup.agyWhat': 'El agente de programación de Google',
-  'setup.copilotWhat': 'El agente de programación de GitHub',
-  'setup.opencodeWhat': 'Un agente de programación que usa varios modelos',
+  'setup.manyModels': 'Varios modelos',
   'setup.source': 'Descarga e instala desde {host}',
   'setup.install': 'Instalar',
   'setup.installing': 'Instalando…',
   'setup.showCommand': 'Mostrar comando',
   'setup.hideCommand': 'Ocultar comando',
-  'setup.showGuide': 'Ver cómo instalar',
-  'setup.hideGuide': 'Ocultar cómo instalar',
+  'setup.showGuide': 'Cómo instalar',
+  'setup.hideGuide': 'Ocultar',
   'setup.showLog': 'Detalles',
   'setup.hideLog': 'Ocultar detalles',
   'setup.notFoundYet': '{name} está instalado, pero todavía no se encuentra. Reinicia la aplicación.',
@@ -3263,11 +3268,11 @@ export const es: Catalog = {
   'jobs.new.coordinatorPick': 'Elige una cuenta',
   'jobs.new.coordinatorPickAny': 'Elige un coordinador',
   'jobs.new.coordinatorHint': 'La cuenta de la sesión de agente que gestiona este trabajo.',
-  'jobs.new.coordinatorAgentsHint': 'La sesión de agente que gestiona este trabajo. Un coordinador Antigravity, Copilot u OpenCode se abre como sesión de terminal y su avance se ve en su pestaña.',
+  'jobs.new.coordinatorAgentsHint': 'La sesión de agente que gestiona este trabajo. Un coordinador que no es Claude ni Codex se abre como sesión de terminal y su avance se ve en su pestaña.',
   'jobs.new.coordinatorKind': 'Tipo de sesión del coordinador',
   'jobs.new.coordinatorChatHint': 'La sesión del agente que gestiona este trabajo. Un coordinador agente se abre como sesión de terminal o de chat, y puedes seguir su avance en su pestaña.',
   'jobs.new.workerAccount': 'Cuenta de trabajo de Claude/Codex',
-  'jobs.new.workerAccountHint': 'Un coordinador {agent} solo encarga trabajo a esta cuenta y a los agentes registrados (Antigravity, Copilot, OpenCode). Rechaza los comandos que intenten usar otra cuenta. Si llega al límite, el trabajo no pasa a otra cuenta.',
+  'jobs.new.workerAccountHint': 'Un coordinador {agent} solo encarga trabajo a esta cuenta y a los agentes registrados. Rechaza los comandos que intenten usar otra cuenta. Si llega al límite, el trabajo no pasa a otra cuenta.',
   'jobs.new.concurrency': 'En paralelo',
   'jobs.new.concurrencyHint': 'Cuántos workers mantiene abiertos a la vez',
   'jobs.new.schedule': 'Ejecución programada',
@@ -3571,7 +3576,7 @@ export const es: Catalog = {
   'agentTerminal.noConversation': '{agent} no informó de ninguna conversación para esta sesión, así que no hay ninguna que reanudar. Inicia una sesión nueva.',
   'agentTerminal.busy': 'La sesión se está iniciando o está en marcha ahora mismo, así que no se hizo. Vuelve a intentarlo en un momento.',
   'agentTerminal.conversationOpen': 'Esta conversación ya continúa en una sesión abierta.',
-  'agentTerminal.unsupportedAgent': '{agent} no se abre como sesión de terminal. Solo lo hacen Google Antigravity, GitHub Copilot y OpenCode. Si es uno de ellos, puede que siga en marcha el Host de la versión anterior: pulsa «Actualización del Host» en la barra de estado.',
+  'agentTerminal.unsupportedAgent': '{agent} no se abre como sesión de terminal. Solo lo hacen Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi y OpenCode. Si es uno de ellos, puede que siga en marcha el Host de la versión anterior: pulsa «Actualización del Host» en la barra de estado.',
   'jobs.changes.show': 'Mostrar archivos cambiados',
   'jobs.changes.hide': 'Ocultar archivos cambiados',
   'jobs.changes.failed': 'No se pudieron leer los archivos cambiados: {message}',

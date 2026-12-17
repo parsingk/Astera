@@ -98,7 +98,9 @@ export async function readSkillSettings(filePath: string): Promise<SkillSettings
  *  A null lang means the user has never picked one explicitly — the caller derives it with
  *  pickInitialLang(app.getLocale()). The derived value is not stored. */
 /** Where the file keeps that an agent's PC login was taken out. */
-const PC_LOGIN_DISMISSED_KEY = { antigravity: 'agyPcLoginDismissed', copilot: 'copilotPcLoginDismissed' } as const satisfies Record<AccountPreset, string>
+const PC_LOGIN_DISMISSED_KEY = {
+  antigravity: 'agyPcLoginDismissed', copilot: 'copilotPcLoginDismissed', grok: 'grokPcLoginDismissed', kimi: 'kimiPcLoginDismissed', qwen: 'qwenPcLoginDismissed', pi: 'piPcLoginDismissed'
+} as const satisfies Record<AccountPreset, string>
 
 export class AppSettingsStore {
   private lang: Lang | null = null
@@ -777,8 +779,6 @@ export class AppSettingsStore {
       lang?: Lang
       dismissedCampaignId?: string
       pluginsCrashLoopToldAt?: number
-      agyPcLoginDismissed?: true
-      copilotPcLoginDismissed?: true
       workUnitTrackingEnabled?: boolean
       agentBrowserEnabled?: boolean
       agentAppEnabled?: boolean
@@ -809,7 +809,7 @@ export class AppSettingsStore {
       defaultSessionKind?: SessionKind
       firstRunAsked?: false
       firstSessionMade?: false
-    } = {}
+    } & { [K in (typeof PC_LOGIN_DISMISSED_KEY)[AccountPreset]]?: true } = {}
     if (this.lang) data.lang = this.lang
     if (this.dismissedCampaignId) data.dismissedCampaignId = this.dismissedCampaignId
     if (this.pluginsCrashLoopToldAt !== null) data.pluginsCrashLoopToldAt = this.pluginsCrashLoopToldAt

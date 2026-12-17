@@ -93,6 +93,6 @@ describe('createAgentCoordinatorRoute', () => {
       body: { code: 'HOST_NOT_RUNNING', error: AGENT_COORDINATOR_NOT_RUNNING }
     })
     expect(calls).toBe(1)
-    expect(AGENT_COORDINATOR_NOT_RUNNING).toBe('The Astera Host is not running, and it starts Antigravity, Copilot and OpenCode coordinators. Start it and try again.')
+    expect(AGENT_COORDINATOR_NOT_RUNNING).toBe('The Astera Host is not running, and it starts agent coordinators. Start it and try again.')
   })
 })

@@ -1,11 +1,12 @@
-// The status bar on an Antigravity, Copilot or OpenCode tab (release step 7, Task 3), terminal (`agt_`) or chat (`acp_`): the items
+// The status bar on a registered agent's tab (release step 7, Task 3), terminal (`agt_`) or chat (`acp_`): the items
 // the bar shows of a Claude tab, item for item. Its account item is the agent's badge, where a Claude tab's account dot
 // is, and its registration label. Its title follows the tab's naming rule (Task 2). The chips are only the ones the
 // Host's facts say the agent fills: Context and weekly, from agy's statusLine. There is no 5-hour chip, because
-// Antigravity has no 5-hour bucket. Copilot, OpenCode and a chat get no chips. The session count keeps its old words while no
+// Antigravity has no 5-hour bucket. Every other agent and a chat get no chips. The session count keeps its old words while no
 // agent tab is open. An OpenCode tab (model profiles design 3.6, 3.9) also says the model it runs on, the profile's beside
 // the one OpenCode reports when the two differ, and its tokens, from the Host's facts, except a session whose usage is all
 // local billing (the person's decision, 2026-12-13): it says the model alone. Node-free.
+import { terminalPresetOf } from '../../../core/agents/catalog'
 import type { TerminalPresetKey } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SessionUsage } from '../../../core/types'
@@ -56,14 +57,11 @@ export function sessionFactsOf(r: { status: number; body: unknown }): SessionFac
 
 export type AgentBadgeKind = TerminalPresetKey | 'custom'
 
-/** The catalog ids (core/agents/catalog.ts) that have a mark of their own. */
-const BADGE_OF_CATALOG: Readonly<Record<string, AgentBadgeKind>> = { 'google-antigravity': 'antigravity', 'github-copilot-cli': 'copilot', opencode: 'opencode' }
-
 /** The badge of the agent a row names by its catalog id (`agent.id`): its own mark, or the bot for any other agent. Null
  *  while the agent is not known. */
 export function agentBadgeKindOf(catalogId: string | null | undefined): AgentBadgeKind | null {
   if (!catalogId) return null
-  return BADGE_OF_CATALOG[catalogId] ?? 'custom'
+  return terminalPresetOf(catalogId) ?? 'custom'
 }
 
 /** What the bar shows of an agent tab, item for item as it shows a Claude tab's. */

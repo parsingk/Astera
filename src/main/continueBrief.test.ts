@@ -423,7 +423,7 @@ describe('continueBriefOf — an Antigravity account’s folder', () => {
   })
   it('the app names the PC login’s and every account’s', () => {
     const ipc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
-    expect(ipc).toContain("agentDirs: [path.join(os.homedir(), '.gemini'), copilotHome(process.env, os.homedir()), ...Object.values(core.agentAccountStore.accountDirs()).flat()]")
+    expect(ipc).toContain("agentDirs: [path.join(os.homedir(), '.gemini'), ...HOME_PRESETS.map((p) => homeOf(p, process.env, os.homedir())), ...Object.values(core.agentAccountStore.accountDirs()).flat()]")
   })
 })
 

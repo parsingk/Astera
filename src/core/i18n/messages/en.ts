@@ -1536,8 +1536,8 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.history.deleteBusy': 'Skipped {count}: {name} is running.',
   'history.delete.inUseUnknown': 'Couldn\'t confirm nothing is using this project folder, so nothing was removed. Try again in a moment.',
   'settings.history.deleteFailed': 'Could not delete {count}.',
-  'settings.history.deleteAgentKept': 'Antigravity, Copilot and OpenCode conversations are not deleted, so {count} project(s) stay hidden.',
-  'settings.history.deleteAgentUnchecked': 'Couldn\'t check for Antigravity, Copilot and OpenCode conversations, so {count} project(s) stay hidden.',
+  'settings.history.deleteAgentKept': 'Conversations of agents other than Claude and Codex are not deleted, so {count} project(s) stay hidden.',
+  'settings.history.deleteAgentUnchecked': 'Couldn\'t check for conversations of agents other than Claude and Codex, so {count} project(s) stay hidden.',
   // ThemeSettings.tsx — the theme card grid
   'settings.theme.label': 'Theme',
   'settings.theme.hint':
@@ -2166,8 +2166,12 @@ export const en: Record<keyof typeof ko, string> = {
     'Log in from the session terminal by following the codex sign-in prompts.',
   'account.add.loginHintAntigravity':
     'Sign in from the terminal of a session opened with this account, following the Google sign-in steps.',
-  'account.add.loginHintCopilot':
+  'account.add.loginHintCommand':
     'Sign in from the terminal of a session opened with this account, by typing /login.',
+  'account.add.loginHintScreen':
+    'Sign in from the terminal of a session opened with this account, following the steps on its screen.',
+  'account.add.loginHintPi':
+    'Sign in from the terminal of a session opened with this account, by typing /login. Pi does not ask before it acts, so Astera asks in its place.',
   'account.add.syncFailed': 'The account was added, but importing settings failed: {detail}',
   'account.import.title': 'Import account',
   'account.import.button': 'Import',
@@ -2206,8 +2210,11 @@ export const en: Record<keyof typeof ko, string> = {
     'Logging out removes the Antigravity sign-in of this PC. Antigravity used outside Astera has to sign in again too.',
   'account.copilot.mergeNote':
     'Merges the instructions (copilot-instructions.md), skills and agents, MCP servers and the settings files. The same item takes the source value; what only this account has and the folders it trusts stay. The sign-in and the conversations are not copied.',
-  'account.copilot.logoutNote':
-    'The Copilot sign-in stays. To sign out, first type /logout in a session opened with this account.',
+  'account.agent.mergeNote':
+    'Merges the instructions, skills, agents and settings that hold no sign-in or API key. The same item takes the source value; what only this account has stays. The sign-in, the API keys and the conversations are not copied.',
+  'account.agent.logoutNote':
+    'The {agent} sign-in stays. To sign out, first type /logout in a session opened with this account.',
+  'account.agent.signInStays': 'The {agent} sign-in stays.',
   'account.agent.notInstalled': '{agent} was not found. Install it, then press Search again in Settings › Agents.',
   'account.agent.hostOld': 'The Host of the previous version is still running, and it cannot open a {agent} account properly. Press Host update in the status bar to restart it, then add the account.',
   'account.agent.nameTooLong': 'A name can be at most {max} characters.',
@@ -2300,16 +2307,14 @@ export const en: Record<keyof typeof ko, string> = {
   'setup.body': 'Install any one of these to get started. For one without an Install button, follow its install steps, then press Search again.',
   'setup.claudeWhat': "Anthropic's coding agent",
   'setup.codexWhat': "OpenAI's coding agent",
-  'setup.agyWhat': "Google's coding agent",
-  'setup.copilotWhat': "GitHub's coding agent",
-  'setup.opencodeWhat': 'A coding agent that works with many models',
+  'setup.manyModels': 'Many models',
   'setup.source': 'Downloads and installs from {host}',
   'setup.install': 'Install',
   'setup.installing': 'Installing…',
   'setup.showCommand': 'Show command',
   'setup.hideCommand': 'Hide command',
-  'setup.showGuide': 'Show how to install',
-  'setup.hideGuide': 'Hide how to install',
+  'setup.showGuide': 'How to install',
+  'setup.hideGuide': 'Hide',
   'setup.showLog': 'Details',
   'setup.hideLog': 'Hide details',
   'setup.notFoundYet': '{name} is installed, but it cannot be found yet. Please restart the app.',
@@ -3138,11 +3143,11 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.new.coordinatorPick': 'Pick an account',
   'jobs.new.coordinatorPickAny': 'Pick a coordinator',
   'jobs.new.coordinatorHint': 'The account for the agent session that manages this job.',
-  'jobs.new.coordinatorAgentsHint': 'The agent session that manages this job. An Antigravity, Copilot or OpenCode coordinator opens as a terminal session, and you can follow its progress in its tab.',
+  'jobs.new.coordinatorAgentsHint': 'The agent session that manages this job. A coordinator other than Claude and Codex opens as a terminal session, and you can follow its progress in its tab.',
   'jobs.new.coordinatorKind': 'Coordinator session type',
   'jobs.new.coordinatorChatHint': 'The agent session that manages this job. An agent coordinator opens as a terminal or chat session, and you can follow its progress in its tab.',
   'jobs.new.workerAccount': 'Claude/Codex worker account',
-  'jobs.new.workerAccountHint': 'An {agent} coordinator hands work only to this account and to the registered agents (Antigravity, Copilot, OpenCode). A command that tries to use another account is refused. If this account hits its limit, work does not move to another account.',
+  'jobs.new.workerAccountHint': 'An {agent} coordinator hands work only to this account and to the registered agents. A command that tries to use another account is refused. If this account hits its limit, work does not move to another account.',
   'jobs.new.concurrency': 'Run at once',
   'jobs.new.concurrencyHint': 'How many workers this job keeps open at once',
   'jobs.new.schedule': 'Scheduled run',
@@ -3513,7 +3518,7 @@ export const en: Record<keyof typeof ko, string> = {
   'agentTerminal.noConversation': '{agent} reported no conversation for this session, so there is none to resume. Start a new session.',
   'agentTerminal.busy': 'The session is starting or running right now, so that was not done. Try again in a moment.',
   'agentTerminal.conversationOpen': 'This conversation is already continuing in an open session.',
-  'agentTerminal.unsupportedAgent': '{agent} does not open as a terminal session. Only Google Antigravity, GitHub Copilot and OpenCode do. If it is one of them, the Host of the previous version may still be running: press Host update in the status bar.',
+  'agentTerminal.unsupportedAgent': '{agent} does not open as a terminal session. Only Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi and OpenCode do. If it is one of them, the Host of the previous version may still be running: press Host update in the status bar.',
   'jobs.changes.show': 'Show changed files',
   'jobs.changes.hide': 'Hide changed files',
   'jobs.changes.failed': 'Could not read the changed files: {message}',

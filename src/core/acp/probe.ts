@@ -3,6 +3,7 @@
 import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { killOnce, openAcpSession, type AcpFailureKind } from './client'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { isPiChat } from './piAdapter'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
@@ -37,9 +38,11 @@ export async function probeReviewer(a: {
       return { ok: false, kind: 'too-old', message: gate.refusal, version: gate.version, min: gate.min }
     // Killed once, though a failing session and the cleanup below both kill it (follow-up R4)
     // With the protocol line cap, as a review's agent (S5 Task 12 follow-up)
-    proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: agentChildEnv(a.baseEnv, a.platform), group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS }))
+    proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: { ...agentChildEnv(a.baseEnv, a.platform), ...resolved.env }, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS }))
     const session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts })
-    return { ok: true, agent: session.agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
+    // What answers in a chat with Pi is the adapter, by its own name and version
+    const agent = gate?.version && isPiChat(a.reviewer) ? { name: 'pi', title: 'Pi', version: gate.version } : session.agent
+    return { ok: true, agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
   } catch (e) {
     const kind = (e as { kind?: AcpFailureKind } | null)?.kind
     // A process that never had a pid was not started at all (the runner infers it the same way)

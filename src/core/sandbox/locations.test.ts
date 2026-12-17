@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, agyLoginEntries, appKeyDenies, copilotLoginEntries, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
+import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, agyLoginEntries, appKeyDenies, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, homeLoginEntries, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
 
 describe('sandbox locations', () => {
   it('lists E6 on every OS, with gh and gcloud where each OS keeps them', () => {
@@ -573,14 +573,14 @@ describe('agyLoginEntries', () => {
 })
 
 // Where the operating system has no store, Copilot's config.json holds its token; its MCP sign-ins are in folders of their own
-describe('copilotLoginEntries', () => {
+describe('homeLoginEntries', () => {
   it("names the sign-in file and the MCP sign-ins of the PC's Copilot and of every account folder", () => {
     const h = mkdtempSync(path.join(os.tmpdir(), 'astera-copilot-login-'))
     try {
       const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
       for (const d of ['.copilot/mcp-oauth-config', '.copilot/session-state', '.copilot-accounts/work/mcp-secrets', '.copilot-accounts/new']) mkdirSync(path.join(h, d), { recursive: true })
       for (const f of ['.copilot/config.json', '.copilot/settings.json', '.copilot-accounts/work/config.json', '.copilot-accounts/work/providers.json']) writeFileSync(path.join(h, f), '{}')
-      expect(copilotLoginEntries(h)).toEqual([
+      expect(homeLoginEntries(h)).toEqual([
         { path: at('.copilot/config.json'), kind: 'file' },
         { path: at('.copilot/mcp-oauth-config'), kind: 'folder' },
         { path: at('.copilot-accounts/work/config.json'), kind: 'file' },
@@ -591,8 +591,29 @@ describe('copilotLoginEntries', () => {
       rmSync(h, { recursive: true, force: true })
     }
   })
-  it('names none for a home where Copilot was never used, and never throws', () => {
-    expect(copilotLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'))).toEqual([])
+  it('names where Grok Build, Kimi Code, Qwen Code and Pi keep a sign-in or a key, in the PC’s folder and in every account’s', () => {
+    const h = mkdtempSync(path.join(os.tmpdir(), 'astera-home-login-'))
+    try {
+      const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
+      const secrets: Array<[string, 'file' | 'folder']> = [
+        ['.grok/auth-xai-subscription-token.json', 'file'], ['.grok/auth.json', 'file'], ['.grok/config.toml', 'file'], ['.grok/mcp_credentials.json', 'file'],
+        ['.grok-accounts/work/auth.json', 'file'],
+        ['.kimi-code/config.toml', 'file'], ['.kimi-code/credentials', 'folder'], ['.kimi-accounts/work/credentials', 'folder'],
+        ['.qwen/.env', 'file'], ['.qwen/oauth_creds.json', 'file'], ['.qwen/settings.json', 'file'], ['.qwen-accounts/work/settings.json', 'file'],
+        ['.pi/agent/auth.json', 'file'], ['.pi/agent/mcp-auth.json', 'file'], ['.pi/agent/models.json', 'file'], ['.pi-accounts/work/auth.json', 'file']
+      ]
+      for (const [p, kind] of [...secrets, ['.grok/sessions', 'folder'], ['.kimi-code/state', 'folder'], ['.qwen/QWEN.md', 'file'], ['.pi/agent/settings.json', 'file']] as const) {
+        mkdirSync(path.join(h, kind === 'folder' ? p : path.dirname(p)), { recursive: true })
+        if (kind === 'file') writeFileSync(path.join(h, p), '{}')
+      }
+      const byPath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : 1)
+      expect([...homeLoginEntries(h)].sort(byPath)).toEqual(secrets.map(([p, kind]) => ({ path: at(p), kind })).sort(byPath))
+    } finally {
+      rmSync(h, { recursive: true, force: true })
+    }
+  })
+  it('names none for a home where none of them was used, and never throws', () => {
+    expect(homeLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'))).toEqual([])
   })
 })
 

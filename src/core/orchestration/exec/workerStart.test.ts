@@ -146,7 +146,7 @@ describe('writeCoordinatorBrief', () => {
 describe('accountCoordinatorStart', () => {
   it('the app refuses to start an agent coordinator', () => {
     expect(() => accountCoordinatorStart({ runId: 'r', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'b' })).toThrow(
-      'an Antigravity, Copilot or OpenCode coordinator is started by the Astera Host'
+      'an agent coordinator is started by the Astera Host'
     )
     const account = { runId: 'r', cwd: 'D:/p', accountId: 'a1', brief: 'b', sandbox: true as const }
     expect(accountCoordinatorStart(account)).toBe(account)

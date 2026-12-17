@@ -312,6 +312,43 @@ describe('HistoryIndex with agent sources', () => {
       return { made, watch }
     }
 
+    it('watches every folder below one that is said to be so, and no other', async () => {
+      const src = fakeSource(async () => [], { watch: () => [{ dir: path.join(tmp, 'deep'), names: /\.jsonl$/, recursive: true }, { dir: path.join(tmp, 'flat'), names: /./ }] })
+      const { made, watch } = fakeWatch()
+      index = new HistoryIndex(() => [], undefined, undefined, { watch }, [src])
+      await index.startBackground()
+      expect(made.map((m) => m.opts)).toEqual([{ recursive: true }, {}])
+    })
+
+    // watchedDir.ts: a win32 watch whose folder is gone tells so without a pause until it is closed
+    it('closes the watch of a folder that went, tells it once, and looks for the folder again', async () => {
+      vi.useFakeTimers()
+      try {
+        const dir = path.join(tmp, 'gone')
+        await fs.mkdir(dir)
+        const src = fakeSource(async () => [], { watch: () => [{ dir, names: /\.jsonl$/, recursive: true }] })
+        const { made, watch } = fakeWatch()
+        const logs: string[] = []
+        let updates = 0
+        index = new HistoryIndex(() => [], undefined, undefined, { watch, log: (m: string) => void logs.push(m) }, [src])
+        index.onUpdated = () => void updates++
+        await index.startBackground()
+        made[0].fire(`\\\\?\\${dir}`)
+        expect(made[0].closes).toBe(0) // still the folder it opened
+        await fs.rm(dir, { recursive: true })
+        for (let i = 0; i < 1000; i++) made[0].fire(`\\\\?\\${dir}`)
+        expect(made[0].closes).toBe(1)
+        expect(logs.filter((l) => l.includes('was removed or replaced'))).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(updates).toBe(1)
+        await fs.mkdir(dir)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(made).toHaveLength(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('does not cache a list that was read before a change the watch reported meanwhile', async () => {
       let release: (() => void) | null = null
       let first = true

@@ -5,13 +5,17 @@ import { fileURLToPath } from 'node:url'
 import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry, installGuideFor } from './catalog'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
+import { REVIEWER_PRESETS } from '../settings/externalReviewers'
+
+/** The four added on 2026-12-17, tried on a local model only: nothing of theirs is supported yet. */
+const HOME_FOUR = ['grok-build', 'kimi-code', 'qwen-code', 'pi']
 
 describe('built-in agent catalog', () => {
   it('ids are unique and match /^[a-z][a-z0-9-]*$/', () => {
     const ids = BUILTIN_CATALOG.map(e => e.id)
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) expect(id).toMatch(/^[a-z][a-z0-9-]*$/)
-    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli']) {
+    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi']) {
       expect(catalogEntry(id)).toBeDefined()
     }
   })
@@ -33,7 +37,7 @@ describe('built-in agent catalog', () => {
       // Antigravity's worker role (PoC-A 2026-12-10) and OpenCode's (R3 run A', 2026-12-11) have real-account records; every other ACP worker is unverified
       expect(roles.worker.status).toBe(['google-antigravity', 'opencode'].includes(e.id) ? 'supported' : 'unverified')
       // A terminal agent coordinates from its own shell: OpenCode has real coordinator runs (R3, 2026-12-11), Antigravity's record waits for its app-started run and Copilot's for a GitHub account; a chat agent coordinates through its chatCoordinator capability instead, not this role
-      expect(roles.coordinator.status).toBe(e.id === 'opencode' ? 'supported' : ['google-antigravity', 'github-copilot-cli'].includes(e.id) ? 'unverified' : 'unsupported')
+      expect(roles.coordinator.status).toBe(e.id === 'opencode' ? 'supported' : ['google-antigravity', 'github-copilot-cli', ...HOME_FOUR].includes(e.id) ? 'unverified' : 'unsupported')
     }
   })
 
@@ -61,6 +65,11 @@ describe('built-in agent catalog', () => {
     expect(catalogEntry('opencode')!.launch).toMatchObject({ command: 'opencode', args: ['acp'] })
     expect(catalogEntry('gemini-cli')!.launch).toMatchObject({ command: 'gemini', args: ['--acp'] })
     expect(catalogEntry('github-copilot-cli')!.launch).toMatchObject({ command: 'copilot', args: ['--acp'] })
+    for (const id of HOME_FOUR) {
+      const e = catalogEntry(id)!
+      const preset = REVIEWER_PRESETS.find((p) => p.key === e.presetKey)!
+      expect(e.launch, id).toMatchObject({ command: preset.command, args: preset.args })
+    }
   })
 
   it('gemini-cli is legacy and its notice names Antigravity; deepseek-harness and github-copilot-cli are preview', () => {
@@ -77,6 +86,7 @@ describe('built-in agent catalog', () => {
     expect(catalogEntry('opencode')!.presetKey).toBe('opencode')
     expect(catalogEntry('google-antigravity')!.presetKey).toBe('antigravity')
     expect(catalogEntry('deepseek-harness')!.presetKey).toBe('deepseek-harness')
+    expect(HOME_FOUR.map((id) => catalogEntry(id)!.presetKey)).toEqual(['grok', 'kimi', 'qwen', 'pi'])
   })
 
   it('catalogIdOf maps a preset key to its catalog id and anything else to custom.<ext id>', () => {
@@ -104,7 +114,7 @@ describe('catalog reasons and keys', () => {
     expect(catalogEntry('opencode')!.capabilities.filesystemIsolation.reason).toBe('not run')
   })
 
-  const ACP = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli']
+  const ACP = ['google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', ...HOME_FOUR]
   it('ACP worker and reviewer are unverified because only contract tests ran, except where R3 (2026-12-11) has a real-account record: OpenCode, and Antigravity as worker', () => {
     for (const id of ACP) {
       const c = catalogEntry(id)!.capabilities
@@ -114,13 +124,14 @@ describe('catalog reasons and keys', () => {
       if (id === 'opencode') expect(c.roles.reviewer.status).toBe('supported')
       else expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       if (id === 'opencode') expect(c.roles.coordinator.status).toBe('supported')
-      else if (id === 'google-antigravity' || id === 'github-copilot-cli') expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
+      else if (id === 'google-antigravity' || id === 'github-copilot-cli' || HOME_FOUR.includes(id)) expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
       else expect(c.roles.coordinator.reason).toBe('no terminal session: this agent coordinates from a chat session')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
   })
   it('every ACP entry and a custom one may coordinate from a chat, unverified; Claude and Codex may not; only OpenCode\'s and Copilot\'s Astera tools are supported', () => {
     for (const [id, c] of [...ACP.map(id => [id, catalogEntry(id)!.capabilities] as const), ['ext_0123abcd', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
+      if (id === 'pi') continue
       expect(c.chatCoordinator.status).toBe('unverified')
       expect(c.mcp.status, id).toBe(id === 'opencode' || id === 'github-copilot-cli' ? 'supported' : 'unverified')
     }
@@ -128,6 +139,7 @@ describe('catalog reasons and keys', () => {
   })
   it('a chat coordinator and the Astera tools rest on the contract suite for every ACP agent; OpenCode\'s tools also on the chat coordinator real run, and Copilot\'s on its own', () => {
     for (const [id, c] of [...ACP.map(id => [id, catalogEntry(id)!.capabilities] as const), ['ext_0123abcd', customEntry('ext_0123abcd', 'Mine').capabilities] as const]) {
+      if (id === 'pi') continue
       expect(c.chatCoordinator).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       for (const cap of [c.chatCoordinator, c.mcp]) expect(cap.evidence?.some(e => e.ref === 'src/core/orchestration/collabContract.test.ts'), id).toBe(true)
       if (id !== 'opencode' && id !== 'github-copilot-cli') expect(c.mcp, id).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
@@ -136,6 +148,11 @@ describe('catalog reasons and keys', () => {
     expect(real).toHaveLength(1)
     expect(real[0]).toMatchObject({ date: '2026-12-15', version: '2.5.1', platform: 'win32' })
     expect(real[0].ref).toContain('acp_2ffbb78430eb')
+  })
+  // pi-acp takes the list of MCP servers and hands Pi none of it (its README)
+  it('a Pi chat has no Astera tools, so it coordinates nothing from one', () => {
+    const c = catalogEntry('pi')!.capabilities
+    for (const cap of [c.mcp, c.chatCoordinator]) expect(cap).toMatchObject({ status: 'unsupported', reason: 'the adapter Pi speaks ACP through hands it no MCP server' })
   })
   const S5_REF = 'S5 real run 2026-12-10, acp_d3fdebad10f8'
   const NOT_ANTIGRAVITY = ACP.filter(id => id !== 'google-antigravity')
@@ -171,7 +188,7 @@ describe('catalog reasons and keys', () => {
     expect(real(oc.modelSelection)).toContainEqual(expect.objectContaining({ ref: expect.stringContaining('acp_6680e2f9733f'), date: '2026-12-12', version: '2.5.1', platform: 'win32' }))
     expect(real(oc.configOptions)).toContainEqual(expect.objectContaining({ ref: expect.stringContaining('acp_6680e2f9733f'), date: '2026-12-12' }))
     // every other ACP agent and a custom one: implemented, contract tests only; nothing reasons
-    for (const c of [...['deepseek-harness', 'gemini-cli', 'github-copilot-cli'].map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
+    for (const c of [...['deepseek-harness', 'gemini-cli', 'github-copilot-cli', ...HOME_FOUR].map(id => catalogEntry(id)!.capabilities), customEntry('ext_0123abcd', 'Mine').capabilities]) {
       expect(c.modelSelection).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       expect(c.attachments).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       // nobody measured these: the chat draws a thought level row when the agent offers one, so implemented and unverified
@@ -276,13 +293,20 @@ describe('catalog reasons and keys', () => {
     expect(catalogEntry('google-antigravity')!.capabilities.limitResume.evidence?.some(e => e.kind === 'contract')).toBe(true)
   })
   it('limitResume is unsupported for OpenCode and the other ACP agents', () => {
-    for (const id of ['opencode', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
+    for (const id of ['opencode', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli', ...HOME_FOUR]) {
       expect(catalogEntry(id)!.capabilities.limitResume, id).toMatchObject({ status: 'unsupported', reason: 'the agent reports no quota' })
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.limitResume.status).toBe('unsupported')
   })
-  it('accountSelection is unverified for google-antigravity, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
-    for (const id of ['google-antigravity']) {
+  it('a terminal session of the four added on 2026-12-17 is unverified: only their own programs on a local model were run', () => {
+    for (const id of HOME_FOUR) {
+      const t = catalogEntry(id)!.capabilities.terminalSession
+      expect(t, id).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
+      expect(t.evidence!.map(e => e.ref), id).toContain('src/host/agentTerminals.test.ts')
+    }
+  })
+  it('accountSelection is unverified for google-antigravity and the four added on 2026-12-17, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
+    for (const id of ['google-antigravity', ...HOME_FOUR]) {
       const c = catalogEntry(id)!.capabilities.accountSelection
       expect(c.status, id).toBe('unverified')
       expect(c.evidence!.map(e => e.ref), id).toContain('src/main/agentAccounts.test.ts')
@@ -322,12 +346,12 @@ describe('catalog reasons and keys', () => {
     expect(oc.capabilities.modelProfiles.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/store.test.ts', 'src/core/modelProfiles/start.test.ts', 'src/host/agentTerminals.test.ts', 'src/host/acpSessions.test.ts']))
     expect(oc.capabilities.usage).toMatchObject({ status: 'supported', value: 'reported' })
     expect(oc.capabilities.usage.evidence!.map(e => e.ref)).toEqual(expect.arrayContaining(['src/core/modelProfiles/usage.test.ts', 'src/core/agentHistory/opencodeUsage.test.ts']))
-    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) {
+    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli', ...HOME_FOUR]) {
       expect(catalogEntry(id)!.capabilities.modelProfiles.status, id).toBe('unsupported')
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.modelProfiles.status).toBe('unsupported')
     // the other ACP agents still report no usage
-    for (const id of ['google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli']) expect(catalogEntry(id)!.capabilities.usage.value, id).toBe('unavailable')
+    for (const id of ['google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli', ...HOME_FOUR]) expect(catalogEntry(id)!.capabilities.usage.value, id).toBe('unavailable')
   })
   it('claude and codex keep every capability they had', () => {
     for (const id of ['claude', 'codex']) {
@@ -378,6 +402,13 @@ describe('customEntry', () => {
     expect(g('gemini-cli')).toEqual({ docs: 'https://github.com/google-gemini/gemini-cli', commands: npm('@google/gemini-cli') })
     expect(g('github-copilot-cli')).toEqual({ docs: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli', commands: npm('@github/copilot') })
     expect(g('deepseek-harness')).toEqual({ docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md', commands: npm('@deepseek-ai/dsh') })
+    expect(g('grok-build')).toEqual({ docs: 'https://x.ai/cli', commands: {
+      win32: 'irm https://x.ai/cli/install.ps1 | iex', darwin: 'curl -fsSL https://x.ai/cli/install.sh | bash', linux: 'curl -fsSL https://x.ai/cli/install.sh | bash' } })
+    expect(g('kimi-code')).toEqual({ docs: 'https://moonshotai.github.io/kimi-code/', commands: {
+      win32: 'irm https://code.kimi.ai/kimi-code/install.ps1 | iex', darwin: 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash', linux: 'curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash' } })
+    expect(g('qwen-code')).toEqual({ docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview', commands: npm('@qwen-code/qwen-code@latest') })
+    expect(g('pi')).toEqual({ docs: 'https://pi.dev', commands: {
+      win32: 'irm https://pi.dev/install.ps1 | iex', darwin: 'curl -fsSL https://pi.dev/install.sh | sh', linux: 'curl -fsSL https://pi.dev/install.sh | sh' } })
     expect(catalogEntry('claude')!.install).toBeUndefined()
     expect(catalogEntry('codex')!.install).toBeUndefined()
   })

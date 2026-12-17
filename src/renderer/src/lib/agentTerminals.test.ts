@@ -237,6 +237,8 @@ describe('agentTabDraw', () => {
     expect(agentTabDraw(tabOf({ title: null }))).toEqual({ title: 'app', logo: 'antigravity', busy: true, exited: false, needsYou: null })
     expect(agentTabDraw(tabOf({ title: null, preset: 'opencode' }))).toMatchObject({ logo: 'opencode' })
     expect(agentTabDraw(agentTerminalTabOf(row({ agent: { id: 'github-copilot-cli', instanceId: 'ext_0000000b', name: 'Copilot', adapter: 'pty' } }), AGT))).toMatchObject({ logo: 'copilot' })
+    for (const [id, logo] of [['grok-build', 'grok'], ['kimi-code', 'kimi'], ['qwen-code', 'qwen'], ['pi', 'pi']] as const)
+      expect(agentTabDraw(agentTerminalTabOf(row({ agent: { id, instanceId: 'ext_0000000b', name: 'Mine', adapter: 'pty' } }), AGT)), id).toMatchObject({ logo })
     expect(agentTabDraw(tabOf())).toMatchObject({ title: 'Fix the login' })
     expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'permission' }))).toMatchObject({ busy: false, needsYou: 'permission' })
     expect(agentTabDraw(tabOf({ state: 'waiting', prompt: 'question', title: null }))).toMatchObject({ needsYou: 'question' })

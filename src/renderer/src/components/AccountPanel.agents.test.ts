@@ -7,9 +7,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { t as translate } from '../../../core/i18n'
+import { LANGS, t as translate } from '../../../core/i18n'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
-import type { AgentDetection } from '../../../core/agents/detect'
+import { NONE_FOUND, type AgentDetection } from '../../../core/agents/detect'
 import type { ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { Account } from '../../../core/types'
 import { foundAgentRows } from '../lib/agentAccounts'
@@ -20,12 +20,12 @@ vi.mock('../i18n/I18nProvider', () => ({
 vi.mock('../hooks/useAccountStatus', () => ({ useAccountStatus: () => ({ loginMap: { c1: true }, emailMap: {}, defaultIdByProvider: { claude: 'c1', codex: null } }) }))
 vi.mock('../hooks/useAccountUsage', () => ({ useAccountUsage: () => ({}) }))
 
-const { AccountKindPicker, AccountPanel } = await import('./AccountPanel')
+const { AccountKindPicker, AccountPanel, LOGIN_HINT } = await import('./AccountPanel')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
 const OC = { id: 'ext_0000000c', name: 'OpenCode', command: 'C:\\npm\\opencode.cmd', args: ['acp'], preset: 'opencode' as const, source: 'detected' as const }
-const FOUND: AgentDetection = { presets: { antigravity: { found: true, path: AGY.command }, copilot: { found: false, path: null }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
+const FOUND: AgentDetection = { presets: { ...NONE_FOUND, antigravity: { found: true, path: AGY.command }, opencode: { found: true, path: OC.command } }, commandExists: {}, searchedAt: '2026-12-11T03:00:00.000Z' }
 const USAGE: AgentUsageStore = { [AGY.id]: { checkedAt: '2026-12-11T03:00:00.000Z', buckets: { 'gemini-weekly': { remainingFraction: 0.86, resetTime: '2999-12-17T01:34:40Z' } } } }
 const C1: Account = { id: 'c1', label: 'Work', configDir: 'D:/c1', color: '#4488ff', createdAt: '', provider: 'claude' }
 
@@ -62,26 +62,31 @@ describe('the sidebar’s account list', () => {
   })
 
   // The person's words (2026-12-16): "계정 추가에 라디오 버튼이 좀 구리다. 테마에 맞게 이쁘게 해줘"
+  const KINDS = ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi'] as const
   it('picks the kind of a new account by a card with its logo and name, each a real radio', () => {
-    const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: ['claude', 'codex', 'antigravity', 'copilot'], value: 'codex', onChange: () => {} }))
+    const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: KINDS, value: 'codex', onChange: () => {} }))
     const cards = html.split('<label class="account-kind">').slice(1)
-    expect(cards).toHaveLength(4)
+    expect(cards).toHaveLength(8)
     cards.forEach((c, i) => {
       expect(c).toMatch(/^<input type="radio" [^>]*name="k"/)
-      expect(c).toContain(`provider-badge ${['claude', 'codex', 'antigravity', 'copilot'][i]}`)
-      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot'][i]}</span>`)
+      expect(c).toContain(`provider-badge ${KINDS[i]}`)
+      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi'][i]}</span>`)
       expect(c.includes('checked=""')).toBe(i === 1)
     })
   })
 
-  it('adds an Antigravity or a Copilot account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {
+  it('says how an account of each agent signs in, and that Astera asks in place of Pi', () => {
+    expect(LOGIN_HINT).toMatchObject({ copilot: 'account.add.loginHintCommand', kimi: 'account.add.loginHintCommand', grok: 'account.add.loginHintScreen', qwen: 'account.add.loginHintScreen', pi: 'account.add.loginHintPi' })
+    for (const l of LANGS) expect(translate(l, 'account.add.loginHintPi'), l).toMatch(/\/login.*Astera/s)
+  })
+
+  it('adds an agent’s account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {
     const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
     const from = src.indexOf('const submitAdd = async (')
     const body = src.slice(from, src.indexOf('\n  }\n', from))
     expect(body).toContain("await window.api.agentAccounts.add({ preset: addProvider, label, copySettings: addCopySettings })")
     expect(body).toContain('await agents.reload()')
     expect(src).toContain("antigravity: 'account.add.loginHintAntigravity'")
-    expect(src).toContain("copilot: 'account.add.loginHintCopilot'")
     // With no such program on this PC that is said in place of the sign-in hint, and nothing is added
     expect(src).toContain("t('account.agent.notInstalled', { agent: kindName(addProvider) })")
     // The folder import is for Claude and Codex, whose account is a folder a person keeps

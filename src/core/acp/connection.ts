@@ -455,11 +455,12 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   })
 
   function permission(params: unknown, id: string | number): Promise<unknown> {
-    const p = obj(params)
-    if (sessionId === null || p?.sessionId !== sessionId) {
+    const given = obj(params)
+    if (sessionId === null || given?.sessionId !== sessionId) {
       log('refused a permission request for another session')
       throw new JsonRpcError(INVALID_PARAMS, 'unknown session')
     }
+    const p = dialect?.permission?.(given) ?? given
     const tc = obj(p.toolCall)
     const toolCallId = str(tc?.toolCallId)
     const title = str(tc?.title)

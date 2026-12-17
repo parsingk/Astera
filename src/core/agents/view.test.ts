@@ -10,10 +10,10 @@ const rows = (accounts: { id: string; provider: 'claude' | 'codex' }[] = [], reg
   agentRows({ accounts, registrations, platform: 'win32', trusted: new Set() })
 
 describe('agentRows', () => {
-  it('lists all seven catalog entries in catalog order with no instances when nothing is added', () => {
+  it('lists every catalog entry in catalog order with no instances when nothing is added', () => {
     const r = rows()
     expect(r.map((x) => x.agentId)).toEqual(BUILTIN_CATALOG.map((e) => e.id))
-    expect(r).toHaveLength(7)
+    expect(r).toHaveLength(11)
     for (const row of r) expect(row.instances, row.agentId).toEqual([])
   })
 
@@ -69,8 +69,8 @@ describe('agentRows', () => {
 
   it('lists a registration that matches no preset as custom.<ext id> after the catalog, every role unverified but coordinator', () => {
     const r = rows([], [CUSTOM])
-    expect(r).toHaveLength(8)
-    const custom = r[7]
+    expect(r).toHaveLength(12)
+    const custom = r[11]
     expect(custom).toMatchObject({ agentId: 'custom.ext_00c0ffee', name: 'My agent', kind: 'acp', source: 'custom', stage: 'preview' })
     expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'], trusted: false, env: [] }])
     expect(custom.roles.worker.status).toBe('unverified')
@@ -435,6 +435,160 @@ const TODAYS_ROWS = [
       }
     },
     "notice": "ACP is in public preview."
+  },
+  {
+    "agentId": "grok-build",
+    "name": "Grok Build",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    }
+  },
+  {
+    "agentId": "kimi-code",
+    "name": "Kimi Code",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    }
+  },
+  {
+    "agentId": "qwen-code",
+    "name": "Qwen Code",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    },
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    }
+  },
+  {
+    "agentId": "pi",
+    "name": "Pi",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    }
   },
   {
     "agentId": "custom.ext_00c0ffee",

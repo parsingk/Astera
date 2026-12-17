@@ -18,7 +18,7 @@ const USAGE_POLL_MS = 30_000
 /** At most this often the sign-ins are asked again as the window gets the focus: each time runs agy once per account. */
 const SIGN_IN_REREAD_MS = 10_000
 
-/** What an account list draws its Antigravity, Copilot and OpenCode rows from, and how many rows those are. */
+/** What an account list draws its agents' rows from, and how many rows those are. */
 export interface AgentAccounts {
   settings: ReviewerSettings | null
   det: AgentDetection | null

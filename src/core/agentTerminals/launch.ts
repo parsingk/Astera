@@ -3,6 +3,8 @@ import { captureCommand } from '../sessions/statusline'
 import { TERMINAL_PRESETS } from './ids'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { agyAccountDirOf, agyDirFlag } from '../agents/agyAccount'
+import { GROK_APPROVES } from '../agents/homeAgents'
+import { guideSkillDirOf } from './guide'
 import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
 
 export interface TerminalLaunch {
@@ -11,8 +13,12 @@ export interface TerminalLaunch {
   files: { path: string; content: string }[]
   status: 'osc7501' | 'plugin' | 'none'
   statusReason?: string
-  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`; Copilot, `--session-id`). */
+  /** The conversation the agent is started on, when the launch names it (OpenCode 2.x, `--session`; Copilot, Grok Build, Qwen
+   *  Code and Pi, `--session-id`). */
   conversationId?: string
+  /** The first prompt of an agent that takes none on its command line (Kimi Code): given to it once it is free and has shown
+   *  `after`, which it writes when its input box is there. */
+  typed?: { text: string; after: string }
 }
 
 /** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config, which
@@ -151,7 +157,8 @@ type Options = {
   ask: boolean
   /** The session's own "run without permission checks" (release step 5, Task 7a: the start form's box, ticked): the
    *  agent's own flag that approves without asking, agy `--dangerously-skip-permissions` (with no `agentMode` in its
-   *  settings), OpenCode `--auto`, Copilot `--allow-all`. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
+   *  settings), OpenCode and Kimi `--auto`, Copilot `--allow-all`, Grok
+   *  `--always-approve`, Qwen `--approval-mode yolo`, and for Pi, which asks nothing of itself, no extension that asks. Each is one argument of this run, written nowhere, so a resume passes it again. `ask`
    *  wins over it. Set when the session asks for it, or under the app-wide bypass when the session names no choice of its own
    *  (`ticked` in host/agentTerminals.ts: `o.bypass === true || (o.bypass === undefined && !ask)`) (ADR-UA-16, ADR-UA-17). */
   skipPermissions?: boolean
@@ -162,12 +169,17 @@ type Options = {
   opencodeSessionId: string
   /** What a Copilot session's launch depends on (copilotSignIn.ts); `sessionId` is the id a new conversation gets. */
   copilot?: { sessionId: string; signedIn: boolean; asksByDefault: boolean }
-  /** The folder holding agy's and Copilot's copy of the orchestration guide (`.agents/skills/...`), added to the session as a
-   *  workspace folder. Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
+  /** What the launch of Grok Build, Kimi Code, Qwen Code or Pi depends on. `sessionId`: the id a new conversation gets;
+   *  `resumeToken`: what Kimi and Pi sign the command that brings them back with (core/terminal/programResume.ts);
+   *  `kimiMode`: the mode Kimi would open in, null when it could not be read (core/agents/kimiMode.ts); `piAsk`: the
+   *  extension that has Pi ask (core/acp/piAsk.ts). */
+  home?: { sessionId: string; resumeToken: string; kimiMode?: string | null; piAsk?: string }
+  /** The folder holding agy's, Copilot's and Qwen's copy of the orchestration guide (`.agents/skills/...`), added to the session
+   *  as a workspace folder; Pi is given the skill in it. Grok and Kimi find theirs in their own folder (guide.ts homeGuideOf). Absent when the Host has no guide to give. OpenCode finds its copy in `opencodeConfigDir` and takes no argument. */
   guideDir?: string
   resume?: string
-  /** The session's first prompt, on its command line (release step 2: an agent coordinator's one-line launch prompt): agy
-   *  and Copilot `-i`, OpenCode `--prompt`. Ignored on a resume, which goes back into the conversation it left. */
+  /** The session's first prompt, on its command line (release step 2: an agent coordinator's one-line launch prompt): agy,
+   *  Copilot and Qwen `-i`, OpenCode `--prompt`, Grok and Pi after `--`; Kimi has none (`typed`). Ignored on a resume, which goes back into the conversation it left. */
   initialPrompt?: string
   hostEnv: Record<string, string | undefined>
   /** The inline config of the model profile an OpenCode session starts on (opencodeProfileConfig), which both majors read
@@ -177,6 +189,10 @@ type Options = {
 
 /** Copilot's command that has it ask before it acts, whatever it was set to. */
 const COPILOT_ASK = '/permissions default'
+
+/** What Kimi Code writes when its input box is there (2.5.0 to 2.10.1): after whether the folder can be trusted, and what to
+ *  do with an older version's data, were answered. */
+const KIMI_READY = 'Welcome to Kimi Code'
 
 /** Copilot's launch. It reports its state in OSC 7501 itself and needs no file. A conversation opens as it was left,
  *  approving everything included, and the settings of the person or their organization can start a new one so; no argument
@@ -200,6 +216,93 @@ function copilotLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: s
       ...(first !== undefined ? ['-i', first] : [])
     ],
     env: {},
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
+}
+
+/** Grok Build's launch. It reports its state in OSC 7501 where it takes the terminal for one that reads it, which the two
+ *  variables of the terminal that began it say (its configuration guide; measured, 1.0.112 and 2.0.21). The third keeps its
+ *  copies going to the clipboard, which it would otherwise leave to that terminal. */
+function grokLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'No conversation id was made for this Grok Build.' }
+  const conversationId = o.resume ?? o.home.sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [
+      o.resume !== undefined ? '--resume' : '--session-id',
+      conversationId,
+      ...(skip ? ['--always-approve'] : o.ask ? ['--permission-mode', 'default'] : []),
+      ...(prompt !== undefined ? ['--', prompt] : [])
+    ],
+    env: { REX_SESSION: o.home.sessionId, REX_BLOCK: o.home.sessionId, GROK_CLIPBOARD_NO_OSC52: '1', ...(o.ask ? { [GROK_APPROVES]: '0' } : {}) },
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
+}
+
+/** Kimi Code's launch. No argument of it names a new conversation or has it ask (measured, 2.10.1): it says the first itself
+ *  (OSC 7577), and where it would not ask, a session that is to ask is not opened. */
+function kimiLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'What mode this Kimi Code opens in could not be read.' }
+  if (o.ask && o.home.kimiMode !== 'manual')
+    return {
+      error:
+        o.resume !== undefined
+          ? 'This conversation goes on without asking: it was left in that mode, or default_permission_mode in config.toml says so. Run it without permission checks, or start a new session.'
+          : 'Its settings have it run without asking. Remove default_permission_mode from its config.toml, or run without permission checks.'
+    }
+  const typed = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [...(o.resume !== undefined ? ['--session', o.resume] : []), ...(skip ? ['--auto'] : [])],
+    env: { PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: o.home.resumeToken },
+    files: [],
+    status: 'osc7501',
+    ...(o.resume !== undefined ? { conversationId: o.resume } : {}),
+    ...(typed !== undefined ? { typed: { text: typed, after: KIMI_READY } } : {})
+  }
+}
+
+/** Qwen Code's launch. It reports its state in OSC 7501 unless told not to, and takes its mode from the argument over what
+ *  its settings or the conversation say (measured, 0.30.5). */
+function qwenLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'No conversation id was made for this Qwen Code.' }
+  const conversationId = o.resume ?? o.home.sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [
+      o.resume !== undefined ? '--resume' : '--session-id',
+      conversationId,
+      ...(skip ? ['--approval-mode', 'yolo'] : o.ask ? ['--approval-mode', 'default'] : []),
+      ...(o.guideDir !== undefined ? ['--add-dir', o.guideDir] : []),
+      // In one word: the next one is an option to it when it begins with a dash
+      ...(prompt !== undefined ? [`--prompt-interactive=${prompt}`] : [])
+    ],
+    env: {},
+    files: [],
+    status: 'osc7501',
+    conversationId
+  }
+}
+
+/** Pi's launch. It asks nothing before a tool runs, so a session that is to ask loads the extension that does. */
+function piLaunchOf(o: Options): TerminalLaunch | { error: string } {
+  if (o.home === undefined) return { error: 'No conversation id was made for this Pi.' }
+  if (o.ask && o.home.piAsk === undefined) return { error: 'The extension that asks before Pi runs a tool could not be read.' }
+  const conversationId = o.resume ?? o.home.sessionId
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: [
+      o.resume !== undefined ? '--session' : '--session-id',
+      conversationId,
+      ...(o.ask ? ['-e', o.home.piAsk!] : []),
+      ...(o.guideDir !== undefined ? ['--skill', guideSkillDirOf(o.guideDir)] : []),
+      // Even there, a word that begins with @ is a file to it
+      ...(prompt !== undefined ? ['--', prompt.startsWith('@') ? ` ${prompt}` : prompt] : [])
+    ],
+    env: { PI_PROGRAM_STATUS: '1', OSC7577_TOKEN: o.home.resumeToken },
     files: [],
     status: 'osc7501',
     conversationId
@@ -238,6 +341,10 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
     }
   }
   if (preset === 'copilot') return copilotLaunchOf(o, skip)
+  if (preset === 'grok') return grokLaunchOf(o, skip)
+  if (preset === 'kimi') return kimiLaunchOf(o, skip)
+  if (preset === 'qwen') return qwenLaunchOf(o, skip)
+  if (preset === 'pi') return piLaunchOf(o)
   const major = opencodeMajor(o.opencodeVersion)
   const v2 = major !== null && major >= 2
   const conversationId = o.resume ?? o.opencodeSessionId

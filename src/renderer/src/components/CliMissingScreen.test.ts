@@ -53,6 +53,7 @@ const cli = {
 vi.mock('../hooks/useCliInstall', () => ({ useCliInstall: () => cli }))
 
 const { CliMissingScreen } = await import('./CliMissingScreen')
+const { AgentBadge } = await import('./ProviderBadge')
 
 type El = React.ReactElement<Record<string, unknown>>
 function elements(node: unknown): El[] {
@@ -115,12 +116,15 @@ beforeEach(() => {
   ;(globalThis as { window?: unknown }).window = { api }
 })
 
-describe('the install screen › Antigravity, GitHub Copilot and OpenCode', () => {
-  it('draws the three rows below Claude Code and Codex, each with its name and what, and no install button', () => {
+describe('the install screen › the agents a person installs themselves', () => {
+  it('draws them in two columns below Claude Code and Codex, each with its logo, its name and who makes it, and no install button', () => {
     const tree = draw()
-    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'OpenCode'])
-    for (const [name, what] of [['Antigravity', 'setup.agyWhat'], ['GitHub Copilot', 'setup.copilotWhat'], ['OpenCode', 'setup.opencodeWhat']]) {
-      const row = rowOf(tree, name)
+    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'OpenCode'])
+    const small = elements(tree).find((e) => e.props.className === 'cli-missing-agents')!
+    expect(rowsOf(small)).toHaveLength(7)
+    for (const [name, kind, what] of [['Antigravity', 'antigravity', 'Google'], ['GitHub Copilot', 'copilot', 'GitHub'], ['Grok Build', 'grok', 'xAI'], ['Kimi Code', 'kimi', 'Moonshot AI'], ['Qwen Code', 'qwen', 'Alibaba'], ['Pi', 'pi', 'setup.manyModels'], ['OpenCode', 'opencode', 'setup.manyModels']]) {
+      const row = rowOf(small, name)
+      expect(elements(row).find((e) => e.type === AgentBadge)?.props.kind).toBe(kind)
       expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe(what)
       // The how-to-install link alone: guidance only (final fix F11: the design's own name for it, design 4.4)
       expect(buttonsOf(row).map(textOf)).toEqual(['setup.showGuide'])
@@ -216,18 +220,17 @@ describe('the install screen › texts', () => {
   it('the new texts follow the screen’s language, in Korean as written, and nothing on screen says CLI in any language', async () => {
     mocks.lang = 'ko'
     const ko = draw()
-    expect(textOf(rowOf(ko, 'Antigravity'))).toContain('Google의 코딩 에이전트')
-    expect(textOf(rowOf(ko, 'OpenCode'))).toContain('여러 모델을 쓰는 코딩 에이전트')
+    expect(textOf(rowOf(ko, 'Antigravity'))).toBe('AntigravityGoogle설치 방법')
+    expect(textOf(rowOf(ko, 'OpenCode'))).toBe('OpenCode여러 모델설치 방법')
     expect(textOf(ko)).toContain('다시 찾기')
-    expect(textOf(rowOf(ko, 'Antigravity'))).toContain('설치 방법 보기')
     expect(textOf(rowOf(ko, 'Claude Code'))).toContain('명령어 보기')
     for (const lang of LANGS) {
       hooks.reset()
       mocks.lang = lang
       let tree = draw()
-      for (const name of ['Antigravity', 'GitHub Copilot', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
+      for (const name of ['Antigravity', 'Pi', 'OpenCode']) tree = await press(rowOf(tree, name), translate(lang, 'setup.showGuide'))
       const text = textOf(tree)
-      for (const key of ['setup.agyWhat', 'setup.copilotWhat', 'setup.opencodeWhat', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
+      for (const key of ['setup.manyModels', 'setup.hideGuide', 'agentList.searchAgain', 'agentList.docs'] as const) expect(text, lang).toContain(translate(lang, key))
       expect(text, lang).not.toMatch(/CLI/)
     }
   })

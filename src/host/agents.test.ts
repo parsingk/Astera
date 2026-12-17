@@ -1,12 +1,13 @@
 // The Host's agents with their own defaults (universal agents Task 6): the program lookup that runs nothing, and the
 // probe's folder, made empty and removed. The command layer's cases are in command.test.ts with every part replaced.
 import { describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createAgentChecksStore } from '../core/agents/agentChecksFile'
 import { contentHashOf } from '../core/agents/agentChecks'
 import { createHostAgents } from './agents'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { ProcFactory } from '../core/sessions/proc'
 import type { probeReviewer } from '../core/acp/probe'
@@ -297,6 +298,20 @@ describe('agents list and inspect: state', () => {
     expect(gone.find((r) => r.agentId === 'custom.ext_0000000a')!.state).toBe('not-installed')
     const nostore = await rowsOf(list({ stored: async () => { throw new Error('no store') } }, regs))
     expect(nostore.find((r) => r.agentId === 'custom.ext_0000000a')!.state).toBe('trust-unavailable')
+  })
+
+  // A chat with Pi starts Astera's adapter, which is always there
+  it('says not-installed for a Pi that is not there', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'astera-no-pi-'))
+    usePiAdapter({ script: path.join(dir, 'pi-acp.js'), dir })
+    try {
+      const pi: ExternalReviewer = { id: 'ext_0000000a', name: 'My Pi', command: path.join(dir, 'pi'), args: ['acp'], preset: 'pi' }
+      const rows = await rowsOf(list({ locate: undefined, platform: process.platform }, [pi]))
+      expect(rows.flatMap((r) => r.instances.map(() => r.state))).toEqual(['not-installed'])
+    } finally {
+      usePiAdapter(null)
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('inspect answers with the state too and starts nothing', async () => {

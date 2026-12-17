@@ -6,6 +6,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import * as pty from 'node-pty'
 import { DatabaseSync } from 'node:sqlite'
@@ -17,8 +18,9 @@ import { OPENCODE_STATUS_PLUGIN } from '../core/agentTerminals/opencodePlugin'
 import { readAgentTerminalRegistry, updateAgentTerminalRegistry } from '../core/agentTerminals/registry'
 import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile'
 import { captureCommand } from '../core/sessions/statusline'
-import type { ExternalReviewer } from '../core/settings/externalReviewers'
-import { copilotAccountFields } from '../core/agents/copilotAccount'
+import { REVIEWER_PRESETS, type ExternalReviewer } from '../core/settings/externalReviewers'
+import { accountFields } from '../core/agents/agentAccount'
+import { PI_ASK_EXTENSION } from '../core/acp/piAsk'
 import type { HostMessage, PtyMeta, PtyOpenOptions } from '../core/host/protocol'
 import type { AgentTerminalSignal } from '../core/orchestration/command'
 import { PtyRegistry } from './registry'
@@ -46,6 +48,9 @@ const COPILOT: ExternalReviewer = { id: 'ext_0000c0b0', name: 'Copilot CLI', com
 
 /** The gate of every test that is not about it: each registration confirmed, nothing to add to its environment. */
 const OPEN_GATE: LaunchGate = { check: async () => ({ ok: true, env: {}, secretNames: [] }) }
+
+const GROK: ExternalReviewer = { id: 'ext_0000c0b3', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], preset: 'grok' }
+const home = (preset: 'grok' | 'kimi' | 'qwen' | 'pi', id: string, dir: string): ExternalReviewer => ({ id, name: `${preset} work`, command: preset, ...accountFields(preset, dir), preset })
 
 const roots: string[] = []
 const pids: number[] = []
@@ -773,7 +778,7 @@ describe('agent terminals: refusals', () => {
     const gemini = await errorOf(m.create({ agentId: GEMINI.id, cwd }, { callerBoxed: false }))
     expect(gemini.code).toBe('UNSUPPORTED_AGENT')
     expect(gemini.message).toContain('Gemini CLI')
-    expect(gemini.message).toContain('only Copilot CLI, OpenCode and Google Antigravity do')
+    expect(gemini.message).toContain('only Copilot CLI, OpenCode, Google Antigravity, Grok Build, Kimi Code, Qwen Code and Pi do')
     // A registration whose command is no longer the preset's program is a custom agent, which keeps the chat
     expect((await errorOf(m.create({ agentId: 'ext_0000f00d', cwd }, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
     const missing = path.join(cwd, 'gone')
@@ -882,6 +887,198 @@ describe('agent terminals: refusals', () => {
   })
 })
 
+// Grok Build, Kimi Code, Qwen Code and Pi (design 2026-12-17): each says its state in OSC 7501 by itself, and what decides
+// whether it asks is read from the folder its account runs on.
+describe('agent terminals: Grok Build, Kimi Code, Qwen Code and Pi', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  const V = { checkVersion: async () => ({ version: '9.9.9', min: null, refusal: null }) }
+  const KIMI_ID = 'session_381be8c9-33f9-4389-bc04-d7fffdb777b3'
+  /** What Kimi and Pi print to say which command brings them back, signed with the token they were given. */
+  function comesBack(token: unknown, argv: string[]): string {
+    const body = `pid=1:time=1:argv=${argv.map(b64).join(',')}`
+    return `\x1b]7577;${body}:mac=${createHash('sha256').update(`${body}:${String(token)}`, 'utf8').digest('hex')}\x1b\\`
+  }
+
+  it.each([
+    ['grok', ['--permission-mode', 'default'], 'grok-build'],
+    ['qwen', ['--approval-mode', 'default'], 'qwen-code'],
+    ['pi', ['-e'], 'pi']
+  ] as const)('%s starts on a conversation Astera names, asking', async (preset, asks, catalogId) => {
+    const { profileDir, cwd, root } = folders()
+    const { m, ptys } = managerOf(profileDir, [home(preset, 'ext_00000a01', path.join(root, 'acc'))], V)
+    const row = await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    const { args, opts } = ptys.opened[0]
+    expect((args as string[])[0]).toBe('--session-id')
+    expect((args as string[])[1]).toMatch(UUID)
+    expect((args as string[]).slice(2, 2 + asks.length)).toEqual(asks)
+    expect(opts.env).toMatchObject({ ASTERA_SESSION: row.id })
+    expect(m.record(row.id)).toMatchObject({ preset, status: 'osc7501', conversationId: (args as string[])[1] })
+    expect(row).toMatchObject({ agent: { id: catalogId }, sources: { status: 'osc7501', prompt: 'osc7501' } })
+    ptys.data(ptys.opened[0].id, osc('state=blocked:kind=permission'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+    ptys.exit(ptys.opened[0].id)
+    await m.resume(row.id, { callerBoxed: false })
+    expect((ptys.opened[1].args as string[]).slice(0, 2)).toEqual([preset === 'pi' ? '--session' : '--resume', (args as string[])[1]])
+  })
+
+  it('Pi is given the extension that asks, written before it starts, and none when it is to go on without asking', async () => {
+    const { profileDir, cwd, root } = folders()
+    fs.writeFileSync(path.join(root, 'orchestration-stub.md'), 'the guide')
+    const { m, ptys } = managerOf(profileDir, [home('pi', 'ext_00000a01', path.join(root, 'acc'))], { ...V, orchEnv: () => ({ cliPath: path.join(root, 'astera'), skillsPath: root }) })
+    const ask = path.join(terminalsDir(profileDir), 'pi', 'ask.js')
+    await m.create({ agentId: 'ext_00000a01', cwd, bypassPermissions: true }, { callerBoxed: false })
+    expect(ptys.opened[0].args).not.toContain('-e')
+    expect(fs.existsSync(ask)).toBe(false)
+    await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    expect((ptys.opened[1].args as string[]).slice(2, 4)).toEqual(['-e', ask])
+    expect(fs.readFileSync(ask, 'utf8')).toBe(PI_ASK_EXTENSION)
+    expect((ptys.opened[1].args as string[]).slice(4)).toEqual(['--skill', path.join(terminalsDir(profileDir), 'guide', '.agents', 'skills', 'astera-orchestration')])
+  })
+
+  it('Pi does not start without it', async () => {
+    const { profileDir, cwd, root } = folders()
+    fs.mkdirSync(terminalsDir(profileDir), { recursive: true })
+    fs.writeFileSync(path.join(terminalsDir(profileDir), 'pi'), 'a file where the folder goes')
+    const { m, ptys } = managerOf(profileDir, [home('pi', 'ext_00000a01', path.join(root, 'acc'))], V)
+    await errorOf(m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false }))
+    expect(ptys.opened).toEqual([])
+    expect(m.list()).toEqual([])
+  })
+
+  it('Kimi says itself which conversation it is on, and only with the token it was given', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m, ptys } = managerOf(profileDir, [home('kimi', 'ext_00000a01', path.join(root, 'acc'))], V)
+    const row = await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0]
+    expect(pty.args).not.toContain('--session')
+    expect(m.record(row.id)?.conversationId).toBeUndefined()
+    expect((await errorOf(m.resume(row.id, { callerBoxed: false }))).code).toBe('BUSY')
+    ptys.data(pty.id, comesBack('a file was printed', ['kimi', '-r', 'session_of-somebody-else']))
+    expect(m.record(row.id)?.conversationId).toBeUndefined()
+    const said = comesBack(pty.opts.env?.OSC7577_TOKEN, ['kimi', '-r', KIMI_ID])
+    ptys.data(pty.id, said.slice(0, 40))
+    ptys.data(pty.id, said.slice(40))
+    expect(m.record(row.id)?.conversationId).toBe(KIMI_ID)
+    expect(ptys.notes).toContainEqual([pty.id, { conversationId: KIMI_ID }])
+    ptys.exit(pty.id)
+    await m.resume(row.id, { callerBoxed: false })
+    expect((ptys.opened[1].args as string[]).slice(0, 2)).toEqual(['--session', KIMI_ID])
+    // Another run, another token
+    expect(ptys.opened[1].opts.env?.OSC7577_TOKEN).not.toBe(pty.opts.env?.OSC7577_TOKEN)
+    ptys.data(ptys.opened[1].id, comesBack(ptys.opened[1].opts.env?.OSC7577_TOKEN, ['kimi', '-r', 'session_the-next-one']))
+    expect(m.record(row.id)?.conversationId).toBe('session_the-next-one')
+  })
+
+  it('Kimi is found on its PATH on Windows, which it looks for itself on before it says that', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { m, ptys } = managerOf(profileDir, [home('kimi', 'ext_00000a01', path.join(root, 'acc'))], {
+      ...V,
+      platform: 'win32',
+      resolveCommand: async (r) => ({ ok: true, file: 'cmd.exe', args: ['/d', '/c', 'call', 'C:\\tools\\kimi.cmd', ...r.args] })
+    })
+    await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    expect(String(ptys.opened[0].opts.env?.PATH)).toContain('C:\\tools')
+  })
+
+  it('Kimi is not opened to ask on settings that have it run without asking', async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = path.join(root, 'acc')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, 'config.toml'), 'default_permission_mode = "auto"\n')
+    const { m, ptys } = managerOf(profileDir, [home('kimi', 'ext_00000a01', dir)], V)
+    const e = await errorOf(m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false }))
+    expect(e).toMatchObject({ code: 'COMMAND_REFUSED', agent: 'kimi work' })
+    expect(e.message).toContain('default_permission_mode')
+    await m.create({ agentId: 'ext_00000a01', cwd, bypassPermissions: true }, { callerBoxed: false })
+    expect(ptys.opened.map((o) => (o.args as string[])[0])).toEqual(['--auto'])
+  })
+
+  it('Kimi is given its first prompt once, when its input box is there', async () => {
+    const { profileDir, cwd, root } = folders()
+    const given: Array<[string, string]> = []
+    const { m, ptys } = managerOf(profileDir, [home('kimi', 'ext_00000a01', path.join(root, 'acc'))], { ...V, deliver: (id, text) => given.push([id, text]) })
+    const row = await m.create({ agentId: 'ext_00000a01', cwd, initialPrompt: 'Read x' }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    // As it starts: idle, and only then its question whether the folder can be trusted, which a space would answer
+    ptys.data(pty, osc('state=idle'))
+    ptys.data(pty, osc('state=blocked:kind=permission') + 'Trust this project?')
+    // Answered by the person: idle again, while what is typed goes nowhere
+    ptys.data(pty, osc('state=idle') + 'Preparing Kimi Code…')
+    expect(given).toEqual([])
+    ptys.data(pty, '\x1b[1mW\x1b[0m\x1b[1melcome to Ki')
+    ptys.data(pty, 'mi Code!\x1b[0m')
+    expect(given).toEqual([[row.id, 'Read x']])
+    ptys.data(pty, osc('state=working') + osc('state=done') + 'Welcome to Kimi Code!')
+    expect(given).toHaveLength(1)
+  })
+
+  it('a Kimi that ended before it could be given its first prompt leaves a word of it in the log', async () => {
+    const { profileDir, cwd, root } = folders()
+    const given: string[] = []
+    const logs: string[] = []
+    const { m, ptys } = managerOf(profileDir, [home('kimi', 'ext_00000a01', path.join(root, 'acc'))], { ...V, deliver: (_id, text) => given.push(text), log: (l) => logs.push(l) })
+    const row = await m.create({ agentId: 'ext_00000a01', cwd, initialPrompt: 'Read x' }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=idle'))
+    ptys.exit(ptys.opened[0].id)
+    expect(given).toEqual([])
+    expect(logs).toContain(`agent terminal ${row.id}: it ended before its first prompt could be given`)
+  })
+
+  // The person's own folder is theirs: a session on the PC's login starts without the guide
+  it.each(['grok', 'kimi'] as const)('%s on the PC login is started with nothing written to its folder', async (preset) => {
+    const { profileDir, cwd, root } = folders()
+    fs.writeFileSync(path.join(root, 'orchestration-stub.md'), '<!-- managed by Astera -->\nthe guide')
+    const pc = path.join(root, 'pc')
+    fs.mkdirSync(pc)
+    const agent: ExternalReviewer = { id: 'ext_00000a01', name: preset, command: preset, args: [...REVIEWER_PRESETS.find((p) => p.key === preset)!.args], preset }
+    const { m, ptys } = managerOf(profileDir, [agent], { ...V, homedir: () => pc, orchEnv: () => ({ cliPath: path.join(root, 'astera'), skillsPath: root }) })
+    await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    expect(ptys.opened).toHaveLength(1)
+    expect(fs.readdirSync(pc)).toEqual([])
+  })
+
+  // Measured: neither finds a skill in a folder added to its session
+  it.each(['grok', 'kimi'] as const)('%s finds the orchestration guide in its own folder, where a skill a person made is left alone', async (preset) => {
+    const { profileDir, cwd, root } = folders()
+    const [mine, theirs] = ['mine', 'theirs'].map((n) => path.join(root, n))
+    const at = (dir: string): string => path.join(dir, 'skills', 'astera-orchestration', 'SKILL.md')
+    fs.writeFileSync(path.join(root, 'orchestration-stub.md'), '<!-- managed by Astera -->\nthe guide')
+    fs.mkdirSync(path.dirname(at(theirs)), { recursive: true })
+    fs.writeFileSync(at(theirs), 'a skill of their own')
+    const { m, ptys } = managerOf(profileDir, [home(preset, 'ext_00000a01', mine), home(preset, 'ext_00000a02', theirs)], { ...V, orchEnv: () => ({ cliPath: path.join(root, 'astera'), skillsPath: root }) })
+    for (const agentId of ['ext_00000a01', 'ext_00000a02']) await m.create({ agentId, cwd }, { callerBoxed: false })
+    expect(fs.readFileSync(at(mine), 'utf8')).toBe('<!-- managed by Astera -->\nthe guide')
+    expect(fs.readFileSync(at(theirs), 'utf8')).toBe('a skill of their own')
+    expect(ptys.opened).toHaveLength(2)
+    // An older one of Astera's is brought up to date
+    fs.writeFileSync(at(mine), '<!-- managed by Astera -->\nan older guide')
+    await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    expect(fs.readFileSync(at(mine), 'utf8')).toBe('<!-- managed by Astera -->\nthe guide')
+  })
+
+  it("reads its last answer from its account's folder", async () => {
+    const { profileDir, cwd, root } = folders()
+    const dir = path.join(root, 'acc')
+    const { m } = managerOf(profileDir, [home('pi', 'ext_00000a01', dir)], { ...V, homedir: () => path.join(root, 'nowhere') })
+    const row = await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    expect(await m.lastAnswer(row.id)).toBeNull()
+    const id = m.record(row.id)?.conversationId
+    fs.mkdirSync(path.join(dir, 'sessions', 'w'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'sessions', 'w', `t_${id}.jsonl`), [{ type: 'session', id, cwd }, { type: 'message', id: 'a', parentId: null, message: { role: 'assistant', content: [{ type: 'text', text: ' the answer ' }] } }].map((x) => JSON.stringify(x)).join('\n'))
+    expect(await m.lastAnswer(row.id)).toBe('the answer')
+  })
+
+  it('an account runs on its own folder, and its first state is no news', async () => {
+    const { profileDir, cwd, root } = folders()
+    const told: AgentTerminalSignal[] = []
+    const { m, ptys } = managerOf(profileDir, [home('qwen', 'ext_00000a01', path.join(root, 'acc'))], V)
+    m.subscribe((_id, s) => told.push(s))
+    await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=blocked:kind=auth'))
+    expect(told).toEqual([{ state: 'waiting', prompt: 'question', alive: true, notify: false }])
+  })
+})
+
 // Copilot (design 2026-12-16): its conversation is named by the start, its state is the OSC 7501 it prints by itself, and
 // its sign-in, settings and folder trust are read from the folder its account runs on.
 describe('agent terminals: Copilot', () => {
@@ -894,7 +1091,7 @@ describe('agent terminals: Copilot', () => {
     if (o.settings !== undefined) fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(o.settings))
     return dir
   }
-  const account = (dir: string): ExternalReviewer => ({ ...COPILOT, id: 'ext_0000c0b2', name: 'work', ...copilotAccountFields(dir) })
+  const account = (dir: string): ExternalReviewer => ({ ...COPILOT, id: 'ext_0000c0b2', name: 'work', ...accountFields('copilot', dir) })
 
   it('starts on a conversation of its own name, which its record and its pty keep, and reads no status file', async () => {
     const { profileDir, cwd, root } = folders()
@@ -2240,6 +2437,20 @@ describe('agent terminals: a new terminal on a past conversation (release step 6
     }
   })
 
+  it('a Grok Build opens what its own version keeps, and nothing of the other', async () => {
+    for (const [v, store, major] of [['2.0.21', 'grok-v1', 2], ['1.0.112', 'grok-v2', 1], [null, 'grok-v1', null]] as const) {
+      const { profileDir, cwd } = folders()
+      const { m, ptys } = managerOf(profileDir, [GROK], { checkVersion: async () => ({ version: v, min: null, refusal: null }) })
+      const e = await errorOf(m.create({ agentId: GROK.id, cwd, conversation: { id: UUID, store } }, { callerBoxed: false }))
+      expect(e).toMatchObject(major === null ? { code: 'CONVERSATION_VERSION_UNKNOWN' } : { code: 'CONVERSATION_STORE_MISMATCH', details: { store, agentMajor: major } })
+      await noTrace(profileDir, m, ptys)
+    }
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [GROK], { checkVersion: async () => ({ version: '2.0.21', min: null, refusal: null }) })
+    await m.create({ agentId: GROK.id, cwd, conversation: { id: UUID, store: 'grok-v2' } }, { callerBoxed: false })
+    expect((ptys.opened[0].args as string[]).slice(0, 2)).toEqual(['--resume', UUID])
+  })
+
   it('an OpenCode whose version cannot be read is CONVERSATION_VERSION_UNKNOWN, after its second read, with nothing written', async () => {
     const { profileDir, cwd } = folders()
     const { m, ptys } = managerOf(profileDir, [OPENCODE], NONE)
@@ -2251,8 +2462,8 @@ describe('agent terminals: a new terminal on a past conversation (release step 6
   it("a store of the other agent is CONVERSATION_AGENT_MISMATCH, before anything is minted or written", async () => {
     const { profileDir, cwd } = folders()
     let minted = 0
-    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE, COPILOT], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
-    for (const [agentId, store] of [[AGY.id, 'opencode-v2'], [AGY.id, 'opencode-v1'], [AGY.id, 'copilot'], [OPENCODE.id, 'agy'], [COPILOT.id, 'agy'], [COPILOT.id, 'opencode-v2']] as const) {
+    const { m, ptys } = managerOf(profileDir, [AGY, OPENCODE, COPILOT, GROK], { ...V2, mintGateway: () => (minted++, { ASTERA_GATEWAY_TOKEN: 't', ASTERA_GATEWAY_GRANT: '' }) })
+    for (const [agentId, store] of [[AGY.id, 'opencode-v2'], [AGY.id, 'opencode-v1'], [AGY.id, 'copilot'], [OPENCODE.id, 'agy'], [COPILOT.id, 'agy'], [COPILOT.id, 'opencode-v2'], [GROK.id, 'qwen'], [COPILOT.id, 'grok-v1']] as const) {
       const e = await errorOf(m.create({ agentId, cwd, conversation: { id: store.startsWith('opencode') ? SES : UUID, store } }, { callerBoxed: false }))
       expect(e.code).toBe('CONVERSATION_AGENT_MISMATCH')
     }

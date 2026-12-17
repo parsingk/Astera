@@ -116,7 +116,7 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
     void save(next, asks ? { confirm: [id], secrets: [] } : undefined, ended)
   }
 
-  // An Antigravity or Copilot registration is an account Settings > 계정 lists too: main takes it out, and refuses while a session runs
+  // An agent with accounts of its own is an account Settings > 계정 lists too: main takes it out, and refuses while a session runs
   // on it
   const remove = async (r: ExternalReviewer): Promise<void> => {
     if (!isAccountPreset(presetOf(r))) {

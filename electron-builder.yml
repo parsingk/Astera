@@ -56,6 +56,15 @@ extraResources:
   # LICENSE 와 같은 이유로 extraFiles 가 아니라 extraResources 다(macOS 코드사인).
   - from: resources/font-licenses
     to: font-licenses
+  # What is bundled into out/main/pi-acp.js, the program a chat with Pi runs: their terms ask for their text beside a copy
+  - from: node_modules/pi-acp/LICENSE
+    to: licenses/pi-acp.txt
+  - from: node_modules/@agentclientprotocol/sdk/LICENSE
+    to: licenses/agentclientprotocol-sdk.txt
+  - from: node_modules/cross-spawn/LICENSE
+    to: licenses/cross-spawn.txt
+  - from: node_modules/zod/LICENSE
+    to: licenses/zod.txt
 mac:
   target:
     - target: dmg

@@ -1220,7 +1220,7 @@ and `--validate` with the Job's run configurations when it has any), then runs t
 earliest registered one that is logged in, the one `accounts list` marks `default: true`. With no
 account of that provider logged in it is a 2 that names the provider. When both flags are given,
 `--coordinator-account` wins.
-`--coordinator-agent <agentId>` has a registered Antigravity, Copilot or OpenCode agent (its `ext_` id from
+`--coordinator-agent <agentId>` has a registered agent that opens in a terminal (its `ext_` id from
 `agents list`) coordinate instead, in a terminal session the Astera Host starts when the Job runs. It
 goes with neither of those two flags nor `--agent-profile`, and a sandboxed session is refused.
 `--coordinator-kind chat` has the agent coordinate from a chat session the Host opens instead (terminal, the
@@ -1691,7 +1691,7 @@ the items in `error.details`. Running it twice changes nothing the second time. 
 
 **`agents list` names every agent Astera knows and the roles each may take.** The built-in ones come first in a fixed
 order: `claude` and `codex` (native, on your accounts), then `google-antigravity`, `deepseek-harness`, `opencode`,
-`gemini-cli` and `github-copilot-cli` (over ACP, on the agents registered in Settings › Agents). After them comes each
+`gemini-cli`, `github-copilot-cli`, `grok-build`, `kimi-code`, `qwen-code` and `pi` (over ACP, on the agents registered in Settings › Agents). After them comes each
 registered agent that matches no preset, as `custom.<ext id>`. Each row carries `kind`, `stage` (`stable`, `preview`
 or `legacy`), `notice` when there is one (Gemini CLI's says that Antigravity CLI is its successor), `instances` and
 `roles`. A native agent's instance holds every account of its provider; an ACP agent has one instance per
@@ -1773,7 +1773,7 @@ when it may not start, ending in its code (`NOT_INSTALLED` or `UNSUPPORTED_VERSI
 `AGENT_SECRET_MISSING`, `AGENT_TRUST_UNAVAILABLE`). A registration nobody confirmed is reported with `untrusted: true`
 and its program is not run, `--version` included. An agent with no registration is
 checked by the catalog's own launch command, such as `opencode acp`. An agent whose preset knows no way to ask (Gemini
-CLI, GitHub Copilot CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
+CLI, a custom one) has `version` null. Claude Code and Codex are checked in Settings › Accounts,
 and naming one is a 2. **`--probe` also starts each registration and opens an ACP session with it**, in an empty
 folder of its own that is removed afterwards, as **Test** does in Settings › Agents, and adds what it said as
 `probe`. It also keeps that result as the registration's `lastCheck`, as the app's **Test** does, so `agents list`
@@ -2587,8 +2587,8 @@ astera sessions resume --id acp_0123456789ab --checkpoint
 
 **`sessions create --agent <ext_id> --kind terminal` opens the agent's own terminal program instead**, a
 terminal agent session: the Host runs it in a pty, Astera open or closed, and answers its row once the
-program runs. Only Google Antigravity, GitHub Copilot and OpenCode open in a terminal; any other registration is a 2
-naming them, with `code` `UNSUPPORTED_AGENT`.
+program runs. Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi and OpenCode open in
+a terminal; any other registration is a 2 naming them, with `code` `UNSUPPORTED_AGENT`.
 
 ```sh
 astera sessions create --agent ext_0a1b2c3d --kind terminal --cwd . --title "build"
@@ -2599,7 +2599,8 @@ astera sessions resume --id agt_0123456789ab
 ```
 
 - The row is a `terminal` with no `accountId`, its id `agt_` and 12 hex. Its `state` is the one its agent
-  reports itself: Antigravity by OSC 7501 records and its statusLine file, Copilot by OSC 7501 records, OpenCode by Astera's status plugin.
+  reports itself: Antigravity by OSC 7501 records and its statusLine file, OpenCode by Astera's status plugin, and
+  every other one by OSC 7501 records.
   `sources` says where each comes from, and `none` when its start could not wire them (OpenCode run with
   a person's own config folder): such a session's state is `unknown`, and `sessions send --wait` to it is a
   6 before anything is typed.
@@ -2616,7 +2617,7 @@ astera sessions resume --id agt_0123456789ab
   and the conversation it last reported; one that is not running is a 6.
   An Antigravity terminal that ended while waiting out its usage limit answers stopped (`via` is
   `wait-ended`) instead, and the wait ends. **`sessions resume`** starts it
-  again in place on that conversation (Antigravity's `--conversation`, Copilot's `--session-id`, OpenCode's `--session`), with the
+  again in place on that conversation (with the agent's own flag for it), with the
   same id, folder and title. One that never reported a conversation is a 6 (start a new session), and so
   are one that runs and one whose registration is gone or no longer opens in a terminal. `--checkpoint`
   is a 2. From inside an agent session, only the session that started it stops or resumes it.

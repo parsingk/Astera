@@ -25,8 +25,8 @@ describe('agent accounts wiring', () => {
     }
   })
   it('an account is added by what the attached Host says it can start', () => {
-    expect(core).toContain('hostCannot: (preset, ownFolder) => hostCannotRun(preset, ownFolder)')
-    expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(preset, ownFolder\) => hostCannotRunAccount\(preset, ownFolder, hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}\)\)/)
+    expect(core.split('hostCannot: (preset, ownFolder, before) => hostCannotRun(preset, ownFolder, before)')).toHaveLength(3)
+    expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(preset, ownFolder, before\) => hostCannotRunAccount\(preset, ownFolder, hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}, before\)\)/)
   })
   // Final review M10: the S5c handlers had gone in between the S5b comment and the handler it describes
   it('each comment sits above its own handlers', () => {

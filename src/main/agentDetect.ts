@@ -1,11 +1,11 @@
-// Finds the seven agent programs (the answer is left for the Host in agent-search.json); of those only opencode is
-// registered, when nothing registers it yet (S5c): agy and copilot are added as accounts (agentAccounts.ts). Points a registration of its
+// Finds the agent programs of SEARCH_PROGRAMS (the answer is left for the Host in agent-search.json); of those only opencode is
+// registered, when nothing registers it yet (S5c): the others are added as accounts (agentAccounts.ts). Points a registration of its
 // own whose program moved at where it is now. Main's memory of the last
 // search; `state` never starts one (R4) but waits for one under way, and `peek` does neither. Never runs an agent:
 // `locate` asks the OS where a program is, `exists` checks a file,
 // and the only thing written is Astera's own app settings.
 import {
-  agyDefaultPath, commandExistsOf, detectedCommandOf, NONE_FOUND, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
+  commandExistsOf, defaultPathOf, detectedCommandOf, NONE_FOUND, withDetectedRegistrations, withRepointedRegistrations, TERMINAL_PRESET_ORDER,
   type AgentDetection, type TerminalPresetKey
 } from '../core/agents/detect'
 import { SEARCH_PROGRAMS, type AgentSearchRecord, type SearchProgram } from '../core/agents/agentSearch'
@@ -35,7 +35,9 @@ export interface AgentDetectionDeps {
   log(m: string): void
 }
 
-const PROGRAM: Record<TerminalPresetKey, 'agy' | 'copilot' | 'opencode'> = { antigravity: 'agy', copilot: 'copilot', opencode: 'opencode' }
+const PROGRAM: Record<TerminalPresetKey, Exclude<SearchProgram, 'claude' | 'codex'>> = {
+  antigravity: 'agy', copilot: 'copilot', grok: 'grok', kimi: 'kimi', qwen: 'qwen', pi: 'pi', opencode: 'opencode'
+}
 
 export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
   const newId = d.newId ?? newExternalReviewerId
@@ -51,13 +53,13 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
     } catch (e) {
       d.log(`agent search: the registrations could not be read (${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e)})`)
     }
-    return { presets: { antigravity: { ...presets.antigravity }, copilot: { ...presets.copilot }, opencode: { ...presets.opencode } }, commandExists, searchedAt }
+    return { presets: structuredClone(presets), commandExists, searchedAt }
   }
 
   const search = async (): Promise<AgentDetection> => {
     const found: Partial<Record<TerminalPresetKey, string>> = {}
     const next = { ...NONE_FOUND }
-    // All seven lookups start together: each one waits on a shell
+    // All the lookups start together: each one waits on a shell
     const ask = async (program: SearchProgram): Promise<string | null> => {
       try {
         return program === 'claude' || program === 'codex' ? await d.locateNative(program) : await d.locate(program)
@@ -72,8 +74,8 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
       const located = answers[i]
       if (program === 'claude' || program === 'codex') { programs[program] = located; return }
       let command = detectedCommandOf(located, d.platform, d.exists)
-      if (command === null && program === 'agy') {
-        const fallback = agyDefaultPath(d.platform, d.env)
+      if (command === null) {
+        const fallback = defaultPathOf(program, d.platform, d.env)
         if (fallback !== null && d.exists(fallback)) command = fallback
       }
       programs[program] = command

@@ -1,14 +1,16 @@
 import { describe, it, expect } from 'vitest'
 import type { ExternalReviewer } from '../settings/externalReviewers'
-import { accountDirOf, accountFields, isAccountPreset, isPcLogin, signInStep } from './agentAccount'
+import { presetOf } from '../settings/externalReviewers'
+import { ACCOUNT_PRESETS, ACCOUNT_ROOT, accountDirOf, accountFields, isAccountPreset, isPcLogin, signInStep, signsInInSession, type AccountPreset } from './agentAccount'
+import { catalogIdOf } from './catalog'
 
 const agent = (o: Partial<ExternalReviewer>): ExternalReviewer => ({ id: 'ext_00000001', name: 'n', command: 'copilot', args: ['--acp'], preset: 'copilot', ...o })
 const DIR = 'C:\\Users\\me\\.copilot-accounts\\work'
 
 describe('an agent account', () => {
-  it('is Antigravity\'s and Copilot\'s: OpenCode needs none', () => {
-    expect(isAccountPreset('antigravity')).toBe(true)
-    expect(isAccountPreset('copilot')).toBe(true)
+  it('is every terminal agent\'s but OpenCode\'s, which needs none', () => {
+    expect(ACCOUNT_PRESETS).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi'])
+    for (const p of ACCOUNT_PRESETS) expect(isAccountPreset(p), p).toBe(true)
     expect(isAccountPreset('opencode')).toBe(false)
     expect(isAccountPreset(null)).toBe(false)
   })
@@ -21,6 +23,25 @@ describe('an agent account', () => {
     const agy = agent({ command: 'agy', preset: 'antigravity', ...accountFields('antigravity', '/h/.antigravity-accounts/a') })
     expect(agy.args).toEqual(['acp', '--gemini_dir=/h/.antigravity-accounts/a'])
     expect(accountDirOf(agy)).toBe('/h/.antigravity-accounts/a')
+  })
+
+  // The variable that names each agent's folder (measured: grok 1.0.112 and 2.0.21, kimi 2.10.1, qwen 0.30.5, pi 1.10.0)
+  it.each<[AccountPreset, string, string, string[], string, string]>([
+    ['grok', 'grok', 'GROK_HOME', ['--permission-mode', 'default', 'agent', 'stdio'], '.grok-accounts', 'grok-build'],
+    ['kimi', 'kimi', 'KIMI_CODE_HOME', ['acp'], '.kimi-accounts', 'kimi-code'],
+    ['qwen', 'qwen', 'QWEN_HOME', ['--acp'], '.qwen-accounts', 'qwen-code'],
+    ['pi', 'pi', 'PI_CODING_AGENT_DIR', ['acp'], '.pi-accounts', 'pi']
+  ])('%s is started on a folder of its own by %s\'s %s', (preset, command, variable, args, root, catalogId) => {
+    const r = agent({ command, preset, ...accountFields(preset, '/h/x/work') })
+    expect(r.args).toEqual(args)
+    expect(r.env).toEqual([{ name: variable, secret: false, value: '/h/x/work' }])
+    expect(presetOf(r)).toBe(preset)
+    expect(accountDirOf(r)).toBe('/h/x/work')
+    expect(isPcLogin(r)).toBe(false)
+    expect(isPcLogin(agent({ command, preset, args, env: undefined }))).toBe(true)
+    expect(ACCOUNT_ROOT[preset]).toBe(root)
+    expect(catalogIdOf(r)).toBe(catalogId)
+    expect(signsInInSession(catalogId)).toBe(true)
   })
 
   it('one with no folder of its own is the PC\'s sign-in', () => {

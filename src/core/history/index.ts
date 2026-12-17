@@ -21,7 +21,7 @@ import {
 } from './projects'
 import { ScanProgress, type ScanProgressEvent } from './scanProgress'
 import { PREVIEW_TURNS, lastTurns } from './parser'
-import { agentEntryOf, agentProjectsOf, type AgentHistorySource } from '../agentHistory/sources'
+import { agentEntryOf, agentProjectsOf, type AgentHistorySource, type WatchedFolder } from '../agentHistory/sources'
 import type { AgentConversation } from '../agentHistory/types'
 
 // Paths compare through comparablePath (core/files/tree.ts): case folded on win32 and darwin, exact on linux.
@@ -146,7 +146,7 @@ export class HistoryIndex {
   private agentThrottles = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null }>()
   // The agent folders that were not there when their watch was tried: key → what to watch. Looked for again by refresh()
   // and by agentDirTimer, until each is watched.
-  private missingAgentDirs = new Map<string, { source: AgentHistorySource; dir: string; names: RegExp }>()
+  private missingAgentDirs = new Map<string, { source: AgentHistorySource; folder: WatchedFolder }>()
   private agentDirTimer: ReturnType<typeof setInterval> | null = null
   private agentStamp(): number {
     let n = 0
@@ -669,18 +669,36 @@ export class HistoryIndex {
     for (const source of this.agentSources) this.watchAgentSource(source, watch, log)
   }
 
-  /** A source's own folders, not recursive: the files that change when its list does. A folder that is
+  /** A source's own folders: the files that change when its list does. A folder that is
    *  not there yet is kept in missingAgentDirs and looked for again (refresh(), and a slow check while any is missing). */
   private watchAgentSource(source: AgentHistorySource, watch: typeof fsWatch, log: (m: string) => void): void {
-    for (const { dir, names } of source.watch()) this.watchAgentDir(source, dir, names, watch, log)
+    for (const folder of source.watch()) this.watchAgentDir(source, folder, watch, log)
     this.syncAgentDirTimer()
   }
 
   /** True when the folder is watched now. */
-  private watchAgentDir(source: AgentHistorySource, dir: string, names: RegExp, watch: typeof fsWatch, log: (m: string) => void): boolean {
+  private watchAgentDir(source: AgentHistorySource, folder: WatchedFolder, watch: typeof fsWatch, log: (m: string) => void): boolean {
+    const { dir, names, recursive } = folder
     const key = source.id + '\0' + dir
+    const id = dirIdentity(dir)
     try {
-      const w = watch(dir, {}, (_type, filename) => {
+      const w = watch(dir, recursive ? { recursive } : {}, (_type, filename) => {
+        // The folder itself went (watchedDir.ts): closed, or it would be told without a pause, and looked for again
+        if (filename !== null && namesAPath(String(filename))) {
+          if ((id === null || dirIdentity(dir) !== id) && this.watchers.includes(w)) {
+            log(`history: the watch on ${dir} closed: the folder was removed or replaced`)
+            this.watchers = this.watchers.filter((x) => x !== w)
+            try {
+              w.close()
+            } catch {
+              /* already gone */
+            }
+            this.missingAgentDirs.set(key, { source, folder })
+            this.syncAgentDirTimer()
+            this.agentStoreChanged(source)
+          }
+          return
+        }
         // A platform that cannot name the file might have changed any of them
         if (filename !== null && !names.test(String(filename))) return
         this.agentStoreChanged(source)
@@ -692,7 +710,7 @@ export class HistoryIndex {
       this.missingAgentDirs.delete(key)
       return true
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.missingAgentDirs.set(key, { source, dir, names })
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.missingAgentDirs.set(key, { source, folder })
       else {
         // A folder that is there but cannot be watched (EPERM, EMFILE) is not looked for again every check: logged once,
         // and the manual refresh stays the fallback
@@ -710,9 +728,9 @@ export class HistoryIndex {
     const watch = this.watchDeps.watch ?? fsWatch
     const log = this.watchDeps.log ?? ((m: string) => console.warn(m))
     const exists = this.watchDeps.exists ?? existsSync
-    for (const { source, dir, names } of [...this.missingAgentDirs.values()]) {
-      if (!exists(dir)) continue
-      if (this.watchAgentDir(source, dir, names, watch, log) && notify) this.agentStoreChanged(source)
+    for (const { source, folder } of [...this.missingAgentDirs.values()]) {
+      if (!exists(folder.dir)) continue
+      if (this.watchAgentDir(source, folder, watch, log) && notify) this.agentStoreChanged(source)
     }
     this.syncAgentDirTimer()
   }

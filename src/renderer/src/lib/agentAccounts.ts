@@ -1,13 +1,14 @@
-// What Settings › Accounts decides about the registered Antigravity, Copilot and OpenCode (S5c Task 8, R9): the registrations
+// What Settings › Accounts decides about the registered agents that open in a terminal (S5c Task 8, R9): the registrations
 // found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
 // makes. Node-free. Every result survives reviewerSettingsOf.
 import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import { accountDirOf } from '../../../core/agents/agentAccount'
+import { isHomePreset } from '../../../core/agents/homeAgents'
 import { registrationsForPreset } from '../../../core/agentTerminals/ids'
 import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
-import { TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
+import { DETECTED_NAME, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
-import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
+import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AccountUsage, AgentSignIn } from '../../../core/types'
 import type { AgentTerminalTab } from './agentTerminals'
 
@@ -22,7 +23,7 @@ export interface AgentAccountRowView {
 }
 
 /** The program each row's preset is read by (see presetOf) */
-const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', copilot: 'copilot', opencode: 'opencode' }
+const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', copilot: 'copilot', grok: 'grok', kimi: 'kimi', qwen: 'qwen', pi: 'pi', opencode: 'opencode' }
 
 export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): AgentAccountRowView[] {
   const rows: AgentAccountRowView[] = []
@@ -57,6 +58,13 @@ export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDete
 /** Why an agent's account was not taken out: the sessions still on it, or that the Host could not say (`titles` empty). */
 export const agentInUseText = (titles: readonly string[], t: (key: MessageKey, params?: MessageParams) => string): string =>
   titles.length > 0 ? t('account.agent.inUse', { titles: titles.join(', ') }) : t('account.agent.inUseUnknown')
+
+/** Under the removal of an agent's account with no log-out of its own: its sign-in stays, and how the person ends it. Qwen
+ *  Code has no command for that. Nothing for Antigravity, whose window has the log-out box, nor for OpenCode, no account. */
+export const agentSignOutNote = (r: ExternalReviewer, t: (key: MessageKey, params?: MessageParams) => string): string | undefined => {
+  const preset = presetOf(r)
+  return isHomePreset(preset) ? t(preset === 'qwen' ? 'account.agent.signInStays' : 'account.agent.logoutNote', { agent: DETECTED_NAME[preset] }) : undefined
+}
 
 /** What moves on as a session of an account nobody is signed in to does: a sign-in ends in that session, and one made by a
  *  code typed on a phone never takes the focus from the window. Empty while there is no such session. */

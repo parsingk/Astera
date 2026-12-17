@@ -5,6 +5,7 @@
 // reviewer's read-only policy, the switch to the `default` mode and the worker's permission decisions. See
 // ./permission.ts for the permission policy.
 import type { ProcLike } from '../sessions/proc'
+import type { AcpDialect } from './dialect'
 import { openAcpConnection, type AcpConnection, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import type { HandshakeFacts } from './handshake'
 import { JsonRpcError } from './jsonRpc'
@@ -121,6 +122,9 @@ export async function openAcpSession(a: {
   /** A worker (Phase 5 A1): the caller answers each permission request with the option id it picks (null cancels), and a
    *  write is the agent doing its work, not a violation. Absent: the reviewer's policy (reads only, a write ends it). */
   worker?: { decide(req: AcpPermissionRequest): Promise<string | null> }
+  /** The agent's own ways (dialect.ts), as a chat's connection takes them: its questions in words, and no work from one that
+   *  approves by itself and cannot be set to ask. */
+  dialect?: AcpDialect
 }): Promise<AcpSession> {
   const { log } = a
 
@@ -240,6 +244,7 @@ export async function openAcpSession(a: {
       cwd: a.cwd,
       clientVersion: a.clientVersion,
       open: { kind: 'new' },
+      ...(a.dialect !== undefined ? { dialect: a.dialect } : {}),
       log: (line) => {
         if (!notTranscribed(line)) log(line)
       },

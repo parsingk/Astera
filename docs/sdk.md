@@ -198,7 +198,7 @@ optional: `coordinator` (`{ provider: 'claude' }`, `{ provider: 'codex' }`, `{ a
 `{ agentId, workerAccountId? }`), `concurrency`, and
 `convergence` (`true` for the Host's repair defaults, or a policy), and `agentProfileId` (an agent profile's id or name:
 its Tasks run as that profile unless a Task names its own; it does not pick the coordinator). `{ agentId }` is a
-registered Antigravity, Copilot or OpenCode agent (its `ext_` id from `agents.list`) that coordinates instead of an account, and
+registered agent that opens in a terminal (its `ext_` id from `agents.list`), which coordinates instead of an account, and
 `workerAccountId` the Claude or Codex account its workers run on; without one the agent hands work only to registered
 agents. It takes no `agentProfileId` beside it. Such a Job carries `coordinatorAgentId` and `workerAccountId`, as one
 with an account carries `coordinatorAccountId`. An Astera without the `agent-coordinator` feature (an older one, or one that cannot start agent terminals) refuses
@@ -440,7 +440,8 @@ if (reviewer) await astera.tasks.create({ jobId, spec: 'Review the change', agen
 ### Agents
 
 `agents.list()` answers every agent Astera knows, as `astera agents list` does: the built-in ones in a fixed order
-(`claude`, `codex`, `google-antigravity`, `deepseek-harness`, `opencode`, `gemini-cli`, `github-copilot-cli`), then each
+(`claude`, `codex`, `google-antigravity`, `deepseek-harness`, `opencode`, `gemini-cli`, `github-copilot-cli`, `grok-build`,
+`kimi-code`, `qwen-code`, `pi`), then each
 agent registered in Settings › Agents that matches no preset, as `custom.<ext id>`. Each is an `Agent`: `agentId`,
 `name`, `kind` (`native` or `acp`), `stage`, `notice` when there is one, `instances` (a native agent's accounts, or the
 registrations of an ACP agent with their `ext_` id, command and arguments, never an environment value) and `roles`:

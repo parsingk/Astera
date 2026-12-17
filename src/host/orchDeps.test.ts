@@ -1242,7 +1242,7 @@ describe('an agent coordinator', () => {
       // A Host with no agent terminals or no specs folder starts no agent coordinator, and asks no app for one
       for (const over of [{ agentTerminals: undefined }, { specsDir: undefined }]) {
         const without = hostOrchDeps(base({ act, local, specsDir, agentTerminals: t, ...over }))
-        await expect(without.startCoordinator!(agent)).rejects.toThrow('Antigravity, Copilot or OpenCode coordinator')
+        await expect(without.startCoordinator!(agent)).rejects.toThrow('cannot start an agent coordinator')
       }
       expect(t.create).toHaveBeenCalledTimes(2)
       expect(act).not.toHaveBeenCalled()
@@ -1342,7 +1342,7 @@ describe('an agent coordinator', () => {
       let effects = 0
       const deps = hostOrchDeps(base({ act, local: fakeLocal(), specsDir, onEffect: () => void (effects += 1), agentTerminals: t }))
       const boxed = { runId: 'run_abcdefghijklmnop', cwd: 'D:/p', agentId: 'ext_0000a9a9', brief: 'B', sandbox: true } as unknown as CoordinatorStart
-      await expect(deps.startCoordinator!(boxed)).rejects.toThrow('an Antigravity, Copilot or OpenCode coordinator never starts in a sandbox')
+      await expect(deps.startCoordinator!(boxed)).rejects.toThrow('an agent coordinator never starts in a sandbox')
       expect(t.create).not.toHaveBeenCalled()
       expect(await fsp.readdir(specsDir)).toEqual([])
       expect(effects).toBe(0)

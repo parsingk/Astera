@@ -1,4 +1,4 @@
-// The history panel's side of an Antigravity, Copilot or OpenCode conversation: whose it is, which registrations can continue it, and
+// The history panel's side of a registered agent's conversation: whose it is, which registrations can continue it, and
 // the start that opens it again as a new terminal tab or, since round 3 (R10), a new chat tab (from the resume window a
 // Claude/Codex row opens too). Since release step 7 (Task 6), also the rows of the other kinds that window offers for any
 // conversation, and the start of one of them briefed by the conversation's continue memo.

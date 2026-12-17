@@ -554,7 +554,7 @@ app.whenReady().then(async () => {
       mainWindow = w
       return w
     },
-    createCore: () => createCore(app.getPath('userData'), app.getLocale(), { sandboxCheck: path.join(__dirname, 'sandbox-check.js') }),
+    createCore: () => createCore(app.getPath('userData'), app.getLocale(), { sandboxCheck: path.join(__dirname, 'sandbox-check.js'), piAcp: path.join(__dirname, 'pi-acp.js') }),
     log: (m) => console.log(m)
   })
   core = started.core

@@ -242,7 +242,7 @@ describe('core.ts builds the read-only list once and hands it to the twins and b
     expect(core).toMatch(/const claudeSandbox = claudeSandboxStart\(\{[\s\S]*?\n    linkLook: nodeLinkLook,\n    log: sessionsLog,\n/)
     expect(core).toMatch(/\{ \.\.\.defaultSpawnChecks\(sessionsLog\), hostSocketDir, appKeyFile, agentLogins, readOnly, linkLook: nodeLinkLook, codexExcludes \}/)
     // The registered accounts plus the folders on the disk now, so an unregistered folder's login file is named too
-    expect(core).toContain('[...agentLoginEntries({ homeDir: os.homedir(), accounts: [...accounts.list(), ...agentAccountFolders(os.homedir())] }), ...agyLoginEntries(os.homedir()), ...copilotLoginEntries(os.homedir())]')
+    expect(core).toContain('[...agentLoginEntries({ homeDir: os.homedir(), accounts: [...accounts.list(), ...agentAccountFolders(os.homedir())] }), ...agyLoginEntries(os.homedir()), ...homeLoginEntries(os.homedir())]')
     const chat = core.slice(core.indexOf('const chat = new ChatSessionManager({'), core.indexOf('// Lazy history'))
     expect(chat).toMatch(/\n    appKeyFile,\n    agentLogins,\n    readOnly,\n    linkLook: nodeLinkLook,\n/)
   })
@@ -272,7 +272,7 @@ describe('the Host hands its chat sessions the spawner’s read-only list and ap
   })
   it('the Host names the agents login files from accounts.json as it is at the ask (spawner.test.ts runs it), for the twins, the checks and the chats', () => {
     const spawner = readFileSync(path.join(here, '..', 'host', 'spawner.ts'), 'utf8')
-    expect(spawner).toMatch(/const agentLogins = \(\): DenyEntry\[\] => \[\.\.\.agentLoginEntries\(\{ homeDir, accounts: \[\.\.\.registeredAccounts\(\), \.\.\.agentAccountFolders\(homeDir\)\] \}\), \.\.\.agyLoginEntries\(homeDir\), \.\.\.copilotLoginEntries\(homeDir\)\]/)
+    expect(spawner).toMatch(/const agentLogins = \(\): DenyEntry\[\] => \[\.\.\.agentLoginEntries\(\{ homeDir, accounts: \[\.\.\.registeredAccounts\(\), \.\.\.agentAccountFolders\(homeDir\)\] \}\), \.\.\.agyLoginEntries\(homeDir\), \.\.\.homeLoginEntries\(homeDir\)\]/)
     expect(spawner).toMatch(/\n      readOnly,\n      agentLogins\n    \}/)
     expect(spawner).toMatch(/\n    appKeyFile,\n    agentLogins,\n    readOnly,\n    sandboxWarn,\n/)
   })

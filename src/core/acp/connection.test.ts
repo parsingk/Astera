@@ -527,6 +527,20 @@ describe('an agent that can approve by itself (the Copilot dialect)', () => {
   })
 })
 
+describe('a permission in an agent\'s own words', () => {
+  it('is asked as its dialect reads it, and answered with the option the agent offered', async () => {
+    const asks: AcpPermissionAsk[] = []
+    const permission = { toolCall: { toolCallId: '0:1', title: 'Bash', content: [{ type: 'content', content: { type: 'text', text: 'Requesting approval to Running: ls' } }] }, options: [{ optionId: 'approve_once', kind: 'allow_once' }, { optionId: 'reject', kind: 'reject_once' }] }
+    const { c, rec } = await start(
+      { turns: [[{ permission }, { stop: 'end_turn' }]] },
+      { dialect: dialectOf('kimi')!, onPermission: async (a) => { asks.push(a); return { outcome: 'selected', optionId: 'approve_once' } } }
+    )
+    await bounded(c.prompt('go'))
+    expect(asks[0].toolCall).toMatchObject({ toolCallId: '0:1', title: 'ls', kind: 'execute' })
+    expect(JSON.stringify(rec())).toContain('approve_once')
+  })
+})
+
 describe('openAcpConnection by session/load and session/resume', () => {
   it('load replays history as replaying updates, then later updates are live', async () => {
     const shown: HandshakeFacts[] = []
