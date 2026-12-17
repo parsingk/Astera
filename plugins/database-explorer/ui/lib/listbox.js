@@ -129,10 +129,11 @@
 
   /**
    * Wires a trigger button and a list element: the list opens below the trigger, the keyboard moves through it, a click
-   * or Enter picks, Escape or a click outside closes it, and the focus goes back to the trigger.
+   * or Enter picks, Escape or a click outside closes it, and the focus goes back to the trigger. `onOpen` hears each
+   * drawing of the open list (to place it); `signal` lets go of the page when the trigger is thrown away.
    * @param {HTMLElement} trigger
    * @param {HTMLElement} list
-   * @param {{ options: () => Array<{ label: string, extra?: Array<{ text: string, className: string }>, disabled?: boolean }>, selected: () => number, onPick: (i: number) => void }} o
+   * @param {{ options: () => Array<{ label: string, extra?: Array<{ text: string, className: string }>, disabled?: boolean }>, selected: () => number, onPick: (i: number) => void, onOpen?: () => void, signal?: AbortSignal }} o
    */
   function attach(trigger, list, o) {
     if (!list.id) list.id = `listbox-${++lists}`
@@ -150,7 +151,7 @@
     let typedAt = 0
     const labels = () => o.options().map((x) => (x.disabled ? null : x.label))
     const draw = () => {
-      const opts = o.options()
+      const opts = state.open ? o.options() : []
       state.count = opts.length
       list.replaceChildren(
         ...opts.map((x, i) => {
@@ -181,6 +182,7 @@
       )
       list.hidden = !state.open
       trigger.setAttribute('aria-expanded', String(state.open))
+      if (state.open) o.onOpen?.()
       if (state.open && state.active >= 0) {
         trigger.setAttribute('aria-activedescendant', `${list.id}-${state.active}`)
         list.children[state.active]?.scrollIntoView?.({ block: 'nearest' })
@@ -219,7 +221,7 @@
     })
     document.addEventListener('mousedown', (ev) => {
       if (state.open && !trigger.contains(/** @type {Node} */ (ev.target)) && !list.contains(/** @type {Node} */ (ev.target))) close()
-    })
+    }, o.signal ? { signal: o.signal } : undefined)
     draw()
     return { refresh: draw, close }
   }

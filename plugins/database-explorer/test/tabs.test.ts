@@ -75,3 +75,35 @@ describe('what a tab keeps of its statement', () => {
     expect(tabs.kept(what, '"\n'.repeat(5000), '')).toEqual({ ...what, long: true })
   })
 })
+
+// Structure editor design: a table's structure, a new table and a MySQL database's settings each in a tab of its own
+describe('a structure’s tab', () => {
+  const orders = { kind: 'structure', profileId: ID, database: 'shop', table: 'orders' }
+  const fresh = { kind: 'newtable', profileId: ID, database: 'shop', id: 'x1' }
+  const settings = { kind: 'database', profileId: ID, database: 'shop' }
+
+  it('keeps what it needs, and is not read without it', () => {
+    for (const what of [orders, { ...orders, draft: { revision: 'r', changes: {} } }, fresh, settings]) expect(tabs.placeOf({ view: 'tab', tab: { key: 'k', data: what } }).what, what.kind).toEqual(what)
+    for (const what of [{ ...orders, table: undefined }, { ...fresh, id: '' }, { ...settings, database: undefined }]) expect(tabs.placeOf({ view: 'tab', tab: { key: 'k', data: what } }).view, what.kind).toBe('both')
+  })
+
+  it('draws only that', () => {
+    for (const what of [orders, fresh, settings]) expect(tabs.parts({ view: 'tab', what }, 'mysql'), what.kind).toEqual({ schema: false, sql: false, redis: false, structure: true, open: null })
+    expect(tabs.parts({ view: 'both', what: null }, 'mysql').structure).toBe(false)
+    expect(tabs.parts({ view: 'tab', what: { ...orders, kind: 'table' } }, 'mysql').structure).toBe(false)
+    expect(tabs.parts({ view: 'tab', what: orders }, null).structure).toBe(false)
+  })
+
+  it('has a key of its own beside the rows’, whatever it keeps, and each new table one', () => {
+    const keys = [orders, { ...orders, kind: 'table' }, { ...orders, table: 'users' }, { ...orders, database: 'b' }, fresh, { ...fresh, id: 'x2' }, settings, { ...settings, database: 'b' }].map(tabs.keyOf)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(tabs.keyOf({ ...orders, drop: true, draft: { revision: 'r', changes: {} } })).toBe(tabs.keyOf(orders))
+  })
+
+  it('keeps its draft, says one too long was not kept, and lets go of one taken back', () => {
+    const draft = { revision: 'r1', changes: { table: { name: 'orders2' } } }
+    expect(tabs.keptDraft({ ...orders, long: true, drop: true }, draft)).toEqual({ ...orders, draft })
+    expect(tabs.keptDraft({ ...orders, draft }, null)).toEqual(orders)
+    expect(tabs.keptDraft(orders, { revision: 'r1', changes: { table: { comment: 'x'.repeat(20_000) } } })).toEqual({ ...orders, long: true })
+  })
+})

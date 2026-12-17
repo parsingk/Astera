@@ -145,12 +145,13 @@ class FakeDoc {
   createElement(tag: string): FakeEl {
     return new FakeEl(tag, this)
   }
-  addEventListener(_type: string, f: (e: unknown) => void): void {
+  addEventListener(_type: string, f: (e: unknown) => void, o?: { signal?: AbortSignal }): void {
     this.listeners.push(f)
+    o?.signal?.addEventListener('abort', () => (this.listeners = this.listeners.filter((x) => x !== f)))
   }
 }
 
-function page(names = ['MySQL reader', 'MySQL writer', 'Postgres', 'Redis']) {
+function page(names = ['MySQL reader', 'MySQL writer', 'Postgres', 'Redis'], more: object = {}) {
   const document = new FakeDoc()
   const { listbox: box } = loadUi(['lib/listbox.js'], { document })
   const trigger = document.createElement('button')
@@ -166,9 +167,10 @@ function page(names = ['MySQL reader', 'MySQL writer', 'Postgres', 'Redis']) {
     onPick: (i: number) => {
       picks.push(i)
       selected = i
-    }
+    },
+    ...more
   })
-  return { trigger, list, picks }
+  return { document, trigger, list, picks }
 }
 
 describe('the listbox on a page', () => {
@@ -190,6 +192,20 @@ describe('the listbox on a page', () => {
     expect(picks).toEqual([])
     trigger.press('p')
     expect(picks).toEqual([2])
+  })
+
+  // Structure editor design: its lists are made again with each row, hold hundreds of names, and lie over a table that scrolls
+  it('makes its options only while open, says when it opens, and lets go of the page with its signal', () => {
+    const gone = new AbortController()
+    let opened = 0
+    const { document, trigger, list } = page(undefined, { onOpen: () => opened++, signal: gone.signal })
+    expect([list.children.length, opened, document.listeners.length]).toEqual([0, 0, 1])
+    trigger.press('ArrowDown')
+    expect([list.children.length, opened]).toEqual([4, 1])
+    trigger.press('Escape')
+    expect([list.children.length, opened]).toEqual([0, 1])
+    gone.abort()
+    expect(document.listeners).toEqual([])
   })
 
   it('Space on an open list picks the option under the keyboard', () => {

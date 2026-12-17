@@ -9,11 +9,11 @@
 // textContent. Agents (plugin agent tools design §3 to §5): a connection is allowed for them in its form, a write an
 // agent asks for waits on a card here until the person runs or declines it, and the sidebar lists what agents asked of
 // the plugin in this project. Where the page is (plugin results in tabs, lib/tabs.js): the sidebar's view picks, and a
-// table's rows, a statement, an export, an import, a Redis's keys and an agent's write each open as a workbench tab of
-// this same page, which draws only that; the panel's own tab draws it all.
+// table's rows, its structure (structure.js), a statement, an export, an import, a Redis's keys and an agent's write each
+// open as a workbench tab of this same page, which draws only that; the panel's own tab draws it all.
 'use strict'
 ;(() => {
-  const { text, profiles, grid, context, listbox, copy, schemaFile, tabs } = globalThis.databaseExplorer
+  const { text, profiles, grid, context, listbox, copy, schemaFile, tabs, structure, structureTab } = globalThis.databaseExplorer
   const $ = (id) => document.getElementById(id)
   const bridge = window.astera
 
@@ -36,6 +36,7 @@
   let keepTimer = null
   /** A tab that has not finished starting: asked for again meanwhile, it does not start twice. */
   let starting = true
+  let startup = Promise.resolve()
   /** The plugin's other open pages (the sidebar's view and its tabs): told when one changes what another shows. */
   const bus = new BroadcastChannel('database-explorer')
   let projectKeyNow = 'none'
@@ -213,7 +214,7 @@
   }
   function deliver(id, job, m) {
     if (m.type === 'tx.open') job.open?.(m)
-    else if (m.type === 'import.progress') job.progress?.(m)
+    else if (m.type === 'import.progress' || m.type === 'structure.progress') job.progress?.(m)
     else if (m.type === 'job.end') {
       jobs.delete(id)
       job.end(m)
@@ -252,7 +253,10 @@
       // Marked production in another view while this one had it picked
       if (current !== null) {
         $('mode-write').hidden = current.production
-        $('production-banner').hidden = !current.production
+        const shown = tabs.parts(place, current.kind)
+        // A structure's tab says it in its own words, and closes its fields
+        $('production-banner').hidden = !current.production || shown.structure
+        if (shown.structure) void startup.then(() => editor.connection(current))
         if (current.production && mode === 'write') setMode('read')
       } else if (place.view === 'tab') {
         // Deleted in the sidebar: the tab has nothing left to ask
@@ -478,9 +482,10 @@
     $('conn-server').textContent = p === null ? '' : t('notConnected')
     $('connect').hidden = p === null
     $('disconnect').hidden = true
-    $('production-banner').hidden = p === null || !p.production
     const shown = tabs.parts(place, p === null ? null : p.kind)
+    $('production-banner').hidden = p === null || !p.production || shown.structure
     $('sql').hidden = !shown.sql
+    $('structure').hidden = !shown.structure
     $('schema').hidden = !shown.schema
     $('redis').hidden = !shown.redis
     $('new-query').hidden = shown.open === null
@@ -583,15 +588,23 @@
     // As many rows as one answer holds; `cut` when there were more
     return { rows: a.rows, cut: a.cut === true }
   }
+  /** Whether a tab of its own can be opened (Astera 1.5.12); and whether a database's structure can be changed. */
+  const canOpen = () => typeof bridge.panels?.open === 'function'
+  const changeable = (database) => !current.production && !structure.isSystem(current.kind, database)
   /** A row of the list: a database (a button that says whether its tables are open under it) or a table. Right-click,
-   *  the context-menu key or Shift+F10 opens its menu (the rows, the SELECT of `ctx.rows`, Export), and a double-click on a
-   *  table or view reads its first rows. */
+   *  the context-menu key or Shift+F10 opens its menu (the rows, the SELECT of `ctx.rows`, the structure of
+   *  `ctx.structure`, Export), and a double-click on a table or view reads its first rows. */
   function treeRow(kind, name, onclick, title, ctx) {
     const b = el('button', { type: 'button', title: title ?? name, onclick })
     if (kind === 'db') b.append(icon('down', 'chev'))
     b.append(icon(kind, 'ico'), el('span', { className: 'label', text: name }))
     if (kind === 'db') b.setAttribute('aria-expanded', 'false')
     const row = el('li', {}, [b])
+    if (kind === 'db' && canOpen() && changeable(name)) row.append(el('button', { type: 'button', className: 'icon-btn row-open db-add', title: t('menuNewTable'), ariaLabel: `${t('menuNewTable')}: ${name}`, onclick: () => openNewTable(name) }, [icon('plus')]))
+    if (ctx?.structure) {
+      const said = structureLabel(ctx.database)
+      row.append(el('button', { type: 'button', className: 'icon-btn row-open before', title: said, ariaLabel: `${said}: ${name}`, onclick: () => openStructure(ctx.structure) }, [icon('sliders')]))
+    }
     if (ctx?.rows) {
       b.addEventListener('dblclick', () => showRows(ctx.rows, true))
       row.append(el('button', { type: 'button', className: 'icon-btn row-open', title: t('menuRows'), ariaLabel: `${t('menuRows')}: ${name}`, onclick: () => showRows(ctx.rows, true) }, [icon('play')]))
@@ -631,9 +644,13 @@
           [icon(iconName), el('span', { className: 'name', text })]
         )
       ])
+    const change = canOpen() && changeable(ctx.database)
     menu.replaceChildren(
       ...(ctx.rows ? [item('play', t('menuRows'), () => showRows(ctx.rows, true)), item('edit', t(place.view === 'side' ? 'menuSelectTab' : 'menuSelect'), () => showRows(ctx.rows, false))] : []),
-      item('export', t('menuExport'), () => void openExport(ctx))
+      ...(ctx.structure ? [item('sliders', structureLabel(ctx.database), () => openStructure(ctx.structure))] : []),
+      ...(!ctx.rows && change ? [item('plus', t('menuNewTable'), () => openNewTable(ctx.database)), ...(current.kind === 'mysql' ? [item('sliders', t('menuSettings'), () => openSettings(ctx.database))] : [])] : []),
+      item('export', t('menuExport'), () => void openExport(ctx)),
+      ...(ctx.structure && change ? [item('trash', t('menuDropTable'), () => openStructure(ctx.structure, true))] : [])
     )
     menu.hidden = false
     treeMenuFor = button
@@ -670,11 +687,20 @@
       else button?.removeAttribute('aria-current')
     }
   }
-  async function loadTables(database) {
+  /** Reads an open database's tables again, and the picked table's columns, after its structure changed in a tab. */
+  async function refreshTables(database) {
+    const row = [...$('schema-tree').children].find((li) => li.querySelector('.label')?.textContent === database)
+    if (!row || row.querySelector('ul') === null) return
+    const table = schemaState.database === database && !$('schema-table').hidden ? schemaState.table : null
+    await loadTables(database, true)
+    const again = [...row.querySelectorAll('ul .label')].find((x) => x.textContent === table)
+    if (again) again.closest('button').click()
+  }
+  async function loadTables(database, again = false) {
     const tree = $('schema-tree')
     const row = [...tree.children].find((li) => li.querySelector('.label')?.textContent === database)
     // A click on the open database closes it
-    if (row && row.querySelector('ul') !== null) {
+    if (!again && row && row.querySelector('ul') !== null) {
       row.querySelector('ul').remove()
       row.querySelector('button').setAttribute('aria-expanded', 'false')
       return
@@ -692,7 +718,15 @@
     if (!row) return
     row.querySelector('button').setAttribute('aria-expanded', 'true')
     // A table's menu exports it alone; a view's, its database (a view goes with the tables it reads)
-    const tables = el('ul', {}, r.rows.map(([name, type]) => treeRow('table', name, () => void loadTable(database, name), type, /BASE TABLE/i.test(String(type)) ? { database, table: name, rows: { database, table: name } } : { database, rows: { database, table: name } })))
+    const tables = el(
+      'ul',
+      {},
+      r.rows.map(([name, type]) => {
+        const isTable = /BASE TABLE/i.test(String(type))
+        const ctx = { database, rows: { database, table: name }, ...(isTable ? { table: name } : {}), ...(isTable && canOpen() ? { structure: { database, table: name } } : {}) }
+        return treeRow('table', name, () => void loadTable(database, name, isTable), type, ctx)
+      })
+    )
     if (r.cut) tables.append(el('li', { className: 'note small', text: t('schemaCut') }))
     row.append(tables)
     $('schema-table').hidden = true
@@ -711,7 +745,7 @@
     if (runNow) void run(undefined, true)
     else $('sql-text').focus()
   }
-  async function loadTable(database, table) {
+  async function loadTable(database, table, isTable) {
     const cols = await schemaLevel('columns', database, table)
     const idx = await schemaLevel('indexes', database, table)
     if (cols === null || idx === null) return
@@ -719,6 +753,8 @@
     if (tables) markPicked(tables, table)
     schemaState = { database, table, columns: cols.rows, indexes: idx.rows }
     $('schema-table-name').textContent = `${database}.${table}`
+    $('schema-structure').hidden = !isTable || !canOpen()
+    $('schema-structure-label').textContent = structureLabel(database)
     const lines = [...cols.rows.map((c) => c.slice(0, 3).join('  ')), '', ...idx.rows.map((i) => i.join('  '))]
     if (cols.cut || idx.cut) lines.push('', t('schemaCut'))
     $('schema-cols').textContent = lines.join('\n')
@@ -742,6 +778,40 @@
     await bridge.storage.set(K.queries, n).catch(() => {})
     await openTab({ kind: 'query', profileId: p.id, n, id: profiles.newId(random), ...(sql !== undefined ? { sql } : {}) }, t('queryTab', { n }), p.name)
   }
+  const structureLabel = (database) => t(changeable(database) ? 'menuStructure' : 'menuStructureView')
+  /** A table's structure in its own tab, with the card of its drop up when `drop`. */
+  function openStructure(at, drop = false) {
+    void openTab({ kind: 'structure', profileId: current.id, database: at.database, table: at.table, ...(drop ? { drop: true } : {}) }, t('st.tabTitle', { table: at.table }), at.database)
+  }
+  function openNewTable(database) {
+    void openTab({ kind: 'newtable', profileId: current.id, database, id: profiles.newId(random) }, t('menuNewTable'), database)
+  }
+  function openSettings(database) {
+    void openTab({ kind: 'database', profileId: current.id, database }, t('st.settingsTab', { database }), current.name)
+  }
+  const editor = structureTab.create({
+    root: $('structure'),
+    el,
+    icon,
+    t: (key, params) => t(key, params),
+    number: (n) => n.toLocaleString(lang),
+    call,
+    problem,
+    say: showStatus,
+    track,
+    viewId,
+    keptDraft: tabs.keptDraft,
+    newPlace: (what, change = {}) => {
+      place.what = what
+      bridge.panels.update({ ...change, data: what }).catch(() => {})
+      renderTabConn()
+    },
+    tell: (profileId, database) => bus.postMessage({ type: 'schema', profileId, database }),
+    restart: () => {
+      clearAlert()
+      void startTab()
+    }
+  })
   function openFromSide() {
     if (current === null) return
     if (current.kind === 'redis') void openTab({ kind: 'redis', profileId: current.id }, t('keysTab'), current.name)
@@ -761,8 +831,9 @@
    *  wrote waits for Run. */
   async function startTab() {
     starting = true
+    startup = startFor(place.what)
     try {
-      await startFor(place.what)
+      await startup
     } finally {
       starting = false
     }
@@ -798,9 +869,10 @@
     else if (what.kind === 'export') void openExport(place.what)
     else if (what.kind === 'import') void refreshImportStatus()
     else if (what.kind === 'redis') void scanKeys('0')
+    else if (tabs.parts(place, p.kind).structure) await editor.start(p, place.what)
   }
-  /** This tab asked for again in the sidebar: an export is made of what was asked now; any other tab is as it was left, and
-   *  a table whose rows never came is read again. */
+  /** This tab asked for again in the sidebar: an export is made of what was asked now, and a structure's tab may be asked to
+   *  drop its table; any other tab is as it was left, and a table whose rows never came is read again. */
   function openedAgain(tab) {
     const next = tabs.placeOf({ view: 'tab', tab })
     if (place.view !== 'tab' || next.view !== 'tab' || next.what.kind !== place.what.kind) return
@@ -808,6 +880,10 @@
       place.what = next.what
       bridge.panels.update({ data: next.what }).catch(() => {})
       if (!starting) void openExport(next.what)
+      return
+    }
+    if (next.what.kind === 'structure') {
+      void startup.then(() => (connected ? editor.again(next.what) : startTab()))
       return
     }
     if (!starting && next.what.kind === 'table' && result === null && statementJob === null && (!connected || place.what.sql === undefined)) void startTab()
@@ -2047,6 +2123,7 @@
     $('mode-write').addEventListener('click', () => setMode('write'))
     listbox.rove($('mode-seg'), '[role=radio]', { vertical: false, onMove: (b) => setMode(b.id === 'mode-write' ? 'write' : 'read') })
     $('schema-load').addEventListener('click', () => void loadSchema())
+    $('schema-structure').addEventListener('click', () => openStructure(schemaState))
     $('schema-fold').addEventListener('click', () => {
       const open = $('schema-body').hidden
       $('schema-body').hidden = !open
@@ -2185,7 +2262,10 @@
     })
     bus.onmessage = ({ data }) => {
       if (data.type === 'profiles') void loadProfiles()
-      else if (data.type === 'schema' && place.view !== 'tab' && current !== null && current.id === data.profileId) void loadSchema()
+      else if (data.type === 'schema' && place.view !== 'tab' && current !== null && current.id === data.profileId) {
+        if (data.database !== undefined) void refreshTables(data.database)
+        else void loadSchema()
+      }
     }
     setInterval(renew, RENEW_MS)
     document.addEventListener('visibilitychange', () => {
@@ -2222,6 +2302,7 @@
     if (place.view === 'side') $('side-slot').append($('alert'), $('agent-elsewhere'), $('agent-requests'), $('agent-more'), $('status'))
     if (place.view === 'tab') {
       if (place.what.kind === 'table' || place.what.kind === 'query') $('sql').querySelector('.toolbar').prepend($('tab-conn'))
+      else if (tabs.parts(place, 'mysql').structure) editor.slot().prepend($('tab-conn'))
       bridge.panels.onOpen(openedAgain)
     }
     $('layout').hidden = false

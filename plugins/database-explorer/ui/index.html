@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <title>Database</title>
     <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="structure.css" />
     <script src="lib/text.js" defer></script>
     <script src="lib/profiles.js" defer></script>
     <script src="lib/grid.js" defer></script>
@@ -12,6 +13,8 @@
     <script src="lib/copy.js" defer></script>
     <script src="lib/schemaFile.js" defer></script>
     <script src="lib/tabs.js" defer></script>
+    <script src="lib/structure.js" defer></script>
+    <script src="structure.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
@@ -35,6 +38,9 @@
       <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" /></symbol>
       <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V5M8 9l4-4 4 4M5 16v3h14v-3" /></symbol>
       <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 16v3h14v-3" /></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-3" /></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
     </svg>
 
@@ -126,7 +132,11 @@
             <ul id="schema-tree" class="tree"></ul>
             <p id="schema-cut" class="note small" data-text="schemaCut" hidden>The list is long: only its first part is shown.</p>
             <div id="schema-table" class="cols" hidden>
-              <div id="schema-table-name" class="cols-title"></div>
+              <div class="cols-title">
+                <span id="schema-table-name"></span>
+                <span class="grow"></span>
+                <button id="schema-structure" type="button" class="small" hidden><svg class="i"><use href="#i-sliders" /></svg><span id="schema-structure-label"></span></button>
+              </div>
               <pre id="schema-cols"></pre>
             </div>
           </div>
@@ -217,6 +227,8 @@
           </div>
           <p class="note faint small" data-text="analyzeNote">Explain analyze runs the statement.</p>
         </section>
+
+        <section id="structure" class="structure" hidden></section>
 
         <section id="redis" class="work" hidden>
           <div class="toolbar">

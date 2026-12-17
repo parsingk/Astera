@@ -1,7 +1,7 @@
 // Where the page is drawn and what it draws there (plugin results in tabs). The sidebar holds what a person picks from:
-// the connections, the schema, what agents did. A table's rows, a statement, an export, an import, a Redis's keys and a
-// write an agent asked for each open as a workbench tab of this panel (`panels.open`), which hands the page back what it
-// is for. The panel's own tab, and an Astera older than 1.5.12 (whose context says no view), draw it all side by side.
+// the connections, the schema, what agents did. A table's rows, its structure, a new table, a database's settings, a
+// statement, an export, an import, a Redis's keys and a write an agent asked for each open as a workbench tab of this
+// panel (`panels.open`), which hands the page back what it is for. The panel's own tab, and an Astera older than 1.5.12 (whose context says no view), draw it all side by side.
 // A classic script with no DOM: tested in Node.
 'use strict'
 ;(() => {
@@ -15,8 +15,15 @@
     export: (d) => isText(d.database),
     import: () => true,
     redis: () => true,
-    agent: (d) => isText(d.request)
+    agent: (d) => isText(d.request),
+    structure: (d) => isText(d.database) && isText(d.table),
+    newtable: (d) => isText(d.database) && isText(d.id),
+    database: (d) => isText(d.database)
   }
+  const STRUCTURES = ['structure', 'newtable', 'database']
+  /** The kinds whose key names their database, and their table. */
+  const BY_DATABASE = ['table', 'export', ...STRUCTURES]
+  const BY_TABLE = ['table', 'structure']
 
   /** The view this page is in, `side`, `tab` (with what the tab is for) or `both`, from window.astera.context(). */
   function placeOf(ctx) {
@@ -27,7 +34,7 @@
   }
 
   /** The parts a view draws for a connection of `dbKind` (null with none picked): the schema list, the statement box, the
-   *  Redis keys, and what the sidebar's button opens. */
+   *  Redis keys, the structure editor, and what the sidebar's button opens. */
   function parts(place, dbKind) {
     const kind = place.view === 'tab' ? place.what.kind : null
     const sql = dbKind !== null && dbKind !== 'redis'
@@ -36,6 +43,7 @@
       schema: sql && place.view !== 'tab',
       sql: sql && (both || kind === 'table' || kind === 'query'),
       redis: dbKind === 'redis' && (both || kind === 'redis'),
+      structure: sql && STRUCTURES.includes(kind),
       open: place.view !== 'side' || dbKind === null ? null : sql ? 'query' : 'redis'
     }
   }
@@ -55,7 +63,7 @@
   }
   /** The key a tab is opened under: the same thing opened again comes back to its tab. */
   const keyOf = (what) =>
-    `${what.kind}:${what.profileId}:${hash(JSON.stringify([what.kind === 'table' || what.kind === 'export' ? what.database : '', what.kind === 'table' ? what.table : '', what.request ?? '', what.id ?? '']))}`
+    `${what.kind}:${what.profileId}:${hash(JSON.stringify([BY_DATABASE.includes(what.kind) ? what.database : '', BY_TABLE.includes(what.kind) ? what.table : '', what.request ?? '', what.id ?? '']))}`
 
   /** What the tab keeps for the next start: what it is for, with the statement in its box when that is not the one the tab
    *  starts with (`first`). `long` says the statement was too long to keep. */
@@ -65,5 +73,12 @@
     return JSON.stringify(sql).length > KEPT_MAX - JSON.stringify(rest).length ? { ...rest, long: true } : { ...rest, sql }
   }
 
-  ;(globalThis.databaseExplorer ??= {}).tabs = { placeOf, parts, keyOf, kept }
+  /** What a structure's tab keeps: its draft (the changes, and the revision they were made on), or `long` for one too long. */
+  function keptDraft(what, draft) {
+    const { draft: _draft, long: _long, drop: _drop, ...rest } = what
+    if (draft === null) return rest
+    return JSON.stringify(draft).length > KEPT_MAX - JSON.stringify(rest).length ? { ...rest, long: true } : { ...rest, draft }
+  }
+
+  ;(globalThis.databaseExplorer ??= {}).tabs = { placeOf, parts, keyOf, kept, keptDraft }
 })()
