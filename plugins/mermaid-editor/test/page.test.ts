@@ -13,10 +13,10 @@ const LIBS = ['lib/text.js', 'lib/doc.js', 'lib/preview.js', 'lib/svg.js', 'lib/
 const scripts = (): string[] => ['panel.js', ...readdirSync(path.join(ui, 'lib')).map((f) => `lib/${f}`)]
 
 describe('the Mermaid editor’s page', () => {
-  it('loads Mermaid, then the modules, then the panel, in order and deferred', () => {
+  it('loads the modules, then the panel, in order and deferred', () => {
     const page = read('index.html')
     const tags = [...page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
-    expect(tags.map((t) => /\bsrc="([^"]+)"/.exec(t[1])?.[1])).toEqual(['vendor/mermaid.min.js', ...LIBS, 'panel.js'])
+    expect(tags.map((t) => /\bsrc="([^"]+)"/.exec(t[1])?.[1])).toEqual([...LIBS, 'panel.js'])
     for (const t of tags) {
       expect(t[1]).toMatch(/\bdefer\b/)
       expect(t[1]).not.toMatch(/\btype=/)
@@ -28,9 +28,18 @@ describe('the Mermaid editor’s page', () => {
     // An icon's <use href="#…"> names a symbol of the page itself
     const named = [...read('index.html').matchAll(/(?:src|href)="([^"#][^"]*)"/g)].map((m) => m[1])
     expect(named).toContain('panel.css')
-    for (const file of named.filter((n) => !n.startsWith('vendor/'))) expect(existsSync(path.join(ui, file)), file).toBe(true)
+    for (const file of named) expect(existsSync(path.join(ui, file)), file).toBe(true)
     // vendor/ is what the build writes (scripts/build.mjs), ignored by git
-    expect(named.filter((n) => n.startsWith('vendor/'))).toEqual(['vendor/mermaid.min.js'])
+    expect(read('panel.js')).toContain("tag.src = 'vendor/mermaid.min.js'")
+  })
+
+  // The real app showed an empty sidebar for seconds the first time: one button waited for 5.5 MB of Mermaid
+  it('reads Mermaid where a diagram is drawn, never for the sidebar’s one button', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/if \(place !== 'side'\) void library\(\)\.catch\(/)
+    expect(js).toMatch(/await library\(\)\s*(?:if \(![^\n]*\n\s*)?const out = await mermaid\.render\(id, source\)/)
+    expect(js).toContain("note(t('drawing'))")
+    expect(js.match(/\bmermaid\.(?:initialize|render)\(/g)).toHaveLength(2)
   })
 
   it('keeps to what a plugin page may do', () => {
@@ -75,8 +84,10 @@ describe('Mermaid Editor’s page in the app’s theme', () => {
   it('initializes Mermaid from themeConfig and renders again on astera:themechange', () => {
     const js = read('panel.js')
     expect(js).not.toContain('mermaid.initialize({ ...preview.MERMAID_CONFIG })')
-    expect(js.split('mermaid.initialize(preview.themeConfig(themeValue))').length - 1).toBe(2)
-    expect(js).toMatch(/window\.addEventListener\('astera:themechange', \(\) => \{\s*mermaid\.initialize\(preview\.themeConfig\(themeValue\)\)\s*void render\(\)/)
+    expect(js).toContain('const themed = () => mermaid.initialize(preview.themeConfig(themeValue))')
+    // When Mermaid arrives, and again for each theme picked after it
+    expect(js).toMatch(/tag\.addEventListener\('load', \(\) => \{\s*read = true\s*themed\(\)/)
+    expect(js).toMatch(/window\.addEventListener\('astera:themechange', \(\) => \{\s*if \(read\) themed\(\)\s*void render\(\)/)
   })
 
   // Mac check 2026-12-08: a second press while Astera's file window was open showed Astera's English sentence

@@ -7,6 +7,8 @@ the window's full width; several files can be open side by side, and one open al
 tab opens another tab. The panel's own tab (the command "Open Mermaid editor", or the button on the sidebar's title row)
 opens a file in place, as before. On an Astera older than 1.5.12 the sidebar draws the editor as before.
 
+Mermaid itself, 5.5 MB, is read where a diagram is drawn, so the sidebar's button does not wait for it.
+
 ## 0.2.1
 
 The rail button shows a diagram icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.

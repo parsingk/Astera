@@ -188,6 +188,29 @@
     renderTimer = setTimeout(() => void render(), delay)
   }
 
+  /** Mermaid itself, 5.5 MB, read once and where a diagram is drawn: the sidebar's view, one button, never waits for it. */
+  let reading = null
+  let read = false
+  function library() {
+    reading ??= new Promise((resolve, reject) => {
+      const tag = document.createElement('script')
+      tag.src = 'vendor/mermaid.min.js'
+      tag.addEventListener('load', () => {
+        read = true
+        themed()
+        resolve()
+      })
+      tag.addEventListener('error', () => {
+        reading = null
+        tag.remove()
+        reject(new Error('vendor/mermaid.min.js'))
+      })
+      document.head.append(tag)
+    })
+    return reading
+  }
+  const themed = () => mermaid.initialize(preview.themeConfig(themeValue))
+
   async function render() {
     if (state === null || state.index < 0) {
       latest.next()
@@ -210,6 +233,8 @@
     const token = latest.next()
     const id = `mermaid-${token}`
     try {
+      if (!read) note(t('drawing'))
+      await library()
       const out = await mermaid.render(id, source)
       if (!latest.isLatest(token)) return
       const parsed = new DOMParser().parseFromString(out.svg, 'image/svg+xml')
@@ -575,10 +600,9 @@
    *  is the whole panel, in English. */
   async function start() {
     label()
-    mermaid.initialize(preview.themeConfig(themeValue))
     // The person picked another theme: the diagram is drawn again in its colours
     window.addEventListener('astera:themechange', () => {
-      mermaid.initialize(preview.themeConfig(themeValue))
+      if (read) themed()
       void render()
     })
     blockBox = listbox.attach($('block'), $('block-list'), {
@@ -626,6 +650,8 @@
     label()
     show()
     applyZoom()
+    // Read ahead of the first file; one that failed is read again, and said, when a diagram is drawn
+    if (place !== 'side') void library().catch(() => undefined)
   }
 
   void start()
