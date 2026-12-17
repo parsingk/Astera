@@ -55,6 +55,7 @@ import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
 import { defaultCwdProbe, setProbeLog } from '../core/sessions/pathProbe'
 import { usePiAdapter } from '../core/acp/piAdapter'
+import { defaultSpawnChecks } from '../core/sessions/manager'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -235,7 +236,7 @@ async function main(): Promise<void> {
   const log = openHostLog({ path: process.env.ASTERA_HOST_LOG ?? path.join(profileDir, 'host', 'host.log') })
   // Path probes that time out (an offline drive on PATH, or a session folder on one) are told here.
   setProbeLog((m) => log.write(m))
-  usePiAdapter({ script: path.join(__dirname, 'pi-acp.js'), dir: profilePaths(profileDir).agentTerminals })
+  usePiAdapter({ script: path.join(__dirname, 'pi-acp.js'), dir: profilePaths(profileDir).agentTerminals, gitBash: defaultSpawnChecks((m) => log.write(m)).gitBash })
   // Final review C1, the belt: a rejection nobody handled is logged and never ends the Host (and every
   // session in it). Each path keeps its own catch; this only keeps a miss from being fatal.
   logUnhandledRejections(process, log)

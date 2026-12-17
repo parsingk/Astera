@@ -351,7 +351,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
   // here. Set as the probe log too, so the terminal's shell lookup writes to the same place.
   const sessionsLog = lineLog(path.join(userDataDir, 'sessions.log'))
   setProbeLog(sessionsLog)
-  if (paths?.piAcp !== undefined) usePiAdapter({ script: paths.piAcp, dir: profilePaths(userDataDir).agentTerminals })
+  if (paths?.piAcp !== undefined) usePiAdapter({ script: paths.piAcp, dir: profilePaths(userDataDir).agentTerminals, gitBash: defaultSpawnChecks(sessionsLog).gitBash })
   // The folder this profile's Host listens in (macOS and Linux), which a sandboxed Codex session may not open: it reaches
   // the Host through the loopback with its workload token instead (final fix pass, C2)
   const hostSocketDir = hostAddress({ profileDir: userDataDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL }).dirToPrepare

@@ -1,9 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PI_ASK_EXTENSION } from './piAsk'
-import { piAskFile, usePiAdapter } from './piAdapter'
+import { piAskFile, piBashDir, usePiAdapter } from './piAdapter'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 
 let dir: string
@@ -12,10 +12,13 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'pi-adapter-'))
   script = path.join(dir, 'pi-acp.js')
   writeFileSync(script, '')
+  // This machine's own choice, which goes before what is found
+  vi.stubEnv('CLAUDE_CODE_GIT_BASH_PATH', '')
   usePiAdapter({ script, dir: path.join(dir, 'agent-terminals') })
 })
 afterEach(() => {
   usePiAdapter(null)
+  vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -39,6 +42,24 @@ describe('a chat with Pi', () => {
     expect(r).toMatchObject({ ok: true, file: process.execPath, env: { PI_ACP_PI_COMMAND: 'C:/npm/pi.cmd', ASTERA_PI_ARGS: JSON.stringify(['-e', askFile(), '--thinking', 'high']) } })
     const lone = await resolveAgentCommand({ ...PI, command: 'C:/npm/pi' }, 'win32', { ...noEnsure, resolve: (n) => n, exists: (p) => p === 'C:/npm/pi.cmd' })
     expect(lone).toMatchObject({ ok: true, env: { PI_ACP_PI_COMMAND: 'C:/npm/pi.cmd' } })
+  })
+  // Pi 1.10.0 asks git where its shell is, and git 2.45.1 answers /bin/sh: it then takes the first bash.exe of the PATH, which
+  // on Windows starts WSL, where an Astera worktree is no git repository (measured 2026-12-18)
+  it('on Windows is told the Git Bash Astera finds, which Pi can miss', async () => {
+    const asked: unknown[] = []
+    const gitBash = { resolve: async (env: Record<string, string | undefined>) => (asked.push(env.PATH), 'E:\\programs\\Git\\bin\\bash.exe') }
+    usePiAdapter({ script, dir: path.join(dir, 'agent-terminals'), gitBash })
+    const onWindows = { ...noEnsure, resolve: () => 'C:/npm/pi.cmd' }
+    expect(await resolveAgentCommand(PI, 'win32', onWindows)).toMatchObject({ ok: true, env: { ASTERA_PI_BASH: 'E:\\programs\\Git\\bin' } })
+    expect((await resolveAgentCommand(PI, 'linux', noEnsure)) as { env: object }).not.toHaveProperty('env.ASTERA_PI_BASH')
+    asked.length = 0
+    expect(await piBashDir({ PATH: 'E:\\bin' }, 'win32')).toBe('E:\\programs\\Git\\bin')
+    expect(asked).toEqual(['E:\\bin'])
+    // The one the person named for Claude Code, which the search leaves alone
+    expect(await piBashDir({ CLAUDE_CODE_GIT_BASH_PATH: 'D:\\g\\bin\\bash.exe' }, 'win32')).toBe('D:\\g\\bin')
+    usePiAdapter({ script, dir: path.join(dir, 'agent-terminals'), gitBash: { resolve: async () => null } })
+    expect(await piBashDir({}, 'win32')).toBeNull()
+    expect((await resolveAgentCommand(PI, 'win32', onWindows)) as { env: object }).not.toHaveProperty('env.ASTERA_PI_BASH')
   })
   it('puts back what somebody wrote into the extension', async () => {
     await piAskFile()

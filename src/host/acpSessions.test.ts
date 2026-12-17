@@ -1570,10 +1570,11 @@ describe('the launch gate', () => {
     const { f, rec } = registered({ turns: [] })
     usePiAdapter({ script: f.args[0], dir: path.join(profileDir, 'agent-terminals') })
     try {
-      const reg: ExternalReviewer = { id: AGENT_ID, name: 'Pi', command: process.execPath, args: ['acp'], preset: 'pi' }
+      const command = path.join(profileDir, 'pi')
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'Pi', command, args: ['acp'], preset: 'pi' }
       const { m, spawns } = managerOf([reg], { spawn: (file, args, o) => nodeProcFactory(file, [...args, ...f.args.slice(1)], o), checkVersion: async () => null })
       const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
-      expect(spawns[0]).toMatchObject({ file: process.execPath, args: [f.args[0]], opts: { env: { ELECTRON_RUN_AS_NODE: '1', PI_ACP_PI_COMMAND: process.execPath, ASTERA_PI_ASK: 'acp' } } })
+      expect(spawns[0]).toMatchObject({ file: process.execPath, args: [f.args[0]], opts: { env: { ELECTRON_RUN_AS_NODE: '1', PI_ACP_PI_COMMAND: command, ASTERA_PI_ASK: 'acp' } } })
       expect(methods(rec())).toContain('session/new')
       await m.stop(row.id)
     } finally {

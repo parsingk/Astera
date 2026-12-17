@@ -20,6 +20,7 @@ import { agentUsageFile, readAgentUsage } from '../core/agentTerminals/usageFile
 import { captureCommand } from '../core/sessions/statusline'
 import { REVIEWER_PRESETS, type ExternalReviewer } from '../core/settings/externalReviewers'
 import { accountFields } from '../core/agents/agentAccount'
+import { usePiAdapter } from '../core/acp/piAdapter'
 import { PI_ASK_EXTENSION } from '../core/acp/piAsk'
 import type { HostMessage, PtyMeta, PtyOpenOptions } from '../core/host/protocol'
 import type { AgentTerminalSignal } from '../core/orchestration/command'
@@ -933,6 +934,24 @@ describe('agent terminals: Grok Build, Kimi Code, Qwen Code and Pi', () => {
     expect((ptys.opened[1].args as string[]).slice(2, 4)).toEqual(['-e', ask])
     expect(fs.readFileSync(ask, 'utf8')).toBe(PI_ASK_EXTENSION)
     expect((ptys.opened[1].args as string[]).slice(4)).toEqual(['--skill', path.join(terminalsDir(profileDir), 'guide', '.agents', 'skills', 'astera-orchestration')])
+  })
+
+  it('Pi on Windows finds the Git Bash Astera found first on its PATH', async () => {
+    const { profileDir, cwd, root } = folders()
+    usePiAdapter({ script: '', dir: terminalsDir(profileDir), gitBash: { resolve: async () => 'E:\\Git\\bin\\bash.exe' } })
+    try {
+      const { m, ptys } = managerOf(profileDir, [home('pi', 'ext_00000a01', path.join(root, 'acc')), home('qwen', 'ext_00000a02', path.join(root, 'acc2'))], {
+        ...V,
+        platform: 'win32',
+        resolveCommand: async (r) => ({ ok: true, file: `C:\\tools\\${r.command}.exe`, args: r.args })
+      })
+      await m.create({ agentId: 'ext_00000a01', cwd }, { callerBoxed: false })
+      await m.create({ agentId: 'ext_00000a02', cwd }, { callerBoxed: false })
+      expect(String(ptys.opened[0].opts.env?.PATH)).toContain('E:\\Git\\bin')
+      expect(String(ptys.opened[1].opts.env?.PATH)).not.toContain('E:\\Git\\bin')
+    } finally {
+      usePiAdapter(null)
+    }
   })
 
   it('Pi does not start without it', async () => {

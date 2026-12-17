@@ -20,14 +20,14 @@ afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
  *  with the state of a new session. */
 const FAKE_PI = (out: string): string => `
 if (process.argv.includes('--version')) { console.log('1.10.0'); process.exit(0) }
-require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), node: process.env.ELECTRON_RUN_AS_NODE ?? null }))
+require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), node: process.env.ELECTRON_RUN_AS_NODE ?? null, bash: process.env.ASTERA_PI_BASH ?? null, path: process.env.PATH.split(';')[0] }))
 require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const q = JSON.parse(l)
   console.log(JSON.stringify({ type: 'response', id: q.id, command: q.type, success: true, data: { sessionId: 's1', sessionFile: ${JSON.stringify(out + '.jsonl')}, thinkingLevel: 'off', levels: ['off'], model: { id: 'm', provider: 'p', name: 'm' }, models: [{ id: 'm', provider: 'p', name: 'm' }], commands: [] } }))
 })`
 
 describe('the program a chat with Pi runs', () => {
-  it('starts Pi with the arguments Astera gives it, without the word that makes Electron node, and says nothing before it is asked', async () => {
+  it('starts Pi with the arguments Astera gives it and its Git Bash first on the PATH, without the word that makes Electron node, and says nothing before it is asked', async () => {
     await build({ root, configFile: false, logLevel: 'silent', build: { ssr: 'src/piAcp/index.ts', outDir: dir, emptyOutDir: false, rollupOptions: { output: { format: 'cjs', entryFileNames: 'pi-acp.cjs' } } }, ssr: { noExternal: true } })
     const seen = path.join(dir, 'seen.json')
     const script = path.join(dir, 'pi.cjs')
@@ -36,7 +36,7 @@ describe('the program a chat with Pi runs', () => {
     const pi = path.join(dir, win ? 'pi.cmd' : 'pi')
     writeFileSync(pi, win ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 })
     const child = spawn(process.execPath, [path.join(dir, 'pi-acp.cjs')], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PI_ACP_PI_COMMAND: pi, ASTERA_PI_ARGS: JSON.stringify(['-e', 'C:/a b/ask.js']), PI_SKIP_VERSION_CHECK: '1', PI_CODING_AGENT_DIR: dir, HOME: dir, USERPROFILE: dir },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PI_ACP_PI_COMMAND: pi, ASTERA_PI_ARGS: JSON.stringify(['-e', 'C:/a b/ask.js']), ASTERA_PI_BASH: 'C:\\a b\\Git\\bin', PI_SKIP_VERSION_CHECK: '1', PI_CODING_AGENT_DIR: dir, HOME: dir, USERPROFILE: dir },
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true
     })
@@ -57,7 +57,7 @@ describe('the program a chat with Pi runs', () => {
       send(2, 'session/new', { cwd: dir, mcpServers: [] })
       // The adapter would list Pi's version and the files it read here, and send the same as the agent's first message
       expect((await answer(2)).result).toMatchObject({ sessionId: 's1', _meta: { piAcp: { startupInfo: null } } })
-      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ args: ['--mode', 'rpc', '--no-themes', '-e', 'C:/a b/ask.js'], node: null })
+      expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ args: ['--mode', 'rpc', '--no-themes', '-e', 'C:/a b/ask.js'], node: null, bash: null, path: 'C:\\a b\\Git\\bin' })
     } finally {
       child.kill()
     }
@@ -70,9 +70,9 @@ describe('the program a chat with Pi runs', () => {
   })
 
   it('is what the app and the Host are told to run, from beside their own bundles', () => {
-    expect(read('src/host/index.ts')).toContain("usePiAdapter({ script: path.join(__dirname, 'pi-acp.js'), dir: profilePaths(profileDir).agentTerminals })")
+    expect(read('src/host/index.ts')).toContain("usePiAdapter({ script: path.join(__dirname, 'pi-acp.js'), dir: profilePaths(profileDir).agentTerminals, gitBash: defaultSpawnChecks((m) => log.write(m)).gitBash })")
     expect(read('src/main/index.ts')).toContain("piAcp: path.join(__dirname, 'pi-acp.js')")
-    expect(read('src/main/core.ts')).toContain('usePiAdapter({ script: paths.piAcp, dir: profilePaths(userDataDir).agentTerminals })')
+    expect(read('src/main/core.ts')).toContain('usePiAdapter({ script: paths.piAcp, dir: profilePaths(userDataDir).agentTerminals, gitBash: defaultSpawnChecks(sessionsLog).gitBash })')
   })
 
   it('ships with the licences of what is in it', () => {

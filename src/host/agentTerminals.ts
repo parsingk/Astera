@@ -52,7 +52,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir as osHomedir } from 'node:os'
 import { promises as fs, watch as fsWatch } from 'node:fs'
 import path from 'node:path'
-import { noPiAsk, piAskFile, piAskPath } from '../core/acp/piAdapter'
+import { noPiAsk, piAskFile, piAskPath, piBashDir } from '../core/acp/piAdapter'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
@@ -958,6 +958,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Kimi on Windows says which command brings it back only once it finds itself on its PATH
     const program = resolved.file === 'cmd.exe' ? resolved.args[3] : resolved.file
     if (preset === 'kimi' && d.platform === 'win32' && path.win32.isAbsolute(program)) prependToPath(env, path.win32.dirname(program))
+    const bash = preset === 'pi' ? await piBashDir(env, d.platform) : null
+    if (bash !== null) prependToPath(env, bash)
     const orch = unreadable ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath

@@ -68,7 +68,7 @@ export async function resolveAgentCommand(
   const args = await copilotAcpArgs(r)
   // Its own settings can let a command run unasked where a sandbox of its own is on
   const env = presetOf(r) === 'grok' ? { env: { [GROK_APPROVES]: '0' } } : {}
-  if (platform !== 'win32') return isPiChat(r) ? piChatStart(r.command, piArgsOf(args)) : { ok: true, file: r.command, args, ...env }
+  if (platform !== 'win32') return isPiChat(r) ? piChatStart(r.command, piArgsOf(args), platform) : { ok: true, file: r.command, args, ...env }
   let command = r.command
   if (path.win32.isAbsolute(command) && !SHIM_EXTENSIONS.includes(path.win32.extname(command).toLowerCase())) {
     const exists = o.exists ?? existsSync
@@ -76,7 +76,7 @@ export async function resolveAgentCommand(
     if (sibling !== undefined) command = sibling
   }
   const resolve = o.resolve ?? resolveWindowsExecutable
-  if (isPiChat(r)) return piChatStart(resolve(command) ?? command, piArgsOf(args))
+  if (isPiChat(r)) return piChatStart(resolve(command) ?? command, piArgsOf(args), platform)
   const spawnable = windowsSpawn(command, args, resolve)
   if (spawnable.file === 'cmd.exe') {
     for (const a of args) {
