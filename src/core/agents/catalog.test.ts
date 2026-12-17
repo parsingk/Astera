@@ -317,6 +317,11 @@ describe('catalog reasons and keys', () => {
   it('limitResume is supported for claude and codex', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')
   })
+  // Measured 2026-12-18 on a local model, each as a worker: no vendor account, so none of them is more than unverified
+  it('says Copilot, Grok Build, Qwen Code and Pi report what they use, and Kimi Code does not', () => {
+    for (const id of ['github-copilot-cli', 'grok-build', 'qwen-code', 'pi']) expect(catalogEntry(id)!.capabilities.usage, id).toMatchObject({ status: 'unverified', value: 'reported' })
+    for (const id of ['kimi-code', 'google-antigravity', 'deepseek-harness', 'gemini-cli']) expect(catalogEntry(id)!.capabilities.usage, id).toMatchObject({ status: 'unsupported', value: 'unavailable' })
+  })
   // Ruling 31: the Model Profile Gate passed in real runs (task-12-run-report.md, Runs 1-4 of 2026-12-13), so OpenCode's
   // model profiles and its usage carry real-account records beside their contract rows, and statusFrom makes them supported
   it('model profiles and usage: the 2026-12-13 Runs 1-4 are real-account records beside the contract rows', () => {
@@ -350,8 +355,6 @@ describe('catalog reasons and keys', () => {
       expect(catalogEntry(id)!.capabilities.modelProfiles.status, id).toBe('unsupported')
     }
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.modelProfiles.status).toBe('unsupported')
-    // the other ACP agents still report no usage
-    for (const id of ['google-antigravity', 'deepseek-harness', 'gemini-cli', 'github-copilot-cli', ...HOME_FOUR]) expect(catalogEntry(id)!.capabilities.usage.value, id).toBe('unavailable')
   })
   it('claude and codex keep every capability they had', () => {
     for (const id of ['claude', 'codex']) {

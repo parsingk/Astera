@@ -27,6 +27,9 @@ const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
 const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'opencode']
 
+/** The ACP agents that say what a turn used (evidence.ts). */
+const USAGE_AGENTS: readonly string[] = ['opencode', 'github-copilot-cli', 'grok-build', 'qwen-code', 'pi']
+
 /** The agents whose chat takes no MCP server, so none of Astera's tools: pi-acp reads the list it is handed and passes Pi none of it. */
 const NO_MCP_AGENTS: readonly string[] = ['pi']
 const NO_MCP_REASON = 'the adapter Pi speaks ACP through hands it no MCP server'
@@ -91,8 +94,8 @@ function acpCaps(id: string): AgentCapabilities {
     modelProfiles: cap(id, 'modelProfiles', id === 'opencode'),
     reasoningSelection: cap<boolean>(id, 'reasoningSelection', !NO_REASONING_AGENTS.includes(id), undefined, NO_REASONING_AGENTS.includes(id) ? NO_REASONING_REASON : undefined),
     configOptions: cap(id, 'configOptions', true),
-    // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage; the other ACP agents report none.
-    usage: id === 'opencode' ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
+    // OpenCode's own reports (ACP prompt results, and its store for terminals) give usage, and what these say over ACP does; the other ACP agents report none.
+    usage: USAGE_AGENTS.includes(id) ? cap(id, 'usage', true, 'reported' as const) : cap(id, 'usage', false, 'unavailable' as const),
     // The terminal agents have accounts of their own in Astera (agentAccount.ts) but for OpenCode, which needs none; the others run on their own sign-in.
     accountSelection: cap(id, 'accountSelection', signsInInSession(id)),
     accountRolling: cap(id, 'accountRolling', false),

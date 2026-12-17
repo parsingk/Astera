@@ -623,7 +623,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         try {
           const r = obj(await peer.request('session/prompt', { sessionId: providerSessionId, prompt: [{ type: 'text', text }, ...(extra ?? [])] }))
           settle('answered')
-          return { stopReason: str(r?.stopReason) ?? 'unknown', ...(r?.usage !== undefined ? { usage: r.usage } : {}) }
+          const usage = r?.usage ?? (r && dialect?.usage?.(r))
+          return { stopReason: str(r?.stopReason) ?? 'unknown', ...(usage !== undefined ? { usage } : {}) }
         } catch (e) {
           if (e instanceof JsonRpcError) {
             settle('answered')

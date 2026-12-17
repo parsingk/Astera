@@ -26,6 +26,8 @@ export interface AcpDialect {
   update?(u: AcpUpdate['update']): AcpUpdate['update']
   /** The same of what `session/request_permission` is given. */
   permission?(p: Record<string, unknown>): Record<string, unknown>
+  /** The `usage` of a turn's answer, for one that gives it elsewhere; undefined when it is not there. */
+  usage?(answer: Record<string, unknown>): unknown
   /** What it says by itself when a declined request ends its turn: no word of the model's. */
   declinedNotice?: string
 }
@@ -101,6 +103,12 @@ function piPermission(p: Record<string, unknown>): Record<string, unknown> {
 
 const ASKING_OR_PLANNING: HeldOption = { id: 'mode', allows: (v) => v === 'default' || v === 'plan', back: 'default' }
 
+/** Grok's counts are under `_meta`, two of them with names of their own. */
+function grokUsage({ _meta }: Record<string, unknown>): unknown {
+  const u = isObj(_meta) ? _meta.usage : undefined
+  return isObj(u) ? { ...u, thoughtTokens: u.reasoningTokens, cachedWriteTokens: u.cacheCreationTokens } : undefined
+}
+
 const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
   copilot: {
     held: [
@@ -117,7 +125,8 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
     held: [],
     withheldCommands: ['always-approve', 'auto-review', 'auto', 'yolo'],
     update: failedExit((o) => o.exit_code),
-    permission: sessionOnly((id) => id.endsWith('-session'))
+    permission: sessionOnly((id) => id.endsWith('-session')),
+    usage: grokUsage
   },
   kimi: { held: [ASKING_OR_PLANNING], withheldCommands: ['auto', 'yolo', 'permission'], update: kimiUpdate, permission: kimiPermission },
   qwen: {

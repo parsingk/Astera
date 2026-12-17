@@ -238,6 +238,8 @@ const RECORDS: readonly EvidenceRecord[] = [
     ] as const).map(([capability, ref]): EvidenceRecord => ({ agentId, capability, evidence: { kind: 'contract', ref, date: '2026-12-17', note: 'fake pty and fake status channel; no real agent or account' } })),
     ...(['src/main/agentAccounts.test.ts', 'src/core/agents/homeSignIn.test.ts'] as const).map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-17', note: 'sign-in files written by the test; no real sign-in in an account folder' } })),
   ]),
+  // What an agent says it used in a turn: Copilot and Grok Build tokens, Qwen Code and Pi how much of the context is full. Kimi Code says nothing (measured 2026-12-18 on a local model, with no vendor account).
+  ...(['github-copilot-cli', 'grok-build', 'qwen-code', 'pi'] as const).map((agentId): EvidenceRecord => ({ agentId, capability: 'usage', evidence: { kind: 'contract', ref: 'src/core/acp/client.test.ts', date: '2026-12-18', note: 'the reports as the agents sent them, replayed; no vendor account' } })),
   // Antigravity and Copilot accounts (2026-12-16): added, asked who is signed in, picked and removed with a stand-in program or folder; no Google or GitHub account signed in.
   ...([['google-antigravity', 'fake agy; no real Google sign-in in an account folder'], ['github-copilot-cli', 'a config.json written by the test; no real GitHub sign-in in an account folder']] as const).flatMap(([agentId, note]) =>
     ['src/main/agentAccounts.test.ts', 'src/core/agentTerminals/launch.test.ts'].map((ref): EvidenceRecord => ({ agentId, capability: 'accountSelection', evidence: { kind: 'contract', ref, date: '2026-12-16', note } }))),

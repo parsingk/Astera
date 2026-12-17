@@ -7,7 +7,7 @@ import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
 import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, DECLINED_TURNS_MAX, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
-import { dialectOf } from './dialect'
+import { dialectOf, type AcpDialect } from './dialect'
 import { fakeAgent, recorded, type FakeStep } from './__fixtures__/fakeAcpV1.js'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
@@ -212,7 +212,7 @@ describe('openAcpSession over a scripted process', () => {
 
   // Universal agents Task 21c: what an external agent reports about its own usage, as it reports it
   describe('usage', () => {
-    const turnWith = async (updates: Array<Record<string, unknown>>, result: Record<string, unknown> = { stopReason: 'end_turn' }) => {
+    const turnWith = async (updates: Array<Record<string, unknown>>, result: Record<string, unknown> = { stopReason: 'end_turn' }, dialect?: AcpDialect) => {
       let cb: (line: string) => void = () => {}
       const say = (msg: Record<string, unknown>): void => cb(JSON.stringify({ jsonrpc: '2.0', ...msg }))
       const proc: ProcLike = {
@@ -233,7 +233,7 @@ describe('openAcpSession over a scripted process', () => {
         },
         kill: () => {}
       }
-      const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {} })
+      const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {}, ...(dialect ? { dialect } : {}) })
       const turn = await bounded(s.prompt('x'))
       s.close()
       return turn
@@ -259,6 +259,14 @@ describe('openAcpSession over a scripted process', () => {
       expect(s.lastTurnUsage()).toEqual({ context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
     })
 
+    // What Grok Build 2.0.21 answered on 2026-12-18
+    it('reads the token counts Grok Build gives in a place and with names of its own', async () => {
+      const usage = { inputTokens: 2400, outputTokens: 24, totalTokens: 2424, cachedReadTokens: 7, cacheCreationTokens: 5, reasoningTokens: 3, modelCalls: 2 }
+      const answer = { stopReason: 'end_turn', _meta: { sessionId: 's9', totalTokens: 1212, usage } }
+      expect((await turnWith([], answer, dialectOf('grok'))).usage).toEqual({ tokens: { input: 2400, output: 24, total: 2424, thought: 3, cachedRead: 7, cachedWrite: 5 } })
+      expect(await turnWith([], answer)).not.toHaveProperty('usage')
+      expect(await turnWith([], { stopReason: 'end_turn', _meta: {} }, dialectOf('grok'))).not.toHaveProperty('usage')
+    })
     it('records nothing, not zeros, when the agent reported no usage or a malformed one', async () => {
       expect(await turnWith([])).not.toHaveProperty('usage')
       const bad = await turnWith([{ sessionUpdate: 'usage_update', used: 'many', size: -1, cost: { amount: 'x' } }], { stopReason: 'end_turn', usage: { inputTokens: -3 } })

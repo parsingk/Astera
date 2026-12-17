@@ -154,8 +154,9 @@ Grok Build or Kimi Code has to be set up again in the new account.
   starts without the guide.
 - History does not list Pi conversations kept in a session folder you chose yourself.
 
-Astera has been tried with these four on a model running on this computer, not on an account of theirs:
-signing in, and what each one says at a usage limit, have not been checked.
+Astera has been tried with these four on a model running on this computer, not on an account of theirs: in
+conversations and terminals, and as the worker, the reviewer and the coordinator of a Run. Signing in, and
+what each one says at a usage limit, have not been checked.
 
 OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
 list of the sidebar.
@@ -168,7 +169,7 @@ A Run or Job can be managed by one of these agents. In **Coordinator account**, 
 then choose the **Claude/Codex worker account** its work runs on. The agent works through its
 terminal tab, where you can follow it. A coordinator can hand work only to that account and to
 your registered agents. The table below says which agents have been verified as coordinators with a real
-run. A Copilot coordinator also waits for your answer about a folder it has not
+run. A Copilot or Kimi Code coordinator also waits for your answer about a folder it has not
 opened before. If agents are to ask before they act, a Copilot coordinator starts only when its account's
 `settings.json` has `"defaultPermissionMode": "manual"`.
 
@@ -290,11 +291,11 @@ Chat coordinators are Unverified in the **Chat coordinator** column below, as no
 | DeepSeek Harness (preview) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | OpenCode | acp | Supported | Supported | Unverified | Supported | Supported | Supported | Unverified | Unverified | Supported | Supported | Supported | Unsupported | Unsupported | Unsupported | Supported | Unverified | Supported | Unsupported | Unverified | 2026-12-15 |
 | Gemini CLI (legacy) | acp | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
-| GitHub Copilot CLI (preview) | acp | Supported | Unverified | Unverified | Unverified | Unverified | Unverified | Supported | Unverified | Unverified | Unsupported | Unsupported | Supported | Unsupported | Unsupported | Supported | Unverified | Unverified | Unsupported | Unverified | 2026-12-17 |
-| Grok Build | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| GitHub Copilot CLI (preview) | acp | Supported | Unverified | Unverified | Unverified | Unverified | Unverified | Supported | Unverified | Unverified | Unsupported | Unverified | Supported | Unsupported | Unsupported | Supported | Unverified | Unverified | Unsupported | Unverified | 2026-12-17 |
+| Grok Build | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
 | Kimi Code | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
-| Qwen Code | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
-| Pi | acp | Unverified | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
+| Qwen Code | acp | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unverified | Unverified | Unverified | Unsupported | Unverified | — |
+| Pi | acp | Unverified | Unverified | Unsupported | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | Unsupported | Unverified | Unverified | Unsupported | Unsupported | Unsupported | Unverified | Unverified | Unsupported | Unverified | — |
 
 Statuses come from Astera's evidence records: Supported needs a run with a real account, and a capability with contract tests only is Unverified. 11 agents listed, 5 with a real-account record.
 
@@ -315,7 +316,8 @@ an image into their chats. Account selection is choosing among several accounts 
 OpenCode reads Unsupported although you pick the agent itself as the Account. Remote is running the
 agent's sessions on a paired Runtime.
 
-Usage here is what a session reports while it runs, which Antigravity does not. Its remaining
+Usage here is what a session reports while it runs. Copilot and Grok Build report tokens, Qwen Code and Pi
+only how full the context is, and Antigravity and Kimi Code nothing. Antigravity's remaining
 allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.
 
 ## Schedule work and receive updates
