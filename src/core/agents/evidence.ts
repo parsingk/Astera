@@ -228,7 +228,7 @@ const RECORDS: readonly EvidenceRecord[] = [
     ['terminalSession', 'agt_0576f91ea5af', 'session tab from New Session › Terminal; it asked before a command that writes a file, with the needs-you mark on the tab, and ran it once allowed; stop and resume were not tried with this account'],
     ['accountSelection', 'agt_66b654788337, acp_9dc2b18fa1c9', 'two accounts added; signed in to one from its terminal with a device code, the other stayed signed out; /logout left no sign-in behind and the account list said so'],
   ] as const).map(([capability, session, note]): EvidenceRecord => ({ agentId: 'github-copilot-cli', capability, evidence: copilotRun(session, note) })),
-  // Grok Build, Kimi Code, Qwen Code and Pi (2026-12-17), as Copilot's above: their own programs were run by hand on a local model, with no vendor account.
+  // Grok Build, Kimi Code, Qwen Code and Pi (2026-12-17), as Copilot's above: their own programs were run by hand on a local model, with no vendor account. On 2026-12-18 these four and Copilot each did a Task, reviewed one, coordinated a Run, were handed files and a picture, and resumed a lost conversation that way.
   ...(['grok-build', 'kimi-code', 'qwen-code', 'pi'] as const).flatMap((agentId) => [
     ...([
       ['role:coordinator', 'src/host/agentTerminals.commands.test.ts'],
