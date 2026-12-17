@@ -94,6 +94,15 @@ describe('HTTP Client’s page in the sidebar and in a request’s tab', () => {
     const start = js.slice(js.indexOf('async function startTab('), js.indexOf('async function addTo('))
     expect(start).not.toMatch(/\bsend\(/)
     expect(js.slice(js.indexOf('function keepTab('), js.indexOf('async function startTab('))).toContain('const d = mask.maskDraft(draft)')
+    // Named again before its request is in the page, an empty one would be kept over it
+    expect(js).toMatch(/await startTab\(\)[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*bridge\.panels\.onOpen\(/)
+  })
+
+  // The real app showed "No collection" beside a request just added to one from its tab
+  it('opens in the sidebar the collection a tab put its request in', () => {
+    const js = read('panel.js')
+    expect(js).toContain("bus.postMessage({ type: 'added', collection: target.id })")
+    expect(js).toMatch(/if \(place\.view === 'side' && m\?\.type === 'added' && collections\.some\(\(c\) => c\.id === m\.collection\)\) await openCollection\(m\.collection\)/)
   })
 
   it('keeps the environment chosen for every page of the project, and a tab says which one it sends with', () => {

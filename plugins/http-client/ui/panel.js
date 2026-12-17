@@ -230,7 +230,14 @@
   async function addTo(id) {
     const target = id === '' ? await newCollection() : collections.find((c) => c.id === id)
     if (target === undefined) return
-    if (await addRequest(target)) showStatus(t('addedTo', { collection: target.name }))
+    if (!(await addRequest(target))) return
+    showStatus(t('addedTo', { collection: target.name }))
+    bus.postMessage({ type: 'added', collection: target.id })
+  }
+  /** What another view of this panel changed is read again; a request put in a collection from its tab shows there. */
+  async function onBus(m) {
+    await refresh()
+    if (place.view === 'side' && m?.type === 'added' && collections.some((c) => c.id === m.collection)) await openCollection(m.collection)
   }
 
   // ---- The request being composed
@@ -1297,17 +1304,17 @@
     await loadSecrets()
     renderAll()
     if (place.view === 'tab') {
-      // Astera now keeps what the sidebar said: the request as it is in the tab is kept again
+      await startTab()
+      // The tab now wears the title the sidebar gave it: the one of the request as it is here is said again
       bridge.panels.onOpen(() => {
         keptTab = ''
         keepTab()
       })
-      await startTab()
     }
     // The plugin's Host code tells the panels when an agent's request comes, leaves or ends
     if (place.view !== 'tab') bridge.host.onMessage(onHostMessage)
     loadAgents()
-    bus.onmessage = () => void refresh()
+    bus.onmessage = (e) => void onBus(e.data)
     // A tab of this panel and its sidebar view can both be open on one project
     window.addEventListener('focus', () => void refresh())
     document.addEventListener('visibilitychange', () => {
