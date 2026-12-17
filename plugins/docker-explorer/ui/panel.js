@@ -369,8 +369,8 @@
       return
     }
     clearAlert()
-    // A log being read goes on; what is shown once is shown as it is now
-    if (selected !== null && selected.id === c.id && detailTab === 'logs') selected = c
+    // A log being followed goes on; anything else is shown as it is now
+    if (selected !== null && selected.id === c.id && detailTab === 'logs' && $('follow').checked) selected = c
     else select(c)
   }
 
@@ -873,11 +873,7 @@
     $('app').hidden = false
     if (place.view === 'tab') {
       detailTab = place.container.detail
-      bridge.panels.onOpen(() => {
-        // Astera now keeps what the sidebar said: the detail tab shown is kept again
-        bridge.panels.update({ data: place.container }).catch(() => {})
-        void (selected === null ? startTab() : findContainer())
-      })
+      bridge.panels.onOpen(() => void (selected === null ? startTab() : findContainer()))
       bus.onmessage = () => void (selected === null ? startTab() : findContainer())
       void startTab()
       return

@@ -231,6 +231,8 @@ describe('Docker Explorer’s page in the sidebar and in a container’s tab', (
   it('tells a container’s tab that an action ended', () => {
     const js = read('panel.js')
     expect(js).toMatch(/showStatus\(sentence\)\)\s*bus\.postMessage\(\{ type: 'changed' \}\)/)
+    // A container clicked again is read again, unless its log is being followed
+    expect(js).toContain("selected.id === c.id && detailTab === 'logs' && $('follow').checked) selected = c")
     expect(js).toContain('bus.onmessage = () => void (selected === null ? startTab() : findContainer())')
   })
 })
