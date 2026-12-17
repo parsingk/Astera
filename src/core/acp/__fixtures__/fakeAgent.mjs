@@ -156,6 +156,15 @@ async function runPrompt(id, text) {
       update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' })
       return finish(id, message ?? `outcome:${outcomeOf(r)}`)
     }
+    case 'stops-when-declined': {
+      // Copilot, Qwen Code: a declined request ends the turn with no word, as if it were done; `--always` in every turn
+      if (prompts > 1 && !argv.includes('--always')) return finish(id, retryMessage ?? message ?? 'went on')
+      update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'execute', status: 'pending', title: 'npm test' })
+      const r = await permission('execute', 'npm test')
+      if (outcomeOf(r) === 'allow-once') return finish(id, 'tested')
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' })
+      return reply(id, { stopReason: 'end_turn' })
+    }
     case 'asks-read': {
       update({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'read', status: 'pending', title: 'Read a.txt' })
       const r = await permission('read', 'Read a.txt')

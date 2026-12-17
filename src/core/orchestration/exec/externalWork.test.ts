@@ -351,6 +351,32 @@ describe('external agent work', () => {
     expect(r.dispatch(id).outcome).toBe('failed')
   })
 
+  // Measured 2026-12-17: Copilot and Qwen Code end the turn at a refusal as if the work were done, which read as a Task completed
+  it('an agent whose turn ends at a refusal is told to go on without it, and what it reports then is the report', async () => {
+    const answerAll = async (r: ReturnType<typeof rig>, id: string, until_: () => boolean): Promise<void> => {
+      await until(() => {
+        const q = r.state().messages.find((m) => m.type === 'question' && m.dispatchId === id && m.answered !== true)
+        if (q) void handleCommand(r.deps, { sessionId: APP_CALLER }, 'reply', { id: q.id, body: 'No' })
+        return until_()
+      }, 'the end of the work')
+    }
+    const record = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-')), 'prompts.jsonl')
+    dirs.push(path.dirname(record))
+    const r = rig({ mode: 'stops-when-declined', permission: 'manual', agentArgs: ['--message', 'FAILED: it needs the tests.', '--record', record] })
+    const id = await r.start()
+    await answerAll(r, id, () => r.task().status === 'failed')
+    expect(r.state().messages.find((m) => m.type === 'worker_done' && m.dispatchId === id)?.subject).toBe('FAILED: it needs the tests.')
+    const prompts = fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('npm test')
+    expect(prompts[1]).toContain('FAILED:')
+
+    const stuck = rig({ mode: 'stops-when-declined', permission: 'manual', agentArgs: ['--always'] })
+    const id2 = await stuck.start()
+    await answerAll(stuck, id2, () => stuck.task().status === 'blocked')
+    expect(stuck.state().gates.at(-1)?.question).toContain('stopped each time one of its requests was declined, the last one for npm test')
+  })
+
   it('reads the report from the agent’s last message, not from what it said before its tool calls', async () => {
     const r = rig({ mode: 'narrates-then-fails' })
     const id = await r.start()
@@ -718,7 +744,7 @@ describe('external work helpers', () => {
   })
 
   it('maps a person’s answer back to the option, by its label without commas or by id, and anything else rejects', () => {
-    expect(optionForAnswer(req, 'Yes  once')).toBe('a1')
+    expect(optionForAnswer(req, 'Yes once')).toBe('a1')
     expect(optionForAnswer(req, 'aa')).toBe('aa')
     expect(optionForAnswer(req, 'whatever')).toBe('r1')
   })

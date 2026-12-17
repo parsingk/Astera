@@ -142,6 +142,10 @@ function bodyWithIssues(summary: string, issues: ExternalVerdict['issues']): str
   return `${summary}\n\n${lines.join('\n')}`
 }
 
+/** Said to a reviewer whose turn ended because the read-only policy declined a request (AcpTurn.declined). */
+const goOnReading = (what: string): string =>
+  `Your request was declined: ${what}\n\nYou have read-only access and run no command. Go on with the review by reading the files, and end with your verdict as you were asked.`
+
 const errorText = (body: unknown): string => {
   if (typeof body === 'string') return body
   const e = (body as { error?: unknown } | null)?.error
@@ -418,7 +422,7 @@ export function createExternalReviews(c: {
         abort(d.id, false)
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
-      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log, dialect: dialectOf(presetOf(reviewer)) })
+      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log, dialect: dialectOf(presetOf(reviewer)), carryOn: goOnReading })
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 

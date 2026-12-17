@@ -26,6 +26,8 @@ export interface AcpDialect {
   update?(u: AcpUpdate['update']): AcpUpdate['update']
   /** The same of what `session/request_permission` is given. */
   permission?(p: Record<string, unknown>): Record<string, unknown>
+  /** What it says by itself when a declined request ends its turn: no word of the model's. */
+  declinedNotice?: string
 }
 
 const COPILOT_MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
@@ -107,7 +109,8 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
       { id: 'allow_all', allows: (v) => v === 'off', back: 'off' }
     ],
     withheldCommands: ['allow-all', 'yolo', 'permissions', 'autopilot', 'goal'],
-    update: failedExit(copilotExit)
+    update: failedExit(copilotExit),
+    declinedNotice: 'Info: Operation cancelled by user'
   },
   grok: {
     // Its mode is none of its options: its start says it (REVIEWER_PRESETS), over what its settings say

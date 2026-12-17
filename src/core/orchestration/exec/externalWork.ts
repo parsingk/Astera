@@ -159,7 +159,11 @@ export function allowOptionOf(req: AcpPermissionRequest): string | null {
 }
 
 /** The label each option is offered to the person as: its name, else its kind, without the commas `ask` splits on. */
-const labelOf = (o: AcpPermissionRequest['options'][number]): string => (o.name ?? o.kind).replace(/,/g, ' ').trim() || o.optionId
+const labelOf = (o: AcpPermissionRequest['options'][number]): string => (o.name ?? o.kind).replace(/\s*,\s*/g, ' ').trim() || o.optionId
+
+/** Said to an agent whose turn ended because a request was declined (AcpTurn.declined), so that the work goes on. */
+const goOnWithout = (what: string): string =>
+  `Your request was declined: ${what}\n\nDo not ask for it again. Go on with the task without it and end your turn with your report. If the task cannot be finished without it, begin that message with FAILED: and say why.`
 
 /** The option a person's answer picks: the label they chose, or an option id; anything else rejects. */
 export function optionForAnswer(req: AcpPermissionRequest, answer: string): string | null {
@@ -528,6 +532,7 @@ export function createExternalWorks(c: {
         clientVersion: ext.clientVersion,
         log,
         worker: { decide },
+        carryOn: goOnWithout,
         dialect: dialectOf(presetOf(agent)),
         ...(ext.cancelMs !== undefined ? { timeouts: { cancelMs: ext.cancelMs } } : {})
       })
@@ -538,6 +543,9 @@ export function createExternalWorks(c: {
       checkpoint()
       logTurn(turn)
       await recordExternalUsage(c, d.id, agentId, turn.usage)
+      // Told to go on each time and it never did: nothing it did is a report, whatever stop reason it gave
+      if (turn.declined !== undefined)
+        return await fail(`the external agent ${name} stopped each time one of its requests was declined, the last one for ${agentWords(turn.declined)}.`)
       if (turn.stopReason !== 'end_turn') return await fail(`the external agent ${name} ended its turn with ${agentWords(turn.stopReason)}.`)
       // The turn is the work: the process has nothing more to do and is ended before the report
       stop()

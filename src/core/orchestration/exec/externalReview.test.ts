@@ -502,6 +502,18 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.spawned).toHaveLength(1)
   })
 
+  // Copilot, Grok Build and Qwen Code (measured 2026-12-17) end their turn at a refusal, and a reviewer's commands are all refused
+  it('a reviewer whose turn ends at a refused command is told to go on by reading, and gives its verdict', async () => {
+    const h = rig({ mode: 'stops-when-declined' })
+    await h.run()
+    expect(h.task().status).toBe('completed')
+    const prompts = h.prompts()
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('npm test')
+    expect(prompts[1]).toContain('read-only')
+    expect(prompts[1]).not.toBe(VERDICT_RETRY_PROMPT)
+  })
+
   it('two answers with no verdict make a Gate, and the process is gone', async () => {
     const h = rig({ mode: 'no-verdict-twice', message: 'I am not sure yet.' })
     await h.run()

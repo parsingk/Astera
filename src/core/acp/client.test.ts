@@ -5,10 +5,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcLike } from '../sessions/proc'
-import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
+import { openAcpSession, AcpFailure, CANCEL_WAIT_MS, DECLINED_TURNS_MAX, SET_MODE_TIMEOUT_MS, TURN_TEXT_MAX, watchExit, type AcpSession } from './client'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { dialectOf } from './dialect'
-import { fakeAgent } from './__fixtures__/fakeAcpV1.js'
+import { fakeAgent, recorded, type FakeStep } from './__fixtures__/fakeAcpV1.js'
 
 const FAKE = fileURLToPath(new URL('./__fixtures__/fakeAgent.mjs', import.meta.url))
 
@@ -529,6 +529,100 @@ describe('openAcpSession as a worker', () => {
     expect(turn.text.startsWith('I will look at the files first.')).toBe(true)
     expect(turn.finalText.startsWith('FAILED: a.txt is missing')).toBe(true)
     expect(turn.finalText).not.toContain('I will look')
+  })
+
+  // Measured 2026-12-17 (Copilot 1.0.128, Grok Build 2.0.21, Qwen Code 0.30.5): a declined request ends the whole turn there, as `end_turn` for two of them
+  describe('a turn that ends because a request was declined', () => {
+    const dirs: string[] = []
+    afterEach(() => {
+      for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    })
+    const say = (text: string): FakeStep => ({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } })
+    const asks = (toolCall: Record<string, unknown> = { toolCallId: 't1', title: 'npm test', kind: 'execute' }): FakeStep => ({
+      permission: { toolCall, options: [{ optionId: 'y', kind: 'allow_once', name: 'Yes' }, { optionId: 'n', kind: 'reject_once', name: 'No' }] }
+    })
+    const used = (used: number): FakeStep => ({ update: { sessionUpdate: 'usage_update', used, size: 100 } })
+    const openOn = async (turns: FakeStep[][], o: Partial<Parameters<typeof openAcpSession>[0]> = {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-acp-declined-'))
+      dirs.push(dir)
+      const f = fakeAgent({ turns }, dir)
+      const proc = nodeProcFactory(f.command, f.args, { cwd: process.cwd(), env: process.env })
+      spawned.push(proc)
+      const s = await bounded(openAcpSession({ proc, cwd: process.cwd(), clientVersion: '1', log: () => {}, worker: { decide: async () => 'n' }, carryOn: (what) => `go on without ${what}`, ...o }))
+      sessions.push(s)
+      const prompts = (): unknown[] => recorded(f.record).filter((r) => r.msg.method === 'session/prompt').map((r) => (r.msg.params as { prompt: { text: string }[] }).prompt[0].text)
+      return { s, prompts }
+    }
+
+    it('asks the agent to go on without it, and the turn is what came of that', async () => {
+      const { s, prompts } = await openOn([[say('I will test it.'), used(10), asks(), { stop: 'end_turn' }], [used(30), say('Done without the tests.'), { stop: 'end_turn' }]])
+      await expect(bounded(s.prompt('work'))).resolves.toEqual({ stopReason: 'end_turn', text: 'I will test it.\nDone without the tests.', finalText: 'Done without the tests.', usage: { context: { used: 30, size: 100 } } })
+      expect(prompts()).toEqual(['work', 'go on without npm test'])
+    })
+
+    it('whatever stop reason it gives, and whatever notice of its own it ends on', async () => {
+      const grok = await openOn([[asks(), { stop: 'cancelled' }], [say('ok'), { stop: 'end_turn' }]])
+      await expect(bounded(grok.s.prompt('work'))).resolves.toMatchObject({ stopReason: 'end_turn', finalText: 'ok' })
+      const copilot = await openOn([[asks(), say('Info: Operation cancelled by user'), { stop: 'end_turn' }], [say('ok'), { stop: 'end_turn' }]], { dialect: dialectOf('copilot') })
+      await expect(bounded(copilot.s.prompt('work'))).resolves.toMatchObject({ stopReason: 'end_turn', finalText: 'ok' })
+    })
+
+    it('a reviewer, whose requests the policy declines, too', async () => {
+      const { s, prompts } = await openOn([[asks(), { stop: 'cancelled' }], [say('verdict'), { stop: 'end_turn' }]], { worker: undefined })
+      await expect(bounded(s.prompt('review'))).resolves.toMatchObject({ stopReason: 'end_turn', finalText: 'verdict' })
+      expect(prompts()).toHaveLength(2)
+    })
+
+    it('leaves an agent alone that had something to say after the refusal', async () => {
+      const { s, prompts } = await openOn([[asks(), say('FAILED: it needs the tests.'), { stop: 'end_turn' }]])
+      await expect(bounded(s.prompt('work'))).resolves.toMatchObject({ finalText: 'FAILED: it needs the tests.' })
+      expect(prompts()).toEqual(['work'])
+    })
+
+    it('gives up after a few, and says which request ended the turn', async () => {
+      const { s, prompts } = await openOn([[asks(), { stop: 'end_turn' }]])
+      await expect(bounded(s.prompt('work'))).resolves.toMatchObject({ stopReason: 'end_turn', declined: 'npm test' })
+      expect(prompts()).toHaveLength(1 + DECLINED_TURNS_MAX)
+    })
+
+    it('is not carried on past a cancel', async () => {
+      let asked = false
+      const { s, prompts } = await openOn([[asks(), asks({ toolCallId: 't2', title: 'ls', kind: 'execute' }), { stop: 'cancelled' }]], {
+        worker: { decide: (req) => (req.title === 'ls' ? ((asked = true), new Promise(() => {})) : Promise.resolve('n')) }
+      })
+      const turn = s.prompt('work')
+      await until(() => (asked ? true : undefined))
+      await bounded(s.cancel())
+      expect((await bounded(turn)).declined).toBeUndefined()
+      expect(prompts()).toEqual(['work'])
+    })
+  })
+
+  it('names the file of a request whose title does not', async () => {
+    const asked: (string | undefined)[] = []
+    const { proc } = scripted(() => ({}))
+    let line: (l: string) => void = () => {}
+    const on = proc.onLine
+    proc.onLine = (cb) => {
+      line = cb
+      on(cb)
+    }
+    const write = proc.write
+    proc.write = (l, by) => {
+      const m = JSON.parse(l) as { id?: number; method?: string }
+      const answer = (result: unknown): void => void setImmediate(() => line(JSON.stringify({ jsonrpc: '2.0', id: m.id, result })))
+      if (m.method === 'initialize') return answer(INIT)
+      if (m.method === 'session/new') return answer({ sessionId: 's9' })
+      if (m.method !== 'session/prompt') return write(l, by)
+      const ask = (id: string, title: string): void => line(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 's9', toolCall: { toolCallId: id, title, kind: 'edit', locations: [{ path: 'F:\\w\\sum.js' }] }, options: [{ optionId: 'y', kind: 'allow_once' }] } }))
+      ask('p1', 'Edit file')
+      ask('p2', 'Writing to sum.js')
+      setImmediate(() => answer({ stopReason: 'end_turn' }))
+    }
+    const s = await openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {}, worker: { decide: async (req) => (asked.push(req.title), 'y') } })
+    await s.prompt('x')
+    expect(asked).toEqual(['Edit file: F:\\w\\sum.js', 'Writing to sum.js'])
+    s.close()
   })
 
   it('says whether the agent can resume a session (loadSession)', async () => {
