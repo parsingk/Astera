@@ -73,7 +73,7 @@ Windows는 처음부터, macOS는 1.5.6부터입니다.
 | [터미널 또는 채팅](https://astera.run/guide.ko.html#sessions) | 세션을 창을 나눠 띄우고 세션마다 에이전트의 터미널 화면이나 채팅 화면으로 엽니다 |
 | [계정 여러 개](https://astera.run/guide.ko.html#accounts) | Claude Code, Codex, Antigravity, Copilot은 계정을 여러 개 두고 계정마다 폴더(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`)를 따로 씁니다. Claude Code나 Codex 세션이 사용량 한도에 걸리면 Astera가 초기화 시각을 읽고 같은 대화를 다음 계정에서 이어 갑니다 |
 | [스마트 재개](https://astera.run/guide.ko.html#smart-resume) | 다음 계정의 세션이 대화 전체를 다시 싣지 않고 간추린 작업 요약에서 시작합니다. 기본은 꺼져 있습니다 |
-| [Antigravity, Copilot, OpenCode](docs/usage-guide.md#use-antigravity-copilot-and-opencode) | 이 세 에이전트의 세션도 같은 방식으로 열고 로그인은 각자의 것을 씁니다. 지난 대화는 히스토리에 함께 나옵니다. Copilot은 아직 GitHub 계정으로 확인하지 못했습니다. 어떤 에이전트가 설치되어 있고 쓸 준비가 됐는지는 [에이전트 목록](docs/usage-guide.md#check-your-agents-in-the-agent-list)에서 봅니다 |
+| [Antigravity, Copilot, OpenCode](docs/usage-guide.md#use-antigravity-copilot-and-opencode) | 이 세 에이전트의 세션도 같은 방식으로 열고 로그인은 각자의 것을 씁니다. 지난 대화는 히스토리에 함께 나옵니다. 어떤 에이전트가 설치되어 있고 쓸 준비가 됐는지는 [에이전트 목록](docs/usage-guide.md#check-your-agents-in-the-agent-list)에서 봅니다 |
 | [모델 프로필](docs/usage-guide.md#start-opencode-on-a-model-profile) | OpenCode를 Ollama의 모델로 시작합니다 |
 | [MCP & Skills](https://astera.run/guide.ko.html#mcp-skills) | MCP 서버와 스킬을 한 번만 설정해 여러 계정이 함께 씁니다 |
 | [에이전트 프로필](https://astera.run/guide.ko.html#agent-profiles) | 일하는 방식에 이름을 붙여 둡니다. 차례로 넘겨 쓸 계정, 빼 둘 공유 MCP 서버, 권한 확인 방식을 묶습니다 |

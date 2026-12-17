@@ -127,9 +127,10 @@ of your operating system, so Astera does not remove one: to sign out, type `/log
 account before you remove it. That signs the same GitHub user out of your other Copilot accounts too.
 
 The first time you open a folder, Copilot asks whether you trust it. Astera shows that session as waiting
-for your answer, and it starts working once you have answered. Copilot needs version 1.0.106 or later. It
-has been run here with a local model only, not with a GitHub account, so the table below lists it as
-Unverified.
+for your answer, and it starts working once you have answered. Copilot needs version 1.0.106 or later.
+Right after you sign up for a Copilot plan, GitHub can refuse it for some minutes with
+`not authorized to use this Copilot feature`: wait and try again. The table below shows what has been
+checked with a GitHub account and what has not.
 
 OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
 list of the sidebar.
