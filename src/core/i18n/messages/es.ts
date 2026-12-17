@@ -2411,7 +2411,6 @@ export const es: Catalog = {
   'session.resume.originalAccountSuffix': ' (cuenta original)',
   'session.resume.crossAccountHint':
     'Se copia la transcripción a esta cuenta y luego se reanuda (la transcripción original se conserva).',
-  'session.resume.rollChainHint': 'Al llegar al límite, se cambia en este orden: {chain}',
   'session.resume.confirm': 'Reanudar',
   'session.resume.otherAgent': 'Empieza de nuevo en {agent}. Solo pasa un resumen de la tarea, los archivos cambiados, lo pendiente y la conversación reciente.',
   'session.resume.otherAgentAccount':

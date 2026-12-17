@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Account, HistoryEntry, RollConfig, ScheduleConfig, SessionKind } from '../../../core/types'
+import { X } from 'lucide-react'
+import type { Account, HistoryEntry, Provider, RollConfig, ScheduleConfig, SessionKind } from '../../../core/types'
 import type { AgentHistoryKind } from '../../../core/agentHistory/types'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
-import { resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds } from '../../../core/resume'
+import { MAX_ROLL_ACCOUNTS, resumeAccountOptions, resumeChatAllowed, resumeRollAccountIds, rollChainAfterPick } from '../../../core/resume'
+import { providerOf } from '../../../core/providers/meta'
 import { accountDirOf } from '../../../core/agents/agentAccount'
 import { presetOf, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { isSlackReady } from '../../../core/slack/ready'
@@ -169,6 +171,8 @@ export function ResumeDialog({
   const [kind, setKind] = useState<SessionKind>(defaultSessionKind)
   // The saved settings — the source of the checkbox initial values and the input to the roll chain calculation
   const [savedRoll, setSavedRoll] = useState<RollConfig | null>(null)
+  // The accounts as the person set them, the one to resume on first; null until they do (the saved order, or that one alone)
+  const [editedChain, setEditedChain] = useState<string[] | null>(null)
   const [rollOn, setRollOn] = useState(false)
   const [rollPrompt, setRollPrompt] = useState('')
   // The Antigravity limit auto-resume choice (release step 9, preview): unticked on every open
@@ -294,6 +298,7 @@ export function ResumeDialog({
     let cancelled = false
     setAllRegs(null)
     setOtherPick(null)
+    setEditedChain(null)
     if (!entry.agent) {
       // A Claude or Codex row lists them only as another kind's rows, and its account row waits for them. The settings are
       // read first: with no registration that could be another kind's row there is nothing to wait for, and the row is
@@ -360,9 +365,20 @@ export function ResumeDialog({
   const crossAccount = !entry.agent && otherPick === null && selectedId !== '' && selectedId !== entry.accountId
   // The account the session starts on: another kind's picked, else the entry's own pick
   const accountId = otherPick?.pick.kind === 'account' ? otherPick.pick.id : selectedId
-  // The chain that actually goes to spawn — the display uses this value too (the result after the provider filter and the rotation reorder)
-  const rollChain = accountId ? resumeRollAccountIds(savedRoll?.accountIds ?? null, accounts, accountId) : []
-  const labelOf = (id: string): string => accounts.find((a) => a.id === id)?.label ?? id
+  // The chain that actually goes to spawn, which the account slots show: the person's own, or the saved one after the provider
+  // filter and the rotation reorder. An edit made for another account to resume on is not this one's
+  const rollChain = !accountId ? [] : editedChain?.[0] === accountId ? editedChain : resumeRollAccountIds(savedRoll?.accountIds ?? null, accounts, accountId)
+  const providerOfId = (id: string): Provider | null => {
+    const a = accounts.find((x) => x.id === id)
+    return a ? providerOf(a) : null
+  }
+  // The accounts a later slot may take, as New Session's: the same service's, signed in and in no other slot; the one a slot
+  // holds stays listed in it
+  const slotOptions = (held: string | null): Account[] =>
+    accounts.filter((a) => a.id === held || (providerOf(a) === providerOfId(accountId) && !rollChain.includes(a.id) && (loggedInAccounts ?? []).some((x) => x.id === a.id)))
+  // Several accounts roll by themselves, as in New Session; with one the box is the person's
+  const multi = rollChain.length >= 2
+  const rollChecked = multi || rollOn
 
   // The Host poll is shared with NewSessionDialog; either provider's account can open a chat session.
   const { enabled: chatEnabled, checking: chatChecking } = useChatAvailability()
@@ -440,6 +456,10 @@ export function ResumeDialog({
     setKind(k)
     setRefusal(null)
   }
+  // Another account to resume on: what the person set for the others goes along within the service (a chain holds one)
+  const pickAccount = (id: string): void => {
+    if (editedChain?.[0] === accountId && providerOfId(id) === providerOfId(accountId)) setEditedChain(rollChainAfterPick(editedChain, id))
+  }
   // A row of the list with the other kinds: the entry's own kind's is today's pick, another kind's is the person's consent to
   // continue there (ruling 7). What the last pick's start was refused for is not this one's; the row already picked, picked
   // again, is no other pick.
@@ -449,6 +469,7 @@ export function ResumeDialog({
     const other = targets.other.find((x) => x.pick.kind === p.kind && x.pick.id === p.id) ?? null
     setOtherPick(other)
     setRefusal(null)
+    if (p.kind === 'account') pickAccount(p.id)
     if (other !== null) return
     if (p.kind === 'agent') setAgentId(p.id)
     else setSelectedId(p.id)
@@ -512,10 +533,10 @@ export function ResumeDialog({
   const continueOther = async (target: ContinueTarget): Promise<void> => {
     if (target.pick.kind === 'account') {
       onConfirm({
-        accountIds: rollOn ? rollChain : [target.pick.id],
+        accountIds: rollChain,
         kind,
-        roll: rollOn,
-        rollPrompt: rollOn ? rollPrompt.trim() || undefined : undefined,
+        roll: rollChecked,
+        rollPrompt: rollChecked ? rollPrompt.trim() || undefined : undefined,
         slackNotify: slackReady && slackNotify,
         schedule: schedOn ? (schedule ?? undefined) : undefined,
         bypassPermissions,
@@ -563,10 +584,10 @@ export function ResumeDialog({
   const confirm = (): void => {
     if (!selectedId) return
     onConfirm({
-      accountIds: rollOn ? rollChain : [selectedId],
+      accountIds: rollChain,
       kind,
-      roll: rollOn,
-      rollPrompt: rollOn ? rollPrompt.trim() || undefined : undefined,
+      roll: rollChecked,
+      rollPrompt: rollChecked ? rollPrompt.trim() || undefined : undefined,
       slackNotify: slackReady && slackNotify,
       schedule: schedOn ? (schedule ?? undefined) : undefined,
       ...permissionFields(carried?.id, bypassPermissions)
@@ -633,12 +654,15 @@ export function ResumeDialog({
         <div className="field">
           <label>{t('session.field.account')}</label>
           {grouped ? (
-            <SessionAccountSelect
-              groups={continuePickGroups(targets, (x) => ((x.pick.kind === 'account' ? x.pick.id === entry.accountId : sameKindOthers && targets.same.includes(x)) ? x.name + t('session.resume.originalAccountSuffix') : x.name))}
-              value={otherPick?.pick ?? samePick}
-              onChange={pickTarget}
-              disabled={starting}
-            />
+            <div className={toAgent ? 'account-slot single' : 'account-slot'}>
+              <span className="slot-label">{t('session.new.accountSlotPrimary')}</span>
+              <SessionAccountSelect
+                groups={continuePickGroups(targets, (x) => ((x.pick.kind === 'account' ? x.pick.id === entry.accountId : sameKindOthers && targets.same.includes(x)) ? x.name + t('session.resume.originalAccountSuffix') : x.name))}
+                value={otherPick?.pick ?? samePick}
+                onChange={pickTarget}
+                disabled={starting}
+              />
+            </div>
           ) : entry.agent ? (
             <AgentRegistrationSelect
               kind={entry.agent.kind}
@@ -653,12 +677,39 @@ export function ResumeDialog({
           ) : options.length === 0 ? (
             <span className="warn">{t('session.resume.noLoggedInAccounts')}</span>
           ) : (
-            <AccountSelect
-              accounts={options}
-              value={selectedId}
-              onChange={setSelectedId}
-              suffixOf={(a) => (a.id === entry.accountId ? t('session.resume.originalAccountSuffix') : null)}
-            />
+            <div className="account-slot">
+              <span className="slot-label">{t('session.new.accountSlotPrimary')}</span>
+              <AccountSelect
+                accounts={options}
+                value={selectedId}
+                onChange={(id) => {
+                  pickAccount(id)
+                  setSelectedId(id)
+                }}
+                suffixOf={(a) => (a.id === entry.accountId ? t('session.resume.originalAccountSuffix') : null)}
+              />
+            </div>
+          )}
+          {/* The accounts it moves on to at a limit, as New Session's slots. An agent does not roll. */}
+          {!toAgent &&
+            rollChain.slice(1).map((id, i) => (
+              <div className="account-slot" key={i + 1}>
+                <span className="slot-label">{t('session.new.accountSlotRoll', { slot: i + 2 })}</span>
+                <AccountSelect accounts={slotOptions(id)} value={id} onChange={(v) => setEditedChain(rollChain.map((x, j) => (j === i + 1 ? v : x)))} />
+                <button
+                  className="slot-remove"
+                  aria-label={t('session.new.removeAccountSlot')}
+                  title={t('session.new.removeAccountSlot')}
+                  onClick={() => setEditedChain(rollChain.filter((_, j) => j !== i + 1))}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          {!toAgent && accountId !== '' && rollChain.length < MAX_ROLL_ACCOUNTS && slotOptions(null).length > 0 && (
+            <button className="add-account" onClick={() => setEditedChain([...rollChain, slotOptions(null)[0].id])}>
+              {t('session.new.addAccountSlot')}
+            </button>
           )}
           {crossAccount && (
             <span className="roll-prompt-hint">{t('session.resume.crossAccountHint')}</span>
@@ -673,11 +724,12 @@ export function ResumeDialog({
         {/* Rolling now applies to 대화 too (slice 4c) — see NewSessionDialog's own note. An agent does not roll. */}
         {!toAgent && (
           <label className="row check-small">
-            <input type="checkbox" checked={rollOn} onChange={(e) => setRollOn(e.target.checked)} />
+            <input type="checkbox" checked={rollChecked} disabled={multi} onChange={(e) => setRollOn(e.target.checked)} />
             {t('session.new.rollLabel')}
+            {multi && <span className="check-note">{t('session.new.multiAccountAuto')}</span>}
           </label>
         )}
-        {!toAgent && rollOn && (
+        {!toAgent && rollChecked && (
           <div className="field roll-prompt-field">
             <input
               type="text"
@@ -688,11 +740,6 @@ export function ResumeDialog({
               onChange={(e) => setRollPrompt(e.target.value)}
             />
             <span className="roll-prompt-hint">{t('session.new.rollPromptHint')}</span>
-            {rollChain.length >= 2 && (
-              <span className="roll-prompt-hint">
-                {t('session.resume.rollChainHint', { chain: rollChain.map(labelOf).join(' → ') })}
-              </span>
-            )}
           </div>
         )}
         {limitOffered && <LimitResumeRow on={limitOn} onOn={setLimitOn} prompt={limitPrompt} onPrompt={setLimitPrompt} />}

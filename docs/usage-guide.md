@@ -21,7 +21,8 @@ sessions under **Settings → General → New sessions start as**.
 
 1. Open **Accounts and history** and expand the project in History.
 2. Click a conversation to preview it. Previewing does not start a session.
-3. Use its **Resume session** button, choose a logged-in account, and click **Resume**.
+3. Use its **Resume session** button, choose a logged-in account, and click **Resume**. **+ Add account** adds
+   the accounts to move on to at a usage limit, as in **New session**.
 
 If the project folder moved, select its current location when prompted. To bring back a project
 hidden from the history list, use **Settings → History → Unhide**.

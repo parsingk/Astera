@@ -94,6 +94,18 @@ export function resumeRollAccountIds(
   return chain.length > 0 ? chain : [selectedId]
 }
 
+/** The most accounts the New Session and resume dialogs take for one session. The dialogs' layout only: core and the CLI
+ *  have no limit. */
+export const MAX_ROLL_ACCOUNTS = 3
+
+/** The chain of the resume modal once the person picks another account to resume on: one already in it goes first with the
+ *  others after it in their order, as a restored chain's (restoreRollAccountIds); one that is not takes the first one's
+ *  place, as the New Session dialog's account 1 does. */
+export function rollChainAfterPick(chain: string[], picked: string): string[] {
+  const i = chain.indexOf(picked)
+  return i === -1 ? [picked, ...chain.slice(1)] : [...chain.slice(i), ...chain.slice(0, i)]
+}
+
 /** The roll-chain slots a dialog may offer: every account except one the login probe has answered
  *  "no" for. An account the probe has not answered yet (undefined) is kept — the map is empty on the
  *  first render, and hiding on unknown would blank the list before any answer arrives. Only the chain

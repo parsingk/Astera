@@ -11,7 +11,7 @@ import type {
 } from '../../../core/types'
 import type { UnattendedPermission } from '../../../core/chat/types'
 import { providerOf } from '../../../core/providers/meta'
-import { rollChainCandidates } from '../../../core/resume'
+import { MAX_ROLL_ACCOUNTS, rollChainCandidates } from '../../../core/resume'
 import { isSlackReady } from '../../../core/slack/ready'
 import { useChatAvailability } from '../hooks/useChatAvailability'
 import { useAccountStatus } from '../hooks/useAccountStatus'
@@ -54,7 +54,6 @@ import { limitResumeFields, startAgentTerminal, type AgentTerminalTab } from '..
 import { LimitResumeRow } from './LimitResumeRow'
 
 const SOFT_LIMIT = 12
-const MAX_ROLL_ACCOUNTS = 3
 // The full product names the two neighbouring warnings already use (codexMissingPre/claudeMissingPre)
 // — cliFailsHere/cliFailsHereUnknown fill their own {cli} placeholder with this instead of the raw
 // provider id, so all three lines name the tool the same way.

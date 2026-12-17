@@ -2377,7 +2377,6 @@ export const en: Record<keyof typeof ko, string> = {
   'session.resume.originalAccountSuffix': ' (original account)',
   'session.resume.crossAccountHint':
     'Copies the transcript to this account, then resumes (the original transcript is kept).',
-  'session.resume.rollChainHint': 'Rolls through these accounts on limit: {chain}',
   'session.resume.confirm': 'Resume',
   'session.resume.otherAgent': 'Starts fresh in {agent}. Only a summary of the task, changed files, unfinished work and the recent conversation goes over.',
   'session.resume.otherAgentAccount':

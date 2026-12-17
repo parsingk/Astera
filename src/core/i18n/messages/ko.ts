@@ -2504,7 +2504,6 @@ export const ko = {
   'session.resume.noLoggedInAccounts': '로그인된 계정이 없습니다. 계정에 먼저 로그인하세요.',
   'session.resume.originalAccountSuffix': ' (원 계정)',
   'session.resume.crossAccountHint': '전사를 이 계정으로 복사한 뒤 이어갑니다 (원본 전사는 보존).',
-  'session.resume.rollChainHint': '한도 도달 시 이 순서로 전환합니다: {chain}',
   'session.resume.confirm': '이어하기',
   // Release step 7, Task 6: 세션 이어하기 to another agent (a new session briefed by the continue memo)
   'session.resume.otherAgent': '{agent}로 새로 시작합니다. 작업, 바뀐 파일, 미완료, 최근 대화 요약만 넘깁니다.',
