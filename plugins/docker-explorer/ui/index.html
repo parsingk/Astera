@@ -22,7 +22,7 @@
       <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3z" /><path d="M14 3v4h4" /></symbol>
     </svg>
 
-    <div class="app">
+    <div id="app" class="app" hidden>
       <header class="bar">
         <strong id="ctx-name"></strong>
         <code id="ctx-endpoint"></code>
@@ -36,7 +36,7 @@
         <label class="check agents-check"><input id="agents-allow" type="checkbox" /> <span class="stack"><span data-text="agentsLabel">Allow AI agents to use this context</span><span class="faint small" data-text="agentsNote"></span></span></label>
         <p id="agents-remote" class="note warn small" hidden></p>
       </div>
-      <p class="note faint small"><svg class="i"><use href="#i-info" /></svg><span data-text="trustedNote">Docker Explorer runs the docker command as you.</span></p>
+      <p id="trusted" class="note faint small"><svg class="i"><use href="#i-info" /></svg><span data-text="trustedNote">Docker Explorer runs the docker command as you.</span></p>
 
       <div id="alert" class="card err" role="alert" hidden>
         <div class="card-title"><svg class="i"><use href="#i-alert" /></svg><span id="alert-text"></span></div>
@@ -61,7 +61,7 @@
       </nav>
 
       <section id="pane-containers" class="pane">
-        <div class="toolbar">
+        <div id="list-tools" class="toolbar">
           <div class="picker state-picker">
             <button id="state" type="button" class="select" data-label="stateLabel"><span class="k" data-text="stateLabel">Show</span><span id="state-value" class="v"></span><svg class="i chev"><use href="#i-down" /></svg></button>
             <ul id="state-list" class="menu"></ul>
@@ -141,7 +141,7 @@
         </div>
       </section>
 
-      <div class="status-line">
+      <div id="status-line" class="status-line">
         <span id="run-spin" class="spin" aria-hidden="true" hidden></span>
         <p id="status" class="status" role="status" aria-live="polite"></p>
         <button id="run-cancel" type="button" class="small" data-text="cancelRun" hidden>Cancel</button>

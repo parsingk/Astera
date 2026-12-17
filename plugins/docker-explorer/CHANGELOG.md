@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+A container picked in the sidebar opens in a tab of its own, with its Inspect, Logs and Stats filling the window; picking it
+again goes back to its tab, and several can be open side by side. The tab keeps its container by name, so one made again by
+Compose is found, and keeps which of the three it showed over a restart. It shows nothing when docker uses another context
+than the one the tab was opened in, and says so. The sidebar keeps the lists and the actions. The whole panel side by side
+is still there: the command "Open Docker Explorer", or the button on the sidebar's title row. On an Astera older than
+1.5.12 the panel is drawn as before.
+
 ## 0.1.1
 
 The rail button shows a container icon instead of the puzzle, on an Astera that draws plugin rail icons; an older one keeps the puzzle.

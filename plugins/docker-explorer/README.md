@@ -25,7 +25,9 @@ logs and stats, and start, stop or restart a container, or run Compose up and do
   its time limit or turning the plugin off stops it.
 - **Agent tools** (see that section): agents read the containers, images, inspect and logs of a context you allow for
   them, and ask for actions you run on a card in the panel; the panel lists what they asked.
-- Opens as a tab (the command "Open Docker Explorer") and in the sidebar.
+- **Where things open**: in the sidebar a click on a container opens it in a tab of its own (Inspect, Logs, Stats); the
+  lists, the actions and their output stay in the sidebar. The whole panel side by side opens as a tab from the command
+  "Open Docker Explorer" or the button on the sidebar's title row. On an Astera older than 1.5.12 the sidebar draws it all.
 - Speaks English, Korean, Japanese and Spanish, following Astera's language.
 
 ## What it does not do

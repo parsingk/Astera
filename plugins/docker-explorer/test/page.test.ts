@@ -206,6 +206,35 @@ describe('Docker Explorer’s page in the app’s theme', () => {
   })
 })
 
+// Plugin results in tabs: a container picked in the sidebar opens in a tab of its own, which shows only its details
+describe('Docker Explorer’s page in the sidebar and in a container’s tab', () => {
+  it('opens a tab for the container picked in the sidebar’s view, and its details beside the list elsewhere', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/function select\(c\) \{\s*if \(place\.view === 'side'\) \{\s*selected = c\s*renderContainers\(\)\s*void openTab\(c\)\s*return\s*\}/)
+    expect(js).toContain("await bridge.panels.open({ key: view.keyOf(data), title: c.name, hint: 'Docker', data })")
+  })
+
+  it('shows a tab’s container only in the context it was opened in', () => {
+    const js = read('panel.js')
+    const start = js.slice(js.indexOf('async function startTab('), js.indexOf('async function findContainer('))
+    expect(start.indexOf('st.context.endpoint !== want.endpoint')).toBeGreaterThan(-1)
+    expect(start.indexOf('st.context.endpoint !== want.endpoint')).toBeLessThan(start.indexOf('await findContainer()'))
+  })
+
+  it('hides each view’s other half, the page drawn only once it knows where it is', () => {
+    const css = read('panel.css')
+    const hidden = css.slice(css.indexOf('.view-side .detail,'), css.indexOf('display: none;', css.indexOf('.view-side .detail,')))
+    for (const part of ['.bar', '#agents-row', '#main-tabs', '#list-tools', '#containers', '#activity', '#status-line']) expect(hidden, part).toContain(`.view-tab ${part}`)
+    expect(read('index.html')).toContain('<div id="app" class="app" hidden>')
+  })
+
+  it('tells a container’s tab that an action ended', () => {
+    const js = read('panel.js')
+    expect(js).toMatch(/showStatus\(sentence\)\)\s*bus\.postMessage\(\{ type: 'changed' \}\)/)
+    expect(js).toContain('bus.onmessage = () => void (selected === null ? startTab() : findContainer())')
+  })
+})
+
 // Plugin agent tools design §3 to §5: the switch for the context shown, an action an agent asked for on a card, and what
 // agents asked of the plugin in this project
 describe('Docker Explorer’s page for agents', () => {

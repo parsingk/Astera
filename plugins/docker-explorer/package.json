@@ -1,6 +1,6 @@
 {
   "name": "@astera-app/docker-explorer",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "displayName": "Docker Explorer",
   "description": "See this computer's Docker containers, images, Compose projects, logs and stats, and start, stop or restart them, or run Compose up and down, after you approve the exact command.",

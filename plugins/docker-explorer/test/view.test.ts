@@ -87,3 +87,32 @@ describe('the panel’s view', () => {
     expect(view.effectSentence(t, 'down', 'shop')).toContain('shop')
   })
 })
+
+// Plugin results in tabs: the sidebar lists, and a container picked there opens in a tab of its own
+describe('where the page is drawn', () => {
+  const api = { context: 'desktop-linux', endpoint: 'npipe:////./pipe/docker', id: 'abc', name: 'shop-api-1' }
+  const place = (ctx: unknown) => view.placeOf(ctx)
+
+  it('reads the sidebar, a container’s tab, and the whole panel', () => {
+    expect(place({ view: 'sidebar' })).toEqual({ view: 'side', container: null })
+    expect(place({ view: 'tab', tab: { key: 'k', data: api } })).toEqual({ view: 'tab', container: { ...api, detail: 'inspect' } })
+    expect(place({ view: 'tab', tab: { key: 'k', data: { ...api, detail: 'logs' } } }).container.detail).toBe('logs')
+    expect(place({ view: 'tab', tab: { key: 'k', data: { ...api, detail: 'run' } } }).container.detail).toBe('inspect')
+    // The panel's own tab, an older Astera, and a tab whose data cannot be read draw everything
+    for (const ctx of [{ view: 'tab' }, {}, null, undefined, { view: 'tab', tab: { key: 'k', data: { ...api, name: '' } } }, { view: 'tab', tab: { key: 'k' } }]) expect(place(ctx), JSON.stringify(ctx)).toEqual({ view: 'both', container: null })
+  })
+
+  it('keeps a container’s tab under its name in its context, whatever its id', () => {
+    expect(view.keyOf(api)).toBe(view.keyOf({ ...api, id: 'made again' }))
+    expect(view.keyOf(api)).not.toBe(view.keyOf({ ...api, name: 'shop-api-2' }))
+    expect(view.keyOf(api)).not.toBe(view.keyOf({ ...api, context: 'remote' }))
+    expect(view.keyOf({ ...api, endpoint: 'ssh://'.padEnd(400, 'x') })).toMatch(/^container:[0-9a-f]{14}$/)
+  })
+
+  it('finds the same container, or the one made again under its name', () => {
+    const items = [{ id: 'def', name: 'shop-api-1' }, { id: 'abc', name: 'renamed' }]
+    expect(view.containerOf(items, api)).toEqual({ id: 'abc', name: 'renamed' })
+    expect(view.containerOf([items[0]], api)).toEqual({ id: 'def', name: 'shop-api-1' })
+    expect(view.containerOf([], api)).toBeNull()
+  })
+})

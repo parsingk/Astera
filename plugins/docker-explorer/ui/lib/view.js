@@ -53,6 +53,33 @@
     return Array.from(random(16), (b) => b.toString(16).padStart(2, '0')).join('')
   }
 
+  const isText = (v) => typeof v === 'string' && v !== ''
+  const DETAILS = ['inspect', 'logs', 'stats']
+  /** Where the page is drawn (plugin results in tabs), from window.astera.context(): the sidebar's view, which picks; a tab
+   *  of one container, which shows it; or the whole panel side by side, in its own tab and on an Astera older than 1.5.12,
+   *  whose context says no view. */
+  function placeOf(ctx) {
+    if (ctx && ctx.view === 'sidebar') return { view: 'side', container: null }
+    const d = ctx && ctx.view === 'tab' && ctx.tab ? ctx.tab.data : null
+    if (d === null || typeof d !== 'object' || ![d.context, d.endpoint, d.id, d.name].every(isText)) return { view: 'both', container: null }
+    return { view: 'tab', container: { context: d.context, endpoint: d.endpoint, id: d.id, name: d.name, detail: DETAILS.includes(d.detail) ? d.detail : 'inspect' } }
+  }
+  /** The key of a container's tab: its name in its context, which a container made again keeps and its id does not. */
+  function keyOf(c) {
+    // cyrb53, 53 bits: an endpoint and a name may be longer than a tab's key
+    let a = 0xdeadbeef
+    let b = 0x41c6ce57
+    for (const ch of JSON.stringify([c.context, c.endpoint, c.name])) {
+      a = Math.imul(a ^ ch.codePointAt(0), 2654435761)
+      b = Math.imul(b ^ ch.codePointAt(0), 1597334677)
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+    return `container:${(4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, '0')}`
+  }
+  /** The container a tab is of among the ones there now: the same one, or the one made again under its name. */
+  const containerOf = (items, c) => items.find((x) => x.id === c.id) ?? items.find((x) => x.name === c.name) ?? null
+
   /** What an approved action does, in the panel's words. */
   const effectSentence = (t, effect, target) => t(`effect.${effect}`, { target })
 
@@ -76,5 +103,5 @@
     return t('problem.failed', { detail: end.detail ?? end.failure })
   }
 
-  ;(globalThis.dockerExplorer ??= {}).view = { STATES, LOG_LINES_KEPT, PARTIAL_MAX, filterContainers, groupByProject, appendLog, newViewId, effectSentence, problemSentence, runEndSentence }
+  ;(globalThis.dockerExplorer ??= {}).view = { STATES, LOG_LINES_KEPT, PARTIAL_MAX, filterContainers, groupByProject, appendLog, newViewId, placeOf, keyOf, containerOf, effectSentence, problemSentence, runEndSentence }
 })()

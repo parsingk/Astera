@@ -4,7 +4,9 @@
 // Host code planned. The rules live in the DOM-free modules beside it (lib/, tested in Node); this file wires them to
 // the page and is checked in the app on the hidden desktop. Text goes in with textContent. Agents (plugin agent tools
 // design §3 to §5): the context shown is allowed for them with its switch, an action an agent asks for waits on a card
-// here until the person runs or declines it, and a section lists what agents asked of the plugin in this project.
+// here until the person runs or declines it, and a section lists what agents asked of the plugin in this project. Where
+// the page is (plugin results in tabs, lib/view.js placeOf): the sidebar's view lists and acts, and a container picked
+// there opens its details and log in a workbench tab of this same page; the panel's own tab draws both side by side.
 'use strict'
 ;(() => {
   const { text, view, listbox } = globalThis.dockerExplorer
@@ -37,6 +39,10 @@
   let stateBox = null
   let selected = null
   let detailTab = 'inspect'
+  /** Where this page is drawn and, in a tab, the container it is of. */
+  let place = { view: 'both', container: null }
+  /** The plugin's other open pages: a tab hears that an action ended, which the sidebar ran. */
+  const bus = new BroadcastChannel('docker-explorer')
   let logRun = null
   /** Bumped by each logs start and by leaving the logs: an answer to an older start is cancelled when it arrives. */
   let logGeneration = 0
@@ -305,6 +311,12 @@
   }
 
   function select(c) {
+    if (place.view === 'side') {
+      selected = c
+      renderContainers()
+      void openTab(c)
+      return
+    }
     if (selected === null || selected.id !== c.id) stopDetail()
     selected = c
     renderContainers()
@@ -314,6 +326,52 @@
     reveal = true
     revealDetail()
     showDetail(detailTab)
+  }
+
+  /** A container's details and log in a tab of their own, under its name in this context. */
+  async function openTab(c) {
+    if (st === null || !st.ok) return
+    clearAlert()
+    const data = { context: st.context.name, endpoint: st.context.endpoint, id: c.id, name: c.name }
+    try {
+      await bridge.panels.open({ key: view.keyOf(data), title: c.name, hint: 'Docker', data })
+    } catch (err) {
+      showAlert(problem({ problem: 'failed', detail: String(err && err.message ? err.message : err) }))
+    }
+  }
+  /** A tab's start: its container in the context docker uses now, shown as the tab was left. */
+  async function startTab() {
+    clearAlert()
+    const want = place.container
+    $('detail-empty').hidden = true
+    st = await call({ type: 'status', ...(root !== null ? { root } : {}) })
+    if (typeof st.hostname === 'string') host = st.hostname
+    if (!st.ok || st.problem !== undefined) {
+      showAlert(problem(st.ok ? st.problem : st))
+      return
+    }
+    if (st.context.name !== want.context || st.context.endpoint !== want.endpoint) {
+      showAlert(t('tabOtherContext', { name: want.context }))
+      return
+    }
+    await findContainer()
+  }
+  /** Finds the tab's container again: after an action, or when the tab is asked for again. */
+  async function findContainer() {
+    const items = await loadList('containers')
+    if (items === null) return
+    containers = items
+    const c = view.containerOf(items, place.container)
+    if (c === null) {
+      showDetailEmpty()
+      $('detail-empty').hidden = true
+      showAlert(t('tabGone', { name: place.container.name }))
+      return
+    }
+    clearAlert()
+    // A log being read goes on; what is shown once is shown as it is now
+    if (selected !== null && selected.id === c.id && detailTab === 'logs') selected = c
+    else select(c)
   }
 
   /** In the one-column layout (the narrow sidebar view; panel.css's 720 px) the details sit below the list: their top
@@ -354,6 +412,11 @@
     }
     stopStats()
     if (selected === null) return
+    if (place.view === 'tab' && place.container.detail !== which) {
+      // Kept with the tab, so it comes back on the same one after a restart
+      place.container.detail = which
+      bridge.panels.update({ data: place.container }).catch(() => {})
+    }
     if (which === 'inspect') void loadInspect()
     else if (which === 'logs') void startLogs($('follow').checked)
     else startStats()
@@ -579,6 +642,7 @@
         // After the refresh, which says it is reading and then clears the line
         const sentence = m.failure === 'cancelled' && effect === 'up' ? t('upCancelled') : view.runEndSentence(t, m, command)
         void refresh().then(() => showStatus(sentence))
+        bus.postMessage({ type: 'changed' })
         // The agent's call is recorded once the plugin answered it
         if (plan.agentRequest !== undefined) setTimeout(() => void loadActivity(), 1500)
       }
@@ -660,6 +724,7 @@
     return { card, decline }
   }
   async function loadAgentRequests() {
+    if (place.view === 'tab') return
     const a = await call({ type: 'agent.pending' })
     if (!a.ok) return
     const requests = Array.isArray(a.requests) ? a.requests : []
@@ -700,6 +765,7 @@
 
   /** What agents asked of the plugin in this project, newest first, as Astera recorded each call. */
   async function loadActivity() {
+    if (place.view === 'tab') return
     let calls
     try {
       calls = (await bridge.agentCalls()).calls
@@ -794,17 +860,31 @@
         lang = text.langOf(ctx && ctx.lang)
         t = text.translator(lang)
         root = ctx && ctx.project && typeof ctx.project.root === 'string' ? ctx.project.root : null
+        place = view.placeOf(ctx)
         label()
-        void refresh()
-        void loadAgentRequests()
-        void loadActivity()
+        begin()
       },
-      () => {
-        void refresh()
-        void loadAgentRequests()
-        void loadActivity()
-      }
+      begin
     )
+  }
+  /** Draws the page for where it is, then reads what it shows. */
+  function begin() {
+    document.body.classList.add(`view-${place.view}`)
+    $('app').hidden = false
+    if (place.view === 'tab') {
+      detailTab = place.container.detail
+      bridge.panels.onOpen(() => {
+        // Astera now keeps what the sidebar said: the detail tab shown is kept again
+        bridge.panels.update({ data: place.container }).catch(() => {})
+        void (selected === null ? startTab() : findContainer())
+      })
+      bus.onmessage = () => void (selected === null ? startTab() : findContainer())
+      void startTab()
+      return
+    }
+    void refresh()
+    void loadAgentRequests()
+    void loadActivity()
   }
 
   start()
