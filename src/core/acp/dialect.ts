@@ -28,11 +28,14 @@ export interface AcpDialect {
   permission?(p: Record<string, unknown>): Record<string, unknown>
   /** The `usage` of a turn's answer, for one that gives it elsewhere; undefined when it is not there. */
   usage?(answer: Record<string, unknown>): unknown
+  /** What went wrong, of a message in which the agent itself says so and then ends its turn as if it were done. */
+  errorIn?(u: AcpUpdate['update']): string | undefined
   /** What it says by itself when a declined request ends its turn: no word of the model's. */
   declinedNotice?: string
 }
 
 const COPILOT_MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
+const COPILOT_ERROR = 'Error: '
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -118,6 +121,8 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
     ],
     withheldCommands: ['allow-all', 'yolo', 'permissions', 'autopilot', 'goal'],
     update: failedExit(copilotExit),
+    // A message of the model's has an id; one without is Copilot's own
+    errorIn: (u) => (u.messageId === undefined && isObj(u.content) && typeof u.content.text === 'string' && u.content.text.startsWith(COPILOT_ERROR) ? u.content.text.slice(COPILOT_ERROR.length) : undefined),
     declinedNotice: 'Info: Operation cancelled by user'
   },
   grok: {

@@ -177,7 +177,7 @@ const NOT_FOUND = -32002
 const METHOD_NOT_FOUND = -32601
 const INVALID_PARAMS = -32602
 /** An agent's error text is kept to this many characters, redacted. */
-const ERROR_TEXT_MAX = 500
+export const ERROR_TEXT_MAX = 500
 /** A tool title in a log line is kept to this many characters, redacted. */
 const LOG_TEXT_MAX = 200
 /** Updates that arrive before session/new has answered (the response and the next line can come in one read), held to be
@@ -191,6 +191,14 @@ function obj(v: unknown): Record<string, unknown> | undefined {
 }
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** What an error answer says went wrong. Some agents say only `Internal error` there and why in its `data`, which is the
+ *  words themselves, or has them as `details` or `message`; what follows an empty line is no part of the reason. */
+function whyOf(e: JsonRpcError): string {
+  const data = obj(e.data)
+  const why = (str(e.data) ?? str(data?.details) ?? str(data?.message) ?? '').split(/\r?\n\s*\r?\n/)[0].trim()
+  return why === '' || e.message.includes(why) ? e.message : `${e.message}: ${why}`
+}
 
 /** A select's values; a grouped select (`{ group, name, options }`) offers the values of its groups. */
 function selectValues(v: unknown): NonNullable<AcpConfigOption['options']> {
@@ -347,7 +355,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
 
   const entries = a.mcpServers ?? []
   // The env values go before the cut: a value that crosses the cut would leave its first part in the text
-  const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(scrubEnv(e.message, entries), ERROR_TEXT_MAX), undefined, e.code)
+  const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(scrubEnv(whyOf(e), entries), ERROR_TEXT_MAX), undefined, e.code)
 
   /** A request whose failure is an AcpFailure: the end of the connection, a timeout, the agent's error answer. A timeout
    *  here ends nothing: openAcpConnection disposes on any failure, and a later call's timeout leaves the connection open. */

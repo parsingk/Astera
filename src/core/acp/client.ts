@@ -6,11 +6,11 @@
 // ./permission.ts for the permission policy.
 import type { ProcLike } from '../sessions/proc'
 import type { AcpDialect } from './dialect'
-import { openAcpConnection, type AcpConnection, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
+import { ERROR_TEXT_MAX, openAcpConnection, type AcpConnection, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import type { HandshakeFacts } from './handshake'
 import { JsonRpcError } from './jsonRpc'
 import { decidePermission, WRITE_KINDS } from './permission'
-import { AcpFailure, TURN_TEXT_MAX } from './shared'
+import { AcpFailure, redactAgentText, TURN_TEXT_MAX } from './shared'
 import { mergeUsage, type AcpUsage } from './usage'
 export type { AcpUsage } from './usage'
 // Moved to shared.ts (S5 Task 2), where the multi-turn connection takes them from too
@@ -184,6 +184,8 @@ export async function openAcpSession(a: {
   const calls = new Map<string, { kind?: string; title?: string }>()
   /** The request declined last in this turn, and what the agent has said since: when that is nothing, its turn ended there. */
   let declined: { what: string; said: string } | null = null
+  /** What the agent itself said went wrong, while that is the last it did in this turn (`AcpDialect.errorIn`). */
+  let ownError: string | undefined
   const declinedNow = (): string | undefined => {
     const said = declined?.said.trim() ?? ''
     return declined !== null && (said === '' || said === a.dialect?.declinedNotice) ? declined.what : undefined
@@ -219,6 +221,7 @@ export async function openAcpSession(a: {
       const c = obj(u.content)
       if (turnText && c?.type === 'text' && typeof c.text === 'string') {
         collect(turnText, c.text)
+        ownError = a.dialect?.errorIn?.(u)
         // A notice is short: what is longer is the agent's own words, however long
         if (declined !== null && declined.said.length < DECLINED_TITLE_MAX) declined.said += c.text
       }
@@ -228,6 +231,7 @@ export async function openAcpSession(a: {
         turnText.last = []
         turnText.lastSize = 0
       }
+      ownError = undefined
       onToolCall(u)
     }
     else if (kind === 'usage_update') {
@@ -319,12 +323,14 @@ export async function openAcpSession(a: {
       turnUsage = {}
       lastUsage = undefined
       declined = null
+      ownError = undefined
       const sweep = sweeps
       try {
         const r = await c.prompt(text)
         const tokens = tokensOf(r.usage)
         const reported: AcpUsage = { ...(tokens ? { tokens } : {}), ...turnUsage }
         lastUsage = Object.keys(reported).length > 0 ? reported : undefined
+        if (ownError !== undefined) throw new AcpFailure('agent-error', redactAgentText(ownError, ERROR_TEXT_MAX))
         // A cancel ends the turn too, and that one is not carried on
         const what = sweeps === sweep ? declinedNow() : undefined
         return {

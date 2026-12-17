@@ -539,6 +539,41 @@ describe('openAcpSession as a worker', () => {
     expect(turn.finalText).not.toContain('I will look')
   })
 
+  // Measured 2026-12-18 (Copilot 1.0.128) on a model that answered 429: the turn ends as any other, and what Copilot says by
+  // itself is a message without the `messageId` the model's have
+  describe('a turn Copilot ends with an error of its own', () => {
+    const dirs: string[] = []
+    afterEach(() => {
+      for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    })
+    const turnOn = async (steps: FakeStep[], preset: Parameters<typeof dialectOf>[0] = 'copilot') => {
+      const dialect = dialectOf(preset)
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-acp-own-error-'))
+      dirs.push(dir)
+      const f = fakeAgent({ turns: [[...steps, { stop: 'end_turn' }]] }, dir)
+      const proc = nodeProcFactory(f.command, f.args, { cwd: process.cwd(), env: process.env })
+      spawned.push(proc)
+      const s = await bounded(openAcpSession({ proc, cwd: process.cwd(), clientVersion: '1', log: () => {}, ...(dialect ? { dialect } : {}) }))
+      sessions.push(s)
+      return bounded(s.prompt('work'))
+    }
+    const own = (text: string): FakeStep => ({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } })
+    const model = (text: string): FakeStep => ({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId: 'm1' } })
+    const QUOTA = 'Failed to get response from the AI model; retried 5 times Last error: 429 Weekly quota used up.'
+    it('is a failure that says why', async () => {
+      await expect(turnOn([model('I will look.'), own(`Error: ${QUOTA}`)])).rejects.toMatchObject({ kind: 'protocol', message: QUOTA })
+    })
+    it('is not one when the model goes on after it, or wrote the word itself', async () => {
+      expect((await turnOn([own(`Error: ${QUOTA}`), model('Done.')])).finalText).toContain('Done.')
+      expect((await turnOn([model('Error: the test still fails.')])).finalText).toBe('Error: the test still fails.')
+      expect((await turnOn([own('Info: Retrying...')])).stopReason).toBe('end_turn')
+    })
+    it('is only Copilot\'s way', async () => {
+      expect((await turnOn([own('Error: x')], null)).finalText).toBe('Error: x')
+      expect((await turnOn([own('Error: x')], 'kimi')).finalText).toBe('Error: x')
+    })
+  })
+
   // Measured 2026-12-17 (Copilot 1.0.128, Grok Build 2.0.21, Qwen Code 0.30.5): a declined request ends the whole turn there, as `end_turn` for two of them
   describe('a turn that ends because a request was declined', () => {
     const dirs: string[] = []

@@ -211,6 +211,18 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(await bounded(c.prompt('again'))).toEqual({ stopReason: 'end_turn' })
   })
 
+  // What each said of a model that answered 429, 401 or 500 (2026-12-18); the last two name the reason in their message already
+  it.each([
+    ['Qwen Code', { message: 'Internal error', data: { details: '429 Weekly quota used up.' } }, 'Internal error: 429 Weekly quota used up.'],
+    ['Grok Build, at a limit', { message: 'Rate limited', data: 'API error (status 429): Weekly quota used up.' }, 'Rate limited: API error (status 429): Weekly quota used up.'],
+    ['Grok Build, signed out', { message: 'Internal error', data: { message: 'Unauthorized (401): bad key\n\n  Model:     x\n  Available: x, y', http_status: 401 } }, 'Internal error: Unauthorized (401): bad key'],
+    ['Kimi Code', { message: 'Weekly quota used up.', data: { code: 'provider.api_error' } }, 'Weekly quota used up.'],
+    ['one that repeats itself', { message: 'Weekly quota used up.', data: { details: 'Weekly quota used up.' } }, 'Weekly quota used up.']
+  ])('says why the agent failed when only the data of its error does: %s', async (_, error, said) => {
+    const { c } = await start({ turns: [[{ promptError: { code: -32603, ...error } }]] })
+    expect((await failureOf(c.prompt('go'))).message).toBe(said)
+  })
+
   it('runs three turns in order, each update delivered before its prompt resolves', async () => {
     const events: string[] = []
     const { c, rec, updates } = await start(
