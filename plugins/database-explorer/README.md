@@ -1,8 +1,8 @@
 # Database Explorer
 
 An official Astera plugin: browse MySQL, PostgreSQL and Redis from your own connection profiles, run a statement in a
-read-only transaction, run the writes you approve in a transaction you commit or roll back, and save a masked summary
-of a table, a plan and some rows for an agent.
+read-only transaction, see and change a table's structure without writing the `ALTER TABLE`, run the writes you approve
+in a transaction you commit or roll back, and save a masked summary of a table, a plan and some rows for an agent.
 
 ## What it does
 
@@ -17,8 +17,11 @@ of a table, a plan and some rows for an agent.
   on a table or view shows its columns and indexes; a double-click, or the button beside its name, reads its first 100
   rows (`SELECT * … LIMIT 100`, as a read whatever the mode); its menu has "Show the first 100 rows", the SELECT alone
   and Export.
-- **Tabs**: from the sidebar each table's rows open in a tab of their own, and so do a new query, an export, an import, a
-  Redis's keys and an agent's write (see Where things open).
+- **Structure editor** (see that section): a MySQL or PostgreSQL table's columns, indexes and foreign keys in a tab,
+  changed in place, with every statement shown before it runs; also a new table, dropping one, and a MySQL database's
+  character set.
+- **Tabs**: from the sidebar each table's rows open in a tab of their own, and so do its structure, a new query, an
+  export, an import, a Redis's keys and an agent's write (see Where things open).
 - **Statements**: one statement a run, in read mode by default (see Read mode). Run, Explain, Explain analyze, a time
   limit of 1 to 300 seconds (30 by default), Cancel while it runs, and the last 50 statements of each connection.
 - **Results**: up to 5,000 rows, in pages; a cell longer than 1,000 characters is cut in the grid, and its … button shows
@@ -52,6 +55,9 @@ The sidebar is where you pick; what you pick opens as a tab of the window, wide 
 | In the sidebar | Opens |
 |---|---|
 | a double-click on a table or view, the button beside its name, or "Show the first 100 rows" | a tab of that table with its first 100 rows; one already open comes forward as you left it |
+| **Edit the structure** (the button with sliders beside a table's name, the one over its columns, or its menu) | a tab of that table's structure |
+| **New table** (the + beside an open database's name, or its menu) | a tab where you make one |
+| **Database settings**, in a MySQL database's menu | a tab with its character set and collation |
 | **New query**, or "Open the SELECT in a new query" in a table's menu | a tab with a statement box |
 | Export | a tab of that database's export |
 | Import (not on a production connection) | a tab that picks the `.sql` file and asks before running it |
@@ -60,7 +66,8 @@ The sidebar is where you pick; what you pick opens as a tab of the window, wide 
 
 A tab has its own mode, time limit and result, and a write's Commit and Roll back are in the tab that ran it: closing the
 tab rolls an open transaction back within 30 seconds. A tab keeps the statement in its box (up to about 15 KiB) over a restart of Astera,
-where it comes back unloaded: nothing is read until you load it, and a statement you wrote waits for Run.
+where it comes back unloaded: nothing is read until you load it, and a statement you wrote waits for Run. A structure
+tab keeps the changes you have not applied in the same way.
 
 ## What it does not do
 
@@ -69,6 +76,8 @@ where it comes back unloaded: nothing is read until you load it, and a statement
   `GETRANGE`, `HSCAN`, `SSCAN`, `ZRANGE`, `LRANGE` and `XRANGE`, and `PING` to check a connection.
 - No editing in the grid, and no import or export of data: only the structure exports and imports (no rows, no users,
   roles or grants).
+- In the structure editor: no moving an existing column, no turning one into a generated column, no checks, triggers,
+  partitions or views, no change of a table's engine, no creating or dropping a database, and no MariaDB.
 - No copy of more than this page's rows at once, nor of more than the clipboard takes in one call (10 MiB).
 - It never claims a statement is safe from its text. In MySQL's read mode it refuses statements by their first word
   (see Read mode), which only ever keeps a statement from being sent.
@@ -160,6 +169,49 @@ rolled back after.
   returns all come to the plugin before the first 5,000 are kept, so return only what you need.
 - A write uses a connection of its own, closed after it, so a setting it changes (`SET`, `USE`) never reaches a later
   statement.
+
+## Structure editor
+
+For MySQL 5.7 or newer and PostgreSQL 12 or newer. Nothing reaches the database until you press **Apply** and then
+**Run** on the card that shows every statement.
+
+**What you can change**: a table's name, comment and, on MySQL, character set and collation; each column's name, type,
+default or expression, comment, collation and flags; indexes; foreign keys. Each changed row is marked (`+` new, `•`
+changed, `−` dropped) and **Revert** puts everything back.
+
+| Flag | Means | On |
+|---|---|---|
+| PK | primary key | both |
+| NN | `NOT NULL` | both |
+| UQ | unique, by an index (PostgreSQL: a constraint) on that column alone | both |
+| B | the binary collation of its character set | MySQL |
+| UN | `UNSIGNED` | MySQL |
+| ZF | `ZEROFILL`, which makes it unsigned too | MySQL |
+| AI | `AUTO_INCREMENT` | MySQL |
+| ID | identity | PostgreSQL |
+| G | generated: the last field is its expression; on a new column only | both |
+
+**Before it runs**: the plugin reads the table again, and when it has changed since you opened it, says so and runs
+nothing. The card then names what goes with the change: the values a dropped column holds, the indexes and foreign keys
+that go with it, a type that may round or cut values, the views and triggers on a MySQL table that name it, and how many
+rows the table has. An approval stands for 2 minutes and runs once. Nothing is ever dropped with `CASCADE`.
+
+**While it runs**: it waits at most 10 seconds for a lock on the table, so a busy table is not held up, and runs at most
+30 minutes; **Stop** cancels it on the server. Closing the tab does not stop it.
+
+- **PostgreSQL** runs all the statements in one transaction: when one fails, nothing has changed.
+- **MySQL** commits each statement at once. Nearly every change is one `ALTER TABLE`; a foreign key made again under its
+  own name takes a second one. When that fails the tab says how many of them ran. The change runs in strict mode, so
+  a value that does not fit the new type stops it rather than being cut; rounding (`decimal(10,4)` to `decimal(10,2)`)
+  is no error to MySQL or PostgreSQL, and the card says so beforehand.
+
+**What can only be looked at**: a table of a production connection or of the server's own schemas, and a PostgreSQL table
+that is partitioned, a partition or part of an inheritance. A view does not open here. An index or a foreign key with a setting the editor does not show (a
+partial or functional index, `DEFERRABLE` and the like) is listed as the server writes it, and can be dropped but not
+changed, so no setting is lost without your seeing it.
+
+Changes not applied yet stay with the tab over a restart (up to about 15 KiB; the tab says when they are more). If the
+table changed meanwhile, the tab offers to put back those that still fit.
 
 ## Redis
 

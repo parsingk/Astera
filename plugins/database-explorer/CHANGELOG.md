@@ -12,6 +12,12 @@ restart and runs nothing until you load it. The whole panel side by side is stil
 Explorer", or the button on the sidebar's title row. Statements run in several views at once no longer drop each other
 from the history. On an Astera older than 1.5.12 the panel is drawn as before.
 
+A table's structure opens in a tab where you change it, on MySQL and PostgreSQL: columns with their type, key, flags and
+default, indexes, foreign keys, the table's name, comment and character set; a new table; dropping one; and a MySQL
+database's character set. Apply shows every statement, with what is lost or may fail, and runs nothing until you approve
+it. PostgreSQL changes everything or nothing; MySQL commits each statement, and the tab says how far it got. A production
+connection and the server's own schemas are only looked at. Needs an Astera that opens tabs (1.5.12).
+
 ## 0.1.2
 
 Save keeps the typed password with the profile, closes the form and picks the connection; Connect is a separate press,
