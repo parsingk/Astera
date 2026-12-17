@@ -3,6 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { verbKeyOf, groupKeyOf, summarize, outcomeText, shortenTarget, ToolRow, ToolRowGroup } from './ToolRow'
 import type { ThreadGroupPart } from '../assistant-ui/elements/thread.aui'
+import { t as translate } from '../../../../core/i18n'
 import { ToolGroupRoot, ToolGroupContent } from '../assistant-ui/elements/tool-group.aui'
 
 vi.mock('../../i18n/I18nProvider', () => ({
@@ -67,6 +68,34 @@ describe('groupKeyOf', () => {
 
   it('passes an unknown tool name through unchanged', () => {
     expect(groupKeyOf('WebFetch')).toEqual({ name: 'WebFetch' })
+  })
+})
+
+// The kinds an ACP agent says in place of a tool's name (core/acpSessions/conversation.ts): Copilot's command read
+// "execute 1" in a Korean chat
+describe('an ACP agent’s tool kinds', () => {
+  it('reads each as the word the other agents’ tools have, or one of its own', () => {
+    const words: Record<string, string> = {
+      read: 'read', search: 'find', edit: 'edit', execute: 'run', delete: 'delete', move: 'move', fetch: 'fetch',
+      think: 'tool', switch_mode: 'tool', other: 'tool', tool: 'tool'
+    }
+    for (const [kind, word] of Object.entries(words)) {
+      expect(verbKeyOf(kind), kind).toEqual({ key: `conversation.verb.${word}` })
+      expect(groupKeyOf(kind), kind).toEqual({ key: `conversation.group.${word}` })
+    }
+  })
+
+  it('counts an agent’s command with the other agents’', () => {
+    expect(summarize(['execute', 'Bash', 'other', 'think'])).toEqual([
+      { kind: 'run', count: 2 },
+      { kind: 'tool', count: 2 }
+    ])
+  })
+
+  it('has every word in each language', () => {
+    for (const lang of ['en', 'ko', 'ja', 'es'] as const)
+      for (const word of ['delete', 'move', 'fetch', 'tool'] as const)
+        for (const form of ['verb', 'group'] as const) expect(translate(lang, `conversation.${form}.${word}`), `${lang} ${form} ${word}`).not.toContain('conversation.')
   })
 })
 
