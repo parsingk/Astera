@@ -62,7 +62,7 @@ export function bundlePackages(entry) {
       // walk at host.js, the package scan below then reads one file, and a runtime ships without the
       // packages its chunks need: the failure this whole block exists to prevent, arrived by the
       // one path that looks like it is covered.
-      for (const m of readFileSync(file, 'utf8').matchAll(/require\(\s*(?:"(\.[^"]*)"|'(\.[^']*)')\s*\)/g))
+      for (const m of readFileSync(file, 'utf8').matchAll(/(?<!["'`])require\(\s*(?:"(\.[^"]*)"|'(\.[^']*)')\s*\)/g))
         stack.push(join(dirname(file), m[1] ?? m[2]))
     }
     return [...seen]
@@ -74,8 +74,9 @@ export function bundlePackages(entry) {
     // loading**: a dynamic `import("…")` stays an import in the bundle, and src/host/sessions.ts loads
     // @xterm/headless that way. A scan of require() alone shipped a runtime without it, and
     // `astera sessions read` failed with ERR_MODULE_NOT_FOUND under node.exe (S2 final review, I2).
-    // Only literal names count; an import of a computed name has nothing here to read.
-    for (const m of readFileSync(file, 'utf8').matchAll(/(?:require|\bimport)\(\s*(?:"([^".][^"]*)"|'([^'.][^']*)')\s*\)/g)) {
+    // Only literal names count; an import of a computed name has nothing here to read. Nor does one that opens a string
+    // or a template: ajv, bundled, keeps the code it would generate as such text (`require("ajv/dist/runtime/uri")`).
+    for (const m of readFileSync(file, 'utf8').matchAll(/(?<!["'`])(?:require|\bimport)\(\s*(?:"([^".][^"]*)"|'([^'.][^']*)')\s*\)/g)) {
       const name = m[1] ?? m[2]
       if (!isBuiltin(name)) packages.add(name)
     }

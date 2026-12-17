@@ -139,7 +139,8 @@ jobs:
       # the script, and lays out resources/host-runtime — the executable the Host runs from, so that a
       # Host outliving the app stops pinning the install directory. It is deliberately fail-closed: a
       # hash mismatch or an unreachable nodejs.org fails the release rather than quietly shipping a
-      # Windows build whose Host still has to be killed to install over.
+      # Windows build whose Host still has to be killed to install over. The step's first line is what makes
+      # it so: PowerShell otherwise goes on past a failed program, and v1.4.16 to v1.5.11 shipped without it.
       #
       # The signing stage below needs no exception for it. Its collection step takes only binaries
       # whose Authenticode status is not already Valid, and node.exe arrives signed by the OpenJS
@@ -148,6 +149,7 @@ jobs:
       - name: Build unpacked app
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           npm run build
           npm run host-runtime
           npx electron-builder --win --publish never

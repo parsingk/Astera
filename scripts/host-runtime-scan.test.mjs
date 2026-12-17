@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 import { bundlePackages, dependencyClosure, packagerDrops, pruneUnshipped } from './host-runtime-scan.mjs'
 
 let dir
@@ -45,6 +46,16 @@ describe('bundlePackages', () => {
       'chunks/b.js': ``
     })
     expect(bundlePackages(entry)).toEqual([])
+  })
+
+  // ajv, bundled into a chunk host.js reaches, holds the code it generates as text. Read as packages to ship, those
+  // names failed the script from v1.4.16 on, and every Windows release went out without the runtime.
+  it('leaves out a require written inside a string or a template, which nothing runs', () => {
+    const entry = bundle({
+      'host.js': `const a = require("./chunks/a.js"); const i = require("ignore")`,
+      'chunks/a.js': 'uri.code = \'require("ajv/dist/runtime/uri").default\'; const c = { code: (0, g._)`require("ajv-formats/dist/formats").${n}` }'
+    })
+    expect(bundlePackages(entry)).toEqual(['ignore'])
   })
 })
 
@@ -150,5 +161,26 @@ describe('the Windows Host runtime', () => {
     const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'host-runtime.mjs'), 'utf8')
     expect(src).toMatch(/cpSync\(join\(built, 'sandbox-check\.js'\), join\(buildOut, 'sandbox-check\.js'\)\)/)
     expect(src).toMatch(/sandbox-check\.js is missing/)
+  })
+
+  it('ships what a chat with Pi runs beside host.js, and any package that is not in it', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'host-runtime.mjs'), 'utf8')
+    expect(src).toMatch(/cpSync\(join\(built, 'pi-acp\.js'\), join\(buildOut, 'pi-acp\.js'\)\)/)
+    expect(src).toMatch(/pi-acp\.js is missing/)
+    expect(src).toMatch(/bundlePackages\(join\(built, 'pi-acp\.js'\)\)/)
+  })
+
+  // PowerShell goes on past a program that failed, and the step's result is its last line's: the releases from v1.4.16 on
+  // were built past a host-runtime that had failed.
+  it('is made by the release and by CI on Windows, and a release that cannot make it stops', async () => {
+    const { readFileSync } = await import('node:fs')
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+    const steps = (file, job) => Object.values(parse(readFileSync(join(root, '.github/workflows', file), 'utf8')).jobs[job].steps)
+    const release = steps('release.yml', 'windows').find((s) => /npm run host-runtime/.test(s.run ?? ''))
+    expect(release.shell).toBe('pwsh')
+    expect(release.run.split('\n')[0]).toBe('$PSNativeCommandUseErrorActionPreference = $true')
+    const ci = steps('ci.yml', 'build').find((s) => s.run === 'npm run host-runtime')
+    expect(ci.if).toBe("runner.os == 'Windows'")
   })
 })

@@ -68,6 +68,11 @@ jobs:
 
       - run: npm run build
 
+      # What a Windows release ships for the Host (scripts/host-runtime.mjs), made here so that a bundle it cannot be made
+      # from fails before a release does.
+      - run: npm run host-runtime
+        if: runner.os == 'Windows'
+
       # The official plugins (plugins/README.md): each installs its own dependencies with no install scripts, builds when
       # it has a build script, and is validated and packed by this build's CLI, as an outside author's plugin would be.
       - name: Official plugins
