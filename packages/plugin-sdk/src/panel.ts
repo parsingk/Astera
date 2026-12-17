@@ -290,8 +290,10 @@ export interface AsteraPanelBridge {
     /** In a tab opened under a key or for a file (`NOT_A_TAB` elsewhere): changes its title, its hint (an empty one shows
      *  the plugin's name again) or the data it is opened with after a restart. */
     update(change: { title?: string; hint?: string; data?: unknown }): Promise<null>
-    /** In a tab opened under a key: called with what it is asked for each time `panels.open` names it while it is open;
-     *  answers how to stop listening. */
+    /** In a tab opened under a key: called with what it is asked for each time `panels.open` names it while it is open, and
+     *  once, when it starts to listen, with what it was asked for before its page loaded. What the tab keeps
+     *  (`context().tab.data`) stays as it was: a tab that follows what is picked keeps the new data with `update`. Answers
+     *  how to stop listening. */
     onOpen(listener: (tab: PanelTab) => void): () => void
   }
 }

@@ -1064,10 +1064,11 @@ if (view === 'sidebar') {
 
 - The tab loads the same page, as another guest: `tab` in its `context()` is how it knows what to draw. A `key` already
   open comes forward instead of opening twice, and its page hears of it through `panels.onOpen`, so one tab can also follow
-  what is picked. Each key press or click opens one tab.
+  what is picked: such a tab keeps the new thing with `panels.update`. Each key press or click opens one tab.
 - `data` (JSON, at most 16 KiB) is kept with the tab across restarts: say what to load, not the loaded thing. After a
   restart the tab waits for the person to load it, as every plugin tab does.
-- `panels.update` renames the tab its page is in and changes its `data`, so a tab can keep what the person typed.
+- `panels.update` renames the tab its page is in and changes its `data`, so a tab can keep what the person typed. Naming an
+  open tab again never writes over it, one still waiting to be loaded included.
 - `panels.open({ file: handle })` opens a file picked in this panel in a tab of its own; the tab gets it through
   `files.onOpen`.
 - The views of one plugin are pages of one origin: a `BroadcastChannel` tells the others that something they show changed.

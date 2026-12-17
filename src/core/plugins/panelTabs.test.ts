@@ -62,10 +62,11 @@ describe('readPanelPlace', () => {
     expect(readPanelPlace({ view: 'sidebar', key: 'a' })).toEqual({ view: 'sidebar' })
     expect(readPanelPlace({ view: 'tab', key: 'a', data: '{"x":1}' })).toEqual({ view: 'tab', key: 'a', data: '{"x":1}' })
     expect(readPanelPlace({ view: 'tab', key: 'file:ab', file: '/p/a.mmd' })).toEqual({ view: 'tab', key: 'file:ab', file: '/p/a.mmd' })
+    expect(readPanelPlace({ view: 'tab', key: 'a', data: '1', asked: '{"x":1}' })).toEqual({ view: 'tab', key: 'a', data: '1', asked: '{"x":1}' })
   })
 
   it('drops data that is not JSON, and data or a file with no key', () => {
-    expect(readPanelPlace({ view: 'tab', key: 'a', data: '{' })).toEqual({ view: 'tab', key: 'a' })
+    expect(readPanelPlace({ view: 'tab', key: 'a', data: '{', asked: '{' })).toEqual({ view: 'tab', key: 'a' })
     expect(readPanelPlace({ view: 'tab', data: '1', file: '/p/a.mmd' })).toEqual({ view: 'tab' })
     expect(readPanelPlace({ view: 'elsewhere', key: 3 })).toEqual({ view: 'tab' })
   })

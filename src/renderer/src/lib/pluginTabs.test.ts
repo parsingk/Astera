@@ -24,12 +24,27 @@ describe('openedPanelTab', () => {
     expect(openedPanelTab([], asked)).toEqual([TAB])
   })
 
-  it('brings an open one up to date: its name, what it is for, and the project it was asked from', () => {
+  it('loads an open one again for the project it was asked from: its name and what it is for are the new ones', () => {
     const other = { ...TAB, id: 'plugin:db:explorer:b', key: 'b' }
     expect(openedPanelTab([other, TAB], { ...asked, title: 'orders 2', hint: undefined, data: undefined, projectRoot: '/q' })).toEqual([
       other,
       { id: ID, pluginId: 'db', panelId: 'explorer', key: 'table:orders', title: 'orders 2', pluginName: 'Database Explorer', projectRoot: '/q' }
     ])
+  })
+
+  // A tab keeps what the person left in it (a statement, a request being written): the sidebar naming it again says what
+  // was picked, and never writes over it
+  it('leaves what an open tab of this project keeps, and says what was asked only to a page that is still to load', () => {
+    const kept = { ...TAB, data: '{"table":"orders","sql":"SELECT 1"}' }
+    expect(openedPanelTab([kept], { ...asked, title: 'orders 2', live: true })).toEqual([{ ...kept, title: 'orders 2' }])
+    const held = openedPanelTab([kept], asked)
+    expect(held).toEqual([{ ...kept, asked: '{"table":"orders"}' }])
+    expect(placeOfPluginTab(held[0])).toEqual({ view: 'tab', key: 'table:orders', data: kept.data, asked: '{"table":"orders"}' })
+    // Told once: not saved, and gone when the page says what it is for now
+    expect(savedPluginTab(held[0])).toEqual(savedPluginTab(kept))
+    expect(changedPanelTab(held, { pluginId: 'db', panelId: 'explorer', key: 'table:orders', data: '{}' })).toEqual([{ ...TAB, data: '{}' }])
+    // Nothing to say when it is what the tab has already
+    expect(openedPanelTab([TAB], asked)).toEqual([TAB])
   })
 
   it('opens the panel’s own tab under the panel’s title, and leaves an open one in its project', () => {

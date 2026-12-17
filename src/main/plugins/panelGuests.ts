@@ -405,10 +405,11 @@ export function createPanelGuests(d: {
     }
     g.openUsed = true
     const target = [...guests.values()].find((x) => x.snapshot.pluginId === s.pluginId && x.snapshot.panelId === s.panelId && x.snapshot.projectRoot === s.projectRoot && tabKey(x) === of.key)
-    if (target && of.key !== undefined) {
-      const place = { view: 'tab' as const, key: of.key, ...(of.data !== undefined ? { data: of.data } : {}), ...(of.file !== undefined ? { file: of.file } : {}) }
-      target.snapshot.place = place
-      if (target.listens.panels && target !== g) target.send('plugin-ui.event', 'panels.open', tabOf(place))
+    // What the tab keeps stays its own: its page says what it took of this (panels.update)
+    if (target && target !== g && of.key !== undefined) {
+      const { place } = target.snapshot
+      if (target.listens.panels) target.send('plugin-ui.event', 'panels.open', tabOf({ key: of.key, data: of.data }))
+      else if (place.view === 'tab' && of.data !== undefined) place.asked = of.data
     }
     window({ pluginId: s.pluginId, panelId: s.panelId, panelTitle: s.panelTitle, pluginName: s.pluginName, projectRoot: s.projectRoot ?? '', ...of, live: target !== undefined })
     return { opened: true }
@@ -597,9 +598,15 @@ export function createPanelGuests(d: {
         broker?.updatePanel?.({ pluginId: plugin, panelId: s.panelId, key: place.key, ...changed })
         return null
       }
-      case 'panels.onOpen':
+      case 'panels.onOpen': {
         g.listens.panels = true
+        const { place } = s
+        if (place.view === 'tab' && place.key !== undefined && place.asked !== undefined) {
+          g.send('plugin-ui.event', 'panels.open', tabOf({ key: place.key, data: place.asked }))
+          delete place.asked
+        }
         return null
+      }
       case 'clipboard.writeText': {
         if (typeof p.text !== 'string') throw new Error('BAD_VALUE: clipboard.writeText takes a string')
         await d.clipboard.writeText(p.text)

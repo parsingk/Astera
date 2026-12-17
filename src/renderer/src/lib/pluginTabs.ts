@@ -8,10 +8,13 @@ import type { PluginPanelTabInfo } from '../components/WorkbenchTabs'
 
 /** `tabs` with the tab `m` asks for: a new record, or the open one's brought up to date. A keyed tab takes the project it
  *  was asked from, so it is never left showing another project's thing; the panel's own tab keeps the one it was opened
- *  in, as when its command runs again. */
+ *  in, as when its command runs again. What an open tab of the same project keeps stays (the person may have written in
+ *  it): its page is told what was asked, by main when it is loaded, with `asked` when it is not yet. */
 export function openedPanelTab(tabs: readonly PluginPanelTabInfo[], m: PanelOpenMessage): PluginPanelTabInfo[] {
   const id = pluginTab(m.pluginId, m.panelId, m.key)
   const had = tabs.find((x) => x.id === id)
+  const kept = had?.projectRoot === m.projectRoot ? had.data : undefined
+  const data = kept ?? m.data
   const tab: PluginPanelTabInfo = {
     id,
     pluginId: m.pluginId,
@@ -21,7 +24,8 @@ export function openedPanelTab(tabs: readonly PluginPanelTabInfo[], m: PanelOpen
     projectRoot: m.key === undefined && had ? had.projectRoot : m.projectRoot,
     ...(m.key !== undefined ? { key: m.key } : {}),
     ...(m.hint ? { hint: m.hint } : {}),
-    ...(m.data !== undefined ? { data: m.data } : {}),
+    ...(data !== undefined ? { data } : {}),
+    ...(!m.live && m.data !== undefined && m.data !== data ? { asked: m.data } : {}),
     ...(m.file !== undefined ? { file: m.file } : {})
   }
   return had ? tabs.map((x) => (x === had ? tab : x)) : [...tabs, tab]
@@ -33,9 +37,14 @@ export function changedPanelTab(tabs: PluginPanelTabInfo[], m: PanelUpdateMessag
   if (!tabs.some((x) => x.id === id)) return tabs
   return tabs.map((x) => {
     if (x.id !== id) return x
-    const { hint, ...rest } = x
+    const { hint, asked, ...rest } = x
     const now = m.hint ?? hint
-    return { ...rest, ...(now ? { hint: now } : {}), ...(m.title !== undefined ? { title: m.title } : {}), ...(m.data !== undefined ? { data: m.data } : {}) }
+    return {
+      ...rest,
+      ...(now ? { hint: now } : {}),
+      ...(m.title !== undefined ? { title: m.title } : {}),
+      ...(m.data !== undefined ? { data: m.data } : asked !== undefined ? { asked } : {})
+    }
   })
 }
 
@@ -44,6 +53,7 @@ export const placeOfPluginTab = (p: PluginPanelTabInfo): PanelPlace => ({
   view: 'tab',
   ...(p.key !== undefined ? { key: p.key } : {}),
   ...(p.data !== undefined ? { data: p.data } : {}),
+  ...(p.asked !== undefined ? { asked: p.asked } : {}),
   ...(p.file !== undefined ? { file: p.file } : {})
 })
 

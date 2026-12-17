@@ -76,6 +76,8 @@ export interface PluginPanelTabInfo {
   /** What a keyed tab is for, JSON text its page reads, and the file it was opened for: told to main, kept for a restart. */
   data?: string
   file?: string
+  /** What it was asked for again before its page loaded, which that page is then told; never saved. */
+  asked?: string
   /** The plugin's display name, or its id. */
   pluginName: string
   /** The project the panel was opened in, which its page may ask for; `''` for none. */

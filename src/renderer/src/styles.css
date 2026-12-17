@@ -868,8 +868,9 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .tab.file-tab { font-style: normal; }
 /* The name hint on a file tab — the shortest parent path that tells two same-named files apart
    (core/files/tabLabel.ts). Only present when names collide, so it is drawn quietly: dim, smaller than
-   the name, and clipped rather than allowed to push the name out of a narrow pane */
-.tab-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: var(--text-faint); }
+   the name, and clipped rather than allowed to push the name out of a narrow pane: it gives up its room
+   before the name gives up any */
+.tab-hint { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: var(--text-faint); }
 /* A record tab's status glyph. Same rule as the sidebar's .hiw-g — shape says the status, colour only
    supports it. **The colour is not decided here** — it varies by status, and comes inline from one
    table (UnderstandingIcons' RECORD_GLYPH_COLOR) so the three places (here, .hiw-g, .hiw-st) do not

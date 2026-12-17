@@ -17,8 +17,9 @@ export interface PanelOpen {
 }
 
 /** Where the window draws a panel: the sidebar, the panel's own tab, or a tab opened under a key for one thing. `data` is
- *  JSON text; `file` the path of the file that tab was opened for, which never reaches the page. */
-export type PanelPlace = { view: 'sidebar' } | { view: 'tab'; key?: string; data?: string; file?: string }
+ *  JSON text, what that tab keeps; `asked` what it was asked for since, which its page is told once it listens
+ *  (`panels.onOpen`); `file` the path of the file it was opened for, which never reaches the page. */
+export type PanelPlace = { view: 'sidebar' } | { view: 'tab'; key?: string; data?: string; asked?: string; file?: string }
 
 /** One of the window's messages about a panel's tabs: what a panel asked to be opened, as main read and checked it. `live`
  *  says the tab is open with its page loaded and has been told. */
@@ -69,6 +70,16 @@ function dataOf(v: unknown): string {
   if (text.length > PANEL_TAB_LIMITS.dataMax) throw new Error(`TOO_LARGE: a tab’s data is at most ${PANEL_TAB_LIMITS.dataMax / 1024} KiB as JSON`)
   return text
 }
+/** Whether text the window holds is a tab's data as `dataOf` wrote it. */
+function isDataText(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length > PANEL_TAB_LIMITS.dataMax) return false
+  try {
+    JSON.parse(v)
+    return true
+  } catch {
+    return false
+  }
+}
 /** Whether a key is text a tab's id can hold: a lone surrogate cannot be escaped (tabId.ts pluginTab). */
 function usableKey(v: unknown): v is string {
   if (typeof v !== 'string' || v === '' || v.length > PANEL_TAB_LIMITS.keyMax || CONTROL.test(v)) return false
@@ -116,13 +127,11 @@ export function readPanelPlace(v: unknown): PanelPlace {
   if (!isObject(v)) return { view: 'tab' }
   if (v.view === 'sidebar') return { view: 'sidebar' }
   if (!usableKey(v.key)) return { view: 'tab' }
-  let data: string | undefined
-  if (typeof v.data === 'string' && v.data.length <= PANEL_TAB_LIMITS.dataMax)
-    try {
-      JSON.parse(v.data)
-      data = v.data
-    } catch {
-      data = undefined
-    }
-  return { view: 'tab', key: v.key, ...(data !== undefined ? { data } : {}), ...(typeof v.file === 'string' && v.file !== '' ? { file: v.file } : {}) }
+  return {
+    view: 'tab',
+    key: v.key,
+    ...(isDataText(v.data) ? { data: v.data } : {}),
+    ...(isDataText(v.asked) ? { asked: v.asked } : {}),
+    ...(typeof v.file === 'string' && v.file !== '' ? { file: v.file } : {})
+  }
 }

@@ -472,7 +472,7 @@ in the panel within the last 5 seconds. A file the person picks or names in Aste
 | `window.astera.jobs.fromSource(itemId)` | nothing | yes | `{ opened: true }`: Astera's own window for making a Job from the plugin's item (1 to 200 characters, no control character) opened in the panel's project, where the person makes the Job or not. Only for a plugin with the `job-source` capability (`NOT_A_SOURCE` otherwise); `NO_PROJECT` for a panel opened in no project |
 | `window.astera.panels.open(tab?)` | nothing | yes | `{ opened: true }`: one of the panel's own workbench tabs opened, or came forward when it was open ([`PanelTabRequest`](#paneltabrequest)). One tab for each key press or click |
 | `window.astera.panels.update({ title?, hint?, data? })` | nothing | no | `null`; changes the tab this page is in: its title, its hint (an empty one shows the plugin's name again), or the data it is opened with after a restart. Only in a tab `panels.open` opened under a key or for a file (`NOT_A_TAB` otherwise) |
-| `window.astera.panels.onOpen(listener)` | nothing | no | a function that stops listening; the listener gets a [`PanelTab`](#paneltab) each time `panels.open` names this tab while it is open |
+| `window.astera.panels.onOpen(listener)` | nothing | no | a function that stops listening; the listener gets a [`PanelTab`](#paneltab) each time `panels.open` names this tab while it is open, and once, when it starts to listen, for what was asked before the page loaded |
 
 An Astera before 1.5.12 has no `window.astera.panels` and gives no `view` in `context()`: check for both, and draw the
 whole panel there.
@@ -614,7 +614,9 @@ which the plugin's command opens, and an Astera that gives no `view`).
 ### `PanelTab`
 
 A tab a panel opened under a key: `key`, and `data`, what `panels.open` was given or the tab last set with
-`panels.update`. It comes back with the tab after a restart, so it says what to load, not the loaded thing.
+`panels.update`. It comes back with the tab after a restart, so it says what to load, not the loaded thing. It is the
+tab's own: `panels.open` naming an open tab does not change it, so nothing the person left in the tab is written over. The
+page gets what was asked through `panels.onOpen`, and keeps it with `panels.update` if the tab is for that now.
 
 ### `PanelTabRequest`
 

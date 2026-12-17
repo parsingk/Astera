@@ -1550,8 +1550,26 @@ describe('a panel’s own tabs', () => {
     expect(tab.sent).toEqual([['panels.open', { key: 'result', data: { test: 'b' } }]])
     expect(other.sent).toEqual([])
     expect(opened[0]).toMatchObject({ key: 'result', live: true })
-    // Its page loaded again is told the newer thing
-    expect(await m.guests.call(2, 'context', null)).toMatchObject({ tab: { data: { test: 'b' } } })
+    // What the tab keeps is its own: the page says what it took, and nothing is written over
+    expect(await m.guests.call(2, 'context', null)).toMatchObject({ tab: { data: { test: 'a' } } })
+  })
+
+  it('tells a page that listens only later what its tab was asked for meanwhile, once', async () => {
+    const { m, attach } = start()
+    const side = await attach(1, { view: 'sidebar' })
+    // Loading when it was asked for again
+    const loading = await attach(2, { view: 'tab', key: 'result', data: '{"test":"a"}' })
+    side.click()
+    await m.guests.call(1, 'panels.open', { key: 'result', title: 'b', data: { test: 'b' } })
+    expect(loading.sent).toEqual([])
+    await m.guests.call(2, 'panels.onOpen', null)
+    await m.guests.call(2, 'panels.onOpen', null)
+    expect(loading.sent).toEqual([['panels.open', { key: 'result', data: { test: 'b' } }]])
+    // Not loaded since Astera started: the window says what was asked when it loads it
+    const held = await attach(3, { view: 'tab', key: 'q1', data: '{"sql":"SELECT 1"}', asked: '{"sql":""}' })
+    expect(await m.guests.call(3, 'context', null)).toMatchObject({ tab: { key: 'q1', data: { sql: 'SELECT 1' } } })
+    await m.guests.call(3, 'panels.onOpen', null)
+    expect(held.sent).toEqual([['panels.open', { key: 'q1', data: { sql: '' } }]])
   })
 
   it('does not count a tab open in another project as live: the window loads it again in this one', async () => {
