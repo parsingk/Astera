@@ -172,7 +172,9 @@ and skills only: model and provider settings can hold API keys, so set those up 
 - When Astera asks before running, a chat and a worker run in DeepSeek's default mode: writing inside the
   working folder is not asked, and anything else is asked once DeepSeek's sandbox has blocked it. A reviewer
   always runs read only. On Windows, a command run in that mode changes the permissions of the project folder,
-  and DeepSeek leaves them changed.
+  and DeepSeek leaves them changed. That takes the right to change the folder's permissions, which you often
+  lack on a second drive: there DeepSeek runs no command in that mode, and asks you to let each one run with
+  full access instead.
 - Its terminal is dsh-tui, a community program you install yourself beside `dsh`
   (`npm install -g @deepseek-harness-tui/dsh-tui`, 0.21.3 or later). Astera never installs it, and without it a
   DeepSeek session opens as a chat only. On its first run in an account dsh-tui downloads its own parts with
