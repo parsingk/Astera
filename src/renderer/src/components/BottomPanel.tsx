@@ -17,6 +17,7 @@ import type { KubeLogEntry } from '../hooks/useKubeOps'
 import { logTabShowsContainer, type KubeLogTab } from '../lib/kubeLogTabs'
 import { shellTabShowsContainer, type KubeShellTab } from '../lib/kubeShellTabs'
 import { ChevronDown, Delete, Plus, Search, X } from 'lucide-react'
+import { AgentBadge } from './ProviderBadge'
 
 /**
  * Bottom panel. The Run tab and the project terminals share this one panel through tabs.
@@ -368,8 +369,17 @@ export function BottomPanel({
               onClick={() => onSelectTab(term.id)}
               onKeyDown={tabKeyDown(term.id)}
             >
-              {/* The number in the label is the display order in the current list — creation order is not remembered */}
-              {t('terminal.tab.label', { n: i + 1 })}
+              {/* The number in the label is the display order in the current list — creation order is not remembered. A
+                  labelled one is a DeepSeek account's sign-in tab (agentAccounts.signInTerminal, the only one that names a
+                  terminal), named after the account */}
+              {term.label !== undefined ? (
+                <>
+                  <AgentBadge kind="deepseek-harness" />
+                  {t('terminal.signInTab', { account: term.label })}
+                </>
+              ) : (
+                t('terminal.tab.label', { n: i + 1 })
+              )}
               <button
                 className="bottom-tab-close"
                 aria-label={t('terminal.tab.close')}

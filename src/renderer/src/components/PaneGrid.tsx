@@ -130,6 +130,7 @@ export function PaneGrid({
   acpStatus = {},
   onOpenAcp,
   onAcpRow,
+  onSignInAccount,
   agentTerminals = [],
   agentRegistrations = [],
   agentBodies = {},
@@ -159,6 +160,8 @@ export function PaneGrid({
   onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
   /** A session's row after a resume from its tab, on this computer's Host. */
   onAcpRow?: (row: AcpSessionRow) => void
+  /** A DeepSeek account's sign-in tab, for the registration id a chat of it runs */
+  onSignInAccount?: (registration: string) => void
   /** Sessions on paired Runtimes (Phase 9b), each in the tab `sessionTab(ref.key)`. */
   remoteSessions?: RemoteSessionRef[]
   /** A remote session's status by key, from its Runtime's facts; absent is unknown. */
@@ -523,6 +526,7 @@ export function PaneGrid({
                   schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                   onRow={onAcpRow}
+                  onSignIn={a.agentId === 'deepseek-harness' && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}
                 />
               )}
             </div>

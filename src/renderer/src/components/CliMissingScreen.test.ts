@@ -119,10 +119,10 @@ beforeEach(() => {
 describe('the install screen › the agents a person installs themselves', () => {
   it('draws them in two columns below Claude Code and Codex, each with its logo, its name and who makes it, and no install button', () => {
     const tree = draw()
-    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'OpenCode'])
+    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness', 'OpenCode'])
     const small = elements(tree).find((e) => e.props.className === 'cli-missing-agents')!
-    expect(rowsOf(small)).toHaveLength(7)
-    for (const [name, kind, what] of [['Antigravity', 'antigravity', 'Google'], ['GitHub Copilot', 'copilot', 'GitHub'], ['Grok Build', 'grok', 'xAI'], ['Kimi Code', 'kimi', 'Moonshot AI'], ['Qwen Code', 'qwen', 'Alibaba'], ['Pi', 'pi', 'setup.manyModels'], ['OpenCode', 'opencode', 'setup.manyModels']]) {
+    expect(rowsOf(small)).toHaveLength(8)
+    for (const [name, kind, what] of [['Antigravity', 'antigravity', 'Google'], ['GitHub Copilot', 'copilot', 'GitHub'], ['Grok Build', 'grok', 'xAI'], ['Kimi Code', 'kimi', 'Moonshot AI'], ['Qwen Code', 'qwen', 'Alibaba'], ['Pi', 'pi', 'setup.manyModels'], ['DeepSeek Harness', 'deepseek-harness', 'DeepSeek'], ['OpenCode', 'opencode', 'setup.manyModels']]) {
       const row = rowOf(small, name)
       expect(elements(row).find((e) => e.type === AgentBadge)?.props.kind).toBe(kind)
       expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe(what)

@@ -7,6 +7,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { agentAccountUsage, foundAgentRows, type AgentAccountRowView } from '../lib/agentAccounts'
 import { AccountUsageDetail, AccountUsageMeter, hasUsage } from './AccountUsageMeter'
 import { AgentBadge } from './ProviderBadge'
+import { LogIn } from 'lucide-react'
 
 interface RowProps {
   row: AgentAccountRowView
@@ -19,13 +20,15 @@ interface RowProps {
   /** Both absent in the sidebar, where no row has a button: an account is changed in Settings */
   onSync?: () => void
   onRemove?: () => void
+  /** A DeepSeek account's sign-in: the tab that runs `dsh web` for it (agentAccounts.signInTerminal). Settings only. */
+  onSignIn?: () => void
 }
 
 /** An agent's account or a found OpenCode in an account list (Settings > Accounts, the sidebar), drawn as
  *  AccountRow draws a Claude/Codex account. An account's sign-in, who it is, `default` badge (the PC's own, which settings are
  *  imported from) and settings import are as a Claude account's. OpenCode needs no sign-in, so its login dot keeps its
  *  place with nothing drawn, and its remove button takes it out of the list. */
-export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signIn, onSync, onRemove }: RowProps): React.JSX.Element {
+export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signIn, onSync, onRemove, onSignIn }: RowProps): React.JSX.Element {
   const { t } = useI18n()
   const name = row.reg?.name ?? ''
   const account = isAccountPreset(row.preset)
@@ -63,6 +66,11 @@ export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signI
       )}
       {onRemove && (
         <span className="account-row-actions" onClick={(e) => e.stopPropagation()}>
+          {onSignIn && (
+            <button className="ghost" aria-label={t('account.signIn.deepseek')} title={t('account.signIn.deepseek')} onClick={onSignIn}>
+              <LogIn size={14} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          )}
           {onSync && own !== null && <SettingsImportButton onClick={onSync} />}
           <button className="ghost danger" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -102,10 +110,12 @@ interface ListProps {
   signIn?: Record<string, AgentSignIn>
   onSync?: (reg: ExternalReviewer) => void
   onRemove?: (reg: ExternalReviewer) => void
+  /** Offered on a DeepSeek account's row alone */
+  onSignIn?: (reg: ExternalReviewer) => void
 }
 
 /** The rows of foundAgentRows; nothing at all when there is none, so the list is as it was before the agents came. */
-export function AgentAccountRowList({ settings, det, usage, now, expandedId, onToggle, signIn, onSync, onRemove }: ListProps): React.JSX.Element {
+export function AgentAccountRowList({ settings, det, usage, now, expandedId, onToggle, signIn, onSync, onRemove, onSignIn }: ListProps): React.JSX.Element {
   return (
     <>
       {foundAgentRows(settings?.reviewers ?? [], det).map((row) => (
@@ -118,6 +128,7 @@ export function AgentAccountRowList({ settings, det, usage, now, expandedId, onT
           signIn={signIn?.[row.reg.id]}
           onSync={onSync && (() => onSync(row.reg))}
           onRemove={onRemove && (() => onRemove(row.reg))}
+          onSignIn={onSignIn && row.preset === 'deepseek-harness' ? () => onSignIn(row.reg) : undefined}
         />
       ))}
     </>

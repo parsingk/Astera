@@ -32,7 +32,21 @@ export const LOGIN_HINT: Record<AccountKind, MessageKey> = {
   grok: 'account.add.loginHintScreen',
   kimi: 'account.add.loginHintCommand',
   qwen: 'account.add.loginHintScreen',
-  pi: 'account.add.loginHintPi'
+  pi: 'account.add.loginHintPi',
+  'deepseek-harness': 'account.add.loginHintDeepSeek'
+}
+
+/** DeepSeek's dsh-tui the search found beside its dsh, which adding the account allows to run too (dshTui.ts). Exported for
+ *  the tests. */
+export function TerminalProgramNote({ path }: { path: string }): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <p className="modal-hint terminal-program">
+      {t('account.add.terminalProgram', { path })}
+      <br />
+      {t('account.add.terminalProgramNote')}
+    </p>
+  )
 }
 
 interface DetectItem {
@@ -342,6 +356,9 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
                 <span>{t('account.add.copySettingsLabel')}</span>
               </label>
               {agentMissing ? <p className="warn-text">{t('account.agent.notInstalled', { agent: kindName(addProvider) })}</p> : <p className="modal-hint">{t(LOGIN_HINT[addProvider])}</p>}
+              {addProvider === 'deepseek-harness' && !agentMissing && agents.det?.presets['deepseek-harness'].terminal !== undefined && (
+                <TerminalProgramNote path={agents.det.presets['deepseek-harness'].terminal} />
+              )}
               <div className="row right">
                 <button type="button" onClick={() => setAddOpen(false)}>
                   {t('common.cancel')}

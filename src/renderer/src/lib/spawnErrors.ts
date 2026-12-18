@@ -145,6 +145,8 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
     const reason = code === 'UNKNOWN' && typeof b.error === 'string' ? oneLine(b.error) : ''
     if (reason !== '') return { key: 'session.spawn.agentFailedWhy', params: { agent, reason } }
     if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
+    // DeepSeek's account signs in with dsh web, in the tab its row in Settings › 계정 opens (agentAccounts.signInTerminal)
+    if (b.agentId === 'deepseek-harness') return { key: 'session.spawn.signInDeepSeek', params: { agent } }
     return { key: signsInInSession(b.agentId) ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }
   // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence

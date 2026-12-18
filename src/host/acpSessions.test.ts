@@ -451,6 +451,28 @@ describe('createAcpSessionManager', () => {
     expect(err.message).toContain('Authentication required')
     expect(JSON.stringify(journal(row.id))).not.toContain('sk-abc123')
     expect(states(row.id)).toEqual(['created>starting', 'starting>failed'])
+    // The chat says it needs a sign-in, for what to do about it (DeepSeek's 로그인 button)
+    expect(m.facts(row.id)).toMatchObject({ signInNeeded: true })
+  })
+
+  it('a turn DeepSeek fails for a sign-in says so in the facts, until the next turn starts', async () => {
+    // dsh's own words for a missing key are a sign-in in DeepSeek's dialect only: the registration is a dsh one
+    const { f } = registered({ turns: [[{ promptError: { code: -32603, message: 'no api key for provider route deepseek' } }], [{ update: text('fine') }, { stop: 'end_turn' }]] })
+    const program = path.join(fakes, 'dsh.exe')
+    fs.writeFileSync(program, '')
+    const reg: ExternalReviewer = { id: AGENT_ID, name: 'DeepSeek', command: program, args: ['--profile', 'acp'], preset: 'deepseek-harness' }
+    const spawn: ProcFactory = (file, args, opts) => (file.endsWith('dsh.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+    const { m } = managerOf([reg], { spawn })
+    const row = await m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+    expect(m.facts(row.id)).not.toHaveProperty('signInNeeded')
+    await m.send(row.id, 'hi')
+    await until(() => ofKind(row.id, 'error').length === 1)
+    expect(ofKind<{ code: string }>(row.id, 'error')[0].code).toBe('AUTH_REQUIRED')
+    await until(() => m.facts(row.id)?.lifecycle === 'ready')
+    expect(m.facts(row.id)).toMatchObject({ signInNeeded: true })
+    await m.send(row.id, 'again')
+    await until(() => ofKind(row.id, 'turn.finished').length === 2)
+    expect(m.facts(row.id)).not.toHaveProperty('signInNeeded')
   })
 
   it('an oversize frame fails the session with PROTOCOL_ERROR and kills the process', async () => {

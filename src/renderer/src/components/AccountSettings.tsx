@@ -22,7 +22,8 @@ const MERGE_NOTE: Record<AccountPreset, MessageKey> = {
   grok: 'account.agent.mergeNote',
   kimi: 'account.agent.mergeNote',
   qwen: 'account.agent.mergeNote',
-  pi: 'account.agent.mergeNote'
+  pi: 'account.agent.mergeNote',
+  'deepseek-harness': 'account.dsh.mergeNote'
 }
 
 /** The 등록 해제 window a row's × opens, as c102087c drew it: a Claude/Codex or Antigravity account's with its log-out box
@@ -89,7 +90,14 @@ export function RemoveAccountConfirm({
 
 /** The Accounts tab of the settings modal. It holds the delete and import-settings flows moved over from
  *  the sidebar. The sidebar (AccountPanel) is left with only listing and adding accounts. */
-export function AccountSettings({ accounts }: { accounts: Account[] }): React.JSX.Element {
+export function AccountSettings({
+  accounts,
+  onSignIn
+}: {
+  accounts: Account[]
+  /** A DeepSeek account's sign-in tab is opened for the registration `id` (App closes Settings so it is seen). */
+  onSignIn?: (id: string) => void
+}): React.JSX.Element {
   const { t, tm } = useI18n()
   const { loginMap, emailMap, defaultIdByProvider } = useAccountStatus(accounts)
   const usage = useAccountUsage()
@@ -233,6 +241,7 @@ export function AccountSettings({ accounts }: { accounts: Account[] }): React.JS
           expandedId={expandedId}
           onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))}
           signIn={agents.signIn}
+          onSignIn={onSignIn && ((reg) => onSignIn(reg.id))}
           onSync={setAgentSync}
           onRemove={(reg) => {
             setLogoutToo(false)

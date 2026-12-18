@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { acpStartRefusalMessage, agentTerminalCodeMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
+import { t as translate } from '../../../core/i18n'
 
 describe('spawnErrorMessage', () => {
   // 2026-09-28 화면 검증: 고른 폴더가 시작 전에 사라지면 IPC 원문이 그대로 토스트에 떴다.
@@ -113,6 +114,9 @@ describe('spawnErrorMessage', () => {
     expect(acpStartRefusalMessage({ status: 424, body: signIn })).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Gemini CLI' } })
     // `agy` in a terminal signs in the PC's, so an Antigravity account is sent to a session of its own
     for (const agentId of ['google-antigravity', 'github-copilot-cli']) expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '회사', agentId } })).toEqual({ key: 'session.spawn.signInSession', params: { agent: '회사' } })
+    // A DeepSeek account signs in with dsh web, in the tab its row in Accounts opens
+    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '개인', agentId: 'deepseek-harness' } })).toEqual({ key: 'session.spawn.signInDeepSeek', params: { agent: '개인' } })
+    expect(translate('ko', 'session.spawn.signInDeepSeek', { agent: '개인' })).toBe('개인에 로그인해야 합니다. 설정 › 계정에서 이 계정의 dsh web 으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
     // Another start failure keeps its code and the agent's name; the Host's own words are not shown
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
       key: 'session.spawn.agentFailed',

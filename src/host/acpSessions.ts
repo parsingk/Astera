@@ -142,6 +142,9 @@ export interface AcpFacts {
   commandsRev: number
   /** What became of the Astera tools at the last open: handed, none (no entry could be made), or refused by the agent. */
   tools?: 'handed' | 'none' | 'refused'
+  /** The last start or turn failed for a sign-in the agent asked for (AUTH_REQUIRED), until a turn starts again: the chat
+   *  says what to do about it (DeepSeek's sign-in tab). Absent otherwise. */
+  signInNeeded?: true
 }
 
 export interface AcpSessionDeps {
@@ -315,6 +318,8 @@ interface Live {
   turn: Turn | null
   noticed: Set<string>
   lastError: string | null
+  /** lastError is a sign-in the agent asked for (AcpFacts.signInNeeded). */
+  signInNeeded: boolean
   /** An end the connection reported while a cancel waited: the cancel decides what it means. */
   pendingEnd: EndReport | null
   /** create's start or a native resume, while it runs: a stop waits for it (after ending the process, so a hung start
@@ -456,6 +461,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       turn: null,
       noticed: new Set(),
       lastError: null,
+      signInNeeded: false,
       pendingEnd: null,
       opening: null,
       restarting: false,
@@ -1084,6 +1090,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const { code, message } = startFailureOf(s, e)
     put(s, { kind: 'error', payload: { code, message, agent } })
     s.lastError = message
+    s.signInNeeded = code === 'AUTH_REQUIRED'
     await flushed(s)
     transition(s, 'failed', code === 'AUTH_REQUIRED' ? 'sign-in' : 'open-failed')
     return coded(message, code, agent, s.rec.agent.id)
@@ -1217,6 +1224,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     message = bothEnds(message, TOOL_TEXT_MAX)
     put(s, { kind: 'error', payload: { code, message, agent, ...(field !== undefined ? { field } : {}) } })
     s.lastError = message
+    s.signInNeeded = code === 'AUTH_REQUIRED'
     // Waited for, so a resume right after never runs a second agent beside it (spec 12.1). Not killed again here: the
     // connection killed its tree when the open failed, and dispose does now (each kill of a tree is a taskkill on
     // Windows); one not seen to end is recorded so, and the next resume kills it before it starts another
@@ -1271,6 +1279,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     const message = bothEnds(e.message, TOOL_TEXT_MAX)
     put(s, { kind: 'error', payload: { code: e.code, message, agent } })
     s.lastError = message
+    s.signInNeeded = false
     // Ended, and waited for, so a resume right after never runs a second agent beside it (spec 12.1)
     s.conn?.dispose()
     const seen = await lastAgentEnded(s, { kill: false })
@@ -1710,6 +1719,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         throw failure
       }
       s.lastError = null
+      s.signInNeeded = false
       // What the record said of the last end is over now
       const startedAt = now().toISOString()
       transition(s, 'ready', 'resumed', (r) => {
@@ -1913,7 +1923,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
         prompt: r.capabilities === null ? null : { image: r.capabilities.prompt?.image === true, embeddedContext: r.capabilities.prompt?.embeddedContext === true },
         configOptions: structuredClone(r.configOptions),
         commandsRev: s.commandsRev,
-        ...(s.tools !== undefined ? { tools: s.tools } : {})
+        ...(s.tools !== undefined ? { tools: s.tools } : {}),
+        ...(s.signInNeeded ? { signInNeeded: true as const } : {})
       }
     },
 
@@ -1949,6 +1960,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       transition(s, 'running', 'prompt')
       s.turn = t
       s.lastError = null
+      s.signInNeeded = false
       put(s, { kind: 'turn.started', payload: { turnId }, turnId })
       // The person's words are the conversation's questions: the agent does not echo them outside a load
       put(s, { kind: 'message.delta', payload: { messageId: turnId, role: 'user', text: attachments !== undefined && attachments.length > 0 ? [text, ...attachments.map(placeholderOf)].join('\n') : text }, turnId })
@@ -1988,6 +2000,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
             const agentCode = e instanceof AcpFailure && e.agentCode !== undefined ? { agentCode: e.agentCode } : {}
             put(s, { kind: 'error', payload: { code, message, ...agentCode }, turnId })
             s.lastError = message
+            s.signInNeeded = code === 'AUTH_REQUIRED'
             finishTurn(s, 'error')
             await settled('turn-failed')
           }

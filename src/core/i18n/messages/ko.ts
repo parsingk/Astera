@@ -1381,6 +1381,8 @@ export const ko = {
   'session.spawn.enforce.agentTerminal': 'Enforce 모드에는 OS 격리가 필요한데, 에이전트 터미널 세션에는 그것이 없습니다.',
   'session.spawn.signIn': '{agent}에 로그인해야 합니다. 터미널에서 그 명령을 실행해 로그인한 뒤 다시 시도하세요.',
   'session.spawn.signInSession': '{agent}에 로그인해야 합니다. 이 계정으로 터미널 세션을 열어 로그인한 뒤 다시 시도하세요.',
+  'session.spawn.signInDeepSeek': '{agent}에 로그인해야 합니다. 설정 › 계정에서 이 계정의 dsh web 으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.',
+  'chat.signIn.deepseek': 'DeepSeek 에 로그인해야 합니다. 이 계정의 로그인 탭에서 dsh web 으로 로그인한 뒤 다시 보내세요.',
   'session.spawn.agentFailed': '{agent}을(를) 시작하지 못했습니다({code}).',
   'session.spawn.agentFailedWhy': '{agent}을(를) 시작하지 못했습니다: {reason}',
   // The sandbox's refusals (sandbox design §6, E5): `SANDBOX_UNAVAILABLE: <code>` (core/sandbox/unavailable.ts)
@@ -1648,6 +1650,7 @@ export const ko = {
   'agents.trust.title': '이 에이전트를 실행해도 될까요?',
   'agents.trust.run': '실행: {line}',
   'agents.trust.env': '환경 변수: {list}',
+  'agents.trust.terminal': '터미널 프로그램: {path}',
   'agents.trust.secret': '{name}(비밀)',
   'agents.trust.warning': '이 명령은 이 PC 에서 내 권한으로 실행됩니다. 직접 등록했거나 믿을 수 있는 프로그램인지 확인하세요.',
   'agents.trust.allow': '실행 허용',
@@ -2277,6 +2280,10 @@ export const ko = {
     '로그인은 이 계정으로 연 세션 터미널에서 화면의 안내에 따라 진행합니다.',
   'account.add.loginHintPi':
     '로그인은 이 계정으로 연 세션 터미널에서 /login을 입력해 진행합니다. Pi에는 실행하기 전에 묻는 기능이 없어서 Astera가 대신 묻습니다.',
+  'account.add.loginHintDeepSeek': '로그인은 이 계정으로 연 터미널에서 dsh web 을 실행해, 브라우저에 열리는 DeepSeek 설정 화면에서 진행합니다. API 키를 넣거나 DeepSeek 계정으로 로그인하세요.',
+  'account.add.terminalProgram': '터미널 프로그램: {path}',
+  'account.add.terminalProgramNote': '추가하면 이 프로그램도 이 계정으로 실행하도록 허용합니다. 사람이 직접 설치한 공동체 프로그램입니다.',
+  'account.dsh.mergeNote': '지시문(AGENTS.md)과 스킬을 합칩니다. 같은 항목은 원본 값으로 덮어쓰고, 이 계정에만 있는 항목은 남습니다. 모델과 공급자 설정에는 API 키가 들어 있을 수 있어서, 로그인과 함께 복사하지 않습니다. 대화 기록도 복사하지 않습니다.',
   'account.add.syncFailed': '계정은 추가됐지만 설정 가져오기에 실패했습니다: {detail}',
   'account.import.title': '계정 가져오기',
   'account.import.button': '가져오기',
@@ -2327,6 +2334,7 @@ export const ko = {
     '{agent} 로그인은 그대로 남습니다. 로그아웃하려면 먼저 이 계정으로 연 세션에서 /logout을 입력해 주세요.',
   'account.agent.signInStays': '{agent} 로그인은 그대로 남습니다.',
   'account.signIn.unconfirmed': '{agent} 계정은 설정 › 에이전트에서 확인한 뒤에 로그인할 수 있습니다. 확인 전에는 Astera 가 그 계정의 프로그램을 실행하지 않습니다.',
+  'account.signIn.deepseek': 'dsh web 으로 로그인',
   'account.agent.notInstalled': '{agent} 프로그램을 찾지 못했습니다. 설치한 뒤 설정 › 에이전트에서 ‘다시 찾기’를 눌러 주세요.',
   'account.agent.hostOld': '아직 이전 버전의 호스트가 실행 중이라 {agent} 계정을 제대로 열 수 없습니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 다시 시작한 뒤 추가해 주세요.',
   'account.agent.nameTooLong': '이름은 {max}자까지 쓸 수 있습니다.',
@@ -2875,6 +2883,7 @@ export const ko = {
   // BottomPanel, the rail terminal button. The Run tab and the terminal tabs share the bottom panel.
   'terminal.rail.open': '터미널',
   'terminal.tab.label': '터미널 {n}',
+  'terminal.signInTab': '{account} · 로그인',
   'terminal.tab.new': '새 터미널',
   'terminal.tab.close': '터미널 닫기',
   'terminal.open.failed': '터미널 열기 실패: {detail}',

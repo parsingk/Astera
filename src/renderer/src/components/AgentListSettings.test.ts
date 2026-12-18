@@ -258,15 +258,17 @@ beforeEach(() => {
 })
 
 describe('Settings › 에이전트 목록 rows', () => {
-  it('draws the Host rows, usable first, without DeepSeek’s catalog row, each with its kind, state and buttons', async () => {
+  it('draws the Host rows, usable first, each with its kind, state and buttons', async () => {
     const tree = await shown()
     expect(api.agentList.read).toHaveBeenCalledTimes(1)
     // Opening the tab searches nothing: only the list is read
     expect(api.agentAccounts.refresh).not.toHaveBeenCalled()
     // Final fix F7: Claude Code (accounts) and OpenCode (ready) share the first group, in the catalog's order
     expect(linesOf(tree).map((l) => textOf(nameOf(l)))).toEqual([
-      'Claude Code', 'OpenCode', 'OpenCode', 'OpenCode (fast)', 'Antigravity', 'Gemini', 'Mine', 'Codex', 'GitHub Copilot'
+      'Claude Code', 'OpenCode', 'OpenCode', 'OpenCode (fast)', 'Antigravity', 'Gemini', 'Mine', 'DeepSeek Harness', 'Codex', 'GitHub Copilot'
     ])
+    // DeepSeek is listed as the others are now that Astera runs it (it was left out until then); found, its accounts are added in Accounts
+    expect(actionsOf(lineOf(tree, 'DeepSeek Harness'))).toEqual(['agentList.action.accounts'])
     const claude = lineOf(tree, 'Claude Code')
     expect(textOf(claude)).toContain('agentList.kind.native')
     expect(stateOf(claude)).toBe('agentList.state.accounts {"count":2}')
@@ -294,7 +296,7 @@ describe('Settings › 에이전트 목록 rows', () => {
     // One filter at a time, the existing toggle look; all first
     expect(buttonsOf(head)[0].props.className).toBe('segmented active')
     tree = await press(head, 'agentList.filter.installed')
-    expect(names(tree)).toEqual(['Claude Code', 'OpenCode', 'Antigravity', 'Gemini', 'Mine'])
+    expect(names(tree)).toEqual(['Claude Code', 'OpenCode', 'Antigravity', 'Gemini', 'Mine', 'DeepSeek Harness'])
     expect(buttonsOf(headOf(tree))[1].props.className).toBe('segmented active')
     tree = await press(headOf(tree), 'agentList.filter.available')
     expect(names(tree)).toEqual(['Codex', 'GitHub Copilot'])
@@ -320,7 +322,7 @@ describe('Settings › 에이전트 목록 rows', () => {
     done()
     await settle()
     expect(api.agentList.read).toHaveBeenCalledTimes(1)
-    expect(linesOf(draw())).toHaveLength(9)
+    expect(linesOf(draw())).toHaveLength(10)
     // A search that fails still lets the list be read: the list says what is known
     hooks.reset()
     api.agentList.read.mockClear()
@@ -359,7 +361,7 @@ describe('Settings › 에이전트 목록 rows', () => {
     tree = await press(elements(tree)[0], 'agentList.retry')
     expect(api.agentList.read).toHaveBeenCalledTimes(2)
     expect(textOf(tree)).not.toContain('agentList.loadFailed')
-    expect(linesOf(tree)).toHaveLength(9)
+    expect(linesOf(tree)).toHaveLength(10)
   })
 })
 

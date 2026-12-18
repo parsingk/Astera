@@ -37,6 +37,8 @@ export interface AcpFacts {
   configOptions?: AcpConfigOptionFact[]
   /** What the agent's prompt takes besides text; null before it answered at initialize. */
   prompt?: { image: boolean; embeddedContext: boolean } | null
+  /** The last start or turn failed for a sign-in the agent asked for, until a turn starts again. */
+  signInNeeded?: true
 }
 
 /** `sessions-facts` of an ACP session: a chat's facts, with `acp` beside them. */

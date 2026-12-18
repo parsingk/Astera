@@ -6748,6 +6748,25 @@ export default function App(): React.JSX.Element {
     await newTerminal()
   }
 
+  /** A DeepSeek account's sign-in (as Orca's): a terminal of the bottom panel with that account's variables, `dsh web` typed
+   *  in it (main's agentAccounts.signInTerminal). The person signs in in the browser it opens and closes the tab. */
+  const signInAccount = async (id: string): Promise<void> => {
+    const root = bottomRoot
+    if (!root) return
+    try {
+      const r = await window.api.agentAccounts.signInTerminal(id, root)
+      if (!r.ok) {
+        toast.error(tm(r.message) ?? '')
+        return
+      }
+      setTerminals((prev) => [...prev, { id: r.terminal.id, buffer: '', ...(r.terminal.label !== undefined ? { label: r.terminal.label } : {}) }])
+      setBottomTab(r.terminal.id)
+      setRunPanelOpen(true)
+    } catch (err) {
+      toast.error(t('terminal.open.failed', { detail: err instanceof Error ? err.message : String(err) }))
+    }
+  }
+
   const closeTerminal = (id: string): void => {
     void window.api.terminal.close(id).catch(() => {})
     setTerminals((prev) => prev.filter((x) => x.id !== id))
@@ -7556,6 +7575,7 @@ export default function App(): React.JSX.Element {
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
                 onAcpRow={takeAcpRow}
+                onSignInAccount={(id) => void signInAccount(id)}
                 agentTerminals={agentTabs}
                 agentRegistrations={agentRegs}
                 agentBodies={agentBodies}
@@ -8442,7 +8462,12 @@ export default function App(): React.JSX.Element {
                     <TerminalFontSettings />
                   </>
                 )}
-                {settingsTab === 'accounts' && <AccountSettings accounts={accounts} />}
+                {settingsTab === 'accounts' && (
+                  <AccountSettings accounts={accounts} onSignIn={(id) => {
+                    setShowSettings(false)
+                    void signInAccount(id)
+                  }} />
+                )}
                 {settingsTab === 'creativeHub' && <CreativeHubSettings />}
                 {settingsTab === 'info' && (
                   <>

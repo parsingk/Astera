@@ -264,3 +264,51 @@ describe('the × of a found Antigravity or OpenCode', () => {
   })
 })
 
+// A DeepSeek account signs in with dsh web in a tab of its own (as Orca does): its row in Settings › 계정 opens that tab.
+// The sidebar's rows have no button, as before
+describe('the sign-in of a DeepSeek account', () => {
+  const DSH = { id: 'ext_0000000d', name: '개인', command: 'C:\\npm\\dsh.cmd', args: ['--profile', 'acp'], preset: 'deepseek-harness' as const, source: 'manual' as const, env: [{ name: 'DSH_HOME', secret: false, value: 'D:/homes/d1' }] }
+  const DSH_FOUND = { ...FOUND, presets: { ...FOUND.presets, 'deepseek-harness': { found: true, path: DSH.command } } }
+  const SIGN_IN = '<button class="ghost" aria-label="dsh web 으로 로그인" title="dsh web 으로 로그인">'
+  it('has a sign-in button on its row in Settings, before the settings import, and none on another agent’s', () => {
+    const html = list({ settings: { reviewers: [DSH, AGY], reviewBy: null }, det: DSH_FOUND, onSync: () => {}, onSignIn: () => {} })
+    const rows = html.split('<li ').slice(1)
+    expect(rows[0]).toContain('<span class="account-label">Antigravity</span>')
+    expect(rows[0]).not.toContain(SIGN_IN)
+    expect(rows[1]).toContain('<span class="account-label">개인</span>')
+    expect(rows[1]).toContain(`<span class="account-row-actions">${SIGN_IN}`)
+    expect(rows[1].indexOf(SIGN_IN)).toBeLessThan(rows[1].indexOf('aria-label="기본 계정 설정 가져오기"'))
+    // The sidebar's list: no button at all
+    const side = renderToStaticMarkup(React.createElement(AgentAccountRowList, { settings: { reviewers: [DSH], reviewBy: null }, det: DSH_FOUND, usage: {}, now: NOW, expandedId: null, onToggle: () => {} }))
+    expect(side).not.toContain('<button')
+  })
+  it('opens the tab for that account from Settings, Settings closing so the tab is seen', () => {
+    expect(src).toContain("onSignIn={onSignIn && row.preset === 'deepseek-harness' ? () => onSignIn(row.reg) : undefined}")
+    expect(settingsSrc).toContain('onSignIn={onSignIn && ((reg) => onSignIn(reg.id))}')
+    const app = readFileSync(path.join(here, '../App.tsx'), 'utf8')
+    expect(app).toContain('<AccountSettings accounts={accounts} onSignIn={(id) => {')
+    const from = app.indexOf('const signInAccount = async (')
+    const body = app.slice(from, app.indexOf('\n  }\n', from))
+    expect(body).toContain('await window.api.agentAccounts.signInTerminal(id, root)')
+    expect(body).toContain('setBottomTab(r.terminal.id)')
+    expect(body).toContain('setRunPanelOpen(true)')
+    expect(body).toContain("toast.error(tm(r.message) ?? '')")
+  })
+  it('names the tab after the account, with the whale', () => {
+    expect(translate('ko', 'terminal.signInTab', { account: '개인' })).toBe('개인 · 로그인')
+    const bottom = readFileSync(path.join(here, 'BottomPanel.tsx'), 'utf8')
+    expect(bottom).toContain("{term.label !== undefined ? (")
+    expect(bottom).toContain('<AgentBadge kind="deepseek-harness" />')
+    expect(bottom).toContain("t('terminal.signInTab', { account: term.label })")
+  })
+  it('is offered in a DeepSeek chat that failed for a sign-in, with the same button', () => {
+    const pane = readFileSync(path.join(here, 'conversation/AcpConversationPane.tsx'), 'utf8')
+    expect(pane).toContain('acp.signInNeeded === true && onSignIn !== undefined')
+    expect(pane).toContain('{t("chat.signIn.deepseek")}')
+    expect(pane).toContain('{t("account.signIn.deepseek")}')
+    const grid = readFileSync(path.join(here, 'PaneGrid.tsx'), 'utf8')
+    expect(grid).toContain("onSignIn={a.agentId === 'deepseek-harness' && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}")
+    expect(readFileSync(path.join(here, '../App.tsx'), 'utf8')).toContain('onSignInAccount={(id) => void signInAccount(id)}')
+    expect(translate('ko', 'chat.signIn.deepseek')).toBe('DeepSeek 에 로그인해야 합니다. 이 계정의 로그인 탭에서 dsh web 으로 로그인한 뒤 다시 보내세요.')
+  })
+})

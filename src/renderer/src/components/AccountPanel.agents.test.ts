@@ -20,7 +20,7 @@ vi.mock('../i18n/I18nProvider', () => ({
 vi.mock('../hooks/useAccountStatus', () => ({ useAccountStatus: () => ({ loginMap: { c1: true }, emailMap: {}, defaultIdByProvider: { claude: 'c1', codex: null } }) }))
 vi.mock('../hooks/useAccountUsage', () => ({ useAccountUsage: () => ({}) }))
 
-const { AccountKindPicker, AccountPanel, LOGIN_HINT } = await import('./AccountPanel')
+const { AccountKindPicker, AccountPanel, LOGIN_HINT, TerminalProgramNote } = await import('./AccountPanel')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -62,15 +62,15 @@ describe('the sidebar’s account list', () => {
   })
 
   // The person's words (2026-12-16): "계정 추가에 라디오 버튼이 좀 구리다. 테마에 맞게 이쁘게 해줘"
-  const KINDS = ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi'] as const
+  const KINDS = ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness'] as const
   it('picks the kind of a new account by a card with its logo and name, each a real radio', () => {
     const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: KINDS, value: 'codex', onChange: () => {} }))
     const cards = html.split('<label class="account-kind">').slice(1)
-    expect(cards).toHaveLength(8)
+    expect(cards).toHaveLength(9)
     cards.forEach((c, i) => {
       expect(c).toMatch(/^<input type="radio" [^>]*name="k"/)
       expect(c).toContain(`provider-badge ${KINDS[i]}`)
-      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi'][i]}</span>`)
+      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness'][i]}</span>`)
       expect(c.includes('checked=""')).toBe(i === 1)
     })
   })
@@ -78,6 +78,28 @@ describe('the sidebar’s account list', () => {
   it('says how an account of each agent signs in, and that Astera asks in place of Pi', () => {
     expect(LOGIN_HINT).toMatchObject({ copilot: 'account.add.loginHintCommand', kimi: 'account.add.loginHintCommand', grok: 'account.add.loginHintScreen', qwen: 'account.add.loginHintScreen', pi: 'account.add.loginHintPi' })
     for (const l of LANGS) expect(translate(l, 'account.add.loginHintPi'), l).toMatch(/\/login.*Astera/s)
+  })
+
+  // DeepSeek signs in with `dsh web` in a tab of its own (as Orca does), and its dsh-tui, found beside its dsh, is allowed
+  // with the account: the dialog says both, as the approved mockup has them
+  it('says that a DeepSeek account signs in with dsh web, and which terminal program it allows when one was found', () => {
+    expect(LOGIN_HINT['deepseek-harness']).toBe('account.add.loginHintDeepSeek')
+    expect(translate('ko', 'account.add.loginHintDeepSeek')).toBe('로그인은 이 계정으로 연 터미널에서 dsh web 을 실행해, 브라우저에 열리는 DeepSeek 설정 화면에서 진행합니다. API 키를 넣거나 DeepSeek 계정으로 로그인하세요.')
+    for (const l of LANGS) expect(translate(l, 'account.add.loginHintDeepSeek'), l).toContain('dsh web')
+    const TUI = 'C:\\Users\\me\\AppData\\Roaming\\npm\\dsh-tui.cmd'
+    expect(renderToStaticMarkup(React.createElement(TerminalProgramNote, { path: TUI }))).toBe(
+      `<p class="modal-hint terminal-program">터미널 프로그램: ${TUI}<br/>추가하면 이 프로그램도 이 계정으로 실행하도록 허용합니다. 사람이 직접 설치한 공동체 프로그램입니다.</p>`
+    )
+    // Where it is in the dialog: under the sign-in hint, only for DeepSeek, from what the search found
+    const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
+    expect(src).toContain("addProvider === 'deepseek-harness' && !agentMissing && agents.det?.presets['deepseek-harness'].terminal !== undefined")
+  })
+
+  // Nine kinds: three a row, three rows (the mockup), not four, four and one
+  it('lays the kind cards three a row', () => {
+    const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
+    const at = css.indexOf('label.account-kind {')
+    expect(css.slice(at, css.indexOf('}', at))).toContain('flex: 1 1 calc(33.333% - 6px)')
   })
 
   it('adds an agent’s account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {

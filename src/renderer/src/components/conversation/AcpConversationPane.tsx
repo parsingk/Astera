@@ -45,7 +45,8 @@ export function AcpConversationPane({
   onOpen,
   onRow,
   schedState = null,
-  route
+  route,
+  onSignIn
 }: {
   sessionId: string;
   call: AcpCall;
@@ -68,6 +69,8 @@ export function AcpConversationPane({
   /** The folder this computer's Host's session was opened through (`call`'s route): its `@` list searches it. A paired
    *  Runtime's chat has none, and no `@` or `/` list. */
   route?: string;
+  /** A DeepSeek account's sign-in tab, offered when the chat failed for a sign-in (the Host's `signInNeeded`). */
+  onSignIn?: () => void;
 }): ReactNode {
   const { t, tm } = useI18n();
   const callRef = useRef(call);
@@ -242,6 +245,14 @@ export function AcpConversationPane({
       {acp.trimmed && <div className="remote-chat-note is-block">{t("acp.session.trimmed")}</div>}
       {acp.incomplete && <div className="remote-chat-note is-block">{t("acp.session.incomplete")}</div>}
       {acp.restartOf && <div className="remote-chat-note is-block">{t("acp.session.restartOf", { id: acp.restartOf })}</div>}
+      {acp.signInNeeded === true && onSignIn !== undefined && (
+        <div className="remote-chat-note is-block">
+          {t("chat.signIn.deepseek")}{" "}
+          <button type="button" className="remote-chat-button" onClick={onSignIn}>
+            {t("account.signIn.deepseek")}
+          </button>
+        </div>
+      )}
     </>
   );
 

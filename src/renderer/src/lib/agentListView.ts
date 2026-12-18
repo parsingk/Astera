@@ -78,8 +78,8 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
     case 'untrusted': return ['confirm', 'details']
     case 'secret-missing': return ['details']
     case 'too-old': return ['install-guide', 'details']
-    // An agent with a terminal session signs in there
-    case 'sign-in': return [isTerminalPreset(preset) ? 'open-terminal' : 'test', 'details']
+    // An agent with a terminal session signs in there; DeepSeek with dsh web, from its account's row in Accounts
+    case 'sign-in': return [preset === 'deepseek-harness' ? 'accounts' : isTerminalPreset(preset) ? 'open-terminal' : 'test', 'details']
     case 'ready':
     case 'error':
     case 'untested': return ['details', 'test']
