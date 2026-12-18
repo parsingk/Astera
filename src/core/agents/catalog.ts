@@ -25,7 +25,7 @@ const NO_TERMINAL_COORDINATOR = 'no terminal session: this agent coordinates fro
 /** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so every other terminal agent's coordinator still carries it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
-const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'opencode']
+const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness', 'opencode']
 
 /** The ACP agents that say what a turn used (evidence.ts). */
 const USAGE_AGENTS: readonly string[] = ['opencode', 'github-copilot-cli', 'grok-build', 'qwen-code', 'pi']

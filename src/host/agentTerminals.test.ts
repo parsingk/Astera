@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import * as pty from 'node-pty'
 import { DatabaseSync } from 'node:sqlite'
+import * as zlib from 'node:zlib'
 import { removeFixture, waitPidsGone } from '../core/testFixtures'
 import { AGENT_TERMINAL_ID } from '../core/agentTerminals/ids'
 import { guidePathsOf } from '../core/agentTerminals/guide'
@@ -779,7 +780,7 @@ describe('agent terminals: refusals', () => {
     const gemini = await errorOf(m.create({ agentId: GEMINI.id, cwd }, { callerBoxed: false }))
     expect(gemini.code).toBe('UNSUPPORTED_AGENT')
     expect(gemini.message).toContain('Gemini CLI')
-    expect(gemini.message).toContain('only Copilot CLI, OpenCode, Google Antigravity, Grok Build, Kimi Code, Qwen Code and Pi do')
+    expect(gemini.message).toContain('only Copilot CLI, OpenCode, Google Antigravity, DeepSeek Harness, Grok Build, Kimi Code, Qwen Code and Pi do')
     // A registration whose command is no longer the preset's program is a custom agent, which keeps the chat
     expect((await errorOf(m.create({ agentId: 'ext_0000f00d', cwd }, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
     const missing = path.join(cwd, 'gone')
@@ -1100,6 +1101,86 @@ describe('agent terminals: Grok Build, Kimi Code, Qwen Code and Pi', () => {
 
 // Copilot (design 2026-12-16): its conversation is named by the start, its state is the OSC 7501 it prints by itself, and
 // its sign-in, settings and folder trust are read from the folder its account runs on.
+// dsh-tui 0.21.3 on DeepSeek Harness 0.3.0-rc.2 (measured 2026-12-18, a stand-in model, no DeepSeek account)
+describe('agent terminals: DeepSeek Harness', () => {
+  const V = { checkVersion: async () => ({ version: '0.3.0', min: null, refusal: null }) }
+  const READY = 'Say something, or type / for commands'
+  /** A DeepSeek account whose dsh-tui is beside its dsh, as the person confirmed it. */
+  function dsh(root: string, o: { tui?: boolean } = {}): { reg: ExternalReviewer; acc: string; tui: string } {
+    const bin = path.join(root, 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    const tui = path.join(bin, 'dsh-tui')
+    if (o.tui !== false) fs.writeFileSync(tui, '')
+    const acc = path.join(root, 'acc')
+    return { reg: { id: 'ext_00000d01', name: 'DeepSeek work', command: path.join(bin, 'dsh'), ...accountFields('deepseek-harness', acc), preset: 'deepseek-harness', terminal: tui }, acc, tui }
+  }
+
+  it('opens dsh-tui beside dsh on DeepSeek, its dsh before the rest of PATH', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg, tui } = dsh(root)
+    const { m, ptys, asked } = managerOf(profileDir, [reg], { ...V, platform: 'linux' })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    expect(asked).toEqual([{ command: tui, args: ['.', '--backend=dsh'] }])
+    const { opts } = ptys.opened[0]
+    expect(opts.env).toMatchObject({ DSH_TUI_LANG: 'en', DSH_PERMISSION_MODE: 'workspace-write' })
+    expect(String(opts.env?.PATH).endsWith(`${path.dirname(tui)}${path.delimiter}/usr/bin`)).toBe(true)
+    expect(m.record(row.id)).toMatchObject({ preset: 'deepseek-harness', status: 'osc7501' })
+    expect(m.record(row.id)?.conversationId).toBeUndefined()
+  })
+
+  it('is refused, with a code the app says, without dsh-tui, and on Windows where it would not ask', async () => {
+    const { profileDir, cwd, root } = folders()
+    const missing = dsh(root, { tui: false })
+    expect(await errorOf(managerOf(profileDir, [missing.reg], { ...V, platform: 'linux' }).m.create({ agentId: missing.reg.id, cwd }, { callerBoxed: false }))).toMatchObject({ code: 'DSH_TUI_MISSING', agent: 'DeepSeek work' })
+    const { reg: noField } = dsh(root)
+    const { terminal: _, ...plain } = noField
+    expect(await errorOf(managerOf(profileDir, [plain], { ...V, platform: 'linux' }).m.create({ agentId: plain.id, cwd }, { callerBoxed: false }))).toMatchObject({ code: 'DSH_TUI_MISSING' })
+    const { reg } = dsh(root)
+    const win = managerOf(profileDir, [reg], { ...V, platform: 'win32' })
+    expect(await errorOf(win.m.create({ agentId: reg.id, cwd }, { callerBoxed: false }))).toMatchObject({ code: 'DSH_TUI_ASKS_NEVER' })
+    expect(await errorOf(win.m.create({ agentId: reg.id, cwd, coordinator: true, initialPrompt: 'Run it' }, { callerBoxed: false }))).toMatchObject({ code: 'DSH_TUI_ASKS_NEVER' })
+    await win.m.create({ agentId: reg.id, cwd, bypassPermissions: true }, { callerBoxed: false })
+    expect(win.ptys.opened[0].opts.env).toMatchObject({ DSH_PERMISSION_MODE: 'danger-full-access' })
+  })
+
+  it('is typed into only once its input box is there, Enter given again until it starts', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg } = dsh(root)
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux' })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    // Its first-run guide says idle too
+    ptys.data(pty, osc('state=idle:app=dsh-tui') + 'Sign in to DeepSeek')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(pty, '\x1b[2mSay something, or ty')
+    ptys.data(pty, 'pe / for commands\x1b[0m')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null, resendsEnter: true })
+  })
+
+  it('learns the conversation it opened from the account\u2019s sessions, once it starts working', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg, acc } = dsh(root)
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux', dshListPollMs: 20 })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    const put = (id: string, folder: string, createdAt: number): void => {
+      const dir = path.join(acc, 'sessions', '--w--', id)
+      fs.mkdirSync(dir, { recursive: true })
+      const events = [{ type: 'session', version: 4, id, createdAt, cwd: folder, delegationDepth: 0 }, { type: 'user/message', seq: 1, time: createdAt, data: { content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } } }]
+      fs.writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), Buffer.concat(events.map((e) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(e) + '\n')))))
+    }
+    put('11111111-2222-4333-8444-555555555555', cwd, AT.getTime() - 60_000)
+    put('22222222-2222-4333-8444-555555555555', path.join(root, 'other'), AT.getTime() + 3_000)
+    ptys.data(pty, osc('state=working:app=dsh-tui'))
+    put('33333333-2222-4333-8444-555555555555', cwd, AT.getTime() + 4_000)
+    await until(() => m.record(row.id)?.conversationId)
+    expect(m.record(row.id)?.conversationId).toBe('33333333-2222-4333-8444-555555555555')
+    ptys.exit(pty)
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1].args).toEqual(['.', '--backend=dsh', '--resume', '33333333-2222-4333-8444-555555555555'])
+  })
+})
+
 describe('agent terminals: Copilot', () => {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
   const V = { checkVersion: async () => ({ version: '1.0.128', min: null, refusal: null }) }

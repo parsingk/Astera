@@ -37,7 +37,7 @@ export function newOpencodeSessionId(now: number = Date.now()): string {
 export const isAgentTerminalId = (id: string): boolean => AGENT_TERMINAL_ID.test(id)
 
 /** The presets that open as a terminal session. */
-export const TERMINAL_PRESETS: ReadonlySet<PresetKey> = new Set<PresetKey>(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode'])
+export const TERMINAL_PRESETS: ReadonlySet<PresetKey> = new Set<PresetKey>(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode'])
 
 /** Whether a registration is one of the terminal presets, read as presetOf reads it. */
 export const isTerminalPresetRegistration = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): boolean => {

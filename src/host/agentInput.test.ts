@@ -5,7 +5,7 @@ import type { SessionState } from '../core/hooks/sessionState'
 import { agentInputText } from '../core/sessions/agentInput'
 import { createAgentInput } from './agentInput'
 
-type Turn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null }
+type Turn = { alive: boolean; state: SessionState; prompt: 'permission' | 'question' | null; resendsEnter?: true }
 const FREE: Turn = { alive: true, state: 'waiting', prompt: null }
 const AGT = 'agt_0123456789ab'
 const ACP = 'acp_0123456789ab'
@@ -14,7 +14,7 @@ function rig(turns: Array<Turn | null> = [FREE], o: { acp?: { has: (id: string) 
   const writes: Array<{ data: string; by: { person: true } | undefined }> = []
   let clock = 1_000
   let calls = 0
-  const agentTurn = vi.fn((): Turn | null => turns[Math.min(calls++, turns.length - 1)] ?? null)
+  const agentTurn = vi.fn((_id: string, _since?: number): Turn | null => turns[Math.min(calls++, turns.length - 1)] ?? null)
   const input = createAgentInput({
     agentTurn,
     agentPty: () => 'pty-1',
@@ -59,6 +59,31 @@ describe('createAgentInput', () => {
     const r = rig()
     expect(await r.input.deliver(AGT, 'fix the tests', 'schedule')).toEqual({ ok: true })
     expect(r.writes.map((w) => w.data)).toEqual(['fix the tests', '\r'])
+  })
+
+  // dsh-tui's input box can let an Enter go by while it gets ready (as Orca found): its Enter is given again each second, for
+  // thirty seconds at most, until its state moves; asked with the time of the first Enter, an unmoved state reads unknown
+  describe('an agent that can miss an Enter', () => {
+    const READY: Turn = { ...FREE, resendsEnter: true }
+    const UNMOVED: Turn = { alive: true, state: 'unknown', prompt: null }
+    it('is given it again each second until its state moves', async () => {
+      const r = rig([READY, READY, UNMOVED, UNMOVED, { alive: true, state: 'working', prompt: null }])
+      expect(await r.input.deliver(AGT, 'go', 'schedule')).toEqual({ ok: true })
+      expect(r.writes.map((w) => w.data)).toEqual(['go', '\r', '\r', '\r'])
+      // Asked with the time of the first Enter
+      expect(r.agentTurn.mock.calls.slice(2).every((c) => typeof (c as unknown[])[1] === 'number')).toBe(true)
+    })
+    it('for thirty seconds at most, and not once its state moved to a question', async () => {
+      const r = rig([READY, READY, UNMOVED])
+      expect(await r.input.deliver(AGT, 'go', 'schedule')).toEqual({ ok: true })
+      expect(r.writes.map((w) => w.data)).toEqual(['go', '\r', ...Array(30).fill('\r')])
+      const q = rig([READY, READY, { alive: true, state: 'waiting', prompt: 'permission' }])
+      await q.input.deliver(AGT, 'go', 'schedule')
+      expect(q.writes.map((w) => w.data)).toEqual(['go', '\r'])
+      const gone = rig([READY, READY, { alive: false, state: 'unknown', prompt: null }])
+      await gone.input.deliver(AGT, 'go', 'schedule')
+      expect(gone.writes.map((w) => w.data)).toEqual(['go', '\r'])
+    })
   })
 
   it('no Enter when a prompt opened after the paste', async () => {

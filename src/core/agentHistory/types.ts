@@ -15,6 +15,8 @@ export interface AgentConversation {
   folder: string
   /** ISO time of the conversation's last change. */
   updatedAt: string
+  /** ISO time it began, where the store says (DeepSeek Harness). */
+  createdAt?: string
   steps?: number
 }
 

@@ -153,6 +153,11 @@ describe('spawnErrorMessage', () => {
     expect(spawnErrorMessage('SANDBOX_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.sandbox.acpAgent' })
   })
 
+  it('words why a DeepSeek terminal is not opened: no dsh-tui beside its dsh, or Windows, where it would not ask', () => {
+    expect(agentTerminalCodeMessage({ status: 400, body: { code: 'DSH_TUI_MISSING', agent: 'DeepSeek work' } }, 'x')).toEqual({ key: 'agentTerminal.dshTuiMissing' })
+    expect(agentTerminalCodeMessage({ status: 400, body: { code: 'DSH_TUI_ASKS_NEVER', agent: 'DeepSeek work' } }, 'x')).toEqual({ key: 'agentTerminal.dshTuiAsksNever' })
+  })
+
   it('words UNSUPPORTED_AGENT, NO_CONVERSATION and BUSY with the agent’s name, and nothing else', () => {
     expect(agentTerminalCodeMessage({ status: 400, body: { error: 'Gemini CLI does not open in a terminal', code: 'UNSUPPORTED_AGENT' } }, 'Gemini CLI')).toEqual({
       key: 'agentTerminal.unsupportedAgent',

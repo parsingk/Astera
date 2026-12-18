@@ -62,6 +62,8 @@ import { accountDirOf } from '../core/agents/agentAccount'
 import { copilotAsksByDefault, copilotSignedIn, copilotTrusts } from '../core/agents/copilotSignIn'
 import { isHomePreset } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
+import { HOME_STORES } from '../core/agentHistory/homeStores'
+import { newDshConversation } from '../core/agentTerminals/dshConversation'
 import { STUB_MARKER } from '../core/orchestration/skills'
 import { stripAnsi } from '../core/rolling/detect'
 import { kimiModeOf } from '../core/agents/kimiMode'
@@ -137,6 +139,9 @@ export interface AgentTerminalDeps {
   resolveCommand?(r: { command: string; args: string[] }, platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): Promise<TerminalCommand>
   /** How often a session's status file is read besides its folder's watch; absent, every second. */
   statusPollMs?: number
+  /** How often a DeepSeek terminal's account is read for the conversation it opened (DSH_LIST_TRIES times); absent, every
+   *  two seconds. */
+  dshListPollMs?: number
   /** Watches a session's folder; absent, fs.watch. Test seam. */
   watch?(dir: string, cb: (event: string, name: string | null) => void): StatusWatch
   now?(): Date
@@ -193,6 +198,10 @@ const STATUS_FILE = 'status.json'
 const STATUS_POLL_MS = 1000
 /** How much of a session's output is kept to find what comes before its first prompt, which can come in two pieces. */
 const TYPED_TAIL = 1024
+/** How often, and how many times, a DeepSeek terminal's account is read for the conversation it opened: DeepSeek makes it
+ *  about 4 s after the first message (measured, 0.3.0-rc.2), so twenty seconds leave room for a slow disk. */
+const DSH_LIST_POLL_MS = 2000
+const DSH_LIST_TRIES = 10
 /** How long a folder's watch is let settle before the file is read. One write is several events (the temp file, the
  *  rename), and a writer may write twice in a moment; one read after them holds the file open once, not each time. On
  *  Windows a writer's rename over a file being read is refused, so every read is a chance to lose a write. */
@@ -250,6 +259,12 @@ interface Live {
   /** A first prompt it is still to be given, once it is free and its input box is there: before, it can say it is free and
    *  then ask about the folder or old data, which what is typed would answer. `tail`: the end of its output so far. */
   typed: { text: string; after: string; tail: string; shown: boolean } | null
+  /** What it shows once its input box takes what is typed (TerminalLaunch.ready): until then nothing is typed into it,
+   *  whatever state it says. Null for an agent with no such text. */
+  ready: { after: string; tail: string; shown: boolean } | null
+  /** Where the conversation a DeepSeek terminal opened is looked for once it starts working (dshConversation.ts): it takes
+   *  no id for a new one. Null when it is known, or for any other agent. */
+  finding: { home: string; openedAt: number; timer: ReturnType<typeof setTimeout> | null; tries: number } | null
   /** An OSC 7501 state record arrived: agy's status file no longer gives the state. */
   osc: boolean
   /** Copilot asks whether this run's folder can be trusted, after it said `idle` (measured, 1.0.128): until the person
@@ -399,6 +414,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (state !== 'unknown') s.known = true
     tell(s, { state, prompt: p, ...(o.title !== undefined ? { title: o.title } : {}), alive: true, notify })
     giveTyped(s)
+    if (state === 'working') findConversation(s)
   }
 
   function giveTyped(s: Live): void {
@@ -549,6 +565,11 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
         s.typed.tail = seen.slice(-TYPED_TAIL)
         giveTyped(s)
       }
+      if (s.ready !== null && !s.ready.shown) {
+        const seen = s.ready.tail + data
+        s.ready.shown = stripAnsi(seen).includes(s.ready.after)
+        s.ready.tail = s.ready.shown ? '' : seen.slice(-TYPED_TAIL)
+      }
     } catch (e) {
       log(`agent terminal ${s.rec.id}: its output could not be read for its state (${messageOf(e)})`)
     }
@@ -563,6 +584,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.resumes = null
     if (s.typed !== null) log(`agent terminal ${s.rec.id}: it ended before its first prompt could be given`)
     s.typed = null
+    stopFinding(s)
+    s.finding = null
     const read = s.poll !== null
     if (s.poll !== null) clearInterval(s.poll)
     s.poll = null
@@ -757,10 +780,45 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const scannerOf = (r: AgentTerminalRecord): Live['scanner'] => (r.status === 'osc7501' ? createProgramStatusScanner() : null)
 
   /** What a run's launch leaves to do once its pty is open: what it was signed with, and a first prompt to type. */
-  function runOn(s: Live, launch: TerminalLaunch): void {
+  function runOn(s: Live, launch: TerminalLaunch, conversationsIn?: string): void {
     const token = launch.env.OSC7577_TOKEN
     s.resumes = token === undefined ? null : createProgramResumeScanner(token)
     s.typed = launch.typed === undefined ? null : { ...launch.typed, tail: '', shown: false }
+    s.ready = launch.ready === undefined ? null : { after: launch.ready, tail: '', shown: false }
+    stopFinding(s)
+    s.finding = conversationsIn !== undefined && launch.conversationId === undefined ? { home: conversationsIn, openedAt: now().getTime(), timer: null, tries: 0 } : null
+  }
+
+  function stopFinding(s: Live): void {
+    if (s.finding?.timer != null) clearTimeout(s.finding.timer)
+    if (s.finding !== null) s.finding.timer = null
+  }
+
+  /** Reads the account's conversations for the one this DeepSeek terminal opened, every dshListPollMs, DSH_LIST_TRIES
+   *  times from its first `working` (its conversation is made once the first message is sent); never rejects. */
+  function findConversation(s: Live): void {
+    const f = s.finding
+    if (f === null || f.timer !== null || f.tries >= DSH_LIST_TRIES) return
+    const run = s.run
+    f.timer = setTimeout(() => {
+      f.timer = null
+      f.tries++
+      void HOME_STORES['deepseek-harness']
+        .list(f.home, { platform: d.platform, log })
+        .then((list) => {
+          if (s.finding !== f || s.run !== run || !s.alive) return
+          const taken = new Set(list.map((c) => c.id).filter((c) => ownHolderOf(c, s.rec.id) !== undefined || d.conversationHolder?.(c) !== undefined))
+          const id = newDshConversation(list, { cwd: s.rec.cwd, openedAt: f.openedAt, taken, platform: d.platform })
+          if (id !== null) {
+            s.finding = null
+            keepConversation(s, id)
+          } else findConversation(s)
+        })
+        .catch((e: unknown) => {
+          log(`agent terminal ${s.rec.id}: its conversations could not be read (${codeOf(e)})`)
+          if (s.finding === f) findConversation(s)
+        })
+    }, d.dshListPollMs ?? DSH_LIST_POLL_MS)
   }
 
   /** A session as this manager holds it, nothing read of its status yet: running in `ptyId`, or, with null, one an
@@ -781,6 +839,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       osc: false,
       resumes: null,
       typed: null,
+      ready: null,
+      finding: null,
       trust: null,
       usage: null,
       model: null,
@@ -822,6 +882,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     launch: TerminalLaunch
     /** Copilot will ask whether the folder can be trusted (`Live.trust`). */
     asksTrust: boolean
+    /** The account folder a DeepSeek terminal's new conversation is looked for in (`Live.finding`). */
+    conversationsIn?: string
     file: string
     args: string[]
     env: Record<string, string | undefined>
@@ -942,9 +1004,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
             ...(preset === 'pi' ? { piAsk: piAskPath(root) } : {})
           }
     // The Host's environment as the agent would get it, so a person's own OPENCODE_CONFIG_DIR is seen and kept
-    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(copilot !== undefined ? { copilot } : {}), ...(home !== undefined ? { home } : {}), ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}) })
-    if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, 'COMMAND_REFUSED', reg.name)
-    const resolved = await resolveCommand({ command: reg.command, args: launch.args }, d.platform, base)
+    const launch = terminalLaunchOf(reg, { platform: d.platform, sessionDir, nodePath: d.nodePath(), captureScriptPath: capturePath, opencodeConfigDir, ask, ...(skip ? { skipPermissions: true } : {}), opencodeVersion: version?.version ?? null, opencodeSessionId: newOpencodeSessionId(), hostEnv: base, ...(copilot !== undefined ? { copilot } : {}), ...(home !== undefined ? { home } : {}), ...(guide !== undefined ? { guideDir: guidePaths.agyDir } : {}), ...(resume !== undefined ? { resume } : {}), ...(initialPrompt !== undefined ? { initialPrompt } : {}), ...(model !== undefined ? { modelConfig: model.config } : {}), ...(reg.terminal !== undefined ? { dshTui: reg.terminal } : {}) })
+    if ('error' in launch) throw coded(`${reg.name}: ${launch.error}`, launch.code ?? 'COMMAND_REFUSED', reg.name)
+    const resolved = await resolveCommand({ command: launch.command ?? reg.command, args: launch.args }, d.platform, base)
     if (!resolved.ok) {
       // A program that is not there is refused as win32's pty open refuses one, on every platform
       if (resolved.missing) throw cannotStart(reg, resolved.error)
@@ -960,6 +1022,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (preset === 'kimi' && d.platform === 'win32' && path.win32.isAbsolute(program)) prependToPath(env, path.win32.dirname(program))
     const bash = preset === 'pi' ? await piBashDir(env, d.platform) : null
     if (bash !== null) prependToPath(env, bash)
+    // dsh-tui runs the dsh it finds on PATH: the one the person confirmed, beside it
+    if (launch.command !== undefined) prependToPath(env, path.dirname(launch.command))
     const orch = unreadable ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath
@@ -974,6 +1038,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       skip,
       sessionDir,
       launch,
+      ...(preset === 'deepseek-harness' ? { conversationsIn: homeOf('deepseek-harness', base, d.homedir?.() ?? osHomedir(), ownDir) } : {}),
       asksTrust: copilotDir !== null && !(await copilotTrusts(copilotDir, cwd, d.platform)),
       file: resolved.file,
       args: resolved.args,
@@ -1146,7 +1211,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Held before the record is written: the pty's end, and agy's first records, may come while it is
     const s = liveOf(rec, ptyId)
     if (p.asksTrust) s.trust = { asked: null }
-    runOn(s, p.launch)
+    runOn(s, p.launch, p.conversationsIn)
     sessions.set(id, s)
     byPty.set(ptyId, s)
     try {
@@ -1281,7 +1346,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.trust = p.asksTrust ? { asked: null } : null
     s.lastText = null
     s.scanner = scannerOf(s.rec)
-    runOn(s, p.launch)
+    runOn(s, p.launch, p.conversationsIn)
     byPty.set(ptyId, s)
     tell(s, { state: 'unknown', prompt: null, alive: true, notify: false })
     try {
@@ -1424,8 +1489,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       const s = sessions.get(id)
       if (s === undefined) return null
       if (!s.alive) return { alive: false, state: 'unknown', prompt: null }
+      // Not before its input box takes what is typed
+      if (s.ready !== null && !s.ready.shown) return { alive: true, state: 'unknown', prompt: null }
       if (since !== undefined && (s.at === null || s.at < since)) return { alive: true, state: 'unknown', prompt: null }
-      return { alive: true, state: s.state, prompt: s.prompt }
+      return { alive: true, state: s.state, prompt: s.prompt, ...(s.ready !== null ? { resendsEnter: true as const } : {}) }
     },
     usageOf: (id) => sessions.get(id)?.usage ?? null,
     modelOf: (id) => sessions.get(id)?.model ?? null,

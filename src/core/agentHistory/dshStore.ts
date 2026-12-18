@@ -81,7 +81,7 @@ async function rowOf(dir: string, platform: NodeJS.Platform | undefined): Promis
   if (isOwn(head) && asked) {
     const titled = events.filter((e) => e.type === 'session/title' && isObj(e.data) && typeof e.data.title === 'string').at(-1)
     const title = isObj(titled?.data) ? oneLine(titled.data.title as string) : ''
-    row = { kind: 'deepseek-harness', store: 'dsh', id: head.id as string, title: title || oneLine(asked.text), folder: folderOf(head.cwd as string, platform), updatedAt: mtime.toISOString() }
+    row = { kind: 'deepseek-harness', store: 'dsh', id: head.id as string, title: title || oneLine(asked.text), folder: folderOf(head.cwd as string, platform), updatedAt: mtime.toISOString(), ...(typeof head.createdAt === 'number' ? { createdAt: new Date(head.createdAt).toISOString() } : {}) }
   }
   rows.set(dir, { stamp, row })
   return row

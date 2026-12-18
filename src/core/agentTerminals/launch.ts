@@ -1,9 +1,10 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { captureCommand } from '../sessions/statusline'
 import { TERMINAL_PRESETS } from './ids'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { agyAccountDirOf, agyDirFlag } from '../agents/agyAccount'
-import { GROK_APPROVES } from '../agents/homeAgents'
+import { DSH_PERMISSION, GROK_APPROVES } from '../agents/homeAgents'
 import { guideSkillDirOf } from './guide'
 import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
 
@@ -19,7 +20,15 @@ export interface TerminalLaunch {
   /** The first prompt of an agent that takes none on its command line (Kimi Code): given to it once it is free and has shown
    *  `after`, which it writes when its input box is there. */
   typed?: { text: string; after: string }
+  /** The program to run in place of the registration's (DeepSeek Harness: dsh-tui beside dsh). */
+  command?: string
+  /** What it shows once its input box takes what is typed: nothing is typed into it before (DeepSeek's dsh-tui shows a
+   *  guide whose first step is a sign-in, and says it is idle there too). */
+  ready?: string
 }
+
+/** A launch refused: why, and for some a code the app says in its own words. */
+export type LaunchRefusal = { error: string; code?: 'DSH_TUI_MISSING' | 'DSH_TUI_ASKS_NEVER' }
 
 /** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config, which
  *  mergeOpencodeContent writes over the person's own. */
@@ -185,6 +194,39 @@ type Options = {
   /** The inline config of the model profile an OpenCode session starts on (opencodeProfileConfig), which both majors read
    *  (measured), so it is written whatever the version; absent, OpenCode's own settings, and the launch is as before. */
   modelConfig?: Record<string, unknown>
+  /** DeepSeek's terminal program, as the person confirmed it with the registration (`terminal`, beside its dsh). */
+  dshTui?: string
+  /** Whether that program is there; the disk's answer by default. */
+  dshTuiFound?: (p: string) => boolean
+}
+
+/** What dsh-tui writes in its input box once the box takes what is typed (0.21.3). */
+export const DSH_TUI_READY = 'Say something, or type / for commands'
+
+/** DeepSeek's terminal: the community dsh-tui on its dsh (`--backend=dsh`, as it remembers the last of its backends), in the
+ *  folder (`.`, else it opens on a list of conversations first), in English (it chose Chinese on a PC set to Korean). It
+ *  reads whether it asks from DSH_PERMISSION_MODE when it starts, over what a person picked in it; on Windows it never asks
+ *  whatever it is told ("Windows has no sandbox"), so a session that is to ask is not opened there. */
+function dshLaunchOf(o: Options, skip: boolean): TerminalLaunch | LaunchRefusal {
+  if (o.dshTui === undefined || !(o.dshTuiFound ?? existsSync)(o.dshTui))
+    return { error: 'dsh-tui is not installed beside this dsh. Install it with npm install -g @deepseek-harness-tui/dsh-tui (it needs pnpm), or open DeepSeek as a chat.', code: 'DSH_TUI_MISSING' }
+  if (o.platform === 'win32' && !skip)
+    return { error: 'dsh-tui runs every command without asking on Windows. Run it without permission checks, or open DeepSeek as a chat, which asks.', code: 'DSH_TUI_ASKS_NEVER' }
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    command: o.dshTui,
+    args: ['.', '--backend=dsh', ...(o.resume !== undefined ? ['--resume', o.resume] : []), ...(prompt !== undefined ? ['--', prompt] : [])],
+    env: {
+      DSH_TUI_LANG: 'en',
+      [DSH_PERMISSION]: skip ? 'danger-full-access' : 'workspace-write',
+      // dsh reads its skills from there too (dsh-skill-filesystem README); dsh-tui adds its own only without it
+      ...(o.guideDir !== undefined ? { DSH_BUNDLED_SKILL_DIR: path.dirname(guideSkillDirOf(o.guideDir)) } : {})
+    },
+    files: [],
+    status: 'osc7501',
+    ...(o.resume !== undefined ? { conversationId: o.resume } : {}),
+    ready: DSH_TUI_READY
+  }
 }
 
 /** Copilot's command that has it ask before it acts, whatever it was set to. */
@@ -311,7 +353,7 @@ function piLaunchOf(o: Options): TerminalLaunch | { error: string } {
 
 /** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
  *  The registration's own args are its ACP args; a terminal launch takes only an Antigravity account's folder from them. */
-export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | { error: string } {
+export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | LaunchRefusal {
   const preset = presetOf(agent)
   if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
   const statusOut = path.join(o.sessionDir, 'status.json')
@@ -345,6 +387,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   if (preset === 'kimi') return kimiLaunchOf(o, skip)
   if (preset === 'qwen') return qwenLaunchOf(o, skip)
   if (preset === 'pi') return piLaunchOf(o)
+  if (preset === 'deepseek-harness') return dshLaunchOf(o, skip)
   const major = opencodeMajor(o.opencodeVersion)
   const v2 = major !== null && major >= 2
   const conversationId = o.resume ?? o.opencodeSessionId

@@ -9,6 +9,8 @@ import { REVIEWER_PRESETS } from '../settings/externalReviewers'
 
 /** The four added on 2026-12-17, tried on a local model only: nothing of theirs is supported yet. */
 const HOME_FOUR = ['grok-build', 'kimi-code', 'qwen-code', 'pi']
+// The agents Astera opens in a terminal of their own on contract records alone: the four, and DeepSeek in dsh-tui
+const TERMINAL_CONTRACT = [...HOME_FOUR, 'deepseek-harness']
 
 describe('built-in agent catalog', () => {
   it('ids are unique and match /^[a-z][a-z0-9-]*$/', () => {
@@ -37,7 +39,7 @@ describe('built-in agent catalog', () => {
       // Antigravity's worker role (PoC-A 2026-12-10) and OpenCode's (R3 run A', 2026-12-11) have real-account records; every other ACP worker is unverified
       expect(roles.worker.status).toBe(['google-antigravity', 'opencode'].includes(e.id) ? 'supported' : 'unverified')
       // A terminal agent coordinates from its own shell: OpenCode has real coordinator runs (R3, 2026-12-11), Antigravity's record waits for its app-started run and Copilot's for a GitHub account; a chat agent coordinates through its chatCoordinator capability instead, not this role
-      expect(roles.coordinator.status).toBe(e.id === 'opencode' ? 'supported' : ['google-antigravity', 'github-copilot-cli', ...HOME_FOUR].includes(e.id) ? 'unverified' : 'unsupported')
+      expect(roles.coordinator.status).toBe(e.id === 'opencode' ? 'supported' : ['google-antigravity', 'github-copilot-cli', ...TERMINAL_CONTRACT].includes(e.id) ? 'unverified' : 'unsupported')
     }
   })
 
@@ -125,7 +127,7 @@ describe('catalog reasons and keys', () => {
       if (id === 'opencode') expect(c.roles.reviewer.status).toBe('supported')
       else expect(c.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
       if (id === 'opencode') expect(c.roles.coordinator.status).toBe('supported')
-      else if (id === 'google-antigravity' || id === 'github-copilot-cli' || HOME_FOUR.includes(id)) expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
+      else if (id === 'google-antigravity' || id === 'github-copilot-cli' || TERMINAL_CONTRACT.includes(id)) expect(c.roles.coordinator).toMatchObject({ status: 'unverified', reason: 'terminal sessions only; contract tests only' })
       else expect(c.roles.coordinator.reason).toBe('no terminal session: this agent coordinates from a chat session')
       expect(c.filesystemIsolation).toMatchObject({ status: 'unverified', value: 'none', reason: 'not run' })
     }
@@ -280,10 +282,10 @@ describe('catalog reasons and keys', () => {
       expect((not.evidence ?? []).some(e => e.kind === 'real-account')).toBe(false)
     }
   })
-  it('terminalSession is unsupported for deepseek-harness and gemini-cli', () => {
-    for (const id of ['deepseek-harness', 'gemini-cli']) {
-      expect(catalogEntry(id)!.capabilities.terminalSession.status).toBe('unsupported')
-    }
+  it('terminalSession is unverified for deepseek-harness, on contract records of dsh-tui, and unsupported for gemini-cli', () => {
+    expect(catalogEntry('deepseek-harness')!.capabilities.terminalSession.status).toBe('unverified')
+    expect((catalogEntry('deepseek-harness')!.capabilities.terminalSession.evidence ?? []).map(e => e.kind)).not.toContain('real-account')
+    expect(catalogEntry('gemini-cli')!.capabilities.terminalSession.status).toBe('unsupported')
     expect(customEntry('ext_0123abcd', 'Mine').capabilities.terminalSession.status).toBe('unsupported')
   })
   it('limitResume is unverified with the preview reason for google-antigravity', () => {
@@ -391,7 +393,7 @@ describe('customEntry', () => {
     expect(e.capabilities.roles.reviewer).toMatchObject({ status: 'unverified', reason: 'contract tests only' })
     expect(e.capabilities.roles.coordinator.status).toBe('unsupported')
     expect(e.capabilities.roles.interactive.status).toBe('unverified')
-    expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('deepseek-harness')!.capabilities.roles.coordinator.reason)
+    expect(e.capabilities.roles.coordinator.reason).toBe(catalogEntry('gemini-cli')!.capabilities.roles.coordinator.reason)
     expect(customEntry('custom.ext_0123abcd', 'Mine').id).toBe('custom.ext_0123abcd')
   })
   it('pins the official install commands of the ACP entries', () => {

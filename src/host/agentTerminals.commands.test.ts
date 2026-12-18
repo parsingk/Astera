@@ -35,6 +35,8 @@ const GROK: ExternalReviewer = { id: 'ext_0000c0b2', name: 'Grok Build', command
 const KIMI: ExternalReviewer = { id: 'ext_0000c0b3', name: 'Kimi Code', command: 'kimi', args: ['acp'], preset: 'kimi' }
 const QWEN: ExternalReviewer = { id: 'ext_0000c0b4', name: 'Qwen Code', command: 'qwen', args: ['--acp'], preset: 'qwen' }
 const PI: ExternalReviewer = { id: 'ext_0000c0b5', name: 'Pi', command: 'pi', args: ['acp'], preset: 'pi' }
+// Its terminal program is a file that is there on every system: the fake pty never runs it
+const DSH: ExternalReviewer = { id: 'ext_0000c0b6', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness', terminal: process.execPath }
 const GEMINI: ExternalReviewer = { id: 'ext_0000c0b1', name: 'Gemini CLI', command: 'gemini', args: ['--acp'], preset: 'gemini' }
 
 /** An OSC 7501 record as agy prints it with AGY_CLI_OSC7501=on. */
@@ -119,7 +121,7 @@ function rig(version?: string, o: { agents?: ExternalReviewer[]; gate?: (profile
     profileDir,
     platform: process.platform,
     ptys,
-    agents: async () => o.agents ?? [AGY, COPILOT, OPENCODE, GROK, KIMI, QWEN, PI, GEMINI],
+    agents: async () => o.agents ?? [AGY, COPILOT, OPENCODE, GROK, KIMI, QWEN, PI, DSH, GEMINI],
     bypass: async () => true,
     policyMode: async () => 'compatibility',
     env: () => ({ PATH: '/usr/bin' }),
@@ -326,7 +328,8 @@ describe.each([
   ['Grok Build', GROK],
   ['Kimi Code', KIMI],
   ['Qwen Code', QWEN],
-  ['Pi', PI]
+  ['Pi', PI],
+  ['DeepSeek Harness', DSH]
 ])('an agent terminal session coordinates a Run on its own (UA R1 Task 4), %s', (_name, agent) => {
   it("an agent terminal session that runs run-create becomes the Run's external coordinator, and check --run keeps it", async () => {
     const h = rig()

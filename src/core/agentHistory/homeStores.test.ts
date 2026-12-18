@@ -191,7 +191,7 @@ describe('DeepSeek Harness', () => {
     fs.writeFileSync(file, data)
     fs.utimesSync(file, new Date(at), new Date(at))
   }
-  const ROW = { kind: 'deepseek-harness', store: 'dsh', id: DID, title: 'Fix the coupon', folder: 'F:\\work\\쿠폰', updatedAt: AT }
+  const ROW = { kind: 'deepseek-harness', store: 'dsh', id: DID, title: 'Fix the coupon', folder: 'F:\\work\\쿠폰', updatedAt: AT, createdAt: AT }
   const runtime = user('<system-reminder>Current working directory</system-reminder>', 'runtime-context', 9)
 
   it('lists what was asked, by its last title, and leaves out a sub-agent\u2019s and one nothing was asked in', async () => {

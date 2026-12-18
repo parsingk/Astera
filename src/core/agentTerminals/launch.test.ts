@@ -517,6 +517,44 @@ describe('terminalLaunchOf', () => {
     })
   })
 
+  // dsh-tui 0.21.3 on DeepSeek Harness 0.3.0-rc.2 (measured 2026-12-18, a stand-in model, no DeepSeek account)
+  describe('DeepSeek Harness', () => {
+    const tui = path.join(os.tmpdir(), 'npm', 'dsh-tui')
+    const guideDir = path.join(os.tmpdir(), 'guide')
+    const of = (o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}) => terminalLaunchOf(reviewer('deepseek-harness'), { ...base, dshTui: tui, dshTuiFound: (p) => p === tui, ...o })
+
+    it('opens dsh-tui on DeepSeek in the folder, in English, asking before it leaves the folder', () => {
+      expect(ok(of({ ask: true }))).toEqual({
+        command: tui,
+        args: ['.', '--backend=dsh'],
+        env: { DSH_TUI_LANG: 'en', DSH_PERMISSION_MODE: 'workspace-write' },
+        files: [],
+        status: 'osc7501',
+        ready: 'Say something, or type / for commands'
+      })
+    })
+    it('runs without asking when the session says so, and is given the guide', () => {
+      const l = ok(of({ skipPermissions: true, guideDir }))
+      expect(l.env).toEqual({ DSH_TUI_LANG: 'en', DSH_PERMISSION_MODE: 'danger-full-access', DSH_BUNDLED_SKILL_DIR: path.join(guideDir, '.agents', 'skills') })
+    })
+    it('takes a first prompt after --, and goes back into a conversation without one', () => {
+      expect(ok(of({ initialPrompt: '--help me' })).args).toEqual(['.', '--backend=dsh', '--', '--help me'])
+      const back = ok(of({ resume: 'b22754b4-3b34-4497-b8a7-e48dea1aa51c', initialPrompt: 'ignored' }))
+      expect(back.args).toEqual(['.', '--backend=dsh', '--resume', 'b22754b4-3b34-4497-b8a7-e48dea1aa51c'])
+      expect(back.conversationId).toBe('b22754b4-3b34-4497-b8a7-e48dea1aa51c')
+      expect(ok(of()).conversationId).toBeUndefined()
+    })
+    it('is not opened where dsh-tui is not beside dsh', () => {
+      expect(of({ dshTui: undefined })).toMatchObject({ code: 'DSH_TUI_MISSING' })
+      expect(of({ dshTuiFound: () => false })).toMatchObject({ code: 'DSH_TUI_MISSING' })
+    })
+    it('on Windows, where dsh-tui never asks, is opened only without asking', () => {
+      expect(of({ platform: 'win32', ask: true })).toMatchObject({ code: 'DSH_TUI_ASKS_NEVER' })
+      expect(of({ platform: 'win32', ask: true, resume: 'b22754b4-3b34-4497-b8a7-e48dea1aa51c' })).toMatchObject({ code: 'DSH_TUI_ASKS_NEVER' })
+      expect(ok(of({ platform: 'win32', skipPermissions: true })).env.DSH_PERMISSION_MODE).toBe('danger-full-access')
+    })
+  })
+
   it('a copilot or custom registration is refused', () => {
     expect(terminalLaunchOf(reviewer('copilot'), base)).toHaveProperty('error')
     expect(terminalLaunchOf({ id: 'ext_00000002', name: 'x', command: 'mine', args: [] }, base)).toHaveProperty('error')

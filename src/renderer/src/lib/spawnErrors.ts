@@ -186,6 +186,11 @@ export function agentTerminalCodeMessage(r: { status: number; body: unknown }, a
     // A conversation a running session continues already: 이어서 열기's start and a resume alike
     case 'CONVERSATION_OPEN':
       return { key: 'agentTerminal.conversationOpen' }
+    // DeepSeek's terminal program is not beside its dsh, or would not ask on Windows (agentTerminals/launch.ts)
+    case 'DSH_TUI_MISSING':
+      return { key: 'agentTerminal.dshTuiMissing' }
+    case 'DSH_TUI_ASKS_NEVER':
+      return { key: 'agentTerminal.dshTuiAsksNever' }
     default:
       return null
   }

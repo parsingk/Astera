@@ -1378,7 +1378,7 @@ async function main(): Promise<void> {
   // The one input path into agent sessions for the scheduler and Slack (release step 5): typed only when the agent is
   // free. An agent terminal's pty is the live `kind: 'agent'` one of that id, never a shell tab's or a session's.
   const agentInput = createAgentInput({
-    agentTurn: (id) => agentTerminals.turnOf(id),
+    agentTurn: (id, since) => agentTerminals.turnOf(id, since),
     agentPty: (id) => {
       const pty = registry.sessionPty(id)
       return pty !== null && registry.metaOf(pty)?.kind === 'agent' ? pty : null
