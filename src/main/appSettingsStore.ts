@@ -99,7 +99,8 @@ export async function readSkillSettings(filePath: string): Promise<SkillSettings
  *  pickInitialLang(app.getLocale()). The derived value is not stored. */
 /** Where the file keeps that an agent's PC login was taken out. */
 const PC_LOGIN_DISMISSED_KEY = {
-  antigravity: 'agyPcLoginDismissed', copilot: 'copilotPcLoginDismissed', grok: 'grokPcLoginDismissed', kimi: 'kimiPcLoginDismissed', qwen: 'qwenPcLoginDismissed', pi: 'piPcLoginDismissed'
+  antigravity: 'agyPcLoginDismissed', copilot: 'copilotPcLoginDismissed', grok: 'grokPcLoginDismissed', kimi: 'kimiPcLoginDismissed', qwen: 'qwenPcLoginDismissed', pi: 'piPcLoginDismissed',
+  'deepseek-harness': 'dshPcLoginDismissed'
 } as const satisfies Record<AccountPreset, string>
 
 export class AppSettingsStore {

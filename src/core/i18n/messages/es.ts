@@ -2185,6 +2185,7 @@ export const es: Catalog = {
   'account.agent.logoutNote':
     'El inicio de sesión de {agent} se conserva. Para cerrarlo, escribe antes /logout en una sesión abierta con esta cuenta.',
   'account.agent.signInStays': 'El inicio de sesión de {agent} se conserva.',
+  'account.signIn.unconfirmed': 'Confirma la cuenta de {agent} en Ajustes › Agentes antes de iniciar sesión: hasta entonces Astera no ejecuta nada de ella.',
   'account.agent.notInstalled': 'No se encontró {agent}. Instálalo y pulsa «Buscar de nuevo» en Ajustes › Agentes.',
   'account.agent.hostOld': 'Sigue en marcha el Host de la versión anterior, que no puede abrir bien una cuenta de {agent}. Pulsa «Actualización del Host» en la barra de estado para reiniciarlo y añade la cuenta después.',
   'account.agent.nameTooLong': 'El nombre puede tener como máximo {max} caracteres.',

@@ -271,6 +271,45 @@ describe('TerminalManager', () => {
     expect(spawned[0].opts.meta).toEqual({ kind: 'terminal', id: info.id, restore: { projectPath: 'D:/p' } })
   })
 
+  // A DeepSeek account's sign-in tab (agentAccounts.signInTerminal): its own variables over the app's, a name of its own
+  // kept across a restart, and one line typed for the shell it got once that shell is there
+  describe('a terminal opened with more than a shell', () => {
+    it('runs on the variables given over the app’s, null taking one away', async () => {
+      const { mgr, spawned } = setup()
+      process.env.ASTERA_TEST_DROPPED = 'pc key'
+      try {
+        await mgr.open('D:/p', 80, 24, { env: { DSH_HOME: 'C:\\acc', ASTERA_TEST_DROPPED: null } })
+      } finally {
+        delete process.env.ASTERA_TEST_DROPPED
+      }
+      expect(spawned[0].opts.env).toMatchObject({ DSH_HOME: 'C:\\acc' })
+      expect(spawned[0].opts.env).not.toHaveProperty('ASTERA_TEST_DROPPED')
+    })
+
+    it('keeps its name in what it answers, in the list and in what rebuilds it after a restart', async () => {
+      const { mgr, spawned } = setup()
+      const info = await mgr.open('D:/p', undefined, undefined, { label: 'work' })
+      expect(info).toEqual({ id: info.id, projectPath: 'D:/p', label: 'work' })
+      expect(spawned[0].opts.meta).toEqual({ kind: 'terminal', id: info.id, restore: { projectPath: 'D:/p', label: 'work' } })
+      expect(mgr.list('D:/p')).toEqual([{ id: info.id, buffer: '', label: 'work' }])
+      const again = setup().mgr
+      expect(again.adopt({ kind: 'terminal', id: info.id, pty: new FakePty(), restore: { projectPath: 'D:/p', label: 'work' } })).toEqual({ id: info.id, projectPath: 'D:/p', label: 'work' })
+      expect(again.list('D:/p')[0].label).toBe('work')
+      // A name that is not a string is no name
+      expect(again.adopt({ kind: 'terminal', id: 'other', pty: new FakePty(), restore: { projectPath: 'D:/p', label: 7 } })).toEqual({ id: 'other', projectPath: 'D:/p' })
+    })
+
+    it('types its line, written for the shell it got, once that shell has printed something, and once only', async () => {
+      const { mgr, spawned } = setup()
+      await mgr.open('D:/p', undefined, undefined, { input: (shell) => `run in ${shell}\r` })
+      const pty = spawned[0].pty
+      expect(pty.written).toEqual([])
+      pty.dataCb('PS D:\\p> ')
+      pty.dataCb('more')
+      expect(pty.written).toEqual(['run in C:\\PS7\\pwsh.exe\r'])
+    })
+  })
+
   describe('adopt', () => {
     // After a restart the shell is already running; adopt rebuilds only the app's own record of it.
     it('adopts a running pty and puts the terminal back', async () => {

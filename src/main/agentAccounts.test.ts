@@ -348,6 +348,53 @@ describe('importing the PC login’s settings later', () => {
   })
 })
 
+// A DeepSeek account keeps the dsh-tui beside its dsh, which the person confirms with it (design, Terminal)
+describe('DeepSeek accounts and their dsh-tui', () => {
+  it('are added with the dsh-tui beside their dsh, and with none when there is none there', async () => {
+    const bin = path.join(home, 'npm')
+    await fs.mkdir(bin, { recursive: true })
+    const dsh = path.join(bin, process.platform === 'win32' ? 'dsh.cmd' : 'dsh')
+    // One store: its ids are counted from one
+    const p = makeAll({ command: async () => dsh, run: async () => { throw new Error('nothing is run') } })
+    expect(await p.add({ preset: 'deepseek-harness', label: 'plain' })).toMatchObject({ ok: true })
+    expect(current.reviewers[0].terminal).toBeUndefined()
+    const tui = path.join(bin, process.platform === 'win32' ? 'dsh-tui.cmd' : 'dsh-tui')
+    await fs.writeFile(tui, '')
+    expect(await p.add({ preset: 'deepseek-harness', label: 'work' })).toMatchObject({ ok: true })
+    expect(current.reviewers[1]).toMatchObject({ preset: 'deepseek-harness', command: dsh, terminal: tui })
+  })
+
+  // Signing in is `dsh web` in a terminal tab of the account's own (design, Accounts): its folder, none of the PC's key
+  it('sign in from a terminal on their own folder, the PC’s DeepSeek variables taken away, once the account is confirmed', async () => {
+    const dsh = path.resolve('/tools/dsh')
+    process.env.DEEPSEEK_API_KEY = 'pc key'
+    try {
+      const p = makeAll({ command: async () => dsh, run: async () => { throw new Error('nothing is run') } })
+      await p.add({ preset: 'deepseek-harness', label: 'work' })
+      const dir = path.join(home, '.dsh-accounts', 'work')
+      const opened = await p.signInTerminal('ext_aaaa0001')
+      expect(opened).toEqual({ ok: true, dsh, label: 'work', env: expect.objectContaining({ DSH_HOME: dir, DEEPSEEK_API_KEY: null }) })
+      // An account nobody confirmed runs nothing
+      const refused = await makeAll({ envOf: async () => null }).signInTerminal('ext_aaaa0001')
+      expect(refused).toEqual({ ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: 'DeepSeek Harness' } } })
+    } finally {
+      delete process.env.DEEPSEEK_API_KEY
+    }
+  })
+
+  it('the PC’s own signs in on the PC’s folder, and an account of another agent is no DeepSeek sign-in', async () => {
+    const dsh = path.resolve('/tools/dsh')
+    // One store, its ids counted from one
+    const p = makeAll({ command: async (preset) => (preset === 'copilot' ? COPILOT : dsh), run: async () => { throw new Error('nothing is run') } })
+    await fs.mkdir(path.join(home, '.dsh'), { recursive: true })
+    await p.add({ preset: 'deepseek-harness', label: 'DeepSeek Harness', dir: null })
+    expect(await p.signInTerminal('ext_aaaa0001')).toEqual({ ok: true, dsh, label: 'DeepSeek Harness', env: {} })
+    await p.add({ preset: 'copilot', label: 'gh' })
+    const copilot = current.reviewers.find((r) => r.preset === 'copilot')!
+    expect(await p.signInTerminal(copilot.id)).toMatchObject({ ok: false })
+  })
+})
+
 describe('the folders History reads', () => {
   it('are each account’s and each one left under the accounts’ own root, once', async () => {
     const a = path.join(root(), 'a')
@@ -356,7 +403,7 @@ describe('the folders History reads', () => {
     await fs.mkdir(b, { recursive: true })
     const elsewhere = path.join(home, 'elsewhere')
     current = { reviewers: [pc, { ...pc, id: 'ext_00000003', ...agyAccountFields(a) }, { ...pc, id: 'ext_00000004', ...agyAccountFields(elsewhere) }], reviewBy: null }
-    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [], grok: [], kimi: [], qwen: [], pi: [] })
+    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [], grok: [], kimi: [], qwen: [], pi: [], 'deepseek-harness': [] })
   })
 })
 
@@ -451,19 +498,20 @@ describe('Copilot accounts', () => {
     const dir = path.join(rootOf(), 'work')
     await fs.mkdir(dir, { recursive: true })
     current = { reviewers: [pcCopilot, work(dir)], reviewBy: null }
-    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir], grok: [], kimi: [], qwen: [], pi: [] })
+    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir], grok: [], kimi: [], qwen: [], pi: [], 'deepseek-harness': [] })
     expect(accountDirOf(current.reviewers[0])).toBeNull()
   })
 })
 
-// Grok Build, Kimi Code, Qwen Code and Pi: one folder each, whose files say whether somebody is signed in and never who
+// Grok Build, Kimi Code, Qwen Code, Pi and DeepSeek Harness: one folder each, whose files say whether somebody is signed in and never who
 describe.each<[AccountPreset, string, string, string, string, string]>([
   ['grok', '.grok-accounts', '.grok', 'GROK_HOME', 'auth.json', '{"a":{}}'],
   ['kimi', '.kimi-accounts', '.kimi-code', 'KIMI_CODE_HOME', 'credentials/kimi-code.json', '{}'],
   ['qwen', '.qwen-accounts', '.qwen', 'QWEN_HOME', 'settings.json', '{"security":{"auth":{"selectedType":"openai"}}}'],
-  ['pi', '.pi-accounts', '.pi/agent', 'PI_CODING_AGENT_DIR', 'auth.json', '{"anthropic":{}}']
+  ['pi', '.pi-accounts', '.pi/agent', 'PI_CODING_AGENT_DIR', 'auth.json', '{"anthropic":{}}'],
+  ['deepseek-harness', '.dsh-accounts', '.dsh', 'DSH_HOME', '.credentials.yaml', 'deepseek: {}']
 ])('%s accounts', (preset, rootName, pcName, variable, signInFile, signedInText) => {
-  const program = path.resolve(`/tools/${preset}`)
+  const program = path.resolve(`/tools/${preset === 'deepseek-harness' ? 'dsh' : preset}`)
   const store = (o: Partial<AgentAccountsDeps> = {}) => makeAll({ command: async () => program, run: async () => { throw new Error('nothing is run') }, ...o })
   const signInAt = async (dir: string): Promise<void> => {
     await fs.mkdir(path.dirname(path.join(dir, signInFile)), { recursive: true })

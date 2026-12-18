@@ -9,6 +9,7 @@ import {
   type AgentDetection, type TerminalPresetKey
 } from '../core/agents/detect'
 import { SEARCH_PROGRAMS, type AgentSearchRecord, type SearchProgram } from '../core/agents/agentSearch'
+import { dshTuiBeside, withDshTerminals } from '../core/agents/dshTui'
 import { MAX_EXTERNAL_REVIEWERS, newExternalReviewerId, type ReviewerSettings } from '../core/settings/externalReviewers'
 
 export interface AgentAccountsPort {
@@ -84,6 +85,8 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
       const command = programs[PROGRAM[key]]
       if (command !== null) { found[key] = command; next[key] = { found: true, path: command } }
     }
+    const tui = found['deepseek-harness'] === undefined ? null : dshTuiBeside(found['deepseek-harness'], d.platform, d.exists)
+    if (tui !== null) next['deepseek-harness'] = { ...next['deepseek-harness'], terminal: tui }
     presets = next
     searchedAt = now().toISOString()
     try {
@@ -91,9 +94,11 @@ export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {
       await d.settings.change((before) => {
         // A registration of its own whose program moved follows it first; then a preset with none gets one
         const moved = withRepointedRegistrations(before, found, d.exists, d.platform)
-        const after = withDetectedRegistrations(moved.settings, found, newId)
+        const added = withDetectedRegistrations(moved.settings, found, newId)
+        // Then each DeepSeek account keeps the dsh-tui beside its dsh, for the person to confirm with it
+        const after = withDshTerminals(added, d.platform, d.exists)
         for (const m of moved.repointed) lines.push(`${m.name} (${m.id}) moved: ${m.from} -> ${m.to}`)
-        if (after === moved.settings && before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && found.opencode !== undefined)
+        if (added === moved.settings && before.reviewers.length >= MAX_EXTERNAL_REVIEWERS && found.opencode !== undefined)
           lines.push(`found a program but there are already ${MAX_EXTERNAL_REVIEWERS} registrations, none added`)
         return after
       })

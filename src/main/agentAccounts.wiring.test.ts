@@ -24,6 +24,16 @@ describe('agent accounts wiring', () => {
       expect(ipc).toMatch(new RegExp(`ipcMain\\.handle\\('agentAccounts\\.${name}', .*core\\.agentAccountStore\\.${name}\\(`))
     }
   })
+  // A DeepSeek account signs in with dsh web in a tab of the project's terminals, on what the store says, in the shell it got
+  it('opens a DeepSeek sign-in terminal on a project folder the app allows, with what the store gave', () => {
+    expect(preload).toContain("signInTerminal: invoke('agentAccounts.signInTerminal')")
+    const at = ipc.indexOf("ipcMain.handle('agentAccounts.signInTerminal'")
+    expect(at).toBeGreaterThan(-1)
+    const handler = ipc.slice(at, ipc.indexOf('\n  })\n', at))
+    expect(handler).toContain('await assertTerminalPath(projectPath)')
+    expect(handler).toContain('core.agentAccountStore.signInTerminal(agentIdOf(id))')
+    expect(handler).toContain("core.terminal.open(projectPath, cols, rows, { env: s.env, label: s.label, input: (shell) => dshWebLine(shell, s.dsh) + '\\r' })")
+  })
   it('an account is added by what the attached Host says it can start', () => {
     expect(core.split('hostCannot: (preset, ownFolder, before) => hostCannotRun(preset, ownFolder, before)')).toHaveLength(3)
     expect(ipc).toMatch(/core\.agentAccountUsers\.use\([\s\S]{0,900}\}, \(preset, ownFolder, before\) => hostCannotRunAccount\(preset, ownFolder, hostClient\?\.status\(\) \?\? \{ connected: false, features: \[\] \}, before\)\)/)

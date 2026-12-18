@@ -2172,6 +2172,7 @@ export const ja: Catalog = {
   'account.agent.logoutNote':
     '{agent} のログインはそのまま残ります。ログアウトするには、先にこのアカウントで開いたセッションで /logout と入力してください。',
   'account.agent.signInStays': '{agent} のログインはそのまま残ります。',
+  'account.signIn.unconfirmed': '{agent} のアカウントは、設定 › エージェントで確認してからログインできます。確認するまで Astera はそのプログラムを実行しません。',
   'account.agent.notInstalled': '{agent} が見つかりません。インストールしてから、設定 › エージェントで「もう一度探す」を押してください。',
   'account.agent.hostOld': '以前のバージョンの Host がまだ動いているため、{agent} アカウントを正しく開けません。下のステータスバーの「Host の更新」を押して再起動してから追加してください。',
   'account.agent.nameTooLong': '名前は {max} 文字までです。',

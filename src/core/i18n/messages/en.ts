@@ -2216,6 +2216,7 @@ export const en: Record<keyof typeof ko, string> = {
   'account.agent.logoutNote':
     'The {agent} sign-in stays. To sign out, first type /logout in a session opened with this account.',
   'account.agent.signInStays': 'The {agent} sign-in stays.',
+  'account.signIn.unconfirmed': 'Confirm the {agent} account in Settings › Agents before it signs in: until then Astera runs nothing of it.',
   'account.agent.notInstalled': '{agent} was not found. Install it, then press Search again in Settings › Agents.',
   'account.agent.hostOld': 'The Host of the previous version is still running, and it cannot open a {agent} account properly. Press Host update in the status bar to restart it, then add the account.',
   'account.agent.nameTooLong': 'A name can be at most {max} characters.',

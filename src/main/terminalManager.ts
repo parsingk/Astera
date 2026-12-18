@@ -51,9 +51,18 @@ export interface TerminalDeps {
   systemRoot?: string
 }
 
+/** What a terminal is opened with besides a shell (agentAccounts.signInTerminal): `env` over the app's, null taking a
+ *  variable away; `label`, its name; `input`, a line typed once the shell has printed something, written for that shell. */
+export interface TerminalExtra {
+  env?: Record<string, string | null>
+  label?: string
+  input?: (shell: string) => string
+}
+
 interface LiveTerminal {
   id: string
   projectPath: string
+  label?: string
   pty: PtyLike
   buffer: string
   /** Set for an agent terminal session the Host started (`adoptAgent`): its note. Never one of a project's terminals. */
@@ -96,30 +105,42 @@ export class TerminalManager {
    *  only thread. So the project folder is probed first, async and time-limited (CWD_MISSING, or
    *  CWD_UNREACHABLE for a folder on an offline drive, which CreateProcess would have waited on), and the
    *  shell is handed over by absolute path (node-pty walks PATH synchronously for a bare name). */
-  async open(projectPath: string, cols?: number, rows?: number): Promise<TerminalInfo> {
+  async open(projectPath: string, cols?: number, rows?: number, extra: TerminalExtra = {}): Promise<TerminalInfo> {
     const fallback = path.win32.join(this.deps.systemRoot ?? process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')
     const [, shell] = await Promise.all([
       checkCwd(projectPath, this.deps.cwdProbe ?? defaultCwdProbe),
       resolveShellAsync(this.platform, this.locate, this.envShell, fallback)
     ])
     const id = randomUUID()
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    for (const [name, value] of Object.entries(extra.env ?? {})) {
+      if (value === null) delete env[name]
+      else env[name] = value
+    }
+    const label = extra.label !== undefined ? { label: extra.label } : {}
     const pty = this.ptyFactory(shell.file, shell.args, {
       cwd: projectPath,
       cols: cols ?? 120,
       rows: rows ?? 30,
-      env: { ...process.env },
-      meta: { kind: 'terminal', id, restore: { projectPath } }
+      env,
+      meta: { kind: 'terminal', id, restore: { projectPath, ...label } }
     })
-    return this.track({ id, projectPath }, pty)
+    return this.track({ id, projectPath, ...label }, pty, undefined, extra.input?.(shell.file))
   }
 
   /** The bookkeeping half of an open: the live record, the replay buffer and the two callbacks.
    *  `open` calls it for a pty it just created; `adopt` calls it for one the Host was already running.
    *  Shared so the two can never drift apart. */
-  private track(info: TerminalInfo, pty: PtyLike, agent?: AgentTerminalInfo): TerminalInfo {
+  private track(info: TerminalInfo, pty: PtyLike, agent?: AgentTerminalInfo, input?: string): TerminalInfo {
     const live: LiveTerminal = { ...info, pty, buffer: '', ...(agent ? { agent } : {}) }
     this.terminals.set(info.id, live)
+    // One listener: a pty the Host holds takes one. The line is typed once the shell is there to read it, as a person would
+    let typing = input
     pty.onData((data) => {
+      if (typing !== undefined) {
+        pty.write(typing)
+        typing = undefined
+      }
       // Cut once it is twice the cap, not on every chunk (second pass M2-6); `list` hands out the last OUTPUT_LIMIT.
       live.buffer += data
       if (live.buffer.length > 2 * OUTPUT_LIMIT) live.buffer = live.buffer.slice(-OUTPUT_LIMIT)
@@ -152,9 +173,9 @@ export class TerminalManager {
     // Checked before the field below, because `projectPath` alone is a strict subset of a run's note: a
     // run adopted here would come back rebuilt as a terminal, and read as one from then on.
     if (a.kind !== 'terminal') return null
-    const projectPath = a.restore.projectPath
+    const { projectPath, label } = a.restore
     if (typeof projectPath !== 'string' || !projectPath) return null
-    return this.track({ id: a.id, projectPath }, a.pty)
+    return this.track({ id: a.id, projectPath, ...(typeof label === 'string' ? { label } : {}) }, a.pty)
   }
 
   /** Takes over the pty of an agent terminal session the Host started (S5b, note kind `agent`), as `adopt` does a
@@ -216,7 +237,7 @@ export class TerminalManager {
   list(projectPath: string): TerminalBuffer[] {
     return [...this.terminals.values()]
       .filter((t) => t.projectPath === projectPath && !t.agent)
-      .map((t) => ({ id: t.id, buffer: t.buffer.slice(-OUTPUT_LIMIT) }))
+      .map((t) => ({ id: t.id, buffer: t.buffer.slice(-OUTPUT_LIMIT), ...(t.label !== undefined ? { label: t.label } : {}) }))
   }
 
   /** App shutdown (will-quit). Closes the terminals whose ptys are this process's own children and

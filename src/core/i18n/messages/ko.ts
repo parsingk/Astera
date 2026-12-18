@@ -2326,6 +2326,7 @@ export const ko = {
   'account.agent.logoutNote':
     '{agent} 로그인은 그대로 남습니다. 로그아웃하려면 먼저 이 계정으로 연 세션에서 /logout을 입력해 주세요.',
   'account.agent.signInStays': '{agent} 로그인은 그대로 남습니다.',
+  'account.signIn.unconfirmed': '{agent} 계정은 설정 › 에이전트에서 확인한 뒤에 로그인할 수 있습니다. 확인 전에는 Astera 가 그 계정의 프로그램을 실행하지 않습니다.',
   'account.agent.notInstalled': '{agent} 프로그램을 찾지 못했습니다. 설치한 뒤 설정 › 에이전트에서 ‘다시 찾기’를 눌러 주세요.',
   'account.agent.hostOld': '아직 이전 버전의 호스트가 실행 중이라 {agent} 계정을 제대로 열 수 없습니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 다시 시작한 뒤 추가해 주세요.',
   'account.agent.nameTooLong': '이름은 {max}자까지 쓸 수 있습니다.',

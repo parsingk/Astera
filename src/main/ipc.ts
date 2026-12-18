@@ -18,6 +18,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { agentLastAnswer } from '../core/agentHistory/lastAnswer'
 import { accountDirOf } from '../core/agents/agentAccount'
+import { dshWebLine } from '../core/agents/dshWeb'
 import { HOME_PRESETS } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
 import { createThisMachineControl } from './remote/thisMachineControl'
@@ -6401,6 +6402,14 @@ export function registerIpc(
   ipcMain.handle('agentAccounts.signIn', () => core.agentAccountStore.signIn())
   ipcMain.handle('agentAccounts.remove', (_e, id: unknown, logout: unknown) => core.agentAccountStore.remove(agentIdOf(id), logout === true))
   ipcMain.handle('agentAccounts.syncSettings', (_e, id: unknown) => core.agentAccountStore.syncSettings(agentIdOf(id)))
+  // A DeepSeek account's sign-in: `dsh web` in a tab of the project's terminals, so it passes the terminals' folder check
+  ipcMain.handle('agentAccounts.signInTerminal', async (_e, id: unknown, projectPath: string, cols?: number, rows?: number) => {
+    await assertTerminalPath(projectPath)
+    const s = await core.agentAccountStore.signInTerminal(agentIdOf(id))
+    if (!s.ok) return s
+    const terminal = await core.terminal.open(projectPath, cols, rows, { env: s.env, label: s.label, input: (shell) => dshWebLine(shell, s.dsh) + '\r' })
+    return { ok: true, terminal }
+  })
   ipcMain.handle('agentAccounts.usage', () => readAgentUsage(app.getPath('userData')))
   // S5b Task 8: the Host's agent terminal sessions held here, with their replay buffers and last state, for a window that
   // mounts after their `agentTerminal:created` went out. Takes no path; nothing in it opens anything.

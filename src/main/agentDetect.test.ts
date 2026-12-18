@@ -169,6 +169,33 @@ describe('createAgentDetection', () => {
     expect(presets).toMatchObject({ kimi: { found: true, path: KIMI }, qwen: { found: true, path: QWEN }, grok: { found: false, path: null }, pi: { found: false, path: null }, 'deepseek-harness': { found: true, path: DSH } })
     expect(h.settings.reviewers).toEqual([])
   })
+  // dsh-tui is another program than the dsh a person confirmed: it is looked for beside that dsh only, said with the
+  // search, and kept on each DeepSeek account the search made, where its path is confirmed with the rest (design, Terminal)
+  describe('DeepSeek Harness and its dsh-tui', () => {
+    const DSH = 'C:\\Users\\me\\AppData\\Roaming\\npm\\dsh.cmd'
+    const TUI = 'C:\\Users\\me\\AppData\\Roaming\\npm\\dsh-tui.cmd'
+    const account: ExternalReviewer = { id: 'ext_00000d01', name: 'DeepSeek work', command: DSH, args: ['--profile', 'acp'], preset: 'deepseek-harness', source: 'detected' }
+    it('says where dsh-tui is, beside the dsh it found, and nothing when it is not there', async () => {
+      const there = harness({ located: { agy: null, opencode: null, dsh: DSH }, files: [DSH, TUI] })
+      expect((await there.port.refresh()).presets['deepseek-harness']).toEqual({ found: true, path: DSH, terminal: TUI })
+      const none = harness({ located: { agy: null, opencode: null, dsh: DSH }, files: [DSH, 'C:\\other\\dsh-tui.cmd'] })
+      expect((await none.port.refresh()).presets['deepseek-harness']).toEqual({ found: true, path: DSH })
+    })
+    it('keeps it on each account the search made, installed or taken away since, and leaves a registration by hand as it is', async () => {
+      const manual: ExternalReviewer = { ...account, id: 'ext_00000d02', name: 'Mine', source: 'manual' }
+      const h = harness({ reviewers: [account, manual], located: { agy: null, opencode: null, dsh: DSH }, files: [DSH, TUI] })
+      await h.port.refresh()
+      expect(h.settings.reviewers).toEqual([{ ...account, terminal: TUI }, manual])
+      const gone = harness({ reviewers: [{ ...account, terminal: TUI }], located: { agy: null, opencode: null, dsh: DSH }, files: [DSH] })
+      await gone.port.refresh()
+      expect(gone.settings.reviewers).toEqual([account])
+      // One there already, the same: nothing is saved again
+      const same = harness({ reviewers: [{ ...account, terminal: TUI }], located: { agy: null, opencode: null, dsh: DSH }, files: [DSH, TUI] })
+      const before = same.settings
+      await same.port.refresh()
+      expect(same.settings).toBe(before)
+    })
+  })
   it('a found gemini is written but never registered', async () => {
     const GEM = 'C:\\tools\\gemini.exe'
     const h = harness({ located: { gemini: GEM }, files: [AGY, OC, GEM] })

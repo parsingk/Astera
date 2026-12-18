@@ -16,7 +16,8 @@ export const DETECTED_NAME: Record<TerminalPresetKey, string> = {
 export const isTerminalPreset = (key: string | null | undefined): key is TerminalPresetKey => (TERMINAL_PRESET_ORDER as readonly unknown[]).includes(key)
 
 export interface AgentDetection {
-  presets: Record<TerminalPresetKey, { found: boolean; path: string | null }>
+  /** `terminal`: DeepSeek's dsh-tui beside the dsh found (dshTui.ts), absent when there is none. */
+  presets: Record<TerminalPresetKey, { found: boolean; path: string | null; terminal?: string }>
   /** Per registration id: whether its command is there, computed at each read. */
   commandExists: Record<string, boolean>
   searchedAt: string | null

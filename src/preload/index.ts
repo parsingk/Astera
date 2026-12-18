@@ -488,7 +488,8 @@ const api = {
     candidates: invoke('agentAccounts.candidates'),
     signIn: invoke('agentAccounts.signIn'),
     remove: invoke('agentAccounts.remove'),
-    syncSettings: invoke('agentAccounts.syncSettings')
+    syncSettings: invoke('agentAccounts.syncSettings'),
+    signInTerminal: invoke('agentAccounts.signInTerminal')
   },
   system: {
     pickFolder: invoke('system.pickFolder'),

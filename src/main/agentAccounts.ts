@@ -13,7 +13,8 @@ import { ACCOUNT_PRESETS, ACCOUNT_ROOT, accountDirOf, accountFields, isAccountPr
 import { AGY_LOGIN_MIN_VERSION, AGY_SIGN_IN_DIR, agyDirFlag, agyEmailOf, isAgySignInFile } from '../core/agents/agyAccount'
 import { copilotLoginOf } from '../core/agents/copilotSignIn'
 import { DETECTED_NAME } from '../core/agents/detect'
-import { HOME_PRESETS, type HomePreset } from '../core/agents/homeAgents'
+import { dshTuiBeside } from '../core/agents/dshTui'
+import { HOME_AGENTS, HOME_PRESETS, type HomePreset } from '../core/agents/homeAgents'
 import { homeOf, homeSignInOf } from '../core/agents/homeSignIn'
 import { canonicalOf } from '../core/agents/trustView'
 import { comparablePath } from '../core/files/tree'
@@ -41,6 +42,10 @@ export interface AgentAccountStore {
    *  then nothing is signed out either. `logoutFailed`: it is out of the list, and still signed in. */
   remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
   syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
+  /** What a DeepSeek account's sign-in tab runs (`dsh web`, as Orca does): its confirmed `dsh`, the variables over the app's
+   *  (its own folder, and none of the PC's DeepSeek variables, null; nothing for the PC's own) and its name. Refused for
+   *  another agent's account, and for one the person has not confirmed, which runs nothing. */
+  signInTerminal(id: string): Promise<{ ok: true; dsh: string; env: Record<string, string | null>; label: string } | { ok: false; message: Message }>
   /** The accounts' own folders, whose conversations History lists: each registered one's and each left under its root. */
   accountDirs(): Record<AccountPreset, string[]>
 }
@@ -276,7 +281,9 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
         const old = dir === null ? pcLoginIn(s, preset) : hasDir(s, preset, dir)
         id = old?.id ?? newId()
         const own = dir !== null ? accountFields(preset, dir) : { args: [...(REVIEWER_PRESETS.find((p) => p.key === preset)?.args ?? [])] }
-        const r: ExternalReviewer = { id, name, command, preset, source: 'detected', ...own }
+        // DeepSeek's terminal program, beside its dsh, is confirmed with the rest (dshTui.ts); the search keeps it after
+        const terminal = preset === 'deepseek-harness' ? dshTuiBeside(command, process.platform, existsSync) : null
+        const r: ExternalReviewer = { id, name, command, preset, source: 'detected', ...own, ...(terminal !== null ? { terminal } : {}) }
         if (old === undefined) return { next: { ...s, reviewers: [...s.reviewers, r] }, confirm: [id] }
         // The person picked this sign-in, which is no confirm of a command line or variables written by hand since
         const { hidden: _hidden, ...shown } = old
@@ -357,6 +364,20 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
       if (isPcLogin(r) && pcLoginIn(saved, preset) === undefined) await keepDismissed(preset, true)
       d.onChanged()
       return { ok: true, titles: [], ...(out.ok ? {} : { logoutFailed: out.message }) }
+    },
+
+    async signInTerminal(id) {
+      const { r, preset } = accountOf(id)
+      if (preset !== 'deepseek-harness') return raw(`${r.name} does not sign in with dsh web`)
+      if ((await d.envOf(r)) === null) return { ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: DETECTED_NAME[preset] } } }
+      const dir = accountDirOf(r)
+      const home = HOME_AGENTS[preset]
+      const env: Record<string, string | null> = {}
+      if (dir !== null) {
+        for (const name of Object.keys(process.env)) if (home.before?.(name) === true) env[name] = null
+        env[home.env] = dir
+      }
+      return { ok: true, dsh: r.command, env, label: r.name }
     },
 
     async syncSettings(id) {

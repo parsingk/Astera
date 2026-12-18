@@ -551,16 +551,19 @@ export interface PendingToolPrompt {
   at: number
 }
 
-/** One project terminal */
+/** One project terminal. `label`: the name it was opened with (a DeepSeek account's sign-in tab names its account); absent
+ *  for a plain shell. */
 export interface TerminalInfo {
   id: string
   projectPath: string
+  label?: string
 }
 
 /** The recent output replayed into xterm when the panel is re-entered */
 export interface TerminalBuffer {
   id: string
   buffer: string
+  label?: string
 }
 
 /** An Antigravity or OpenCode session the Host started (S5b, note kind `agent`), as the app holds it: its pty is in the
@@ -2248,6 +2251,10 @@ export interface CoreApi {
     signIn(): Promise<{ states: Record<string, AgentSignIn>; renamed: boolean }>
     remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
     syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
+    /** Opens a DeepSeek account's sign-in tab among `projectPath`'s terminals: `dsh web` on that account's folder, which opens
+     *  DeepSeek's own sign-in page in the browser; the person closes the tab when done. Refused for another agent's account
+     *  and for one not confirmed. */
+    signInTerminal(id: string, projectPath: string, cols?: number, rows?: number): Promise<{ ok: true; terminal: TerminalInfo } | { ok: false; message: Message }>
     /** Antigravity's last quota per registration, as the Host kept it in the profile; empty when it kept none. */
     usage(): Promise<AgentUsageStore>
   }
