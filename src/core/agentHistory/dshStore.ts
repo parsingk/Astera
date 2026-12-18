@@ -12,15 +12,26 @@ import { contentText, folderOf, isConversationId, isObj, linesOf, namesIn, oneLi
 const DSH_FORMAT = 4
 const GENERATION = /^session(?:\.v(\d+))?\.jsonl(\.zstd)?$/
 
-/** What a zstd file holds up to a frame half written: the frames before it are whole. */
-function unzstd(data: Buffer): Promise<string> {
+/** What a zstd file holds up to a frame half written: the frames before it are whole. Node 22's decoder ends with the first
+ *  frame (measured, 22.23.3; Node 24 reads them all), so what it did not take is read again. */
+async function unzstd(data: Buffer): Promise<string> {
+  const out: Buffer[] = []
+  let rest = data
+  while (rest.length > 0) {
+    const { taken, whole } = await unzstdInto(rest, out)
+    if (!whole || taken <= 0) break
+    rest = rest.subarray(taken)
+  }
+  return Buffer.concat(out).toString('utf8')
+}
+
+/** Decodes `data` into `out` as far as the decoder goes: how many bytes it took, and whether it ended without a broken frame. */
+function unzstdInto(data: Buffer, out: Buffer[]): Promise<{ taken: number; whole: boolean }> {
   return new Promise((resolve) => {
-    const out: Buffer[] = []
     const z = zlib.createZstdDecompress()
-    const done = (): void => resolve(Buffer.concat(out).toString('utf8'))
     z.on('data', (c: Buffer) => out.push(c))
-    z.on('end', done)
-    z.on('error', done)
+    z.on('end', () => resolve({ taken: z.bytesWritten, whole: true }))
+    z.on('error', () => resolve({ taken: z.bytesWritten, whole: false }))
     z.end(data)
   })
 }
