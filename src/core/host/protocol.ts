@@ -197,6 +197,11 @@ export const HOST_FEATURE_COPILOT = 'copilot'
  *  chat as it does, and starts an account's on that account's own folder. Announced by every Host. The app checks for it
  *  before it adds one: an older Host opens no terminal for them and has no way to speak with Pi. */
 export const HOST_FEATURE_MORE_AGENTS = 'more-agents'
+/** DeepSeek Harness (2026-12-18): this Host starts its chat in the permission mode Astera chose, opens it in dsh-tui where
+ *  the person installed that beside dsh, and starts an account's on that account's own folder. Announced by every Host.
+ *  The app checks for it before it adds a DeepSeek account: an older Host starts its chat in DeepSeek's own default and
+ *  opens no terminal for it. */
+export const HOST_FEATURE_DEEPSEEK = 'deepseek'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
  *  take `coordinatorAgent` (a registered agent coordinates the Job instead of an account) and
  *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent

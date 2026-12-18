@@ -201,6 +201,11 @@ describe('hostCannotRunAccount', () => {
         expect(hostCannotRunAccount(p, own, { connected: true, features: ['agy-accounts', 'copilot'] }), p).toBe(true)
         expect(hostCannotRunAccount(p, own, { connected: true, features: ['more-agents'] }), p).toBe(false)
       }
+    // A Host from before DeepSeek would start its chat without the permission mode and open no dsh-tui
+    for (const own of [true, false]) {
+      expect(hostCannotRunAccount('deepseek-harness', own, { connected: true, features: ['agy-accounts', 'copilot', 'more-agents'] })).toBe(true)
+      expect(hostCannotRunAccount('deepseek-harness', own, { connected: true, features: ['more-agents', 'deepseek'] })).toBe(false)
+    }
   })
   // It reads the first ten registrations only (MAX_EXTERNAL_REVIEWERS was 10 until these agents came)
   it('holds for any registration past the tenth on a Host from before there could be more', () => {
