@@ -77,6 +77,7 @@ describe('built-in agent catalog', () => {
     expect(g.stage).toBe('legacy')
     expect(g.notice).toContain('Antigravity')
     expect(catalogEntry('deepseek-harness')!.stage).toBe('preview')
+    expect(catalogEntry('deepseek-harness')!.notice).toBe('Developer preview (npm @deepseek-ai/dsh 0.3.0).')
     expect(catalogEntry('github-copilot-cli')!.stage).toBe('preview')
   })
 
@@ -305,14 +306,14 @@ describe('catalog reasons and keys', () => {
       expect(t.evidence!.map(e => e.ref), id).toContain('src/host/agentTerminals.test.ts')
     }
   })
-  it('accountSelection is unverified for google-antigravity and the four added on 2026-12-17, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
-    for (const id of ['google-antigravity', ...HOME_FOUR]) {
+  it('accountSelection is unverified for google-antigravity, the four added on 2026-12-17 and DeepSeek Harness, whose accounts have no real sign-in on record, and unsupported for the other ACP agents', () => {
+    for (const id of ['google-antigravity', ...HOME_FOUR, 'deepseek-harness']) {
       const c = catalogEntry(id)!.capabilities.accountSelection
       expect(c.status, id).toBe('unverified')
       expect(c.evidence!.map(e => e.ref), id).toContain('src/main/agentAccounts.test.ts')
       expect(c.evidence!.every(e => e.kind === 'contract'), id).toBe(true)
     }
-    for (const id of ['opencode', 'gemini-cli', 'deepseek-harness']) expect(catalogEntry(id)!.capabilities.accountSelection.status, id).toBe('unsupported')
+    for (const id of ['opencode', 'gemini-cli']) expect(catalogEntry(id)!.capabilities.accountSelection.status, id).toBe('unsupported')
   })
   it('limitResume is supported for claude and codex', () => {
     for (const id of ['claude', 'codex']) expect(catalogEntry(id)!.capabilities.limitResume.status, id).toBe('supported')

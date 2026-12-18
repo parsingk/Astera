@@ -9,7 +9,7 @@ const DIR = 'C:\\Users\\me\\.copilot-accounts\\work'
 
 describe('an agent account', () => {
   it('is every terminal agent\'s but OpenCode\'s, which needs none', () => {
-    expect(ACCOUNT_PRESETS).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi'])
+    expect(ACCOUNT_PRESETS).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness'])
     for (const p of ACCOUNT_PRESETS) expect(isAccountPreset(p), p).toBe(true)
     expect(isAccountPreset('opencode')).toBe(false)
     expect(isAccountPreset(null)).toBe(false)
@@ -30,7 +30,9 @@ describe('an agent account', () => {
     ['grok', 'grok', 'GROK_HOME', ['--permission-mode', 'default', 'agent', 'stdio'], '.grok-accounts', 'grok-build'],
     ['kimi', 'kimi', 'KIMI_CODE_HOME', ['acp'], '.kimi-accounts', 'kimi-code'],
     ['qwen', 'qwen', 'QWEN_HOME', ['--acp'], '.qwen-accounts', 'qwen-code'],
-    ['pi', 'pi', 'PI_CODING_AGENT_DIR', ['acp'], '.pi-accounts', 'pi']
+    ['pi', 'pi', 'PI_CODING_AGENT_DIR', ['acp'], '.pi-accounts', 'pi'],
+    // DeepSeek Harness 0.3.0-rc.2 and rc.3 (measured 2026-12-18)
+    ['deepseek-harness', 'dsh', 'DSH_HOME', ['--profile', 'acp'], '.dsh-accounts', 'deepseek-harness']
   ])('%s is started on a folder of its own by %s\'s %s', (preset, command, variable, args, root, catalogId) => {
     const r = agent({ command, preset, ...accountFields(preset, '/h/x/work') })
     expect(r.args).toEqual(args)

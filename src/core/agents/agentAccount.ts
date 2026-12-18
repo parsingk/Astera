@@ -34,7 +34,7 @@ export const isPcLogin = (r: Registered): boolean => isAccountPreset(presetOf(r)
 
 /** Whether the agent of a catalog id is one whose account signs in from a session of its own. */
 export const signsInInSession = (catalogId: unknown): catalogId is string => (ACCOUNT_CATALOG_IDS as readonly unknown[]).includes(catalogId)
-const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi']
+const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness']
 
 /** What a person does about a sign-in the agent `r` asks for, in English for a Task's record. An account signs in from a
  *  session of its own: its CLI typed in any other terminal signs in the PC's. */

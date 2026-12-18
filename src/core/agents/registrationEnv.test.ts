@@ -57,6 +57,15 @@ describe('registration env rules', () => {
     expect(applyRegistrationEnv({ [pc]: 'D:\\runs' }, { OTHER: '1' }, 'win32')).toEqual({ [pc]: 'D:\\runs', OTHER: '1' })
   })
 
+  // A stored key outranks the environment, and without one dsh runs on DEEPSEEK_API_KEY (dsh-credentials README); dsh-tui
+  // takes its backend, conversation and folder for conversations from these before anything of the account's
+  it('a DeepSeek account of its own starts without the PC\'s API key and dsh-tui variables, its own aside', () => {
+    const pc = { DEEPSEEK_API_KEY: 'k', Dsh_Permission_Mode: 'danger-full-access', DSH_TUI_BACKEND: 'claude', DSH_TUI_RESUME_SESSION: 's', DSH_TUI_SESSION_ROOT: 'r', OTHER: '1' }
+    expect(applyRegistrationEnv({ ...pc }, { DSH_HOME: 'C:\\x' }, 'win32')).toEqual({ OTHER: '1', DSH_HOME: 'C:\\x' })
+    expect(applyRegistrationEnv({ DEEPSEEK_API_KEY: 'k' }, { DSH_HOME: '/x', DEEPSEEK_API_KEY: 'mine' }, 'linux')).toEqual({ DSH_HOME: '/x', DEEPSEEK_API_KEY: 'mine' })
+    expect(applyRegistrationEnv({ ...pc }, { X: '1' }, 'win32')).toEqual({ ...pc, X: '1' })
+  })
+
   // Copilot reads these before the sign-in a folder keeps (measured, 1.0.128), so the account would run as their user
   it('a Copilot account of its own starts without the PC\'s GitHub tokens, its own aside', () => {
     const pc = { COPILOT_GITHUB_TOKEN: 'a', Gh_Token: 'b', GITHUB_TOKEN: 'c', OTHER: '1' }

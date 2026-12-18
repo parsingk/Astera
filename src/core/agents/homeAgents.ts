@@ -2,11 +2,11 @@
 // conversations. An account of one is that agent started on a folder of its own (agentAccount.ts). What each is made of is
 // one row here; what differs beyond it (its launch, its ACP dialect, how its conversations are read) is in its own file.
 // Copilot's was measured on 2026-12-16, the others' on 2026-12-17: Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen
-// Code 0.30.5, Pi 1.10.0. Node-free: the renderer reads it too.
+// Code 0.30.5, Pi 1.10.0; DeepSeek Harness's on 0.3.0-rc.2 and rc.3 on 2026-12-18. Node-free: the renderer reads it too.
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { COPILOT_SIGN_IN_FILE, COPILOT_TOKENS } from './copilotAccount'
 
-export type HomePreset = 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi'
+export type HomePreset = 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'deepseek-harness'
 
 interface HomeAgent {
   /** The variable that names its folder. */
@@ -22,6 +22,8 @@ interface HomeAgent {
    *  its own starts without the PC's. */
   before?(name: string): boolean
 }
+
+const DSH_BEFORE: readonly string[] = ['DEEPSEEK_API_KEY', 'DSH_PERMISSION_MODE', 'DSH_TUI_BACKEND', 'DSH_TUI_RESUME_SESSION', 'DSH_TUI_SESSION_ROOT']
 
 export const HOME_AGENTS: Record<HomePreset, HomeAgent> = {
   copilot: {
@@ -63,8 +65,23 @@ export const HOME_AGENTS: Record<HomePreset, HomeAgent> = {
     secretFiles: ['auth.json', 'mcp-auth.json', 'models.json'],
     secretDirs: [],
     before: (name) => name.toUpperCase() === 'PI_CODING_AGENT_SESSION_DIR'
+  },
+  'deepseek-harness': {
+    env: 'DSH_HOME',
+    root: '.dsh-accounts',
+    pcDir: '.dsh',
+    // .credentials.yaml holds what `dsh web` stores, its API keys among it; .env, what a person put there by hand
+    secretFiles: ['.credentials.yaml', '.env'],
+    secretDirs: [],
+    // A stored key outranks the environment, and without one it runs on DEEPSEEK_API_KEY (dsh-credentials README); dsh-tui
+    // takes its backend, conversation and folder for conversations from the others before anything of the account's
+    before: (name) => DSH_BEFORE.includes(name.toUpperCase())
   }
 }
+
+/** The mode a DeepSeek session runs in (`read-only`, `workspace-write`, `danger-full-access`), read when it starts: whether a
+ *  session asks is Astera's to say. */
+export const DSH_PERMISSION = 'DSH_PERMISSION_MODE'
 
 export const HOME_PRESETS = Object.keys(HOME_AGENTS) as readonly HomePreset[]
 export const isHomePreset = (preset: string | null | undefined): preset is HomePreset => typeof preset === 'string' && Object.hasOwn(HOME_AGENTS, preset)

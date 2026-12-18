@@ -24,6 +24,9 @@ export interface ExternalReviewer {
   color?: string
   /** The variables this agent starts with, in the order the person set them. Absent when there are none. */
   env?: AgentEnvVar[]
+  /** The program its terminal runs in place of `command`, by absolute path: DeepSeek Harness's dsh-tui, found beside its dsh
+   *  (dshTui.ts). Part of what a person confirms (trustView.ts canonicalOf). Absent when there is none. */
+  terminal?: string
 }
 /** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
  *  Settings › Reviewer), its id. Kept only beside a `reviewBy` that is an OpenCode registration (final review M6), and
@@ -61,6 +64,9 @@ export const GROK_MIN_VERSION = '1.0.112'
 export const KIMI_MIN_VERSION = '2.5.0'
 export const QWEN_MIN_VERSION = '0.28.0'
 export const PI_MIN_VERSION = '1.6.1'
+/** The oldest DeepSeek Harness measured was 0.3.0-rc.2 (2026-12-18). The version read keeps x.y.z only (parseCliVersion), so
+ *  every 0.3.0 pre-release passes; rc.1 was not measured. */
+export const DEEPSEEK_MIN_VERSION = '0.3.0'
 
 /** `version`: how to ask the agent's version, and the oldest Astera starts where one is known (acp/version.ts). */
 export interface ReviewerPreset { key: PresetKey; name: string; command: string; args: string[]; version?: { args: string[]; min?: string } }
@@ -71,7 +77,7 @@ export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
   // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
   { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
-  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } },
+  { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'], min: DEEPSEEK_MIN_VERSION } },
   // The mode goes before the subcommand, and has it ask even when its settings say not to (measured, 1.0.112 and 2.0.21)
   { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
   { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },
@@ -118,7 +124,8 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   const hidden = o.hidden === true ? { hidden: true } : {}
   const color = typeof o.color === 'string' && COLOR.test(o.color) ? { color: o.color } : {}
   const env = cleanEnv(o.env)
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...color, ...(env.length > 0 ? { env } : {}) }
+  const terminal = typeof o.terminal === 'string' && o.terminal !== '' && !LINE_BREAK.test(o.terminal) && /[\\/]/.test(o.terminal) && !isRelativeCommandPath(o.terminal) ? { terminal: o.terminal } : {}
+  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...color, ...(env.length > 0 ? { env } : {}), ...terminal }
 }
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never

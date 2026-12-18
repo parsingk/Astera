@@ -5,7 +5,7 @@ import path from 'node:path'
 import {
   EMPTY_REVIEWER_SETTINGS,
   MAX_EXTERNAL_REVIEWERS,
-  COPILOT_MIN_VERSION, GROK_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
+  COPILOT_MIN_VERSION, DEEPSEEK_MIN_VERSION, GROK_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
   narrowedReviewerSettings,
@@ -14,6 +14,8 @@ import {
   reviewerSettingsOf
 } from './externalReviewers'
 import { readReviewerSettings } from './externalReviewersFile'
+import { belowMinimum } from '../acp/version'
+import { parseCliVersion } from '../sessions/versionCompare'
 import { RepairNeeded } from './repairNeeded'
 
 let dir: string
@@ -214,7 +216,7 @@ describe('helpers', () => {
       { key: 'copilot', name: 'Copilot CLI', command: 'copilot', args: ['--acp'], version: { args: ['--version'], min: COPILOT_MIN_VERSION } },
       { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
       { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
-      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'] } },
+      { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'], min: DEEPSEEK_MIN_VERSION } },
       { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
       { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },
       { key: 'qwen', name: 'Qwen Code', command: 'qwen', args: ['--acp'], version: { args: ['--version'], min: QWEN_MIN_VERSION } },
@@ -223,6 +225,18 @@ describe('helpers', () => {
   })
   it('starts OpenCode from 1.19.6, the version the real start check passed (batch C Task 15)', () => {
     expect(OPENCODE_MIN_VERSION).toBe('1.19.6')
+  })
+  // The version read keeps x.y.z only (parseCliVersion), so 0.3.0-rc.2, the oldest measured, reads as 0.3.0
+  it('starts DeepSeek Harness from 0.3.0, its pre-releases included', () => {
+    expect(DEEPSEEK_MIN_VERSION).toBe('0.3.0')
+    expect(belowMinimum(parseCliVersion('dsh 0.3.0-rc.2'), DEEPSEEK_MIN_VERSION)).toBe(false)
+    expect(belowMinimum(parseCliVersion('0.2.2-rc.5'), DEEPSEEK_MIN_VERSION)).toBe(true)
+  })
+  it('keeps a terminal program that is an absolute path, and drops any other value of it', () => {
+    const at = (terminal: unknown) => of([entry({ command: 'C:\\npm\\dsh.cmd', args: ['--profile', 'acp'], preset: 'deepseek-harness', terminal })]).reviewers[0]
+    expect(at('C:\\npm\\dsh-tui.cmd').terminal).toBe('C:\\npm\\dsh-tui.cmd')
+    expect(at('/usr/bin/dsh-tui').terminal).toBe('/usr/bin/dsh-tui')
+    for (const bad of ['dsh-tui', 'bin\\dsh-tui', '', 3, 'C:\\a\nb']) expect(at(bad)).not.toHaveProperty('terminal')
   })
   it('starts Copilot from 1.0.106, the first to say its state by itself and to leave a folder nobody signed in to alone', () => {
     expect(COPILOT_MIN_VERSION).toBe('1.0.106')

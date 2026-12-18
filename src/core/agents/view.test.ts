@@ -312,7 +312,7 @@ const TODAYS_ROWS = [
         "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
       }
     },
-    "notice": "Developer preview (npm @deepseek-ai/dsh 0.2.2-rc.5)."
+    "notice": "Developer preview (npm @deepseek-ai/dsh 0.3.0)."
   },
   {
     "agentId": "opencode",

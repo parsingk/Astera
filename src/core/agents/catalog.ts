@@ -153,7 +153,7 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
   }),
   acp({
     id: 'deepseek-harness', name: 'DeepSeek Harness', publisher: 'DeepSeek', stage: 'preview', presetKey: 'deepseek-harness',
-    notice: 'Developer preview (npm @deepseek-ai/dsh 0.2.2-rc.5).',
+    notice: 'Developer preview (npm @deepseek-ai/dsh 0.3.0).',
     launch: { command: 'dsh', args: ['--profile', 'acp'], transport: 'stdio' },
     install: npmInstall('https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md', '@deepseek-ai/dsh'),
     upstream: { docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md' },

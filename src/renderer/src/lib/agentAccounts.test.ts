@@ -33,7 +33,7 @@ describe('agentAccounts', () => {
   })
   it('every preset always has a row, a registered one per registration', () => {
     expect(agentAccountRows([AGY, AGY2, GEMINI], DET).map((r) => [r.key, r.status, r.source])).toEqual([
-      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ...['copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode'].map((p) => [`preset:${p}`, 'missing', null])
+      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ...['copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode'].map((p) => [`preset:${p}`, 'missing', null])
     ])
   })
   it('a registered command that is gone reads missing, and a hidden one is listed as hidden', () => {
@@ -206,6 +206,8 @@ describe('agentSignOutNote', () => {
     const of = (preset: string): string | undefined => agentSignOutNote({ name: 'x', command: preset, args: [], preset } as never, t as never)
     for (const [preset, agent] of [['copilot', 'Copilot'], ['grok', 'Grok Build'], ['kimi', 'Kimi Code'], ['pi', 'Pi']]) expect(of(preset)).toBe(`account.agent.logoutNote {"agent":"${agent}"}`)
     expect(of('qwen')).toBe('account.agent.signInStays {"agent":"Qwen Code"}')
+    // DeepSeek Harness has no log-out command: its keys are taken out in dsh web
+    expect(agentSignOutNote({ name: 'x', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' } as never, t as never)).toBe('account.agent.signInStays {"agent":"DeepSeek Harness"}')
     // Antigravity's window has the log-out box, and OpenCode's is not an account
     for (const p of ['antigravity', 'opencode']) expect(of(p)).toBeUndefined()
   })

@@ -26,11 +26,13 @@ export function launchRefusalNextSteps(code: LaunchRefusalCode, agent: string): 
 }
 
 /** The content a confirmation covers: id, command, args in order, and each env item's name, kind and plain value (env by
- *  name, so reordering rows changes nothing). Not the display name, preset, source, hidden flag or any secret value. */
-export function canonicalOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'env'>): string {
+ *  name, so reordering rows changes nothing), and the terminal program where there is one (a registration without one reads
+ *  as it always did). Not the display name, preset, source, hidden flag or any secret value. */
+export function canonicalOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'env' | 'terminal'>): string {
   return JSON.stringify({
     v: 1, id: r.id, command: r.command, args: r.args,
     env: [...(r.env ?? [])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-      .map((e) => (e.secret ? [e.name, 1] : [e.name, 0, e.value]))
+      .map((e) => (e.secret ? [e.name, 1] : [e.name, 0, e.value])),
+    ...(r.terminal !== undefined ? { terminal: r.terminal } : {})
   })
 }

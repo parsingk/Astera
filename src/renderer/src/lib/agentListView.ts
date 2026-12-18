@@ -8,8 +8,6 @@ import { catalogEntry } from '../../../core/agents/catalog'
 import { isTerminalPreset } from '../../../core/agents/detect'
 import type { AgentRow } from '../../../core/agents/view'
 
-/** Catalog rows the screen leaves out. A person's own registration of the same program still shows (see visibleRows). */
-export const SCREEN_HIDDEN_AGENTS: ReadonlySet<string> = new Set(['deepseek-harness'])
 
 // Screen names only: the catalog name, `astera agents list` and the reviewer add menu keep theirs.
 const SCREEN_NAMES: Readonly<Record<string, string>> = {
@@ -29,7 +27,6 @@ const stateOf = (row: AgentRow): AgentState => row.state ?? 'unsearched'
 export function visibleRows(rows: readonly AgentRow[], filter: AgentFilter, query: string): AgentRow[] {
   const q = query.trim().toLowerCase()
   const kept = rows.filter((row) => {
-    if (SCREEN_HIDDEN_AGENTS.has(row.agentId) && row.instances.length === 0) return false
     const state = stateOf(row)
     if (filter === 'installed' && (state === 'not-installed' || state === 'unsearched')) return false
     if (filter === 'available' && !(row.source === 'builtin' && state === 'not-installed')) return false

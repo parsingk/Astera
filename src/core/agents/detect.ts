@@ -8,10 +8,10 @@ import {
 import { registrationsForPreset } from '../agentTerminals/ids'
 import type { SearchProgram } from './agentSearch'
 
-export type TerminalPresetKey = 'antigravity' | 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'opencode'
-export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'opencode']
+export type TerminalPresetKey = 'antigravity' | 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'deepseek-harness' | 'opencode'
+export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode']
 export const DETECTED_NAME: Record<TerminalPresetKey, string> = {
-  antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok Build', kimi: 'Kimi Code', qwen: 'Qwen Code', pi: 'Pi', opencode: 'OpenCode'
+  antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok Build', kimi: 'Kimi Code', qwen: 'Qwen Code', pi: 'Pi', 'deepseek-harness': 'DeepSeek Harness', opencode: 'OpenCode'
 }
 export const isTerminalPreset = (key: string | null | undefined): key is TerminalPresetKey => (TERMINAL_PRESET_ORDER as readonly unknown[]).includes(key)
 

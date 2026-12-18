@@ -160,12 +160,13 @@ describe('createAgentDetection', () => {
       programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: AGY, opencode: OC, gemini: GEM, copilot: null, dsh: null, grok: null, kimi: null, qwen: null, pi: null }
     }])
   })
-  it('Grok Build, Kimi Code, Qwen Code and Pi are found and said, and never registered: each is an account', async () => {
+  it('Grok Build, Kimi Code, Qwen Code, Pi and DeepSeek Harness are found and said, and never registered: each is an account', async () => {
     const KIMI = 'C:\\Users\\me\\.kimi-code\\bin\\kimi.exe'
     const QWEN = 'C:\\Users\\me\\AppData\\Roaming\\npm\\qwen.cmd'
-    const h = harness({ located: { agy: null, opencode: null, qwen: QWEN, grok: null, pi: null }, files: [KIMI, QWEN], env: { USERPROFILE: 'C:\\Users\\me' } })
+    const DSH = 'C:\\Users\\me\\AppData\\Roaming\\npm\\dsh.cmd'
+    const h = harness({ located: { agy: null, opencode: null, qwen: QWEN, grok: null, pi: null, dsh: DSH }, files: [KIMI, QWEN, DSH], env: { USERPROFILE: 'C:\\Users\\me' } })
     const { presets } = await h.port.refresh()
-    expect(presets).toMatchObject({ kimi: { found: true, path: KIMI }, qwen: { found: true, path: QWEN }, grok: { found: false, path: null }, pi: { found: false, path: null } })
+    expect(presets).toMatchObject({ kimi: { found: true, path: KIMI }, qwen: { found: true, path: QWEN }, grok: { found: false, path: null }, pi: { found: false, path: null }, 'deepseek-harness': { found: true, path: DSH } })
     expect(h.settings.reviewers).toEqual([])
   })
   it('a found gemini is written but never registered', async () => {

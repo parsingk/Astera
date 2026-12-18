@@ -23,7 +23,7 @@ export interface AgentAccountRowView {
 }
 
 /** The program each row's preset is read by (see presetOf) */
-const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', copilot: 'copilot', grok: 'grok', kimi: 'kimi', qwen: 'qwen', pi: 'pi', opencode: 'opencode' }
+const AGENT_PROGRAM: Record<TerminalPresetKey, string> = { antigravity: 'agy', copilot: 'copilot', grok: 'grok', kimi: 'kimi', qwen: 'qwen', pi: 'pi', 'deepseek-harness': 'dsh', opencode: 'opencode' }
 
 export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): AgentAccountRowView[] {
   const rows: AgentAccountRowView[] = []
@@ -60,10 +60,10 @@ export const agentInUseText = (titles: readonly string[], t: (key: MessageKey, p
   titles.length > 0 ? t('account.agent.inUse', { titles: titles.join(', ') }) : t('account.agent.inUseUnknown')
 
 /** Under the removal of an agent's account with no log-out of its own: its sign-in stays, and how the person ends it. Qwen
- *  Code has no command for that. Nothing for Antigravity, whose window has the log-out box, nor for OpenCode, no account. */
+ *  Code has no command for that, nor DeepSeek Harness, whose keys are taken out in dsh web. Nothing for Antigravity, whose window has the log-out box, nor for OpenCode, no account. */
 export const agentSignOutNote = (r: ExternalReviewer, t: (key: MessageKey, params?: MessageParams) => string): string | undefined => {
   const preset = presetOf(r)
-  return isHomePreset(preset) ? t(preset === 'qwen' ? 'account.agent.signInStays' : 'account.agent.logoutNote', { agent: DETECTED_NAME[preset] }) : undefined
+  return isHomePreset(preset) ? t(preset === 'qwen' || preset === 'deepseek-harness' ? 'account.agent.signInStays' : 'account.agent.logoutNote', { agent: DETECTED_NAME[preset] }) : undefined
 }
 
 /** What moves on as a session of an account nobody is signed in to does: a sign-in ends in that session, and one made by a

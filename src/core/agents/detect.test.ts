@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { commandExistsOf, defaultPathOf, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations } from './detect'
+import { commandExistsOf, defaultPathOf, DETECTED_NAME, TERMINAL_PRESET_ORDER, detectedCommandOf, withDetectedRegistrations, withRepointedRegistrations } from './detect'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { NONE_FOUND } from './detect'
 import { accountFields } from './agentAccount'
@@ -15,8 +15,12 @@ const seq = (): (() => string) => {
 describe('agent detection', () => {
   // The person's decision (2026-12-16): Antigravity is an account, added as Claude's is (a nickname, then a sign-in), so the
   // search never registers it; OpenCode needs no account and is registered as before
+  it('orders and names the agents that open in a terminal, DeepSeek Harness among them', () => {
+    expect(TERMINAL_PRESET_ORDER).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode'])
+    expect(DETECTED_NAME['deepseek-harness']).toBe('DeepSeek Harness')
+  })
   it('registers OpenCode with its absolute path, the preset args and source detected, and never an agent that is an account', () => {
-    expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, copilot: COPILOT, grok: '/g', kimi: '/k', qwen: '/q', pi: '/p', opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
+    expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, copilot: COPILOT, grok: '/g', kimi: '/k', qwen: '/q', pi: '/p', 'deepseek-harness': '/d', opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
       { id: 'ext_00000001', name: 'OpenCode', command: OC, args: ['acp'], preset: 'opencode', source: 'detected' }] })
   })
   it('a profile that already registers OpenCode by hand gets no second one', () => {

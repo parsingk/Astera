@@ -36,7 +36,7 @@ export interface AgentDetectionDeps {
 }
 
 const PROGRAM: Record<TerminalPresetKey, Exclude<SearchProgram, 'claude' | 'codex'>> = {
-  antigravity: 'agy', copilot: 'copilot', grok: 'grok', kimi: 'kimi', qwen: 'qwen', pi: 'pi', opencode: 'opencode'
+  antigravity: 'agy', copilot: 'copilot', grok: 'grok', kimi: 'kimi', qwen: 'qwen', pi: 'pi', 'deepseek-harness': 'dsh', opencode: 'opencode'
 }
 
 export function createAgentDetection(d: AgentDetectionDeps): AgentAccountsPort {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentRow } from '../../../core/agents/view'
 import type { AgentState } from '../../../core/agents/agentStateNames'
 import { en } from '../../../core/i18n/messages/en'
-import { kindLabelKey, rowActionsOf, screenNameOf, stateLabelKey, visibleRows, SCREEN_HIDDEN_AGENTS } from './agentListView'
+import { kindLabelKey, rowActionsOf, screenNameOf, stateLabelKey, visibleRows } from './agentListView'
 
 function row(agentId: string, o: Partial<AgentRow> = {}): AgentRow {
   return {
@@ -31,15 +31,15 @@ describe('visibleRows', () => {
   ]
   const ids = (f: Parameters<typeof visibleRows>[1], q = ''): string[] => visibleRows(rows, f, q).map((r) => r.agentId)
 
-  it('hides the DeepSeek catalog row without a registration, keeps a custom row and a DeepSeek registration', () => {
-    expect(SCREEN_HIDDEN_AGENTS.has('deepseek-harness')).toBe(true)
-    expect(ids('all')).not.toContain('deepseek-harness')
+  // DeepSeek Harness was left out until it could be used as the others are (2026-12-18)
+  it('shows the DeepSeek catalog row as any other, with or without a registration', () => {
+    expect(ids('all')).toContain('deepseek-harness')
     expect(ids('all')).toContain('custom.ext_9')
     const own = [row('deepseek-harness', { state: 'untested', instances: [reg] })]
     expect(visibleRows(own, 'all', '')).toHaveLength(1)
   })
   it('filters', () => {
-    expect(ids('installed')).toEqual(['claude', 'custom.ext_9', 'opencode'])
+    expect(ids('installed')).toEqual(['claude', 'custom.ext_9', 'opencode', 'deepseek-harness'])
     expect(ids('available')).toEqual(['github-copilot-cli'])
     expect(ids('custom')).toEqual(['custom.ext_9'])
   })

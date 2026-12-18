@@ -36,8 +36,8 @@ describe('guideAgentsOf', () => {
     expect(guideAgentsOf([row('opencode', { name: 'OpenCode', instances: [reg('ext_1')] })], pickable)).toEqual([])
   })
 
-  it('drops the DeepSeek catalog row without a registration, and lists a pickable DeepSeek registration', () => {
-    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek' })], new Set())).toEqual([])
+  it('lists DeepSeek found with no account as one to add an account of, and a pickable DeepSeek registration', () => {
+    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', state: 'found' })], new Set())).toEqual([{ name: 'DeepSeek', noAccount: true }])
     expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', instances: [reg('ext_2')] })], new Set(['ext_2']))).toEqual([{ name: 'DeepSeek', noAccount: false }])
   })
 })
