@@ -1157,6 +1157,22 @@ describe('agent terminals: DeepSeek Harness', () => {
     expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null, resendsEnter: true })
   })
 
+  // Review, Minor 4: a dsh-tui whose input box reads otherwise is never seen ready by its words; a turn it started says
+  // its input box took what was typed (its first-run guide only ever says idle)
+  it('is ready once it starts a turn, whatever its input box reads', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg } = dsh(root)
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux' })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    ptys.data(pty, osc('state=idle:app=dsh-tui') + 'Type a message')
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'unknown', prompt: null })
+    ptys.data(pty, osc('state=working:app=dsh-tui'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'working', prompt: null, resendsEnter: true })
+    ptys.data(pty, osc('state=idle:app=dsh-tui'))
+    expect(m.turnOf(row.id)).toEqual({ alive: true, state: 'waiting', prompt: null, resendsEnter: true })
+  })
+
   it('learns the conversation it opened from the account\u2019s sessions, once it starts working', async () => {
     const { profileDir, cwd, root } = folders()
     const { reg, acc } = dsh(root)
@@ -1178,6 +1194,50 @@ describe('agent terminals: DeepSeek Harness', () => {
     ptys.exit(pty)
     await m.resume(row.id, { callerBoxed: false })
     expect(ptys.opened[1].args).toEqual(['.', '--backend=dsh', '--resume', '33333333-2222-4333-8444-555555555555'])
+  })
+
+  /** A conversation DeepSeek made in `folder` of the account `acc`. */
+  function putDsh(acc: string, id: string, folder: string, createdAt: number): void {
+    const dir = path.join(acc, 'sessions', '--w--', id)
+    fs.mkdirSync(dir, { recursive: true })
+    const events = [{ type: 'session', version: 4, id, createdAt, cwd: folder, delegationDepth: 0 }, { type: 'user/message', seq: 1, time: createdAt, data: { content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } } }]
+    fs.writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), Buffer.concat(events.map((e) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(e) + '\n')))))
+  }
+
+  // Review, Important 1: DeepSeek makes the conversations in the order the first messages were sent, so the tab that went
+  // working first takes the first one made, whichever tab reads the account's sessions first
+  it('gives two tabs on one account and folder their conversations in the order they went working', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg, acc } = dsh(root)
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux', dshListPollMs: 600 })
+    const a = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    const b = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    // A reads at 600 ms (nothing yet) and again at 1200; B, working from 400 ms, reads first at 1000, after the first is made
+    ptys.data(ptys.opened[0].id, osc('state=working:app=dsh-tui'))
+    await sleep(400)
+    ptys.data(ptys.opened[1].id, osc('state=working:app=dsh-tui'))
+    await sleep(400)
+    putDsh(acc, '44444444-2222-4333-8444-555555555555', cwd, AT.getTime() + 4_000)
+    await until(() => m.record(a.id)?.conversationId ?? m.record(b.id)?.conversationId)
+    putDsh(acc, '55555555-2222-4333-8444-555555555555', cwd, AT.getTime() + 5_000)
+    await until(() => m.record(a.id)?.conversationId !== undefined && m.record(b.id)?.conversationId !== undefined)
+    expect(m.record(a.id)?.conversationId).toBe('44444444-2222-4333-8444-555555555555')
+    expect(m.record(b.id)?.conversationId).toBe('55555555-2222-4333-8444-555555555555')
+  })
+
+  // Review, Minor 5: a first turn slower than the reads it is given (a slow disk) is looked for again at the next one
+  it('looks for its conversation again at its next turn when the reads of the first ran out', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg, acc } = dsh(root)
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux', dshListPollMs: 10 })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    ptys.data(pty, osc('state=working:app=dsh-tui'))
+    await sleep(400)
+    ptys.data(pty, osc('state=idle:app=dsh-tui'))
+    putDsh(acc, '66666666-2222-4333-8444-555555555555', cwd, AT.getTime() + 4_000)
+    ptys.data(pty, osc('state=working:app=dsh-tui'))
+    expect(await until(() => m.record(row.id)?.conversationId, 3_000)).toBe('66666666-2222-4333-8444-555555555555')
   })
 })
 

@@ -3,7 +3,7 @@
 import path from 'node:path'
 import type { AgentConversation } from '../agentHistory/types'
 
-const sameFolder = (a: string, b: string, platform: NodeJS.Platform): boolean => {
+export const sameFolder = (a: string, b: string, platform: NodeJS.Platform): boolean => {
   const p = platform === 'win32' ? path.win32 : path.posix
   const norm = (f: string): string => {
     const r = p.resolve(f)

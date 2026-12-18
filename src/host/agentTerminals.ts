@@ -63,7 +63,7 @@ import { copilotAsksByDefault, copilotSignedIn, copilotTrusts } from '../core/ag
 import { isHomePreset } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
 import { HOME_STORES } from '../core/agentHistory/homeStores'
-import { newDshConversation } from '../core/agentTerminals/dshConversation'
+import { newDshConversation, sameFolder } from '../core/agentTerminals/dshConversation'
 import { STUB_MARKER } from '../core/orchestration/skills'
 import { stripAnsi } from '../core/rolling/detect'
 import { kimiModeOf } from '../core/agents/kimiMode'
@@ -263,8 +263,9 @@ interface Live {
    *  whatever state it says. Null for an agent with no such text. */
   ready: { after: string; tail: string; shown: boolean } | null
   /** Where the conversation a DeepSeek terminal opened is looked for once it starts working (dshConversation.ts): it takes
-   *  no id for a new one. Null when it is known, or for any other agent. */
-  finding: { home: string; openedAt: number; timer: ReturnType<typeof setTimeout> | null; tries: number } | null
+   *  no id for a new one. Null when it is known, or for any other agent. `order`: when it first went working, among the
+   *  manager's terminals (absent before), which decides which of two on one account and folder takes the first one made. */
+  finding: { home: string; openedAt: number; timer: ReturnType<typeof setTimeout> | null; tries: number; order?: number } | null
   /** An OSC 7501 state record arrived: agy's status file no longer gives the state. */
   osc: boolean
   /** Copilot asks whether this run's folder can be trusted, after it said `idle` (measured, 1.0.128): until the person
@@ -320,6 +321,8 @@ export interface AgentTerminalManager extends AgentTerminalsPort {
 export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager {
   const sessions = new Map<string, Live>()
   const byPty = new Map<string, Live>()
+  /** The last `Live.finding.order` given. */
+  let workingOrder = 0
   /** A past conversation a create is starting on, by the session id it will be held under, until that session is held. */
   const opening = new Map<string, string>()
   const root = profilePaths(d.profileDir).agentTerminals
@@ -414,7 +417,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (state !== 'unknown') s.known = true
     tell(s, { state, prompt: p, ...(o.title !== undefined ? { title: o.title } : {}), alive: true, notify })
     giveTyped(s)
-    if (state === 'working') findConversation(s)
+    // A turn started: its input box took what was typed, whatever it reads (dsh-tui's first-run guide only says idle)
+    if (state === 'working' && s.ready !== null) s.ready.shown = true
+    if (state === 'working' && s.finding !== null) {
+      // Each turn is read for anew: a first turn slower than its reads (a slow disk) is found at the next one
+      s.finding.tries = 0
+      s.finding.order ??= ++workingOrder
+      findConversation(s)
+    }
   }
 
   function giveTyped(s: Live): void {
@@ -789,6 +799,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     s.finding = conversationsIn !== undefined && launch.conversationId === undefined ? { home: conversationsIn, openedAt: now().getTime(), timer: null, tries: 0 } : null
   }
 
+  /** Whether another live terminal on `s`'s account and folder went working before it and is still looking. */
+  function lookingBefore(s: Live, f: NonNullable<Live['finding']>): boolean {
+    if (f.order === undefined) return false
+    for (const o of sessions.values()) {
+      const g = o.finding
+      if (o === s || !o.alive || g === null || g.order === undefined || g.order > f.order || g.tries >= DSH_LIST_TRIES) continue
+      if (sameFolder(g.home, f.home, d.platform) && sameFolder(o.rec.cwd, s.rec.cwd, d.platform)) return true
+    }
+    return false
+  }
+
   function stopFinding(s: Live): void {
     if (s.finding?.timer != null) clearTimeout(s.finding.timer)
     if (s.finding !== null) s.finding.timer = null
@@ -802,6 +823,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const run = s.run
     f.timer = setTimeout(() => {
       f.timer = null
+      // DeepSeek makes the conversations in the order their first messages were sent: one on the same account and folder
+      // that went working first, still looking, takes the first one made, so this one waits for it, a read not counted
+      if (lookingBefore(s, f)) return findConversation(s)
       f.tries++
       void HOME_STORES['deepseek-harness']
         .list(f.home, { platform: d.platform, log })
