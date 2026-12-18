@@ -14,6 +14,7 @@ import { catalogIdOf } from '../agents/catalog'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
 import { UNKNOWN_MODEL_PROVIDER } from '../modelProfiles/usage'
+import { commitDuty } from './exec/coordinator'
 import { independenceOf } from './reviewer'
 import type { OrchState } from './state'
 import { revisionOf, type Dispatch, type ModelIndependence, type ReviewIndependence, type Task, type TaskStatus } from './types'
@@ -214,6 +215,11 @@ export function collaborationResultOf(
     limitations.push(`only ${changed.paths.length} of ${changed.total} changed paths are listed; see refs.diff`)
   if (!current) limitations.push('the checks of an earlier revision are not kept here')
   else if (checks.length === 0) limitations.push('no checks ran for this Task')
+  // Told to commit (commitDuty, as its brief was) and its range is empty: what it changed, if anything, is in no commit a
+  // review or a merge reads (measured 2026-12-18)
+  const projectFolder = s.jobs.find((j) => j.id === run?.jobId)?.cwd ?? ''
+  if (last.git?.base !== undefined && last.git.base === last.git.head && commitDuty(task.delegation !== undefined, last.cwd, projectFolder).committing)
+    limitations.push('the attempt was asked to commit its work and made no commit: its result commit is the commit it began from')
   const review = reviewOf(s, task, asked, current, last, registrations)
   const { agentId, instance } = workerOf(last, registrations)
   // The model the attempt ran on: its Dispatch's binding, recorded at its start, else unknown

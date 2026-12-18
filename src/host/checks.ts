@@ -325,6 +325,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
           clientVersion: 'host',
           ...externalReviewIo(log),
           treeState: trackedTreeState,
+          headOf: (cwd) => folderHead(cwd),
           permissionMode: () => readAgentPermissionMode(settingsPath),
           // The Host's model profiles (model profiles design 3.7), read at each attempt's start that names one
           get modelProfiles() {

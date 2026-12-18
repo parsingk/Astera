@@ -81,6 +81,21 @@ describe('collaborationResultOf', () => {
     expect(collaborationResultOf(state([task()], [dsp()]), 'tsk_1')!.limitations).toContain('no checks ran for this Task')
   })
 
+  // Measured 2026-12-18: an attempt told to commit that made none read as a plain success
+  it('an attempt told to commit whose range is empty says it made no commit', () => {
+    const NO_COMMIT = 'the attempt was asked to commit its work and made no commit: its result commit is the commit it began from'
+    const inProject = (tasks: Task[], dispatches: Dispatch[]): OrchState => ({ ...state(tasks, dispatches), jobs: [{ id: 'job_1', cwd: '/p' } as OrchState['jobs'][number]] })
+    const said = (s: OrchState): boolean => collaborationResultOf(s, 'tsk_1')!.limitations.includes(NO_COMMIT)
+    // In a worktree every attempt commits; in the project folder only a delegated Task's
+    expect(said(inProject([task()], [dsp({ cwd: '/w', git: { base: 'c1', head: 'c1' } })]))).toBe(true)
+    expect(said(inProject([task({ delegation: { by: 'ses_a', at: 'x' } })], [dsp({ cwd: '/p', git: { base: 'c1', head: 'c1' } })]))).toBe(true)
+    expect(said(inProject([task()], [dsp({ cwd: '/p', git: { base: 'c1', head: 'c1' } })]))).toBe(false)
+    // A commit made, or a range not recorded (yet), says nothing
+    expect(said(inProject([task()], [dsp({ cwd: '/w', git: { base: 'c1', head: 'c2' } })]))).toBe(false)
+    expect(said(inProject([task()], [dsp({ cwd: '/w', git: { base: 'c1' } })]))).toBe(false)
+    expect(said(inProject([task()], [dsp({ cwd: '/w' })]))).toBe(false)
+  })
+
   it('checks come from the Task evidence', () => {
     const t = task({ checks: [{ configId: 'cfg_1', name: 'b', status: 'failed', exitCode: 2 }] })
     const r = collaborationResultOf(state([t], [dsp()]), 'tsk_1')!

@@ -3603,6 +3603,7 @@ export function registerIpc(
         clientVersion: app.getVersion(),
         ...externalReviewIo(orchLog),
         treeState: trackedTreeState,
+        headOf: (cwd) => folderHead(cwd),
         permissionMode: async () => core.appSettings.getAgentPermissionMode()
       }
     })

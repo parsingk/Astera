@@ -87,6 +87,9 @@ interface RigOpts {
   env?: NodeJS.ProcessEnv
   /** The launch gate; by default one that lets every start through with no env */
   launch?: LaunchGate
+  /** What each read of the folder's commit answers (ExternalWorkDeps.headOf), in turn, the last one again after that; by
+   *  default no reader, as a process that cannot read it */
+  heads?: (string | null)[]
 }
 
 function rig(o: RigOpts = {}) {
@@ -122,6 +125,7 @@ function rig(o: RigOpts = {}) {
   const logs: string[] = []
   const transcript: string[] = []
   const spawned: { args: string[]; cwd?: string; group?: boolean; env?: Record<string, string | undefined>; bound?: boolean }[] = []
+  let headReads = 0
 
   // eslint-disable-next-line prefer-const
   let works: ExternalWorks
@@ -179,6 +183,7 @@ function rig(o: RigOpts = {}) {
     appendLog: (_p, line) => void transcript.push(line),
     pruneReviewLogs: () => {},
     treeState: async () => 'same',
+    ...(o.heads ? { headOf: async () => o.heads![Math.min(headReads++, o.heads!.length - 1)] } : {}),
     ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
     timeoutMs: o.timeoutMs ?? 20_000,
     pollMs: 50,
@@ -199,6 +204,7 @@ function rig(o: RigOpts = {}) {
   }
   return {
     dir, tree, specsDir, taskId, logs, transcript, spawned, works, deps, start, registered,
+    headReads: () => headReads,
     state: () => state,
     set: (next: OrchState) => void (state = next),
     task: () => state.tasks.find((x) => x.id === taskId)!,
@@ -1086,6 +1092,78 @@ describe('external agent work — a delegated Task commits in the project folder
     const brief = fs.readFileSync(r.dispatch(second).specPath, 'utf8')
     expect(brief).toContain('## Revision request')
     expect(brief).toContain('## Commit obligation')
+  })
+})
+
+// Measured 2026-12-18: Qwen Code on a local model ended a delegated Task with no commit, and Astera reported it done and
+// had it reviewed
+describe('external agent work — a turn that ends without its commit', () => {
+  const recordFile = (): string => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extwork-'))
+    dirs.push(d)
+    return path.join(d, 'prompts.jsonl')
+  }
+  const promptsIn = (file: string): string[] => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string)
+  const twoTurns = (record: string, second = 'Committed work.txt'): string[] => ['--message', 'Wrote work.txt', '--retry-message', second, '--record', record]
+  const subjectOf = (r: ReturnType<typeof rig>, id: string): string | undefined =>
+    r.state().messages.find((m) => m.type === 'worker_done' && m.dispatchId === id)?.subject
+
+  it('an agent told to commit that made no commit is asked once, and what it says then is the report', async () => {
+    const record = recordFile()
+    const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1', 'c1', 'c2'], agentArgs: [...twoTurns(record), '--usage-update'] })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    const prompts = promptsIn(record)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('without making a commit')
+    expect(prompts[1]).toContain('Commit obligation')
+    expect(subjectOf(r, id)).toBe('Committed work.txt')
+    // Both turns are the attempt's: their tokens add up, and the context and the cost are the last turn's
+    expect(r.dispatch(id).externalUsage).toEqual({ agentId: AGENT.id, tokens: { input: 2, output: 2 }, context: { used: 500, size: 1000 }, cost: { amount: 0.42, currency: 'USD' } })
+  })
+
+  it('one that still made no commit when asked is reported as it is, and asked no more', async () => {
+    const record = recordFile()
+    const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1'], agentArgs: twoTurns(record, 'Nothing needed to change.') })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    expect(promptsIn(record)).toHaveLength(2)
+    expect(subjectOf(r, id)).toBe('Nothing needed to change.')
+    expect(r.transcript.some((l) => l.includes('still no commit'))).toBe(true)
+  })
+
+  it('a turn that made its commit is asked nothing more', async () => {
+    const record = recordFile()
+    const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1', 'c2'], agentArgs: twoTurns(record) })
+    const id = await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    expect(promptsIn(record)).toHaveLength(1)
+    expect(subjectOf(r, id)).toBe('Wrote work.txt')
+  })
+
+  it('an agent not told to commit, one that reports it could not finish, or a folder whose commit cannot be read: nothing is asked', async () => {
+    const free = recordFile()
+    const notTold = rig({ mode: 'no-verdict-then-verdict', heads: ['c1'], agentArgs: twoTurns(free) })
+    await notTold.start()
+    await until(() => notTold.task().status === 'completed', 'the Task to complete')
+    expect(promptsIn(free)).toHaveLength(1)
+    expect(notTold.headReads()).toBe(0)
+
+    const failing = recordFile()
+    const failed = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads: ['c1'], agentArgs: ['--message', 'FAILED: the file is locked', '--record', failing] })
+    await failed.start()
+    await until(() => failed.task().status === 'failed', 'the Task to fail')
+    expect(promptsIn(failing)).toHaveLength(1)
+
+    for (const heads of [[null], ['c1', null]]) {
+      const unread = recordFile()
+      const r = rig({ mode: 'no-verdict-then-verdict', delegated: true, heads, agentArgs: twoTurns(unread) })
+      await r.start()
+      await until(() => r.task().status === 'completed', 'the Task to complete')
+      expect(promptsIn(unread), JSON.stringify(heads)).toHaveLength(1)
+    }
   })
 })
 

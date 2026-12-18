@@ -13,6 +13,9 @@
 //   (convergence.ts repairCountOf counts a repair only once it reports).
 // - The turn's end is the report: `worker_done` through the same command a worker uses, so validation, review and the
 //   completion checks run as they do for any Task.
+// - An agent told to commit whose turn leaves the folder's commit where it began is asked once, in the same session, to
+//   commit or to say the task needed no change (NO_COMMIT_ASK); what it says then is the report, a commit or not, and
+//   `tasks result` says when there is none (collabResult.ts).
 // - A Dispatch a cancel closed (`tasks cancel`, universal agents Task 14) is reported back once the run is over: the
 //   agent's exit, when it is seen, or at once when no process was started, confirms the cancel (cancelTask.ts
 //   observeStopEnd). An exit never reported confirms nothing.
@@ -22,7 +25,7 @@
 import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
-import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession } from '../../acp/client'
+import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession, type AcpTurn, type AcpUsage } from '../../acp/client'
 import { dialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
@@ -39,7 +42,7 @@ import type { Dispatch } from '../types'
 import { commitDuty, externalRepairSection, revisionSection, specFileName, type RepairSection } from './coordinator'
 import { revisionSectionOf, type RevisionSection } from '../revise'
 import { repairSectionOf } from './repair'
-import { recordExternalUsage } from './externalUsage'
+import { mergeUsage, recordExternalUsage } from './externalUsage'
 import { observeStopEnd } from '../cancelTask'
 import { dispatchesWorkingIn } from '../integrate'
 import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
@@ -65,6 +68,9 @@ export interface ExternalWorkDeps extends ExternalReviewDeps {
   askMs?: number
   /** Tests shorten how long a cancelled turn is waited for (CANCEL_WAIT_MS). */
   cancelMs?: number
+  /** The folder's commit (HEAD), null when it cannot be read: an agent told to commit whose turn left it where it began is
+   *  asked once to commit. Absent: not known, and nothing is asked. */
+  headOf?(cwd: string): Promise<string | null>
 }
 
 export interface ExternalWorks {
@@ -165,6 +171,12 @@ const labelOf = (o: AcpPermissionRequest['options'][number]): string => (o.name 
 const goOnWithout = (what: string): string =>
   `Your request was declined: ${what}\n\nDo not ask for it again. Go on with the task without it and end your turn with your report. If the task cannot be finished without it, begin that message with FAILED: and say why.`
 
+/** Said once to an agent told to commit whose turn left the folder's commit where it began (measured 2026-12-18, Qwen Code):
+ *  one that forgot commits, and one whose task needed no change says so. Astera never commits for it (buildSpecFile). */
+const NO_COMMIT_ASK =
+  'You ended your turn without making a commit, and this task asks you to commit your work (see "Commit obligation" in the task).\n\n' +
+  'If you changed or added files for this task, commit them now as that section says, then end your turn with your report. If the task needed no change, end your turn with your report and say so.'
+
 /** The option a person's answer picks: the label they chose, or an option id; anything else rejects. */
 export function optionForAnswer(req: AcpPermissionRequest, answer: string): string | null {
   const a = answer.trim()
@@ -192,6 +204,8 @@ export function createExternalWorks(c: {
   external: ExternalWorkDeps
 }): ExternalWorks {
   const ext = c.external
+  /** The folder's commit, or null when it is not known (no reader, or a read that failed) */
+  const headIn = (cwd: string): Promise<string | null> => (ext.headOf ? ext.headOf(cwd).catch(() => null) : Promise.resolve(null))
   const running = new Map<string, Running>()
   let disposed = false
   const unregister = (id: string, self: Running): void => {
@@ -232,6 +246,9 @@ export function createExternalWorks(c: {
     /** Whether that end was seen yet, read with no await before a record; absent while no process was started. */
     let hasExited: (() => boolean) | undefined
     let session: AcpSession | undefined
+    /** What the prompts of this attempt that ended before the one in flight reported (a turn asked to commit follows one) */
+    let usedBefore: AcpUsage | undefined
+    const usedSoFar = (): AcpUsage | undefined => mergeUsage(usedBefore, session?.lastTurnUsage())
     let timer: ReturnType<typeof setTimeout> | undefined
     let poll: ReturnType<typeof setInterval> | undefined
     let stopped = false
@@ -304,7 +321,7 @@ export function createExternalWorks(c: {
       // Whether the end was seen: a cancel of the blocked Task reads it (cancelTask.ts), and endSeen marks a false one
       const ended = hasExited === undefined || hasExited()
       // What the agent had reported before it failed (a timeout, a crash) is kept in the same commit that closes the Dispatch
-      const used = session?.lastTurnUsage()
+      const used = usedSoFar()
       const closed: OrchState = {
         ...s,
         dispatches: s.dispatches.map((y) =>
@@ -340,6 +357,14 @@ export function createExternalWorks(c: {
           return `the external agent ${name} could not be used: ${agentWords(e.message)}`
       }
     }
+    /** Why a turn that answered is no report, or undefined when it is one. */
+    const notAReport = (t: AcpTurn): string | undefined =>
+      // Told to go on each time and it never did: nothing it did is a report, whatever stop reason it gave
+      t.declined !== undefined
+        ? `the external agent ${name} stopped each time one of its requests was declined, the last one for ${agentWords(t.declined)}.`
+        : t.stopReason !== 'end_turn'
+          ? `the external agent ${name} ended its turn with ${agentWords(t.stopReason)}.`
+          : undefined
 
     /** A repair waits here until its folder is free (folderTakenFor), polled as often as its Dispatch is; the work clock
      *  has not started, and starts only once the agent is spawned. False when the Dispatch closes meanwhile (a cancel, a
@@ -473,10 +498,11 @@ export function createExternalWorks(c: {
       // A repair is told what failed, read from the same state as an account worker's repair spec is (repairSectionOf)
       const attempt = s0.dispatches.find((x) => x.id === d.id)
       const repair = attempt?.repair !== undefined ? repairSectionOf(s0, task, attempt) : undefined
+      const duty = commitDuty(task.delegation !== undefined, d.cwd, job?.cwd ?? '')
       const prompt = buildExternalWorkSpec({
         title: task.title,
         spec: task.spec,
-        ...commitDuty(task.delegation !== undefined, d.cwd, job?.cwd ?? ''),
+        ...duty,
         ...(revision ? { revision } : {}),
         ...(repair ? { repair } : {})
       })
@@ -509,6 +535,9 @@ export function createExternalWorks(c: {
         env = attemptEnv(env, baseEnv.OPENCODE_CONFIG_CONTENT, model.config)
         log(`model profile: ${model.binding.name} (${model.binding.modelProviderId}/${model.binding.modelId})`)
       }
+      // Where the folder's commit stands before the agent works, when it is told to commit: its turn's end is read against it
+      const startHead = duty.committing ? await headIn(d.cwd) : null
+      if (dropped()) return
       try {
         const watched = watchExit(
           // The protocol line cap on the process too: a line that never ends is cut at it, not held (S5 Task 12 follow-up)
@@ -539,14 +568,28 @@ export function createExternalWorks(c: {
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 
-      const turn = await session.prompt(prompt)
+      let turn = await session.prompt(prompt)
       checkpoint()
       logTurn(turn)
       await recordExternalUsage(c, d.id, agentId, turn.usage)
-      // Told to go on each time and it never did: nothing it did is a report, whatever stop reason it gave
-      if (turn.declined !== undefined)
-        return await fail(`the external agent ${name} stopped each time one of its requests was declined, the last one for ${agentWords(turn.declined)}.`)
-      if (turn.stopReason !== 'end_turn') return await fail(`the external agent ${name} ended its turn with ${agentWords(turn.stopReason)}.`)
+      const unreported = notAReport(turn)
+      if (unreported !== undefined) return await fail(unreported)
+      // Told to commit and the folder's commit is where it began: asked once, and what it says then is its report. One that
+      // reports it could not finish is not asked, and a commit that cannot be read is not judged.
+      if (startHead !== null && !FAILED_MARK.test(turn.finalText.trim()) && (await headIn(d.cwd)) === startHead) {
+        checkpoint()
+        log('no commit was made; the agent is asked once to commit')
+        usedBefore = usedSoFar()
+        const asked = await session.prompt(NO_COMMIT_ASK)
+        checkpoint()
+        logTurn(asked)
+        await recordExternalUsage(c, d.id, agentId, usedSoFar())
+        const why = notAReport(asked)
+        if (why !== undefined) return await fail(why)
+        if ((await headIn(d.cwd)) === startHead) log('still no commit after it was asked; its report goes as it is')
+        // An answer with no words leaves the report it gave before
+        if (asked.finalText.trim() !== '') turn = asked
+      }
       // The turn is the work: the process has nothing more to do and is ended before the report
       stop()
       if (dropped()) return
@@ -581,7 +624,7 @@ export function createExternalWorks(c: {
       stop()
       // A turn that never answered (a cancel closes the Dispatch first) still used what it reported: written onto the closed record
       if (!disposed)
-        await recordExternalUsage(c, d.id, agentId, session?.lastTurnUsage(), { closed: true }).catch((e) => c.log(`external work dispatch=${d.id}: its usage could not be recorded: ${String(e)}`))
+        await recordExternalUsage(c, d.id, agentId, usedSoFar(), { closed: true }).catch((e) => c.log(`external work dispatch=${d.id}: its usage could not be recorded: ${String(e)}`))
       void endSeen(d.id, exited)
     }
   }

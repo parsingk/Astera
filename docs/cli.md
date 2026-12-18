@@ -1287,7 +1287,9 @@ manual Start. On a run made with `run-create` that has no worktree of its
 own, the task works in the run's folder, where that coordinator's own `worker-start` puts a worker by default, and
 Astera neither makes a worktree for the run nor merges the coordinator's worktrees there. A delegated task waits there
 silently while another worker works in that folder. A delegated task's worker commits its change in the folder it works
-in, the run's folder included, so each revision has a commit that `tasks result` and `tasks review` read. A GitHub lifecycle task still needs a run
+in, the run's folder included, so each revision has a commit that `tasks result` and `tasks review` read. An external
+agent that ends its turn without that commit is asked once to make it, or to say that the task needed no change; Astera
+never commits for it. A GitHub lifecycle task still needs a run
 worktree. The answer is the task and who places it:
 
 ```json
@@ -1314,7 +1316,8 @@ never comes from the report; `unknown` is not a success. `modelProviderId`, `mod
 `modelProfileName` name the model profile the attempt ran on, as Astera recorded it when the attempt started (for
 example `ollama` and `gpt-oss:20b`); an attempt on no model profile has `modelProviderId` `unknown` and none of the other
 three. `limitations` lists what is not recorded here, for example
-`no checks ran for this Task` or `superseded by revision 2`, and `refs` names the commands that read the diff and the
+`no checks ran for this Task` or `superseded by revision 2`, and says when an attempt asked to commit its work made no
+commit (its `resultCommit` is its `baseCommit`), and `refs` names the commands that read the diff and the
 check output; no file contents are returned. `refs.transcript` (`tasks-output`) answers for an external agent's attempt from the
 turn log Astera wrote for it, paged like a terminal tail, with the app closed; an account worker's tail still needs the app. For an earlier revision it reads `tasks-output --revision <n>`, that revision's latest attempt.
 A task cancelled before the revision's first attempt is answered from
