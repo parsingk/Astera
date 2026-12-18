@@ -2692,6 +2692,73 @@ describe('a new chat session on a past conversation', () => {
     expect(m.record(row.id)!.binding.providerSessionId).toBe(CONV)
   })
 
+  // DeepSeek Harness offers session/resume only, which replays nothing: what was said before is read from DeepSeek's own
+  // record of the conversation in the account's folder (DSH_HOME), and journaled as a replay would have been
+  describe('a DeepSeek conversation, opened by session/resume', () => {
+    const at = Date.parse('2026-12-18T08:47:00Z')
+    const said = (seq: number, role: 'user' | 'assistant', text: string): unknown =>
+      role === 'user'
+        ? { type: 'user/message', seq, time: at, data: { content: [{ type: 'text', text }], source: { kind: 'user' } } }
+        : { type: 'assistant/message', seq, time: at, data: { message: { role: 'assistant', content: [{ type: 'text', text }] } } }
+    function dshRegistered(s: FakeScenario, record: unknown[] | null) {
+      const f = fakeAgent(s, fakes)
+      const program = path.join(fakes, 'dsh.exe')
+      fs.writeFileSync(program, '')
+      const home = path.join(fakes, 'dsh-home')
+      if (record !== null) {
+        const file = path.join(home, 'sessions', '--work--', CONV, 'session.v4.jsonl')
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, [{ type: 'session', version: 4, id: CONV, createdAt: at, cwd, delegationDepth: 0 }, ...record].map((e) => JSON.stringify(e) + '\n').join(''))
+      }
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'DeepSeek', command: program, args: ['--profile', 'acp'], preset: 'deepseek-harness' }
+      const spawn: ProcFactory = (file, args, opts) => (file.endsWith('dsh.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+      const launch: LaunchGate = { check: async () => ({ ok: true, env: { DSH_HOME: home }, secretNames: [] }) }
+      return { reg, spawn, launch, rec: () => recorded(f.record) }
+    }
+    const onDsh = { id: CONV, store: 'dsh' as const }
+
+    it('shows what its record says was said, two asks in a row as two turns, and goes on after it', async () => {
+      const d = dshRegistered({ sessionCapabilities: { resume: true }, turns: [[{ update: text('more') }, { stop: 'end_turn' }]] }, [
+        said(1, 'user', 'fix the coupon'),
+        said(2, 'user', 'fix the coupon'),
+        said(3, 'assistant', 'done')
+      ])
+      const { m } = managerOf([d.reg], { spawn: d.spawn, launch: d.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, conversation: onDsh }, { callerBoxed: false })
+      expect(methods(d.rec())).toEqual(['initialize', 'session/resume'])
+      expect(await turnsOf(m, row.id)).toEqual([
+        ['user', 'fix the coupon'],
+        ['user', 'fix the coupon'],
+        ['assistant', 'done']
+      ])
+      await m.send(row.id, 'and the tests')
+      await until(() => m.record(row.id)!.lifecycle === 'ready' && ofKind(row.id, 'turn.finished').length === 1)
+      expect((await turnsOf(m, row.id)).slice(-2)).toEqual([
+        ['user', 'and the tests'],
+        ['assistant', 'more']
+      ])
+    })
+
+    it('opens all the same, with nothing before, when its record is not there', async () => {
+      const d = dshRegistered({ sessionCapabilities: { resume: true }, turns: [] }, null)
+      const { m } = managerOf([d.reg], { spawn: d.spawn, launch: d.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, conversation: onDsh }, { callerBoxed: false })
+      expect(row).toMatchObject({ lifecycle: 'ready', alive: true })
+      expect(await turnsOf(m, row.id)).toEqual([])
+    })
+
+    it('reads nothing of it when the agent opens it by session/load, whose replay is the conversation', async () => {
+      const d = dshRegistered({ loadSession: true, history: HISTORY, turns: [] }, [said(1, 'user', 'from the record')])
+      const { m } = managerOf([d.reg], { spawn: d.spawn, launch: d.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, conversation: onDsh }, { callerBoxed: false })
+      expect(methods(d.rec())).toEqual(['initialize', 'session/load'])
+      expect(await turnsOf(m, row.id)).toEqual([
+        ['user', 'fix the coupon'],
+        ['assistant', 'done']
+      ])
+    })
+  })
+
   it('an agent that offers neither is UNSUPPORTED_CAPABILITY, its process ended, and nothing is left', async () => {
     const a = agyRegistered({ history: HISTORY, turns: [] })
     const { m, spawns } = managerOf([a.reg], { spawn: a.spawn, checkVersion: AGY_VERSION })

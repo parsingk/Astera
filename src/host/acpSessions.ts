@@ -48,6 +48,7 @@
 // - **Usage** (model profiles design 3.9): an OpenCode chat's record keeps what each turn's prompt result reported, by
 //   model (keepTurnUsage); `sessions facts` and `sessions read` carry it, never a list row.
 import { randomBytes } from 'node:crypto'
+import { homedir as osHomedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ProcFactory, ProcLike } from '../core/sessions/proc'
@@ -86,6 +87,10 @@ import { profilePaths } from '../core/profile/paths'
 import { normalizeUpdate, TOOL_TEXT_MAX, type EnvelopeDraft, type MessageDelta, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
 import { readGitSummary } from '../core/orchestration/exec/gitSummary'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
+import { HOME_STORES } from '../core/agentHistory/homeStores'
+import { accountDirOf } from '../core/agents/agentAccount'
+import { isHomePreset } from '../core/agents/homeAgents'
+import { homeOf } from '../core/agents/homeSignIn'
 import type { VersionCheck } from '../core/acp/version'
 import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type SessionJournal } from '../core/acpSessions/journal'
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
@@ -826,6 +831,25 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     }
   }
 
+  /** What was said before in a past conversation its agent opened by session/resume, which replays nothing (DeepSeek
+   *  Harness): read from the agent's own record of it in its folder (core/agentHistory), and journaled as a session/load's
+   *  replay is, each message a turn of its own (two asks in a row are two bubbles, round 3 fix round H9). An agent that
+   *  keeps no such record, a record not there and one that cannot be read leave the conversation as the agent opened it:
+   *  never a reason to refuse it. */
+  async function putRecorded(s: Live, p: Prepared, conversationId: string): Promise<void> {
+    const preset = presetOf(p.registration)
+    if (!isHomePreset(preset)) return
+    const home = homeOf(preset, p.env, osHomedir(), accountDirOf(p.registration))
+    const said = await HOME_STORES[preset].messages(home, conversationId, { log: (l) => log(`acp session ${s.id}: ${l}`) }).catch((e: unknown) => {
+      log(`acp session ${s.id}: what was said before in ${conversationId} could not be read: ${messageOf(e)}`)
+      return []
+    })
+    said.forEach((m, i) => {
+      const update = { sessionUpdate: m.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk', messageId: `recorded-${i}`, content: { type: 'text', text: m.text } }
+      for (const draft of normalizeUpdate({ update, replaying: false }, undefined)) put(s, draft)
+    })
+  }
+
   /** A permission request of the agent, routed by what the session is doing when it is read (after the mode, which may
    *  outlast a cancel): within a turn to the gate's policy and cards; during a cancel, a close or the end answered
    *  cancelled; outside a turn refused, yolo or not (a cancelled turn's tool asking late is never allowed). Never throws. */
@@ -1492,12 +1516,15 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       try {
         if (s.stopAsked) throw new Error('stopped')
         s.keepsReplay = past !== undefined
+        // A past conversation the agent opens by session/resume, which replays nothing (pastOpenOf)
+        let resumed = false
         conn = await launch(s, p, {
           open: past !== undefined ? { kind: 'past', providerSessionId: past.conversationId } : { kind: 'new' },
           // A replay of any length is one request, as a native resume's (carried from Task 3)
           ...(past !== undefined ? { openMs: d.timeouts?.openMs ?? ACP_LOAD_OPEN_MS } : {}),
           onHandshake: (h) => {
             handshaken = true
+            resumed = past !== undefined && !h.loadSession
             put(s, {
               kind: 'session.started',
               payload: { agent: { id: rec.agent.id, instanceId: rec.agent.instanceId, name: rec.agent.name }, generation: s.rec.generation, handshake: shownHandshake(h) }
@@ -1505,6 +1532,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
           }
         })
         opened = true
+        if (resumed && past !== undefined) await putRecorded(s, p, past.conversationId)
         // A past conversation opened on a model profile answers on the profile's model (ruling 29): set before the session
         // reads ready, so before its first prompt. A new conversation starts on the config's model already
         if (past !== undefined && p.modelBinding !== undefined) await putProfileModel(s, conn, p.modelBinding)
