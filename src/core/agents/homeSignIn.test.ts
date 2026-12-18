@@ -23,13 +23,15 @@ describe('homeOf', () => {
     expect(homeOf('qwen', {}, '/h/me')).toBe(path.join('/h/me', '.qwen'))
     expect(homeOf('pi', {}, '/h/me')).toBe(path.join('/h/me', '.pi', 'agent'))
     expect(homeOf('pi', { PI_CODING_AGENT_DIR: '/p' }, '/h/me')).toBe('/p')
+    expect(homeOf('deepseek-harness', {}, '/h/me')).toBe(path.join('/h/me', '.dsh'))
+    expect(homeOf('deepseek-harness', { DSH_HOME: '/d' }, '/h/me')).toBe('/d')
     expect(homeOf('kimi', { KIMI_CODE_HOME: '/k' }, '/h/me', '/h/me/.kimi-accounts/work')).toBe('/h/me/.kimi-accounts/work')
   })
 })
 
 describe('homeSignInOf', () => {
   it('a folder nothing was written to is signed out', async () => {
-    for (const preset of ['grok', 'kimi', 'qwen', 'pi'] as const) {
+    for (const preset of ['grok', 'kimi', 'qwen', 'pi', 'deepseek-harness'] as const) {
       expect(await homeSignInOf(preset, dir), preset).toBe(false)
       expect(await homeSignInOf(preset, path.join(dir, 'missing')), preset).toBe(false)
     }
@@ -76,5 +78,20 @@ describe('homeSignInOf', () => {
     expect(await homeSignInOf('pi', dir)).toBeNull()
     await put('auth.json', '{"anthropic":{"type":"oauth"}}')
     expect(await homeSignInOf('pi', dir)).toBe(true)
+  })
+
+  // dsh web stores what it is given in .credentials.yaml (dsh-credentials README); a provider of the person's own is an
+  // llm-pi-ai entry of a profile's cordis.patch.yml, whose key may be in the environment, which the folder does not say
+  it('DeepSeek is signed in once it keeps a .credentials.yaml, and with a provider of the person\u2019s own nobody can say', async () => {
+    await put('profiles/acp/cordis.patch.yml', '# Your patch layer for this dsh profile\n[]\n')
+    expect(await homeSignInOf('deepseek-harness', dir)).toBe(false)
+    await put('profiles/acp/cordis.patch.yml', '- id: llm-pi-ai\n  config:\n    providers:\n      local:\n        apiKeyEnv: LOCAL_KEY\n')
+    expect(await homeSignInOf('deepseek-harness', dir)).toBeNull()
+    await put('.credentials.yaml', 'refs:\n  X: y\n')
+    expect(await homeSignInOf('deepseek-harness', dir)).toBe(true)
+  })
+  it('an empty .credentials.yaml is no sign-in', async () => {
+    await put('.credentials.yaml', '')
+    expect(await homeSignInOf('deepseek-harness', dir)).toBe(false)
   })
 })

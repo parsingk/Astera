@@ -525,7 +525,9 @@ describe('syncHomeSettings', () => {
     ['grok', ['AGENTS.md', 'pager.toml', 'skills/a/SKILL.md', 'agents/r.md', 'commands/c.md'], ['config.toml', 'auth.json', 'mcp_credentials.json', 'trusted_folders.toml', 'sessions/x/y/summary.json']],
     ['kimi', ['AGENTS.md', 'tui.toml', 'mcp.json', 'skills/a/SKILL.md'], ['config.toml', 'credentials/kimi-code.json', 'session_index.jsonl', 'workspace-trust/a.json']],
     ['qwen', ['QWEN.md', 'settings.json', 'skills/a/SKILL.md', 'agents/r.md', 'commands/c.md'], ['oauth_creds.json', '.env', 'trustedFolders.json', 'projects/x/chats/a.jsonl']],
-    ['pi', ['AGENTS.md', 'settings.json', 'skills/a/SKILL.md', 'extensions/e.ts', 'prompts/p.md', 'themes/t.json'], ['auth.json', 'models.json', 'trust.json', 'mcp-auth.json', 'sessions/x/a.jsonl']]
+    ['pi', ['AGENTS.md', 'settings.json', 'skills/a/SKILL.md', 'extensions/e.ts', 'prompts/p.md', 'themes/t.json'], ['auth.json', 'models.json', 'trust.json', 'mcp-auth.json', 'sessions/x/a.jsonl']],
+    // A profile's cordis.patch.yml names the person's own providers, an apiKey among them as in Pi's models.json
+    ['deepseek-harness', ['AGENTS.md', 'skills/a/SKILL.md'], ['.credentials.yaml', '.env', '.anonymous-user-id', 'profiles/acp/cordis.patch.yml', 'profiles/dsh-tui/node_modules/x/package.json', 'storages/workspace.json', 'sessions/--x--/a/session.v4.jsonl.zstd']]
   ] as const)('%s: its settings, instructions and personal content, and none of its sign-in, keys, trust or conversations', async (preset, copied, left) => {
     const src = path.join(home, 'pc')
     for (const f of [...copied, ...left]) {

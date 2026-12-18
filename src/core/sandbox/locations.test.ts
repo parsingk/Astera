@@ -591,7 +591,7 @@ describe('homeLoginEntries', () => {
       rmSync(h, { recursive: true, force: true })
     }
   })
-  it('names where Grok Build, Kimi Code, Qwen Code and Pi keep a sign-in or a key, in the PC’s folder and in every account’s', () => {
+  it('names where Grok Build, Kimi Code, Qwen Code, Pi and DeepSeek Harness keep a sign-in or a key, in the PC’s folder and in every account’s', () => {
     const h = mkdtempSync(path.join(os.tmpdir(), 'astera-home-login-'))
     try {
       const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
@@ -600,9 +600,10 @@ describe('homeLoginEntries', () => {
         ['.grok-accounts/work/auth.json', 'file'],
         ['.kimi-code/config.toml', 'file'], ['.kimi-code/credentials', 'folder'], ['.kimi-accounts/work/credentials', 'folder'],
         ['.qwen/.env', 'file'], ['.qwen/oauth_creds.json', 'file'], ['.qwen/settings.json', 'file'], ['.qwen-accounts/work/settings.json', 'file'],
-        ['.pi/agent/auth.json', 'file'], ['.pi/agent/mcp-auth.json', 'file'], ['.pi/agent/models.json', 'file'], ['.pi-accounts/work/auth.json', 'file']
+        ['.pi/agent/auth.json', 'file'], ['.pi/agent/mcp-auth.json', 'file'], ['.pi/agent/models.json', 'file'], ['.pi-accounts/work/auth.json', 'file'],
+        ['.dsh/.credentials.yaml', 'file'], ['.dsh/.env', 'file'], ['.dsh-accounts/work/.credentials.yaml', 'file']
       ]
-      for (const [p, kind] of [...secrets, ['.grok/sessions', 'folder'], ['.kimi-code/state', 'folder'], ['.qwen/QWEN.md', 'file'], ['.pi/agent/settings.json', 'file']] as const) {
+      for (const [p, kind] of [...secrets, ['.grok/sessions', 'folder'], ['.kimi-code/state', 'folder'], ['.qwen/QWEN.md', 'file'], ['.pi/agent/settings.json', 'file'], ['.dsh/sessions', 'folder']] as const) {
         mkdirSync(path.join(h, kind === 'folder' ? p : path.dirname(p)), { recursive: true })
         if (kind === 'file') writeFileSync(path.join(h, p), '{}')
       }

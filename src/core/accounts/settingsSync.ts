@@ -213,7 +213,8 @@ const AGY_SETTINGS: AgentSettingsFiles = {
 }
 
 /** Not the file that holds a sign-in, a key or the folders an account trusts, nor the approvals given in one: Copilot's
- *  config.json and permissions-config.json, Grok's and Kimi's config.toml, Pi's models.json. Qwen keeps all in one file. Nor where
+ *  config.json and permissions-config.json, Grok's and Kimi's config.toml, Pi's models.json, DeepSeek Harness's profiles (their
+ *  cordis.patch.yml names the person's own providers, a key among them). Qwen keeps all in one file. Nor where
  *  the PC has its conversations kept: an account's are in its own folder. */
 const HOME_SETTINGS: Record<HomePreset, AgentSettingsFiles> = {
   copilot: {
@@ -224,7 +225,9 @@ const HOME_SETTINGS: Record<HomePreset, AgentSettingsFiles> = {
   grok: { json: [{ file: 'lsp.json' }], text: ['AGENTS.md', 'pager.toml', 'keybindings.toml'], dirs: ['skills', 'agents', 'commands', 'rules', 'hooks'] },
   kimi: { json: [{ file: 'mcp.json' }], text: ['AGENTS.md', 'tui.toml'], dirs: ['skills'] },
   qwen: { json: [{ file: 'settings.json', keep: ['security', 'env', 'modelProviders', 'model', 'channels', 'experimental', 'advanced.runtimeOutputDir'] }], text: ['QWEN.md'], dirs: ['skills', 'agents', 'commands'] },
-  pi: { json: [{ file: 'settings.json', keep: ['sessionDir'] }, { file: 'mcp.json' }, { file: 'keybindings.json' }], text: ['AGENTS.md'], dirs: ['skills', 'extensions', 'prompts', 'themes'] }
+  pi: { json: [{ file: 'settings.json', keep: ['sessionDir'] }, { file: 'mcp.json' }, { file: 'keybindings.json' }], text: ['AGENTS.md'], dirs: ['skills', 'extensions', 'prompts', 'themes'] },
+  // Its instructions and skills (dsh-agent-instructions and dsh-skill-filesystem READMEs)
+  'deepseek-harness': { json: [], text: ['AGENTS.md'], dirs: ['skills'] }
 }
 
 /** Copies the PC's settings of an agent into an account's own folder (main/agentAccounts.ts), as the two imports above do:

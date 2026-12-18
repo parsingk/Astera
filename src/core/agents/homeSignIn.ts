@@ -1,5 +1,5 @@
 // Where an agent of homeAgents.ts keeps its data, and whether that folder is signed in. Copilot says as whom too
-// (copilotSignIn.ts); Grok Build, Kimi Code, Qwen Code and Pi keep no name, so theirs is a yes or a no. Only whether a file
+// (copilotSignIn.ts); Grok Build, Kimi Code, Qwen Code, Pi and DeepSeek Harness keep no name, so theirs is a yes or a no. Only whether a file
 // is there and has anything in it is looked at; no token is read out of one, and nothing is written.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -35,6 +35,8 @@ interface Signs {
 const authJson = async (dir: string): Promise<boolean> => some(await readObject(path.join(dir, 'auth.json'), JSON.parse))
 const tomlHas = async (dir: string, key: string): Promise<boolean> => some((await readObject(path.join(dir, 'config.toml'), readTomlObject))[key])
 
+const DSH_OWN_PROVIDER = /^\s*-\s*id:\s*['"]?llm-pi-ai['"]?\s*$/m
+
 const SIGNS: Record<Exclude<HomePreset, 'copilot'>, Signs> = {
   grok: { signedIn: authJson, ownModels: (dir) => tomlHas(dir, 'model') },
   kimi: {
@@ -50,7 +52,20 @@ const SIGNS: Record<Exclude<HomePreset, 'copilot'>, Signs> = {
     },
     ownModels: async (dir) => some((await readObject(path.join(dir, 'settings.json'), parseJsonc)).modelProviders)
   },
-  pi: { signedIn: authJson, ownModels: async (dir) => some((await readObject(path.join(dir, 'models.json'), parseJsonc)).providers) }
+  pi: { signedIn: authJson, ownModels: async (dir) => some((await readObject(path.join(dir, 'models.json'), parseJsonc)).providers) },
+  // What dsh web is given, it stores in .credentials.yaml (dsh-credentials README); a provider of the person's own is an
+  // llm-pi-ai entry in a profile's cordis.patch.yml, its key maybe in the environment
+  'deepseek-harness': {
+    signedIn: async (dir) => ((await fs.stat(path.join(dir, '.credentials.yaml')).catch(() => null))?.size ?? 0) > 0,
+    ownModels: async (dir) => {
+      const profiles = await fs.readdir(path.join(dir, 'profiles'), { withFileTypes: true }).catch(() => [])
+      for (const p of profiles.filter((e) => e.isDirectory())) {
+        const text = await fs.readFile(path.join(dir, 'profiles', p.name, 'cordis.patch.yml'), 'utf8').catch(() => '')
+        if (DSH_OWN_PROVIDER.test(text)) return true
+      }
+      return false
+    }
+  }
 }
 
 /** Whether a folder is signed in; null where its own models mean nobody can say. */
