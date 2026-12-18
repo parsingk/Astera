@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,11 +20,26 @@ afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
  *  with the state of a new session. */
 const FAKE_PI = (out: string): string => `
 if (process.argv.includes('--version')) { console.log('1.10.0'); process.exit(0) }
+require('fs').writeFileSync(${JSON.stringify(`${out}.pid`)}, String(process.pid))
 require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), node: process.env.ELECTRON_RUN_AS_NODE ?? null, bash: process.env.ASTERA_PI_BASH ?? null, path: process.env.PATH.split(';')[0] }))
 require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const q = JSON.parse(l)
   console.log(JSON.stringify({ type: 'response', id: q.id, command: q.type, success: true, data: { sessionId: 's1', sessionFile: ${JSON.stringify(out + '.jsonl')}, thinkingLevel: 'off', levels: ['off'], model: { id: 'm', provider: 'p', name: 'm' }, models: [{ id: 'm', provider: 'p', name: 'm' }], commands: [] } }))
 })`
+
+/** Resolves once the process whose id `file` holds has ended, at most 10 s on; at once when it never started. */
+async function endOf(file: string): Promise<void> {
+  if (!existsSync(file)) return
+  const pid = Number(readFileSync(file, 'utf8'))
+  for (let i = 0; i < 200; i++) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
 
 describe('the program a chat with Pi runs', () => {
   it('starts Pi with the arguments Astera gives it and its Git Bash first on the PATH, without the word that makes Electron node, and says nothing before it is asked', async () => {
@@ -60,6 +75,8 @@ describe('the program a chat with Pi runs', () => {
       expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ args: ['--mode', 'rpc', '--no-themes', '-e', 'C:/a b/ask.js'], node: null, bash: null, path: 'C:\\a b\\Git\\bin' })
     } finally {
       child.kill()
+      // Pi works in `dir`, which Windows does not remove while it runs (CI, EBUSY): it ends once the adapter it answered is gone
+      await endOf(`${seen}.pid`)
     }
   }, 60_000)
 
