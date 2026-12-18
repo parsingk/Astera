@@ -194,6 +194,16 @@ describe('sessions create --agent', () => {
     })
   })
 
+  // DeepSeek signs in with `dsh web` in the account's sign-in tab, not in a session of its own
+  it('a DeepSeek account is told to sign in with dsh web', async () => {
+    const acp = stubAcp({ create: async () => Promise.reject(Object.assign(new Error('no API key'), { code: 'AUTH_REQUIRED', agent: '회사', agentId: 'deepseek-harness' })) })
+    const r = await handleCommand(makeDeps(acp), shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })
+    expect(r).toEqual({
+      status: 424,
+      body: { error: '회사 needs you to sign in. Run `dsh web` in a terminal with that account in Astera, sign in there, then try again.', code: 'AUTH_REQUIRED', agent: '회사', agentId: 'deepseek-harness' }
+    })
+  })
+
   it('a sign-in failure answers 424 AUTH_REQUIRED with the sign-in sentence', async () => {
     const acp = stubAcp({ create: async () => Promise.reject(Object.assign(new Error('Gemini API key is missing'), { code: 'AUTH_REQUIRED', agent: 'Gemini' })) })
     const r = await handleCommand(makeDeps(acp), shell, 'sessions-create', { agent: 'ext_0000abcd', cwd: 'D:/p' })

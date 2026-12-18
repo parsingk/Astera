@@ -37,9 +37,13 @@ export const signsInInSession = (catalogId: unknown): catalogId is string => (AC
 const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness']
 
 /** What a person does about a sign-in the agent `r` asks for, in English for a Task's record. An account signs in from a
- *  session of its own: its CLI typed in any other terminal signs in the PC's. */
-export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): string =>
-  isAccountPreset(presetOf(r)) ? 'Open a terminal session with it in Astera and sign in there first.' : "Sign in with that agent's own CLI in a terminal first."
+ *  session of its own: its CLI typed in any other terminal signs in the PC's. DeepSeek's with `dsh web`, in the sign-in tab
+ *  the app opens for that account (agentAccounts.signInTerminal), as Orca does. */
+export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): string => {
+  const preset = presetOf(r)
+  if (preset === 'deepseek-harness') return 'Run `dsh web` in a terminal with that account in Astera and sign in there first.'
+  return isAccountPreset(preset) ? 'Open a terminal session with it in Astera and sign in there first.' : "Sign in with that agent's own CLI in a terminal first."
+}
 
 /** Who is signed in as an account's name: whole when the settings keep it, else what is before an email's @. */
 export const nameOfSignIn = (who: string): string => (who.length <= MAX_REVIEWER_NAME ? who : (who.split('@')[0] ?? who).slice(0, MAX_REVIEWER_NAME))

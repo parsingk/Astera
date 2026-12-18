@@ -59,4 +59,9 @@ describe('an agent account', () => {
     expect(signInStep(agent({}))).toContain('in Astera')
     expect(signInStep(agent({ command: 'opencode', args: ['acp'], preset: 'opencode' }))).not.toContain('in Astera')
   })
+
+  // DeepSeek signs in with `dsh web` (its terminal is only where dsh-tui is installed, and asks never on Windows)
+  it('a DeepSeek account signs in with dsh web, in a terminal with that account in Astera', () => {
+    expect(signInStep(agent({ command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' }))).toBe('Run `dsh web` in a terminal with that account in Astera and sign in there first.')
+  })
 })

@@ -1803,7 +1803,13 @@ export function acpStartRefusal(e: unknown): Reply {
   if (code === 'AUTH_REQUIRED' && typeof agent === 'string' && signsInInSession(agentId))
     return {
       status: 424,
-      body: { error: `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`, code, agent, agentId }
+      body: {
+        // DeepSeek's account signs in with `dsh web` in its sign-in tab (agentAccount.ts signInStep)
+        error: agentId === 'deepseek-harness'
+          ? `${agent} needs you to sign in. Run \`dsh web\` in a terminal with that account in Astera, sign in there, then try again.`
+          : `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`,
+        code, agent, agentId
+      }
     }
   if (typeof code === 'string' && typeof agent === 'string')
     return {
