@@ -52,7 +52,7 @@ Descarga la última versión desde **[Releases](https://github.com/parsingk/Aste
 
 Astera ejecuta tus agentes de programación, no los sustituye, así que pon al menos uno en tu `PATH`:
 [Claude Code](https://claude.com/claude-code), la CLI de Codex, Google Antigravity, GitHub Copilot, Grok
-Build, Kimi Code, Qwen Code, Pi u OpenCode. Puedes usar varias cuentas con todos menos OpenCode; el paso a la siguiente cuenta al alcanzar un límite de uso es solo para Claude Code y Codex. La
+Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness u OpenCode. Puedes usar varias cuentas con todos menos OpenCode; el paso a la siguiente cuenta al alcanzar un límite de uso es solo para Claude Code y Codex. La
 [guía de uso](docs/usage-guide.md#what-each-agent-supports) dice qué admite cada agente. Una vez instalada, la
 aplicación se actualiza sola en Windows, y en macOS desde la 1.5.6.
 
@@ -74,7 +74,7 @@ Cada nombre enlaza con la página que lo explica paso a paso; la mayoría están
 | [Terminal o chat](https://astera.run/guide.html#sessions) | Sesiones en paneles divididos, cada una abierta como la terminal del propio agente o como chat |
 | [Varias cuentas](https://astera.run/guide.html#accounts) | Varias cuentas de todos los agentes menos OpenCode, cada una aislada en su propia carpeta (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Cuando una sesión de Claude Code o Codex alcanza un límite de uso, Astera lee la hora de reinicio y continúa la conversación en la siguiente cuenta |
 | [Reanudación inteligente](https://astera.run/guide.html#smart-resume) | Empieza esa siguiente sesión desde un punto de control compacto en lugar de volver a cargar toda la conversación. Desactivada por defecto |
-| [Otros agentes](docs/usage-guide.md#use-the-other-agents) | Las sesiones de Antigravity, Copilot, Grok Build, Kimi Code, Qwen Code, Pi y OpenCode se abren igual, con su propio inicio de sesión, y el Historial muestra sus conversaciones anteriores. La [lista de agentes](docs/usage-guide.md#check-your-agents-in-the-agent-list) indica qué agentes están instalados y listos |
+| [Otros agentes](docs/usage-guide.md#use-the-other-agents) | Las sesiones de Antigravity, Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness y OpenCode se abren igual, con su propio inicio de sesión, y el Historial muestra sus conversaciones anteriores. La [lista de agentes](docs/usage-guide.md#check-your-agents-in-the-agent-list) indica qué agentes están instalados y listos |
 | [Perfiles de modelo](docs/usage-guide.md#start-opencode-on-a-model-profile) | Inicia OpenCode con un modelo de Ollama |
 | [MCP & Skills](https://astera.run/guide.html#mcp-skills) | Configura una vez los servidores MCP y las skills, y compártelos entre tus cuentas |
 | [Perfiles de agente](https://astera.run/guide.html#agent-profiles) | Pon nombre a una forma de trabajar: las cuentas por las que rotar, los servidores MCP compartidos que dejar fuera y cómo se comprueban los permisos |

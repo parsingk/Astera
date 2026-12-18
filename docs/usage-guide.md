@@ -104,7 +104,7 @@ account. If checkpoint creation fails, Astera falls back to ordinary resume.
 ## Use the other agents
 
 Besides Claude Code and Codex, Astera can run Google Antigravity, GitHub Copilot, Grok Build, Kimi Code,
-Qwen Code, Pi and OpenCode, each from its own installed program.
+Qwen Code, Pi, DeepSeek Harness and OpenCode, each from its own installed program.
 
 Antigravity runs on accounts, as Claude Code and Codex do. In the account list of the sidebar, click
 **Add**, choose **Antigravity** and give the account a name. Then start a session on it in a terminal
@@ -157,6 +157,35 @@ Grok Build or Kimi Code has to be set up again in the new account.
 Astera has been tried with these four on a model running on this computer, not on an account of theirs: in
 conversations and terminals, and as the worker, the reviewer and the coordinator of a Run. Signing in, and
 what each one says at a usage limit, have not been checked.
+
+DeepSeek Harness runs on accounts too. Click **Add**, choose **DeepSeek Harness** and give the account a
+name. To sign in, open **Settings → Accounts** and click **Sign in with dsh web** on that account's row: a
+terminal tab named after the account opens in the bottom panel and runs `dsh web`, which opens DeepSeek's
+settings page in your browser. Enter an API key there or sign in with a DeepSeek account, then close the tab.
+A chat that fails because the account is not signed in offers the same button. Each account has its own
+sign-in, settings and conversations in a folder under `.dsh-accounts` in your home folder, and
+**Auto-detect** finds the `.dsh` folder this computer already uses. The settings import copies `AGENTS.md`
+and skills only: model and provider settings can hold API keys, so set those up again in the new account.
+
+- It needs DeepSeek Harness 0.3.0 or later (`npm install -g @deepseek-ai/dsh`). It runs on the Node installed
+  on this computer, not on the one inside Astera, which DeepSeek refuses.
+- When Astera asks before running, a chat and a worker run in DeepSeek's default mode: writing inside the
+  working folder is not asked, and anything else is asked once DeepSeek's sandbox has blocked it. A reviewer
+  always runs read only. On Windows, a command run in that mode changes the permissions of the project folder,
+  and DeepSeek leaves them changed.
+- Its terminal is dsh-tui, a community program you install yourself beside `dsh`
+  (`npm install -g @deepseek-harness-tui/dsh-tui`, 0.21.3 or later). Astera never installs it, and without it a
+  DeepSeek session opens as a chat only. On its first run in an account dsh-tui downloads its own parts with
+  pnpm, and says so when pnpm is missing. It keeps its settings in `.dsh-tui` in your home folder, shared by
+  all your accounts.
+- On Windows dsh-tui runs commands without asking, so Astera opens it there only when **Run agents without
+  permission checks** is on. Otherwise it says so, and you open a chat instead.
+- DeepSeek reports no token counts, so it has no usage bar.
+
+Astera has been tried with DeepSeek Harness 0.3.0-rc.2 and 0.3.0-rc.3 and dsh-tui 0.21.3, without an
+account, on a model standing in for DeepSeek's: chats, approvals and refusals, stopping a turn, reopening a
+past conversation, the errors for a missing key and a usage limit, and the terminal. Signing in, DeepSeek's
+settings page, the first run of dsh-tui, 0.3.0-rc.1, macOS and Linux have not been checked.
 
 OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
 list of the sidebar.
@@ -317,7 +346,7 @@ OpenCode reads Unsupported although you pick the agent itself as the Account. Re
 agent's sessions on a paired Runtime.
 
 Usage here is what a session reports while it runs. Copilot and Grok Build report tokens, Qwen Code and Pi
-only how full the context is, and Antigravity and Kimi Code nothing. Antigravity's remaining
+only how full the context is, and Antigravity, Kimi Code and DeepSeek Harness nothing. Antigravity's remaining
 allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.
 
 ## Schedule work and receive updates
