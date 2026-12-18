@@ -1252,6 +1252,7 @@ export const ja: Catalog = {
   'common.maximize': '最大化',
   'common.restore': '元のサイズに戻す',
   'common.resizeSidebar': 'サイドバーのサイズ変更',
+  'common.resizeHistory': '履歴のサイズ変更',
   'common.or': 'または',
   'common.quitConfirm.title': '閉じて Astera を終了',
   'common.quitConfirm.body':

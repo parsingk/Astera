@@ -1323,6 +1323,7 @@ export const en: Record<keyof typeof ko, string> = {
   'common.maximize': 'Maximize',
   'common.restore': 'Restore',
   'common.resizeSidebar': 'Resize sidebar',
+  'common.resizeHistory': 'Resize history',
   'common.or': 'or',
   'common.quitConfirm.title': 'Close and quit Astera',
   'common.quitConfirm.body':

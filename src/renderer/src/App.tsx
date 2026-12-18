@@ -55,6 +55,7 @@ import { SourceJobModal } from './components/SourceJobModal'
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { RemoteSessionsDialog } from './components/RemoteSessionsDialog'
 import { WorktreePanel } from './components/WorktreePanel'
+import { SidebarSplit } from './components/SidebarSplit'
 import { RunToolbar } from './components/RunToolbar'
 import { RunConfigManager } from './components/RunConfigManager'
 import { BottomPanel } from './components/BottomPanel'
@@ -7483,14 +7484,21 @@ export default function App(): React.JSX.Element {
                 />
               </div>
             ) : (
-              <>
-                <AccountPanel accounts={accounts} agents={agentAccounts} />
-                <WorktreePanel
-                  onStartSession={(p) => {
-                    setNewSessionCwd(p)
-                    setShowNew(true)
-                  }}
-                />
+              // Accounts and worktrees above an edge the person can drag, history below it: a long list above no longer
+              // squeezes history to nothing (SidebarSplit)
+              <SidebarSplit
+                top={
+                  <>
+                    <AccountPanel accounts={accounts} agents={agentAccounts} />
+                    <WorktreePanel
+                      onStartSession={(p) => {
+                        setNewSessionCwd(p)
+                        setShowNew(true)
+                      }}
+                    />
+                  </>
+                }
+              >
                 <HistoryBrowser
                   accounts={accounts}
                   ghostAccounts={ghostAccounts}
@@ -7504,7 +7512,7 @@ export default function App(): React.JSX.Element {
                   agentSessions={acpHostOn}
                   onOpenAgentSession={(tab) => openAcpSession(tab, null)}
                 />
-              </>
+              </SidebarSplit>
             )}
           </aside>
         )}

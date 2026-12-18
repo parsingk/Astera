@@ -1259,6 +1259,7 @@ export const es: Catalog = {
   'common.maximize': 'Maximizar',
   'common.restore': 'Restaurar',
   'common.resizeSidebar': 'Ajustar el ancho de la barra lateral',
+  'common.resizeHistory': 'Ajustar la altura del historial',
   'common.or': 'o',
   'common.quitConfirm.title': 'Cerrar y salir de Astera',
   'common.quitConfirm.body':

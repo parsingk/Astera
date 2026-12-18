@@ -1336,6 +1336,7 @@ export const ko = {
   'common.maximize': '최대화',
   'common.restore': '이전 크기로',
   'common.resizeSidebar': '사이드바 크기 조절',
+  'common.resizeHistory': '히스토리 크기 조절',
   'common.or': '또는',
   // App.tsx — Linux에서만 뜨는 창 닫기 확인. 거기서는 트레이로 숨는 대신 앱이 실제로 종료되고
   // will-quit이 실행 중 세션을 모두 죽인다. 업데이트 설치와 같은 결과이므로 같은 동의를 받는다
