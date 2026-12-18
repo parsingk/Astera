@@ -17,7 +17,14 @@ vi.mock('../core/acp/connection', async (importOriginal) => {
   return { ...actual, openAcpConnection: vi.fn(actual.openAcpConnection) }
 })
 
+// The command is watched as well: what a chat starts DeepSeek Harness in rides on it (DSH_PERMISSION_MODE)
+vi.mock('../core/acp/spawn', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/acp/spawn')>()
+  return { ...actual, resolveAgentCommand: vi.fn(actual.resolveAgentCommand), decidesAskingAtStart: vi.fn(actual.decidesAskingAtStart) }
+})
+
 import { readJournal } from '../core/acpSessions/journal'
+import { decidesAskingAtStart, resolveAgentCommand } from '../core/acp/spawn'
 import { openAcpConnection, type AcpConnection } from '../core/acp/connection'
 import { GROUP_KILL_GRACE_MS, nodeProcFactory } from '../core/sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike, ProcSpawnOptions } from '../core/sessions/proc'
@@ -694,6 +701,29 @@ describe('createAcpSessionManager', () => {
     expect(after.m.record(unticked.id)).toMatchObject({ bypass: false })
     expect(after.m.record(plain.id)).not.toHaveProperty('bypass')
     expect((await onDisk(ticked.id))?.bypass).toBe(true)
+  })
+
+  it('a chat is started asking unless it, or Astera when it has no choice of its own, does not ask', async () => {
+    const { reg } = registered({ turns: [] })
+    const startedWith = async (over: Partial<AcpSessionDeps>, bypassPermissions?: boolean): Promise<unknown> => {
+      vi.mocked(resolveAgentCommand).mockClear()
+      await managerOf([reg], over).m.create({ agentId: AGENT_ID, cwd, ...(bypassPermissions !== undefined ? { bypassPermissions } : {}) }, { callerBoxed: false })
+      return vi.mocked(resolveAgentCommand).mock.calls.at(-1)?.[2]
+    }
+    const manual = { permissionMode: async () => 'manual' as const }
+    // Any other agent: nothing to say at its start
+    expect(await startedWith(manual, true)).toEqual({})
+    const real = vi.mocked(decidesAskingAtStart).getMockImplementation()!
+    vi.mocked(decidesAskingAtStart).mockImplementation(() => true)
+    try {
+      expect(await startedWith(manual)).toEqual({ permission: 'ask' })
+      expect(await startedWith({})).toEqual({ permission: 'skip' })
+      expect(await startedWith({}, false)).toEqual({ permission: 'ask' })
+      expect(await startedWith(manual, true)).toEqual({ permission: 'skip' })
+      expect(await startedWith({ permissionMode: async () => Promise.reject(new Error('damaged')) })).toEqual({ permission: 'ask' })
+    } finally {
+      vi.mocked(decidesAskingAtStart).mockImplementation(real)
+    }
   })
 
   it('a journal marked incomplete stays marked after a Host restart', async () => {

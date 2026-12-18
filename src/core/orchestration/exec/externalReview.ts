@@ -354,7 +354,8 @@ export function createExternalReviews(c: {
       } catch (e) {
         return await fail(`the external reviewer ${name} could not be started: ${agentWords(e instanceof Error ? e.message : String(e))}`)
       }
-      const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform)
+      // A reviewer changes nothing (Ruling E5): one that decides at its start whether it asks starts only reading
+      const resolved = await (ext.resolve ?? resolveAgentCommand)(reviewer, ext.platform, { permission: 'read-only' })
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external reviewer ${name} could not be started: ${resolved.error}`)
       const baseEnv = await ext.env(cwd)

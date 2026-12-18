@@ -8,12 +8,22 @@ import { ensureOnWindowsPath } from '../sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../sessions/installDirPath'
 import type { InstallableCli } from '../install/cliInstall'
 import { COPILOT_APPROVES } from '../agents/copilotAccount'
-import { GROK_APPROVES } from '../agents/homeAgents'
+import { DSH_PERMISSION, GROK_APPROVES } from '../agents/homeAgents'
 import { copilotAcpArgs } from '../agents/copilotSignIn'
 import { isRelativeCommandPath, presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { isPiChat, piArgsOf, piChatStart } from './piAdapter'
 
-const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES, GROK_APPROVES])
+const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES, GROK_APPROVES, DSH_PERMISSION])
+
+/** Whether the agent asks before it acts: a chat or a worker asks unless the person said not to, a reviewer only reads. */
+export type AgentPermission = 'ask' | 'skip' | 'read-only'
+
+/** DeepSeek Harness's sandbox modes (its sandbox README): workspace-write writes in the folder unasked and asks to go
+ *  further, which is how it runs where nobody set one; read-only asks before any write. */
+const DSH_MODES: Readonly<Record<AgentPermission, string>> = { ask: 'workspace-write', skip: 'danger-full-access', 'read-only': 'read-only' }
+
+/** An agent whose start says whether it asks (DeepSeek Harness), which no option of its session changes later. */
+export const decidesAskingAtStart = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): boolean => presetOf(r) === 'deepseek-harness'
 
 /** The environment an external agent gets: `base` without what Astera plants for its own sessions, the parent session's
  *  identity and the Host's own switches, so the agent is never taken for one of them or handed their tokens. NO_BROWSER:
@@ -60,14 +70,17 @@ export type ResolvedCommand = { ok: true; file: string; args: string[]; env?: Re
 export async function resolveAgentCommand(
   r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env'>,
   platform: NodeJS.Platform,
-  o: { ensure?: (name: string) => Promise<void>; resolve?: (name: string) => string | null; exists?: (p: string) => boolean } = {}
+  o: { ensure?: (name: string) => Promise<void>; resolve?: (name: string) => string | null; exists?: (p: string) => boolean; permission?: AgentPermission } = {}
 ): Promise<ResolvedCommand> {
   if (isRelativeCommandPath(r.command))
     return { ok: false, error: `the command ${r.command} is a relative path, which would run from the reviewed folder. Use a name found on PATH or an absolute path.` }
   if (!/[\\/]/.test(r.command)) await (o.ensure ?? ensureFound)(r.command)
   const args = await copilotAcpArgs(r)
-  // Its own settings can let a command run unasked where a sandbox of its own is on
-  const env = presetOf(r) === 'grok' ? { env: { [GROK_APPROVES]: '0' } } : {}
+  // Its own settings can let a command run unasked where a sandbox of its own is on; DeepSeek reads whether it asks from
+  // the environment when it starts, a value of the person's withheld (agentChildEnv) and the registration's refused
+  const preset = presetOf(r)
+  const env: { env?: Record<string, string> } =
+    preset === 'grok' ? { env: { [GROK_APPROVES]: '0' } } : preset === 'deepseek-harness' ? { env: { [DSH_PERMISSION]: DSH_MODES[o.permission ?? 'ask'] } } : {}
   if (platform !== 'win32') return isPiChat(r) ? piChatStart(r.command, piArgsOf(args), platform) : { ok: true, file: r.command, args, ...env }
   let command = r.command
   if (path.win32.isAbsolute(command) && !SHIM_EXTENSIONS.includes(path.win32.extname(command).toLowerCase())) {

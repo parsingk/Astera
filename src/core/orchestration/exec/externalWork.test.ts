@@ -264,6 +264,15 @@ describe('external agent work — the launch gate', () => {
     await until(() => r.dispatch(id).outcome !== undefined || r.task().status === 'blocked', 'the end')
     expect(r.spawned[0].env?.START).toBe('needed')
   })
+  it('starts the agent asking when Astera asks, and not when it does not (DeepSeek Harness reads it at its start)', async () => {
+    for (const [permission, expected] of [['manual', 'ask'], ['yolo', 'skip']] as const) {
+      const seen: unknown[] = []
+      const r = rig({ permission, resolve: async (_a, _p, opts) => (seen.push(opts), { ok: true as const, file: process.execPath, args: [AGENT_JS, 'works'] }) })
+      await r.start()
+      await until(() => seen.length > 0, 'the start')
+      expect(seen, permission).toEqual([{ permission: expected }])
+    }
+  })
   it('passes the Task, Run and Job ids to the gate', async () => {
     const seen: unknown[] = []
     const r = rig({ launch: { check: async (_a, ctx) => (seen.push(ctx), { ok: true as const, env: {}, secretNames: [] }) } })

@@ -512,7 +512,10 @@ export function createExternalWorks(c: {
       await c.setState({ ...s1, dispatches: s1.dispatches.map((x) => (x.id === d.id ? { ...x, specPath, externalAgent: { id: agent.id, name: agent.name } } : x)) })
       log(`task: ${task.title} (${prompt.length} characters of brief)`)
 
-      const resolved = await (ext.resolve ?? resolveAgentCommand)(agent, ext.platform)
+      // An agent that decides at its start whether it asks follows the permission mode as it is now; an unreadable one asks
+      const mode = await ext.permissionMode().catch(() => 'manual' as const)
+      if (dropped()) return
+      const resolved = await (ext.resolve ?? resolveAgentCommand)(agent, ext.platform, { permission: mode === 'yolo' ? 'skip' : 'ask' })
       if (dropped()) return
       if (!resolved.ok) return await fail(`the external agent ${name} could not be started: ${resolved.error}`)
       const baseEnv = await ext.env(d.cwd)

@@ -143,6 +143,7 @@ interface RigOpts {
 }
 
 function rig(o: RigOpts = {}) {
+  const resolvedWith: unknown[] = []
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-extreview-'))
   dirs.push(dir)
   const implCwd = path.join(dir, 'tree')
@@ -284,7 +285,8 @@ function rig(o: RigOpts = {}) {
     launch: o.launch ?? { check: async () => ({ ok: true as const, env: {}, secretNames: [] }) },
     ...(o.versionCheck ? { versionCheck: o.versionCheck } : {}),
     ...(o.modelProfiles ? { modelProfiles: o.modelProfiles } : {}),
-    resolve: async (r, platform) => {
+    resolve: async (r, platform, opts) => {
+      resolvedWith.push(opts)
       if (r.command !== REVIEWER.command && r.command !== o.fakeCommand) return resolveAgentCommand(r, platform, { ensure: async () => {} })
       return {
         ok: true,
@@ -329,6 +331,7 @@ function rig(o: RigOpts = {}) {
     startWorker,
     handled,
     spawned,
+    resolvedWith,
     kills,
     repairs,
     acpLines,
@@ -850,6 +853,12 @@ describe('createReviewStarter with an external reviewer', () => {
     await h.run()
     expect(h.spawned[0].env?.MY_API_KEY).toBe('sk-test-12345678')
     expect(versionEnv?.MY_API_KEY).toBe('sk-test-12345678')
+  })
+
+  it('starts the reviewer only reading, whatever Astera\u2019s permission mode (DeepSeek Harness reads it at its start)', async () => {
+    const h = rig()
+    await h.run()
+    expect(h.resolvedWith).toEqual([{ permission: 'read-only' }])
   })
 
   it("gives the review the variables its start needs, over the registration's", async () => {

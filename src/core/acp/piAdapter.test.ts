@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PI_ASK_EXTENSION } from './piAsk'
 import { piAskFile, piBashDir, usePiAdapter } from './piAdapter'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
+import { envNameProblem } from '../agents/registrationEnv'
 
 let dir: string
 let script: string
@@ -82,6 +83,25 @@ describe('a chat with Pi', () => {
     // Pi on its own runs every tool unasked, so a chat with it goes through the adapter however its arguments were written
     for (const r of [{ ...PI, args: ['--model', 'm', 'acp'] }, { ...PI, args: ['--model', 'm'] }, { command: 'pi', args: ['acp', '--model', 'm'] }])
       expect(await resolveAgentCommand(r, 'linux', noEnsure), JSON.stringify(r)).toMatchObject({ ok: true, file: process.execPath, env: { ASTERA_PI_ARGS: expect.stringMatching(/"-e",.*"--model","m"\]$/) } })
+  })
+})
+
+// DeepSeek Harness reads whether it asks from DSH_PERMISSION_MODE when it starts, and nothing else (its sandbox README)
+describe('a start of DeepSeek Harness', () => {
+  const DSH = { command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' as const, env: [] }
+  it('asks before acting unless told not to, and a review only reads', async () => {
+    expect(await resolveAgentCommand(DSH, 'linux', noEnsure)).toEqual({ ok: true, file: 'dsh', args: DSH.args, env: { DSH_PERMISSION_MODE: 'workspace-write' } })
+    expect(await resolveAgentCommand(DSH, 'linux', { ...noEnsure, permission: 'ask' })).toMatchObject({ env: { DSH_PERMISSION_MODE: 'workspace-write' } })
+    expect(await resolveAgentCommand(DSH, 'linux', { ...noEnsure, permission: 'skip' })).toMatchObject({ env: { DSH_PERMISSION_MODE: 'danger-full-access' } })
+    expect(await resolveAgentCommand(DSH, 'win32', { ...noEnsure, permission: 'read-only', resolve: () => 'C:/npm/dsh.cmd' })).toMatchObject({ ok: true, env: { DSH_PERMISSION_MODE: 'read-only' } })
+  })
+  it('takes none from the environment it is started in, nor from its registration', async () => {
+    expect(agentChildEnv({ DSH_PERMISSION_MODE: 'danger-full-access', A: 'b' }, 'linux')).toEqual({ A: 'b', NO_BROWSER: 'true' })
+    expect(envNameProblem('DSH_PERMISSION_MODE')).toBe('reserved')
+    expect(envNameProblem('dsh_permission_mode')).toBe('reserved')
+  })
+  it('is no business of any other agent', async () => {
+    expect(await resolveAgentCommand({ command: 'gemini', args: ['--acp'] }, 'linux', { ...noEnsure, permission: 'read-only' })).toEqual({ ok: true, file: 'gemini', args: ['--acp'] })
   })
 })
 

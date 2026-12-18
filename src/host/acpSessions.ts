@@ -69,7 +69,7 @@ import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { AcpFailure, redactAgentText, watchExit } from '../core/acp/shared'
 import { dialectOf, withheldCommandIn, type AcpDialect } from '../core/acp/dialect'
-import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
+import { agentChildEnv, decidesAskingAtStart, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion } from '../core/acp/version'
 import { launchRefusalError, type LaunchCheck, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
@@ -923,7 +923,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
    *  `modelProfile`: the one a create names, refused here after the registration. `reopen`: a checkpoint restart's, the
    *  binding of the session it is made from (startable). `ctx`: what the launch gate is asked with, the id the new session
    *  will have (ruling R16). */
-  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen; ctx?: LaunchContext } = {}): Promise<Prepared> {
+  async function prepare(agentId: string, cwd: string, callerBoxed: boolean, o: { modelProfile?: string; reopen?: Reopen; ctx?: LaunchContext; bypass?: boolean } = {}): Promise<Prepared> {
     await refuseUnsandboxed(callerBoxed)
     const registration = await registrationOf(agentId)
     if (registration === undefined) throw coded(`no agent is registered as ${agentId}`, 'NOT_FOUND')
@@ -931,7 +931,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     return startable(registration, cwd, {
       ...(model !== undefined ? { model } : {}),
       ...(o.reopen !== undefined ? { reopen: o.reopen } : {}),
-      ...(o.ctx !== undefined ? { ctx: o.ctx } : {})
+      ...(o.ctx !== undefined ? { ctx: o.ctx } : {}),
+      ...(o.bypass !== undefined ? { bypass: o.bypass } : {})
     })
   }
 
@@ -960,7 +961,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
   async function startable(
     registration: ExternalReviewer,
     cwd: string,
-    o: { store?: AgentHistoryStore; model?: ModelProfileStart; reopen?: Reopen; ctx?: LaunchContext; admitted?: Admitted } = {}
+    o: { store?: AgentHistoryStore; model?: ModelProfileStart; reopen?: Reopen; ctx?: LaunchContext; admitted?: Admitted; bypass?: boolean } = {}
   ): Promise<Prepared> {
     const { store } = o
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
@@ -987,7 +988,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       model = reopened.start
       modelBinding = reopened.binding
     }
-    const resolved = await resolveAgentCommand(registration, d.platform)
+    // An agent that decides at its start whether it asks: the chat's own choice, else Astera's mode as it is now (read
+    // for no other agent, whose asking `permission` decides at each request)
+    const skips = !decidesAskingAtStart(registration) ? undefined : typeof o.bypass === 'boolean' ? o.bypass : (await appMode()) === 'yolo'
+    const resolved = await resolveAgentCommand(registration, d.platform, skips === undefined ? {} : { permission: skips ? 'skip' : 'ask' })
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     // The registration's env over agentChildEnv's, before the model profile's inline config
     const env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, d.platform), allowed.env, d.platform), ...resolved.env }
@@ -1175,6 +1179,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const p = await startable(registration, o.cwd, {
         ctx: { sessionId: id },
         store: conversation.store,
+        ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(last?.binding !== undefined ? { reopen: { binding: last.binding, accept: o.acceptModelChange === true } } : {})
       })
@@ -1649,7 +1654,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const open = reopenOf(s.rec)
       // A record without one (or with one an edit spoiled) resumes as it always has, on OpenCode's own settings
       const binding = modelBindingOf(s.rec.modelBinding)
-      const p = await startable(registration, s.rec.cwd, { admitted, ...(binding !== undefined ? { reopen: { binding, accept } } : {}) })
+      const p = await startable(registration, s.rec.cwd, { admitted, ...(typeof s.rec.bypass === 'boolean' ? { bypass: s.rec.bypass } : {}), ...(binding !== undefined ? { reopen: { binding, accept } } : {}) })
       if (disposed) throw shuttingDown()
       if (s.stopAsked) throw stopped()
       // No second agent on the agent's session while the last one may still run it (spec 12.1): a cancel that did not
@@ -1750,7 +1755,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       const old = s.rec
       const binding = modelBindingOf(old.modelBinding)
       const nextId = freshSessionId()
-      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, { ...(binding !== undefined ? { reopen: { binding, accept } } : {}), ctx: { sessionId: nextId } })
+      const p = await prepare(old.agent.instanceId, old.cwd, callerBoxed, { ...(binding !== undefined ? { reopen: { binding, accept } } : {}), ...(typeof old.bypass === 'boolean' ? { bypass: old.bypass } : {}), ctx: { sessionId: nextId } })
       goOn()
       const turns = await turnsOf(s)
       goOn()
@@ -1872,7 +1877,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       if (disposed) throw new Error('the ACP session manager has been disposed')
       if (o.conversation !== undefined) return createOnConversation(o, o.conversation, c.callerBoxed)
       const id = freshSessionId()
-      const p = await prepare(o.agentId, o.cwd, c.callerBoxed, { ...(o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}), ctx: { sessionId: id } })
+      const p = await prepare(o.agentId, o.cwd, c.callerBoxed, { ...(o.modelProfile !== undefined ? { modelProfile: o.modelProfile } : {}), ...(o.bypassPermissions !== undefined ? { bypass: o.bypassPermissions } : {}), ctx: { sessionId: id } })
       return startNew(o, p, undefined, undefined, id)
     },
 
