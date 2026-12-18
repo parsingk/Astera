@@ -183,6 +183,8 @@ const LOG_TEXT_MAX = 200
 /** Updates that arrive before session/new has answered (the response and the next line can come in one read), held to be
  *  matched against its session id; past this many they are dropped. */
 const EARLY_UPDATES_MAX = 256
+/** The tool calls a session remembers for the permission requests that name one by its id alone. */
+const TOOL_CALLS_KEPT = 500
 
 type EndReport = Parameters<NonNullable<AcpConnectionOptions['onEnd']>>[0]
 
@@ -356,6 +358,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   const entries = a.mcpServers ?? []
   // The env values go before the cut: a value that crosses the cut would leave its first part in the text
   const agentFailure = (e: JsonRpcError): AcpFailure => new AcpFailure('agent-error', redactAgentText(scrubEnv(whyOf(e), entries), ERROR_TEXT_MAX), undefined, e.code)
+  /** An error answer that says nobody is signed in in the words of the agent's dialect, which gives it no code of its own. */
+  const saysSignIn = (e: unknown): e is AcpFailure => e instanceof AcpFailure && e.kind === 'agent-error' && dialect?.signIn?.test(e.message) === true
+  const signIn = (e: unknown): e is AcpFailure => (e instanceof AcpFailure && e.kind === 'agent-error' && e.agentCode === SIGN_IN) || saysSignIn(e)
 
   /** A request whose failure is an AcpFailure: the end of the connection, a timeout, the agent's error answer. A timeout
    *  here ends nothing: openAcpConnection disposes on any failure, and a later call's timeout leaves the connection open. */
@@ -405,6 +410,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       return
     }
     if (dialect?.update) u = dialect.update(u as AcpUpdate['update'])
+    remember(u)
     if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) {
       options = configOptionsOf(u.configOptions)
       if (dialect !== undefined) u = { ...u, configOptions: shown() }
@@ -462,13 +468,29 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     deliver(p, u, replaying)
   })
 
+  /** What each tool call of the session said of itself, by its id, the newest TOOL_CALLS_KEPT: an agent may ask about one by
+   *  its id alone (DeepSeek Harness), and the asking reads what it was. */
+  const toolCalls = new Map<string, Record<string, unknown>>()
+  function remember(u: Record<string, unknown>): void {
+    if ((u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') || typeof u.toolCallId !== 'string') return
+    const said = Object.fromEntries(['title', 'kind', 'locations'].filter((k) => u[k] !== undefined && u[k] !== null).map((k) => [k, u[k]]))
+    const known = toolCalls.get(u.toolCallId)
+    toolCalls.delete(u.toolCallId)
+    toolCalls.set(u.toolCallId, { ...known, ...said })
+    if (toolCalls.size > TOOL_CALLS_KEPT) toolCalls.delete(toolCalls.keys().next().value as string)
+  }
+
   function permission(params: unknown, id: string | number): Promise<unknown> {
     const given = obj(params)
     if (sessionId === null || given?.sessionId !== sessionId) {
       log('refused a permission request for another session')
       throw new JsonRpcError(INVALID_PARAMS, 'unknown session')
     }
-    const p = dialect?.permission?.(given) ?? given
+    // What the request leaves out of its tool call is what that tool call said of itself; what it says stands
+    const asked = obj(given.toolCall)
+    const known = typeof asked?.toolCallId === 'string' ? toolCalls.get(asked.toolCallId) : undefined
+    const filled = known !== undefined && asked !== undefined ? { ...given, toolCall: { ...known, ...asked } } : given
+    const p = dialect?.permission?.(filled) ?? filled
     const tc = obj(p.toolCall)
     const toolCallId = str(tc?.toolCallId)
     const title = str(tc?.title)
@@ -600,14 +622,14 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         // An agent that takes no MCP servers answers its own error: the same open once more without them. A sign-in
         // failure is not that, and neither is a timeout or the end of the process. Nothing of the first answer is logged:
         // it may echo the env it was handed
-        if (entries.length === 0 || !(e instanceof AcpFailure) || e.kind !== 'agent-error' || e.agentCode === SIGN_IN) throw e
+        if (entries.length === 0 || !(e instanceof AcpFailure) || e.kind !== 'agent-error' || signIn(e)) throw e
         await sendOpen([])
         log('the agent refused the Astera tools; opened without them')
         tools = 'refused'
       }
     } catch (e) {
       // The agent's own words, whichever request opened the session; the guidance sentence is the session layer's
-      if (e instanceof AcpFailure && e.kind === 'agent-error' && e.agentCode === SIGN_IN) throw new AcpFailure('sign-in', e.message)
+      if (signIn(e)) throw new AcpFailure('sign-in', e.message)
       throw e
     }
     if (terminal) throw terminal
@@ -636,7 +658,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         } catch (e) {
           if (e instanceof JsonRpcError) {
             settle('answered')
-            throw agentFailure(e)
+            const f = agentFailure(e)
+            throw saysSignIn(f) ? new AcpFailure('sign-in', f.message) : f
           }
           settle('ended')
           if (terminal) throw terminal

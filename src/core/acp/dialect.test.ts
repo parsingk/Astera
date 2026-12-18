@@ -155,3 +155,39 @@ describe('the Pi dialect', () => {
     }
   })
 })
+
+// DeepSeek Harness 0.3.0-rc.2 titles a tool call by the tool's name and calls every kind `other` (measured 2026-12-18); the
+// tools and their inputs are those of its tool catalog
+describe('the DeepSeek Harness dialect', () => {
+  const dsh = dialectOf('deepseek-harness')!
+  const call = (title: string, rawInput: Record<string, unknown>) => dsh.update!({ sessionUpdate: 'tool_call', toolCallId: 'c', title, kind: 'other', status: 'in_progress', rawInput })
+
+  it('holds nothing back: its mode is set when it starts', () => {
+    expect(dsh.held).toEqual([])
+    expect(dsh.withheldCommands).toEqual([])
+  })
+  it('names a command by its text, a file by its path and a search by its pattern', () => {
+    expect(call('pwsh', { command: 'Set-Content -Path e.txt -Value x', description: 'run it' })).toMatchObject({ title: 'Set-Content -Path e.txt -Value x', kind: 'execute' })
+    expect(call('bash', { command: 'git status --short' })).toMatchObject({ title: 'git status --short', kind: 'execute' })
+    for (const tool of ['write', 'edit']) expect(call(tool, { file_path: 'b.txt', content: 'x' }), tool).toMatchObject({ title: 'b.txt', kind: 'edit', locations: [{ path: 'b.txt' }] })
+    expect(call('read', { file_path: 'a.txt' })).toMatchObject({ title: 'a.txt', kind: 'read', locations: [{ path: 'a.txt' }] })
+    for (const tool of ['grep', 'glob']) expect(call(tool, { pattern: 'TODO', path: 'src' }), tool).toMatchObject({ title: 'TODO', kind: 'search' })
+    expect(call('web_fetch', { url: 'https://example.com' })).toMatchObject({ title: 'https://example.com', kind: 'fetch' })
+    expect(call('apply_patch', { input: '*** Begin Patch' })).toMatchObject({ title: 'apply_patch', kind: 'edit' })
+  })
+  it('adds the reason it gave for asking more than the sandbox allows', () => {
+    expect(call('pwsh', { command: 'Set-Content -Path f.txt -Value x', sandbox_permissions: 'danger-full-access', justification: 'The sandbox blocked this.' }).title).toBe('Set-Content -Path f.txt -Value x: The sandbox blocked this.')
+  })
+  it('leaves a tool it does not know, a title that is already words, and every other update as they are', () => {
+    const other = { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'todo_write', kind: 'other', status: 'in_progress', rawInput: { todos: [] } }
+    expect(dsh.update!(other)).toEqual(other)
+    const done = { sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed' }
+    expect(dsh.update!(done)).toEqual(done)
+    const chunk = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'pwsh' } }
+    expect(dsh.update!(chunk)).toEqual(chunk)
+  })
+  it('reads a missing key as a sign-in, and a limit as none', () => {
+    expect(dsh.signIn!.test('Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service')).toBe(true)
+    expect(dsh.signIn!.test('Internal error: turn failed: 429: {"message":"You have exceeded your usage limit."}')).toBe(false)
+  })
+})

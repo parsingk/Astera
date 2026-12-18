@@ -8,7 +8,7 @@ import type { ProcLike } from '../sessions/proc'
 import { agentErrorOf } from '../agents/errors'
 import { JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { AcpFailure } from './shared'
-import type { HandshakeFacts } from './handshake'
+import { parseInitialize, type HandshakeFacts } from './handshake'
 import { dialectOf } from './dialect'
 import { openAcpConnection, pastOpenOf, promptBlocksOf, type AcpConnection, type AcpConnectionOptions, type AcpOpen, type AcpPermissionAsk, type AcpPermissionOutcome, type AcpUpdate } from './connection'
 import { fakeAgent, recorded, type FakeScenario } from './__fixtures__/fakeAcpV1.js'
@@ -553,6 +553,60 @@ describe('a permission in an agent\'s own words', () => {
   })
 })
 
+// DeepSeek Harness names only the tool call in its request (measured, 0.3.0-rc.2): what it asks about is in the tool_call sent
+// just before under the same id
+describe('a permission that names only its tool call', () => {
+  const ESCALATION = { sessionUpdate: 'tool_call', toolCallId: 'call_1', title: 'write', kind: 'other', status: 'in_progress', rawInput: { file_path: 'd-allow.txt', content: 'hi\n', sandbox_permissions: 'danger-full-access', justification: 'The sandbox blocked this, so it needs wider access.' } }
+  const DSH_OPTIONS = [{ optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }]
+
+  it('is filled from the tool call before it, for any agent', async () => {
+    const { c, asks } = await start({ turns: [[{ update: { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Edit a.txt', kind: 'edit', status: 'pending', locations: [{ path: 'a.txt' }] } }, { permission: { toolCall: { toolCallId: 'c1' }, options: OPTIONS } }, { stop: 'end_turn' }]] })
+    await bounded(c.prompt('go'))
+    expect(asks[0].toolCall).toEqual({ toolCallId: 'c1', title: 'Edit a.txt', kind: 'edit', paths: ['a.txt'] })
+  })
+
+  it('keeps what the request itself says, and fills nothing from another tool call', async () => {
+    const { c, asks } = await start({ turns: [[
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Edit a.txt', kind: 'edit', status: 'pending' } },
+      { permission: { toolCall: { toolCallId: 'c1', title: 'Edit b.txt' }, options: OPTIONS } },
+      { permission: { toolCall: { toolCallId: 'c2' }, options: OPTIONS } },
+      { stop: 'end_turn' }
+    ]] })
+    await bounded(c.prompt('go'))
+    expect(asks.map((a) => a.toolCall)).toEqual([{ toolCallId: 'c1', title: 'Edit b.txt', kind: 'edit' }, { toolCallId: 'c2' }])
+  })
+
+  it('reads as what DeepSeek asks to do, with the reason it gave', async () => {
+    const { c, asks } = await start({ turns: [[{ update: ESCALATION }, { permission: { toolCall: { toolCallId: 'call_1' }, options: DSH_OPTIONS } }, { stop: 'end_turn' }]] }, { dialect: dialectOf('deepseek-harness')! })
+    await bounded(c.prompt('go'))
+    expect(asks[0].toolCall).toEqual({ toolCallId: 'call_1', title: 'd-allow.txt: The sandbox blocked this, so it needs wider access.', kind: 'edit', paths: ['d-allow.txt'] })
+    expect(asks[0].options.map((o) => o.optionId)).toEqual(['allow-once', 'reject-once'])
+  })
+})
+
+// DeepSeek Harness answers a turn with no key with -32603 and offers no sign-in method (measured, 0.3.0-rc.3)
+describe('a sign-in an agent says in its own words', () => {
+  const NO_KEY = { code: -32603, message: 'Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment' }
+  const dsh = { dialect: dialectOf('deepseek-harness')! }
+
+  it('is a sign-in at a prompt and at the open, and the next turn still runs', async () => {
+    const { c } = await start({ turns: [[{ promptError: NO_KEY }], [{ stop: 'end_turn' }]] }, dsh)
+    const f = await failureOf(c.prompt('go'))
+    expect(f.kind).toBe('sign-in')
+    expect(f.message).toContain('no API key for provider route')
+    expect(await bounded(c.prompt('again'))).toEqual({ stopReason: 'end_turn' })
+    expect((await failureOf(launch({ newSession: { error: NO_KEY }, turns: [] }, dsh).opening)).kind).toBe('sign-in')
+  })
+
+  it('is no sign-in for a limit, nor for an agent without that dialect', async () => {
+    const limit = { code: -32603, message: 'Internal error: turn failed: 429: {"message":"You have exceeded your usage limit. Resets in 3h.","type":"rate_limit","code":"rate_limit_exceeded"}' }
+    const { c } = await start({ turns: [[{ promptError: limit }]] }, dsh)
+    expect((await failureOf(c.prompt('go'))).kind).toBe('agent-error')
+    const plain = await start({ turns: [[{ promptError: NO_KEY }]] })
+    expect((await failureOf(plain.c.prompt('go'))).kind).toBe('agent-error')
+  })
+})
+
 describe('openAcpConnection by session/load and session/resume', () => {
   it('load replays history as replaying updates, then later updates are live', async () => {
     const shown: HandshakeFacts[] = []
@@ -638,6 +692,9 @@ describe('openAcpConnection by session/load and session/resume', () => {
     expect(pastOpenOf({ loadSession: true, sessionCapabilities: { resume: true, close: false, list: false, fork: false } }, 'x')).toEqual({ kind: 'load', providerSessionId: 'x' })
     expect(pastOpenOf({ loadSession: false, sessionCapabilities: { resume: true, close: false, list: false, fork: false } }, 'x')).toEqual({ kind: 'resume', providerSessionId: 'x' })
     expect(() => pastOpenOf({ loadSession: false, sessionCapabilities: { resume: false, close: false, list: false, fork: false } }, 'x')).toThrow(AcpFailure)
+    // DeepSeek Harness 0.3.0-rc.2's initialize: no loadSession, a resume
+    const dsh = parseInitialize({ protocolVersion: 1, agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' }, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: false, audio: false, embeddedContext: false }, sessionCapabilities: { close: {}, list: {}, resume: {} } }, authMethods: [] })
+    expect(pastOpenOf(dsh, 'x')).toEqual({ kind: 'resume', providerSessionId: 'x' })
   })
 
   it('a checkHandshake throw refuses after initialize and sends no session request', async () => {

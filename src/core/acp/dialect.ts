@@ -6,6 +6,7 @@
 // Copilot's is measured on Copilot CLI 1.0.128 and 1.0.106 (2026-12-16). Which of its commands switch it to approving by
 // itself, and where a command's exit code is, are also how Orca reads it (github.com/stablyai/orca, MIT). The others were
 // measured on 2026-12-17: Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen Code 0.30.5, Pi 1.10.0 through pi-acp 0.0.36.
+// DeepSeek Harness was measured on 0.3.0-rc.2 and rc.3 on 2026-12-18; the words it signs in with are Orca's (DSH_AUTH_PATTERN).
 import type { PresetKey } from '../settings/externalReviewers'
 import type { AcpCommand, AcpConfigOption, AcpUpdate } from './connection'
 import { PI_ASK_CHOICES, PI_ASK_TITLE, PI_SHELL_TOOLS } from './piAsk'
@@ -32,6 +33,8 @@ export interface AcpDialect {
   errorIn?(u: AcpUpdate['update']): string | undefined
   /** What it says by itself when a declined request ends its turn: no word of the model's. */
   declinedNotice?: string
+  /** The words of an error it answers when nobody is signed in, for one that says so with no code of its own. */
+  signIn?: RegExp
 }
 
 const COPILOT_MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
@@ -112,6 +115,34 @@ function grokUsage({ _meta }: Record<string, unknown>): unknown {
   return isObj(u) ? { ...u, thoughtTokens: u.reasoningTokens, cachedWriteTokens: u.cacheCreationTokens } : undefined
 }
 
+/** Its tools (its tool catalog), by what they do and by the input that says what they do it to. */
+const DSH_TOOLS: Readonly<Record<string, { kind: string; by?: string }>> = {
+  bash: { kind: 'execute', by: 'command' },
+  pwsh: { kind: 'execute', by: 'command' },
+  write: { kind: 'edit', by: 'file_path' },
+  edit: { kind: 'edit', by: 'file_path' },
+  apply_patch: { kind: 'edit' },
+  read: { kind: 'read', by: 'file_path' },
+  read_image: { kind: 'read', by: 'file_path' },
+  grep: { kind: 'search', by: 'pattern' },
+  glob: { kind: 'search', by: 'pattern' },
+  web_fetch: { kind: 'fetch', by: 'url' }
+}
+const DSH_FILE = 'file_path'
+
+/** DeepSeek titles a call by its tool's name and calls every kind `other`; a call it makes again to be let out of its sandbox
+ *  carries the reason as `justification`. */
+function dshUpdate(u: AcpUpdate['update']): AcpUpdate['update'] {
+  if (u.sessionUpdate !== 'tool_call' || typeof u.title !== 'string' || !isObj(u.rawInput)) return u
+  const tool = Object.hasOwn(DSH_TOOLS, u.title) ? DSH_TOOLS[u.title] : undefined
+  if (tool === undefined) return u
+  const input = u.rawInput
+  const what = tool.by !== undefined && typeof input[tool.by] === 'string' && input[tool.by] !== '' ? (input[tool.by] as string) : u.title
+  const why = typeof input.justification === 'string' && input.justification !== '' ? `: ${input.justification}` : ''
+  const file = tool.by === DSH_FILE && what !== u.title && u.locations === undefined ? { locations: [{ path: what }] } : {}
+  return { ...u, title: what + why, kind: tool.kind, ...file }
+}
+
 const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
   copilot: {
     held: [
@@ -141,7 +172,14 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
     update: failedExit((o) => o.exitCode),
     permission: sessionOnly(() => false)
   },
-  pi: { held: [], withheldCommands: [], permission: piPermission }
+  pi: { held: [], withheldCommands: [], permission: piPermission },
+  // Whether it asks is the mode it starts in (DSH_PERMISSION_MODE, spawn.ts), which none of its options or commands sets
+  'deepseek-harness': {
+    held: [],
+    withheldCommands: [],
+    update: dshUpdate,
+    signIn: /no api key for provider route|deepseek_api_key|api key.*missing|unauthorized|authentication required|invalid api key|not signed in/i
+  }
 }
 
 export const dialectOf = (preset: PresetKey | null): AcpDialect | undefined => (preset === null ? undefined : DIALECTS[preset])
