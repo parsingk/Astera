@@ -51,7 +51,8 @@ describe('agentHistorySources', () => {
     ['grok', '.grok', 'sessions', ['F%3A%5Cwork/id/summary.json', 'F%3A%5Cwork/id/updates.jsonl'], ['F%3A%5Cwork/id/summary.json.lock', 'session_search.sqlite']],
     ['kimi', '.kimi-code', 'sessions', ['wd_w/session_1/state.json', 'wd_w/session_1/agents/main/wire.jsonl'], ['wd_w/session_1/logs/x.log']],
     ['qwen', '.qwen', 'projects', ['f--w/chats/id.jsonl', 'f--w/chats/id.title.json'], ['f--w/chats/id.runtime.json', 'f--w/memory/a.jsonl']],
-    ['pi', path.join('.pi', 'agent'), 'sessions', ['--w--/t_id.jsonl'], ['--w--/t_id.jsonl.tmp']]
+    ['pi', path.join('.pi', 'agent'), 'sessions', ['--w--/t_id.jsonl'], ['--w--/t_id.jsonl.tmp']],
+    ['deepseek-harness', '.dsh', 'sessions', ['--F-w--/id/session.v4.jsonl.zstd', '--F-w--/id/session.jsonl'], ['--F-w--/id/session.v4.jsonl.zstd.tmp', '--F-w--/id/meta.json']]
   ] as const)('watches what %s keeps, for the PC and for each account folder', (kind, own, folder, yes, no) => {
     const dir = path.join('/h', 'me', `.${kind}-accounts`, 'work')
     const s = agentHistorySources({ env: {}, homedir: path.join('/h', 'me'), platform: 'linux', accountDirs: { [kind]: [dir] } }).filter((x) => x.kind === kind)

@@ -20,6 +20,7 @@ const AGENT_OF_STORE: Record<AgentHistoryStore, PresetKey> = {
   kimi: 'kimi',
   qwen: 'qwen',
   pi: 'pi',
+  dsh: 'deepseek-harness',
   'opencode-v1': 'opencode',
   'opencode-v2': 'opencode'
 }

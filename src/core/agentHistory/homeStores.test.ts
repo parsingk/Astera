@@ -1,10 +1,12 @@
 // The stores of the agents whose whole state is one folder, as each left them on 2026-12-17: Grok Build 1.0.112 and 2.0.21,
-// Kimi Code 2.10.1, Qwen Code 0.30.5, Pi 1.10.0. Copilot's is in copilotStore.test.ts.
+// Kimi Code 2.10.1, Qwen Code 0.30.5, Pi 1.10.0, and DeepSeek Harness 0.3.0-rc.2 on 2026-12-18. Copilot's is in
+// copilotStore.test.ts.
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import * as zlib from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { HOME_STORES, homeLastAnswer, readHomeTranscript } from './homeStores'
 
@@ -172,11 +174,68 @@ describe('Grok Build', () => {
   })
 })
 
+// DeepSeek Harness 0.3.0-rc.2 (measured 2026-12-18): `<home>/sessions/<folder>/<id>/session.v4.jsonl.zstd`, events appended as
+// zstd frames, the newest generation the one read (its persistence README)
+describe('DeepSeek Harness', () => {
+  const DID = 'b22754b4-3b34-4497-b8a7-e48dea1aa51c'
+  const dir = (id = DID): string => `sessions/--F-work--/${id}`
+  const head = (more: Record<string, unknown> = {}): unknown => ({ type: 'session', version: 4, id: DID, createdAt: Date.parse(AT), cwd: 'F:\\work\\쿠폰', isSeeded: false, delegationDepth: 0, ...more })
+  const user = (text: string, kind = 'user', seq = 8): unknown => ({ type: 'user/message', seq, time: Date.parse(AT), data: { content: [{ type: 'text', text }], source: { kind }, role: 'user', id: `u${seq}` }, surfaceOp: 'append' })
+  const answer = (content: unknown[], seq = 14): unknown => ({ type: 'assistant/message', seq, time: Date.parse(AT), data: { turn: 1, step: 1, message: { role: 'assistant', content, source: { kind: 'model' }, id: `a${seq}` } } })
+  const title = (t: string, seq = 13): unknown => ({ type: 'session/title', seq, time: Date.parse(AT), data: { title: t, messageSeqs: [8], source: { kind: 'fallback' } } })
+  /** Each event a frame of its own, as DeepSeek appends them. */
+  const zstd = (list: unknown[]): Buffer => Buffer.concat(list.map((e) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(e) + '\n'))))
+  function putZ(rel: string, data: Buffer, at = AT): void {
+    const file = path.join(home, ...rel.split('/'))
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, data)
+    fs.utimesSync(file, new Date(at), new Date(at))
+  }
+  const ROW = { kind: 'deepseek-harness', store: 'dsh', id: DID, title: 'Fix the coupon', folder: 'F:\\work\\쿠폰', updatedAt: AT }
+  const runtime = user('<system-reminder>Current working directory</system-reminder>', 'runtime-context', 9)
+
+  it('lists what was asked, by its last title, and leaves out a sub-agent\u2019s and one nothing was asked in', async () => {
+    putZ(`${dir()}/session.v4.jsonl.zstd`, zstd([head(), { type: 'turn/start', seq: 4, data: { turn: 1 } }, user('WRITE d-allow.txt hi'), runtime, title('first'), title('Fix the coupon', 15)]))
+    putZ(`${dir('11111111-2222-4333-8444-555555555555')}/session.v4.jsonl.zstd`, zstd([head({ id: '11111111-2222-4333-8444-555555555555', origin: 'subagent', delegationDepth: 1 }), user('look')]))
+    putZ(`${dir('22222222-2222-4333-8444-555555555555')}/session.v4.jsonl.zstd`, zstd([head({ id: '22222222-2222-4333-8444-555555555555', delegationDepth: 2 }), user('look')]))
+    putZ(`${dir('33333333-2222-4333-8444-555555555555')}/session.v4.jsonl.zstd`, zstd([head({ id: '33333333-2222-4333-8444-555555555555' }), runtime]))
+    expect(await HOME_STORES['deepseek-harness'].list(home)).toEqual([ROW])
+  })
+
+  it('is named by what was first asked until it has a title', async () => {
+    putZ(`${dir()}/session.v4.jsonl.zstd`, zstd([head(), runtime, user('Fix the\ncoupon')]))
+    expect(await HOME_STORES['deepseek-harness'].list(home)).toEqual([ROW])
+  })
+
+  it('reads the person\u2019s words and the answers, without what DeepSeek put in or a tool call', async () => {
+    putZ(`${dir()}/session.v4.jsonl.zstd`, zstd([head(), user('one'), runtime, answer([{ type: 'tool-call', id: 'c', name: 'write', arguments: '{}' }]), answer([{ type: 'text', text: 'answer ' }], 26), user('two', 'user', 30), answer([{ type: 'text', text: 'last' }], 40)]))
+    expect(await said('deepseek-harness', DID)).toEqual(['user: one', 'assistant: answer', 'user: two', 'assistant: last'])
+    expect(await homeLastAnswer('deepseek-harness', home, DID)).toBe('last')
+  })
+
+  it('reads what came before a frame half written', async () => {
+    const whole = zstd([head(), user('one'), answer([{ type: 'text', text: 'first' }])])
+    const tail = zlib.zstdCompressSync(Buffer.from(JSON.stringify(user('two', 'user', 30)) + '\n'))
+    putZ(`${dir()}/session.v4.jsonl.zstd`, Buffer.concat([whole, tail.subarray(0, tail.length - 4)]))
+    expect(await said('deepseek-harness', DID)).toEqual(['user: one', 'assistant: first'])
+    expect(await HOME_STORES['deepseek-harness'].list(home)).toEqual([{ ...ROW, title: 'one' }])
+  })
+
+  it('reads its newest generation, uncompressed too, and none from a newer DeepSeek', async () => {
+    putZ(`${dir()}/session.jsonl`, Buffer.from(lines([head({ version: 0 }), user('old')])))
+    putZ(`${dir()}/session.v4.jsonl`, Buffer.from(lines([head(), user('Fix the coupon')])))
+    expect(await HOME_STORES['deepseek-harness'].list(home)).toEqual([ROW])
+    putZ(`${dir()}/session.v5.jsonl.zstd`, zstd([head({ version: 5 }), user('new')]))
+    expect(await HOME_STORES['deepseek-harness'].list(home)).toEqual([])
+    expect(await said('deepseek-harness', DID)).toEqual([])
+  })
+})
+
 describe('every store', () => {
   it('is empty with no folder, rejects one that cannot be read, and takes no id that is not one', async () => {
     for (const [kind, store] of Object.entries(HOME_STORES)) {
       expect(await store.list(path.join(home, 'none')), kind).toEqual([])
-      const root = { copilot: 'session-state', grok: 'sessions', kimi: 'sessions', qwen: 'projects', pi: 'sessions' }[kind]!
+      const root = { copilot: 'session-state', grok: 'sessions', kimi: 'sessions', qwen: 'projects', pi: 'sessions', 'deepseek-harness': 'sessions' }[kind]!
       const at = path.join(home, kind)
       fs.mkdirSync(at)
       fs.writeFileSync(path.join(at, root), 'a file')
