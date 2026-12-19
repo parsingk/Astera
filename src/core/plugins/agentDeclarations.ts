@@ -1,7 +1,7 @@
 // The agents a plugin declares (provider plugin SDK design §4): `astera.contributes.agents`, each field held to its rule, so
 // `plugins validate`, an install and every list of agents read the same thing. A declaration that names an agent Astera has
 // built in, by id or by program, is refused (decisions D3, M1). Node-free: the renderer reads declarations too.
-import { BUILTIN_AGENT_IDS, BUILTIN_IDENTITIES, declarationIdentities } from '../agents/programIdentity'
+import { BUILTIN_AGENT_IDS, BUILTIN_AGENT_NAMES, BUILTIN_IDENTITIES, declarationIdentities, nameIdentity } from '../agents/programIdentity'
 import { HOME_AGENTS } from '../agents/homeAgents'
 import { ROLES, type Role } from '../agents/types'
 import { comparatorsOf, INVISIBLE, isSemver, MANIFEST_PATTERNS, pathProblem } from './manifest'
@@ -163,6 +163,9 @@ function declarationOf(item: Record<string, unknown>, id: string, keepBuiltIn: b
   const name = text('name', item.name, AGENT_DECLARATION_LIMITS.name)
   const publisher = text('publisher', item.publisher, AGENT_DECLARATION_LIMITS.publisher)
   if (!keepBuiltIn && BUILTIN_AGENT_IDS.has(id)) bad(`${id} is an agent Astera has built in; add it from Settings instead`)
+  // A person picks an account by its agent's name (New Session): one a built-in agent has would read as Astera's own
+  if (!keepBuiltIn && name !== undefined && BUILTIN_AGENT_NAMES.has(nameIdentity(name)))
+    bad(`name ${name} is the name of an agent Astera has built in; give it a name a person can tell apart`)
 
   let icon: AgentDeclaration['icon']
   if (item.icon !== undefined) {

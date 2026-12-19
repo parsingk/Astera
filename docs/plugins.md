@@ -1278,7 +1278,9 @@ installed. `astera plugins init <name> --template agent` starts the first kind a
 
 - `id`: the agent's id in the plugin, lower-case letters, digits and `. _ -`. Astera knows the agent as
   `<plugin id>:<id>`, which `astera agents list` shows and an agent you add keeps.
-- `name` and `publisher`: up to 40 characters each, shown as written, beside the plugin's name.
+- `name` and `publisher`: up to 40 characters each, shown as written, beside the plugin's name. `name` may not be a
+  built-in agent's name or Astera's, however it is spaced or cased (`Claude`, `GitHub Copilot`): a person picks an
+  account by its agent's name.
 - `icon`: one SVG path drawn in the text's colour, its `viewBox` four numbers and its `d` up to 4,000 characters of path
   commands and numbers. Without one, Astera draws its own agent mark.
 - `command` or `script`, one of the two: a program found on PATH, or its absolute path, with no shell syntax; or a

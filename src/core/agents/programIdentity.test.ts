@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_AGENT_IDS, BUILTIN_IDENTITIES, declarationIdentities, programIdentity } from './programIdentity'
+import { BUILTIN_AGENT_IDS, BUILTIN_AGENT_NAMES, BUILTIN_IDENTITIES, declarationIdentities, nameIdentity, programIdentity } from './programIdentity'
 import { BUILTIN_CATALOG } from './catalog'
 import { SEARCH_PROGRAMS } from './agentSearch'
 import { REVIEWER_PRESETS } from '../settings/externalReviewers'
@@ -43,6 +43,11 @@ describe('the built-in lists', () => {
       .flatMap((c) => [...(c ?? '').matchAll(/(?:npm (?:install|i) -g|pip install|pipx install|uv tool install) (\S+)/g)].map((m) => m[1]))
     expect(packages.length).toBeGreaterThan(0)
     for (const p of packages) expect(BUILTIN_IDENTITIES.has(programIdentity('npx', [p])), p).toBe(true)
+  })
+
+  it('hold every catalog and preset name, as a person reads it', () => {
+    for (const e of BUILTIN_CATALOG) expect(BUILTIN_AGENT_NAMES.has(nameIdentity(e.name)), e.name).toBe(true)
+    for (const p of REVIEWER_PRESETS) expect(BUILTIN_AGENT_NAMES.has(nameIdentity(p.name)), p.name).toBe(true)
   })
 
   it('hold every catalog id and preset key', () => {

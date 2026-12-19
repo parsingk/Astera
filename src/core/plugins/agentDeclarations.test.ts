@@ -122,6 +122,15 @@ describe('agentDeclarationsOf', () => {
   })
 })
 
+// Spec §3 anti-goal: a plugin's text never passes for Astera's own, and New Session groups accounts by the agent's name
+describe('a declared agent\u2019s name', () => {
+  it('may not be the name of a built-in agent or of Astera, however it is spaced or cased', () => {
+    for (const name of ['Claude', 'claude code', 'Codex', 'GitHub  Copilot', 'Gemini-CLI', '\uff23\uff2c\uff21\uff35\uff24\uff25', 'Hermes', 'Astera'])
+      expect(problemOf((a) => (a.name = name)), name).toMatch(/is the name of an agent Astera has built in/)
+    expect(of({ ...mock(), name: 'Claude Helper' }).problems).toEqual([])
+  })
+})
+
 describe('agentsEnginesProblem', () => {
   it(`needs a range that leaves out every Astera before ${AGENTS_MIN_ASTERA}`, () => {
     expect(agentsEnginesProblem('>=1.5.12')).toBeNull()

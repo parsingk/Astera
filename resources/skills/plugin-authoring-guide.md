@@ -95,7 +95,8 @@ session opens. The person then adds the agent in Settings, Agents, with its acco
   `version` rule; its `adapter` template writes a whole ACP agent in a script (`script`) that Astera's Node runs from
   the installed copy, which needs nothing installed.
 - A program Astera has built in, or one another installed plugin adds, is refused at install, by its name or, through
-  `npx` and the like, by its package. Never declare one of Astera's own agents again through an adapter.
+  `npx` and the like, by its package. Never declare one of Astera's own agents again through an adapter, and never
+  give an agent a built-in agent's name or Astera's (`Claude`, `Codex`), which is refused however it is spaced or cased.
 - Give an `account` block only for a program that keeps its sign in in a folder a variable names; without one, the
   agent uses the computer's own sign in.
 - `astera plugins test --path <folder>` asks each agent, as a chat would: initialize, a new session, one prompt, a cancel

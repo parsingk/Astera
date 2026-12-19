@@ -60,6 +60,19 @@ export const BUILTIN_IDENTITIES: ReadonlySet<string> = new Set([
   ].map((p) => `pkg:${p}`)
 ])
 
+/** A name as a person reads it: width, case, spaces, hyphens, underscores and dots aside (`GitHub  Copilot`, `Gemini-CLI`). */
+export const nameIdentity = (name: string): string => name.normalize('NFKC').toLowerCase().replace(/[\s\-_.]+/g, '')
+
+/** The names a declared agent may not take (spec §3: a plugin's text never passes for Astera's own): every built-in
+ *  catalog and preset name, the short names a person calls them by, and Astera's own, each as nameIdentity reads it. */
+export const BUILTIN_AGENT_NAMES: ReadonlySet<string> = new Set(
+  [
+    'Astera', 'Claude', 'Claude Code', 'Codex', 'Antigravity', 'Google Antigravity', 'OpenCode', 'Gemini', 'Gemini CLI', 'Copilot',
+    'Copilot CLI', 'GitHub Copilot', 'GitHub Copilot CLI', 'DeepSeek', 'DeepSeek Harness', 'Hermes', 'Hermes Agent', 'Grok',
+    'Grok Build', 'Kimi', 'Kimi Code', 'Qwen', 'Qwen Code', 'Pi'
+  ].map(nameIdentity)
+)
+
 /** The ids a declared agent may not take: every built-in catalog id and preset key, and the two providers. */
 export const BUILTIN_AGENT_IDS: ReadonlySet<string> = new Set([
   'claude', 'codex', 'gemini-cli', 'github-copilot-cli', 'opencode', 'google-antigravity', 'deepseek-harness', 'hermes-agent', 'grok-build',
