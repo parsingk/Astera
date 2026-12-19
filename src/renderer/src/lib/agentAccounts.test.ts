@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
-import { chatSignInOf, agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSignOutNote } from './agentAccounts'
+import { chatSignInOf, agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSignOutNote, hasSignInToRead } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
@@ -198,6 +198,39 @@ describe('signInWatch', () => {
     expect(hook).toContain('const watch = signInWatch(tabs, signIn)')
     expect(hook).toMatch(/if \(watch !== ''\) rereadRef\.current\?\.changed\(\)\r?\n\s+\}, \[watch\]\)/)
     expect(readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')).toContain('useAgentAccounts(showSettings, agentTabs)')
+  })
+})
+
+// The app check of the provider plugin SDK (Task 14): with only a plugin's agent's account in the list, the sidebar never
+// asked who was signed in, and its login dot stayed blank
+describe('hasSignInToRead', () => {
+  const KEY = '@acme/mock-agents:mock'
+  const ACCOUNT = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] }, signedIn: { files: ['auth.json'] } }
+  const declare = (account?: unknown): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, ...(account !== undefined ? { account } : {}) }] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const MOCK = { id: 'ext_0000000f', name: '개인', command: '', args: [], plugin: KEY }
+
+  it('is true for a declared agent’s account, as for a built-in agent’s', () => {
+    declare(ACCOUNT)
+    expect(hasSignInToRead([MOCK])).toBe(true)
+    expect(hasSignInToRead([AGY])).toBe(true)
+  })
+  // The account list is read as the window opens, beside the plugin list: the window may not have the declared agents yet.
+  // Main answers only for those whose plugin gives them accounts.
+  it('is true for a declared agent’s account before the window has read the plugin list', () => {
+    expect(hasSignInToRead([MOCK])).toBe(true)
+  })
+  it('is false with no account to ask about: a hidden one, OpenCode, an empty list', () => {
+    declare(ACCOUNT)
+    expect(hasSignInToRead([{ ...MOCK, hidden: true }])).toBe(false)
+    expect(hasSignInToRead([OC, HIDDEN])).toBe(false)
+    expect(hasSignInToRead([])).toBe(false)
+  })
+  it('is what the account list asks before it reads the sign-ins', () => {
+    const hook = readFileSync(new URL('../hooks/useAgentAccounts.ts', import.meta.url), 'utf8')
+    expect(hook).toContain('if (!hasSignInToRead(settingsRef.current?.reviewers ?? [])) return')
   })
 })
 

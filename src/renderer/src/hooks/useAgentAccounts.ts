@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import type { AgentDetection } from '../../../core/agents/detect'
-import { isAccountPreset } from '../../../core/agents/agentAccount'
-import { presetOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
+import type { ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AgentSignIn } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
-import { agentLoadOutcome, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings } from '../lib/agentAccounts'
+import { agentLoadOutcome, foundAgentRows, hasSignInToRead, signInWatch, withAgentHidden, writeAgentSettings } from '../lib/agentAccounts'
 import type { AgentTerminalTab } from '../lib/agentTerminals'
 import { sameOrNext } from '../lib/remoteSessions'
+import { useDeclaredAgentList } from '../lib/pluginRows'
 import { loadAgentPickData } from '../lib/sessionPick'
 import { toast } from '../lib/toast'
 import { pollWhileVisible } from '../lib/visiblePoll'
@@ -67,10 +67,10 @@ export function useAgentAccounts(held = false, tabs: readonly AgentTerminalTab[]
     putSettings(agentLoadOutcome(data, settingsRef.current).settings)
   }, [putSettings])
 
-  // Asking runs agy once per Antigravity account, so only with an account in the list. Main gives one still named as the
-  // start-up search once named it who is signed in (agentAccount.ts namedBySignIn), and the list is then read again.
+  // Only with an account in the list (hasSignInToRead). Main gives one still named as the start-up search once named it
+  // who is signed in (agentAccount.ts namedBySignIn), and the list is then read again.
   const readSignIn = useCallback(async (): Promise<void> => {
-    if (!settingsRef.current?.reviewers.some((r) => isAccountPreset(presetOf(r)) && r.hidden !== true)) return
+    if (!hasSignInToRead(settingsRef.current?.reviewers ?? [])) return
     const r = await window.api.agentAccounts.signIn().catch(() => null)
     if (r === null || !alive.current) return
     setSignIn((held) => sameOrNext(held, r.states))
@@ -106,6 +106,13 @@ export function useAgentAccounts(held = false, tabs: readonly AgentTerminalTab[]
   useEffect(() => {
     if (watch !== '') rereadRef.current?.changed()
   }, [watch])
+
+  // A declared agent's account is signed in by the files its plugin names, which main knows once it has read the plugins:
+  // as the window opens that is after this list is read, and main reads them before it answers the window's read
+  const declared = useDeclaredAgentList()
+  useEffect(() => {
+    if (declared.read) rereadRef.current?.changed()
+  }, [declared])
 
   useEffect(
     () =>

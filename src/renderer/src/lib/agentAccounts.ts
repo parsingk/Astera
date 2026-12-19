@@ -2,7 +2,7 @@
 // found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
 // makes. Node-free. Every result survives reviewerSettingsOf.
 import type { AgentHistoryKind } from '../../../core/agentHistory/types'
-import { accountDirOf, declaredSignInCommandOf, terminalSignInOf } from '../../../core/agents/agentAccount'
+import { accountDirOf, declaredSignInCommandOf, isAccountPreset, terminalSignInOf } from '../../../core/agents/agentAccount'
 import { declaredAgentOf, declaredRefusal } from '../../../core/agents/declared'
 import { isHomePreset } from '../../../core/agents/homeAgents'
 import { registrationsForPreset } from '../../../core/agentTerminals/ids'
@@ -12,6 +12,14 @@ import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
 import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AccountUsage, AgentSignIn } from '../../../core/types'
 import type { AgentTerminalTab } from './agentTerminals'
+
+/** Whether an account in the list has a sign-in to ask about: an agent's account, or a declared agent's (provider plugin
+ *  SDK D2). Asking runs agy once per Antigravity account, so with none of them nothing is asked. A declared agent's counts
+ *  whether or not this window has read its plugin yet, the two lists read side by side as it opens: main reads only those
+ *  whose plugin gives them accounts (agentAccounts.ts readSignIn), by the size of a file. */
+export function hasSignInToRead(regs: readonly ExternalReviewer[]): boolean {
+  return regs.some((r) => r.hidden !== true && (isAccountPreset(presetOf(r)) || r.plugin !== undefined))
+}
 
 /** The words of the button that opens an account's sign-in tab (agentAccounts.signInTerminal), and of a chat of that
  *  account that failed for a sign-in, by the agent that signs in there (agentAccount.ts signsInByTerminal). */

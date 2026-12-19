@@ -16,7 +16,7 @@ describe('useAgentAccounts', () => {
   it('asks who is signed in once the list is read and when the window gets the focus, only with an account listed', () => {
     expect(src).toContain("window.addEventListener('focus', onFocus)")
     expect(src).toContain("window.removeEventListener('focus', onFocus)")
-    expect(src).toContain('isAccountPreset(presetOf(r)) && r.hidden !== true')
+    expect(src).toContain('if (!hasSignInToRead(settingsRef.current?.reviewers ?? [])) return')
     expect(src).toContain('if (r.renamed) await load()')
   })
   // Each read runs agy once per account: moving between windows must not run them every time, and the last return must
@@ -25,6 +25,12 @@ describe('useAgentAccounts', () => {
     expect(src).toMatch(/const reread = createRereadThrottle\(\{\s*ms: SIGN_IN_REREAD_MS,[\s\S]*reread: \(\) => void readSignIn\(\)/)
     expect(src).toContain('const onFocus = (): void => reread.changed()')
     expect(src).toContain('reread.stop()')
+  })
+  // The app check of the provider plugin SDK (Task 14): the list is first read as the window opens, before main has read
+  // the plugins, so a declared agent's account had no sign-in until the window next got the focus
+  it('asks again each time the window reads the plugin list, by which main knows a declared agent’s sign-in files', () => {
+    expect(src).toContain('const declared = useDeclaredAgentList()')
+    expect(src).toMatch(/if \(declared\.read\) rereadRef\.current\?\.changed\(\)\r?\n\s+\}, \[declared\]\)/)
   })
   it('reads Antigravity’s usage again while the window shows, and the same figures draw nothing again', () => {
     expect(src).toMatch(/pollWhileVisible\(\(\) => \{[\s\S]*window\.api\.agentAccounts\.usage\(\)[\s\S]*\}, USAGE_POLL_MS\)/)
