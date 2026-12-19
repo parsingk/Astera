@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import { accountFields } from '../agents/agentAccount'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
+import { declaredAgentsOf, setDeclaredAgents } from '../agents/declared'
 import { MANAGED_ENV_KEYS, INHERITED_AGENT_ENV_KEYS } from '../sessions/cliEnv'
 
 describe('agentChildEnv', () => {
@@ -103,5 +104,48 @@ describe('resolveAgentCommand', () => {
   it('refuses a command line Windows cannot carry', async () => {
     const r = await resolveAgentCommand({ command: 'agent', args: ['x'.repeat(40_000)] }, 'win32', { ...noEnsure, resolve: () => 'C:/t/agent.exe' })
     expect(r.ok).toBe(false)
+  })
+})
+
+const DECLARED_ROW = (agents: unknown[], over: Record<string, unknown> = {}) => ({
+  id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: 'C:\\Users\\\ud64d \uae38\ub3d9\\p\\installed\\@acme+mock-agents',
+  permissions: ['agents.register'], contributes: { agents }, ...over
+})
+const MOCK_DECL = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker', 'reviewer'], acp: { args: ['acp'] }, version: { args: ['--version'], min: '1.2.0' } }
+const ECHO_DECL = { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: ['--x'] } }
+
+// Provider plugin SDK §7: a registration of a declared agent starts what the plugin declares, read at the start
+describe('resolveAgentCommand, a declared agent', () => {
+  const noEnsure = { ensure: async () => {} }
+  const reg = (key: string) => ({ name: 'Mock (work)', command: '', args: [], plugin: key })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('runs its command with the chat side\'s arguments, through the shim and cmd.exe as any command, % still refused', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [DECLARED_ROW([MOCK_DECL, { ...MOCK_DECL, id: 'pct', command: 'pct-agent', acp: { args: ['50%'] } }])] }))
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:mock'), 'linux', noEnsure)).toEqual({ ok: true, file: 'mock-agent', args: ['acp'] })
+    const shim = { ...noEnsure, resolve: (n: string) => `C:/npm/${n}.cmd` }
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:mock'), 'win32', shim)).toEqual({ ok: true, file: 'cmd.exe', args: ['/d', '/c', 'call', 'C:/npm/mock-agent.cmd', 'acp'] })
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:pct'), 'win32', shim)).toMatchObject({ ok: false, error: expect.stringContaining('%') })
+  })
+
+  it('runs a script on Astera\'s Node with its path whole, no cmd.exe, and says so when the file is gone', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [DECLARED_ROW([ECHO_DECL])] }))
+    const file = 'C:\\Users\\\ud64d \uae38\ub3d9\\p\\installed\\@acme+mock-agents\\dist\\echo.mjs'
+    const r = await resolveAgentCommand(reg('@acme/mock-agents:echo'), 'win32', { ...noEnsure, exists: (p) => p === file })
+    expect(r).toEqual({ ok: true, file: process.execPath, args: [file, '--x'], env: { ELECTRON_RUN_AS_NODE: '1' } })
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:echo'), 'win32', { ...noEnsure, exists: () => false })).toEqual({
+      ok: false, error: "Mock (work) cannot start: the plugin's file dist/echo.mjs is not there"
+    })
+  })
+
+  it('refuses one whose plugin is gone, asleep or not read yet, in its own words, running nothing', async () => {
+    let ensured = 0
+    const o = { ensure: async () => void ensured++ }
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:mock'), 'linux', o)).toMatchObject({ ok: false, error: expect.stringContaining('has not read the plugins') })
+    setDeclaredAgents(declaredAgentsOf({ plugins: [] }))
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:mock'), 'linux', o)).toEqual({ ok: false, error: 'Mock (work) comes from the plugin @acme/mock-agents, which is not installed' })
+    setDeclaredAgents(declaredAgentsOf({ plugins: [DECLARED_ROW([MOCK_DECL], { enabled: false })] }))
+    expect(await resolveAgentCommand(reg('@acme/mock-agents:mock'), 'linux', o)).toEqual({ ok: false, error: 'Mock (work) cannot start: Mock Agents is turned off' })
+    expect(ensured).toBe(0)
   })
 })

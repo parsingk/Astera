@@ -69,7 +69,8 @@ import {
 import type { HandshakeFacts } from '../core/acp/handshake'
 import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { AcpFailure, redactAgentText, watchExit } from '../core/acp/shared'
-import { dialectOf, withheldCommandIn, type AcpDialect } from '../core/acp/dialect'
+import { agentDialectOf, withheldCommandIn, type AcpDialect } from '../core/acp/dialect'
+import { declaredStartOf } from '../core/agents/declared'
 import { agentChildEnv, decidesAskingAtStart, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion } from '../core/acp/version'
 import { launchRefusalError, type LaunchCheck, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
@@ -995,6 +996,11 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     o: { store?: AgentHistoryStore; model?: ModelProfileStart; reopen?: Reopen; ctx?: LaunchContext; admitted?: Admitted; bypass?: boolean } = {}
   ): Promise<Prepared> {
     const { store } = o
+    // A declared agent its plugin cannot run now (provider plugin SDK §7) is refused in the list's words before anything
+    if (registration.plugin !== undefined) {
+      const start = declaredStartOf(registration, 'acp')
+      if (!start.ok) throw coded(start.error, start.code, registration.name, registration.plugin)
+    }
     await checkCwd(cwd, undefined, `CWD_MISSING: ${cwd} does not exist`)
     // A person confirmed this exact command, args and env, and every secret it needs is stored: before anything of the
     // agent runs, its version included
@@ -1066,7 +1072,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     // A new token for this generation: the one before it was dropped with its process
     const servers = d.chatTools?.hand(s.id, s.rec.cwd) ?? []
     // An agent that gives them only seconds to answer has them warmed as it starts (dialect mcpConnectMs)
-    if (servers.length > 0 && dialectOf(presetOf(p.registration))?.mcpConnectMs !== undefined) d.chatTools?.warm?.()
+    if (servers.length > 0 && agentDialectOf(p.registration)?.mcpConnectMs !== undefined) d.chatTools?.warm?.()
     let proc: ProcLike
     try {
       // Its end seen here too: after an open that failed there is no connection to ask
@@ -1077,7 +1083,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
       throw new AcpFailure('exited', `the agent could not be started: ${messageOf(e)}`)
     }
     s.proc = proc
-    const dialect = dialectOf(presetOf(p.registration))
+    const dialect = agentDialectOf(p.registration)
     s.dialect = dialect
     const conn = await openAcpConnection({
       ...(dialect !== undefined ? { dialect } : {}),

@@ -9,7 +9,8 @@
 // DeepSeek Harness was measured on 0.3.0-rc.2 and rc.3 on 2026-12-18; the words it signs in with are Orca's (DSH_AUTH_PATTERN).
 // Hermes Agent was measured on 1.0.7 on 2026-12-18 and 19; how a command's result gives its exit code (HERMES_TERMINAL_RESULT)
 // and its second sign-in sentence are Orca's hermes-dialect.ts (github.com/stablyai/orca, MIT).
-import type { PresetKey } from '../settings/externalReviewers'
+import { presetOf, type ExternalReviewer, type PresetKey } from '../settings/externalReviewers'
+import { declaredAgentOf } from '../agents/declared'
 import type { AcpCommand, AcpConfigOption, AcpUpdate } from './connection'
 import { PI_ASK_CHOICES, PI_ASK_TITLE, PI_SHELL_TOOLS } from './piAsk'
 
@@ -228,6 +229,24 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
 }
 
 export const dialectOf = (preset: PresetKey | null): AcpDialect | undefined => (preset === null ? undefined : DIALECTS[preset])
+
+/** The dialect a registration speaks: a declared agent's is data its plugin gives (provider plugin SDK §7: waits and the
+ *  words it says when nobody is signed in, matched as plain words in any case, never a pattern a plugin wrote); any other
+ *  its preset's. Undefined for a declared key the list does not hold, whose start is refused before anything opens. */
+export function agentDialectOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>): AcpDialect | undefined {
+  if (r.plugin === undefined) return dialectOf(presetOf(r))
+  const acp = declaredAgentOf(r.plugin)?.acp
+  if (acp === undefined) return undefined
+  const words = acp.signIn ?? []
+  return {
+    held: [],
+    withheldCommands: [],
+    ...(acp.openMs !== undefined ? { openMs: acp.openMs } : {}),
+    ...(acp.cancelMs !== undefined ? { cancelMs: acp.cancelMs } : {}),
+    ...(acp.closeGraceMs !== undefined ? { closeGraceMs: acp.closeGraceMs } : {}),
+    ...(words.length > 0 ? { signIn: new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i') } : {})
+  }
+}
 
 const heldOf = (d: AcpDialect, o: AcpConfigOption): HeldOption | undefined => d.held.find((h) => h.id === o.id)
 

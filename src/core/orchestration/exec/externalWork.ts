@@ -27,7 +27,7 @@ import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequest, type AcpSession, type AcpTurn, type AcpUsage } from '../../acp/client'
-import { dialectOf } from '../../acp/dialect'
+import { agentDialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
 import { accountDirOf, signInStep } from '../../agents/agentAccount'
@@ -38,7 +38,8 @@ import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
-import { presetOf } from '../../settings/externalReviewers'
+import { canWork, presetOf } from '../../settings/externalReviewers'
+import { declaredAgentOf } from '../../agents/declared'
 import type { AgentPermissionMode } from '../../types'
 import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
@@ -476,6 +477,11 @@ export function createExternalWorks(c: {
       name = agent.name
       command = agent.command
       signIn = signInStep(agent)
+      // A declared agent works a Task only as its plugin lets it, even one chosen by its registration (provider plugin SDK §7)
+      if (!canWork(agent)) {
+        const declared = agent.plugin !== undefined ? declaredAgentOf(agent.plugin) : undefined
+        return await fail(`the external agent ${name} cannot work a Task: ${declared?.plugin.displayName ?? 'its plugin'} does not let ${declared?.name ?? name} work one`)
+      }
 
       // The brief, and the agent's name on the Dispatch, in one commit read right before it
       const s0 = c.getState()
@@ -577,7 +583,7 @@ export function createExternalWorks(c: {
         log,
         worker: { decide },
         carryOn: goOnWithout,
-        dialect: dialectOf(presetOf(agent)),
+        dialect: agentDialectOf(agent),
         ...(ext.cancelMs !== undefined ? { timeouts: { cancelMs: ext.cancelMs } } : {})
       })
       checkpoint()

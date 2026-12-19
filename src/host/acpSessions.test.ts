@@ -32,6 +32,7 @@ import { JSONRPC_LINE_MAX_CHARS } from '../core/acp/jsonRpc'
 import { readAcpRegistry, writeAcpRegistry, type AcpSessionRecord } from '../core/acpSessions/registry'
 import type { AcpLifecycle } from '../core/acpSessions/lifecycle'
 import { TOOL_TEXT_MAX, type ProviderEventEnvelope } from '../core/acpSessions/envelope'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import { profilePaths } from '../core/profile/paths'
 import { fakeAgent, recorded, type FakeScenario } from '../core/acp/__fixtures__/fakeAcpV1.js'
@@ -844,6 +845,33 @@ describe('createAcpSessionManager', () => {
     expect(spawns).toHaveLength(0)
     expect(m.rows()).toEqual([])
     expect(await readAcpRegistry(profileDir)).toEqual([])
+  })
+
+  // Provider plugin SDK §7: a declared agent whose plugin cannot run it now is refused in the list's words, spawning nothing
+  it('a declared agent asleep, gone or unread is refused PLUGIN_AGENT_UNAVAILABLE before spawn', async () => {
+    const declared: ExternalReviewer = { id: 'ext_0000d0d0', name: 'Mock (work)', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+    const { m, spawns } = managerOf([declared])
+    const plugin = (enabled: boolean) => ({
+      id: '@acme/mock-agents', displayName: 'Mock Agents', enabled, status: 'ready', dir: cwd, permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }] }
+    })
+    try {
+      const cases: [Parameters<typeof setDeclaredAgents>[0], string][] = [
+        [{ agents: [], plugins: [], read: false }, "has not read the plugins' list yet"],
+        [declaredAgentsOf({ plugins: [] }), 'comes from the plugin @acme/mock-agents, which is not installed'],
+        [declaredAgentsOf({ plugins: [plugin(false)] }), 'cannot start: Mock Agents is turned off']
+      ]
+      for (const [list, words] of cases) {
+        setDeclaredAgents(list)
+        const e = await errorOf(m.create({ agentId: declared.id, cwd }, { callerBoxed: false }))
+        expect(e.code).toBe('PLUGIN_AGENT_UNAVAILABLE')
+        expect(e.message).toContain(words)
+      }
+      expect(spawns).toHaveLength(0)
+      expect(m.rows()).toEqual([])
+    } finally {
+      setDeclaredAgents({ agents: [], plugins: [], read: false })
+    }
   })
 
   it('what the agent says with its session/new answer is journaled after session.started', async () => {

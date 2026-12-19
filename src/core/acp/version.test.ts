@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { agentVersion, belowMinimum, checkAgentVersion, findOnPosixPath, runVersionCommand, VERSION_KEPT_MS, type VersionCache } from './version'
 import { OPENCODE_MIN_VERSION } from '../settings/externalReviewers'
+import { declaredAgentsOf, setDeclaredAgents } from '../agents/declared'
 
 /** A resolver, a version run and a file identity that count what they are asked. */
 function rig(answers: (string | null)[], o: { identity?: () => string } = {}) {
@@ -186,5 +187,28 @@ describe('checkAgentVersion', () => {
   })
   it('never throws when asking fails', async () => {
     expect(await checkAgentVersion(opencode, { platform: 'linux', ask: async () => { throw new Error('boom') } })).toEqual({ version: null, min: OPENCODE_MIN_VERSION, refusal: null })
+  })
+})
+
+const DECLARED_ROW = (agents: unknown[], over: Record<string, unknown> = {}) => ({
+  id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: 'C:\\Users\\\ud64d \uae38\ub3d9\\p\\installed\\@acme+mock-agents',
+  permissions: ['agents.register'], contributes: { agents }, ...over
+})
+const MOCK_DECL = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker', 'reviewer'], acp: { args: ['acp'] }, version: { args: ['--version'], min: '1.2.0' } }
+const ECHO_DECL = { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: ['--x'] } }
+
+// Provider plugin SDK §7: a declared agent's version rule is the plugin's, asked at Test and at every start
+describe('checkAgentVersion, a declared agent', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  it('asks its command with the declared arguments and refuses one below the declared minimum, by its name', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [DECLARED_ROW([MOCK_DECL, ECHO_DECL])] }))
+    const asked: [string, string[]][] = []
+    const r = await checkAgentVersion({ command: '', args: [], plugin: '@acme/mock-agents:mock' }, { platform: 'linux', ask: async (c, a) => (asked.push([c, a]), '1.1.9') })
+    expect(asked).toEqual([['mock-agent', ['--version']]])
+    expect(r).toEqual({ version: '1.1.9', min: '1.2.0', refusal: expect.stringContaining('Mock Agent 1.1.9 is older than 1.2.0') })
+    expect(await checkAgentVersion({ command: '', args: [], plugin: '@acme/mock-agents:mock' }, { platform: 'linux', ask: async () => '1.2.0' })).toEqual({ version: '1.2.0', min: '1.2.0', refusal: null })
+    // A script's version is the plugin's own: nothing to ask; nor of a key the list does not hold
+    expect(await checkAgentVersion({ command: '', args: [], plugin: '@acme/mock-agents:echo' }, { platform: 'linux', ask: async () => '0.0.1' })).toBeNull()
+    expect(await checkAgentVersion({ command: '', args: [], plugin: '@acme/gone:mock' }, { platform: 'linux', ask: async () => '0.0.1' })).toBeNull()
   })
 })

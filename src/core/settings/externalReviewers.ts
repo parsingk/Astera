@@ -6,6 +6,7 @@
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 import { cleanEnv } from '../agents/registrationEnv'
 import { DECLARED_AGENT_KEY } from '../agents/declaredKey'
+import { declaredAgentOf } from '../agents/declared'
 
 export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness' | 'hermes' | 'grok' | 'kimi' | 'qwen' | 'pi'
 /** One environment variable of a registration: a plain one keeps its value in the settings file; a secret keeps none here
@@ -144,7 +145,18 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
 
 /** Whether a registration may review. Hermes asks before no ordinary shell command, so a review cannot be held to reading
  *  (spec 2026-12-19, the person's decision; catalog.ts NO_REVIEWER_AGENTS says the same for the role). */
-export const canReview = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): boolean => presetOf(r) !== 'hermes'
+export const canReview = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>): boolean =>
+  r.plugin !== undefined ? declaredTakes(r.plugin, 'reviewer') : presetOf(r) !== 'hermes'
+
+/** Whether a registration may work a Task: a declared agent only with a chat side and the worker role its plugin claims. */
+export const canWork = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>): boolean => r.plugin === undefined || declaredTakes(r.plugin, 'worker')
+
+/** Whether the declared agent `key` may take `role` (provider plugin SDK §7: from its chat side, as its plugin claims). One
+ *  the list does not hold may: its start says why it cannot, and a list not read yet must not drop a person's choice. */
+function declaredTakes(key: string, role: 'worker' | 'reviewer'): boolean {
+  const a = declaredAgentOf(key)
+  return a === undefined || (a.acp !== undefined && a.roles.includes(role))
+}
 
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never
  *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic).

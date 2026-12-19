@@ -8,6 +8,7 @@ import {
   COPILOT_MIN_VERSION, DEEPSEEK_MIN_VERSION, GROK_MIN_VERSION, HERMES_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
   REVIEWER_PRESETS,
   canReview,
+  canWork,
   chosenReviewer,
   narrowedReviewerSettings,
   newExternalReviewerId,
@@ -18,6 +19,7 @@ import { readReviewerSettings } from './externalReviewersFile'
 import { belowMinimum } from '../acp/version'
 import { parseCliVersion } from '../sessions/versionCompare'
 import { RepairNeeded } from './repairNeeded'
+import { declaredAgentsOf, setDeclaredAgents } from '../agents/declared'
 
 let dir: string
 beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-extrev-')) })
@@ -364,5 +366,29 @@ describe('readReviewerSettings', () => {
     const s = reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000a', name: 'A', command: 'C:\\a.exe', args: [], env: [{ name: 'K', secret: false, value: 'v' }, { name: 'ASTERA_X', secret: false, value: 'v' }] }] })
     expect(s.reviewers[0].env).toEqual([{ name: 'K', secret: false, value: 'v' }])
     expect('env' in reviewerSettingsOf({ externalReviewers: [{ id: 'ext_0000000b', name: 'B', command: 'C:\\b.exe', args: [], env: [] }] }).reviewers[0]).toBe(false)
+  })
+})
+
+// Provider plugin SDK §7: a declared agent reviews or works only with a chat side and the role its plugin claims; one the
+// list does not hold keeps the choice (its start says why), so a list not read yet drops no reviewer
+describe('canReview and canWork of a declared agent', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const reg = (id: string) => ({ command: '', args: [], plugin: `@acme/mock-agents:${id}` })
+  it('follows the claim and the sides', () => {
+    const base = { publisher: 'Acme', command: 'x-agent' }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [
+      { ...base, id: 'both', name: 'Both', roles: ['interactive', 'worker', 'reviewer'], acp: { args: [] } },
+      { ...base, id: 'chat', name: 'Chat', command: 'y-agent', roles: ['interactive'], acp: { args: [] } },
+      { ...base, id: 'term', name: 'Term', command: 'z-agent', roles: ['interactive', 'worker', 'reviewer'], terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' } }
+    ] } }] }))
+    expect([canReview(reg('both')), canWork(reg('both'))]).toEqual([true, true])
+    expect([canReview(reg('chat')), canWork(reg('chat'))]).toEqual([false, false])
+    expect([canReview(reg('term')), canWork(reg('term'))]).toEqual([false, false])
+    expect([canReview(reg('gone')), canWork(reg('gone'))]).toEqual([true, true])
+    expect(canWork({ command: 'hermes', args: ['acp'], preset: 'hermes' })).toBe(true)
+  })
+  it('keeps a declared reviewer chosen while the list is unread', () => {
+    const r = { id: 'ext_0a1b2c3d', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:both' }
+    expect(of([r], r.id).reviewBy).toBe(r.id)
   })
 })

@@ -27,6 +27,8 @@ import { probeReviewer } from '../core/acp/probe'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 import { resolveAgentCommand } from '../core/acp/spawn'
+import { declaredAgentOf, declaredStartOf } from '../core/agents/declared'
+import { declaredCommandOf } from '../core/agents/declaredStart'
 import type { LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { RepairNeeded } from '../core/settings/repairNeeded'
@@ -134,9 +136,31 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
   }
   const isReply = (x: unknown): x is Reply => !Array.isArray(x) && typeof x === 'object' && x !== null && 'status' in x
 
-  const check = async (t: Target, probe: boolean, keep: readonly string[]): Promise<DoctorCheck> => {
+  /** Whether a registration's program is there: a declared agent's is its plugin's (its script, or its command), and
+   *  one that cannot start is not found. */
+  const lookedFor = async (r: ExternalReviewer, locate: (x: { command: string; args: string[] }) => Promise<boolean>): Promise<boolean> => {
+    if (r.plugin === undefined) return locate({ command: r.command, args: [...r.args] })
+    // Either side runs the same program; a terminal-only agent has no chat side to look through
+    const side = declaredAgentOf(r.plugin)?.acp !== undefined ? 'acp' : 'terminal'
+    const start = declaredStartOf(r, side)
+    if (!start.ok) return false
+    const line = declaredCommandOf(start.agent, side, d.platform)
+    return start.agent.script !== undefined ? existsSync(line.args[0]) : locate({ command: line.command, args: line.args })
+  }
+
+  const check = async (t0: Target, probe: boolean, keep: readonly string[]): Promise<DoctorCheck> => {
+    // A declared agent's program is its plugin's, read now (provider plugin SDK §7); one that cannot start says why
+    const declared = t0.registration?.plugin !== undefined ? declaredStartOf(t0.registration, 'acp') : null
+    if (declared !== null && !declared.ok) {
+      return { ...(t0.registrationId !== undefined ? { registrationId: t0.registrationId } : {}), command: t0.command, installed: false, version: null, min: null, refusal: `${declared.error} (code ${declared.code})` }
+    }
+    const line = declared !== null && declared.ok ? declaredCommandOf(declared.agent, 'acp', d.platform) : null
+    const t: Target = line !== null ? { ...t0, command: line.command, args: line.args } : t0
     const head = { ...(t.registrationId !== undefined ? { registrationId: t.registrationId } : {}), command: t.command }
-    const locate = (): Promise<boolean> => (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
+    const locate = (): Promise<boolean> =>
+      declared?.ok === true && declared.agent.script !== undefined
+        ? Promise.resolve(existsSync(t.args[0]))
+        : (d.locate ?? ((x) => locateProgram(x, d.platform)))({ command: t.command, args: t.args })
     // A registration's program is asked nothing before the launch gate answers; a gate that throws fails the command
     const allowed = t.registration !== undefined ? await d.launch.check(t.registration) : { ok: true as const, env: {} }
     if (!allowed.ok) {
@@ -147,7 +171,8 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
     // A program that is not there is neither asked nor probed: the refusal says why
     if (!installed) return { ...head, installed, version: null, min: null, refusal: `${t.command} was not found${codeSuffix({ kind: 'not-found' })}` }
     const env = t.registration?.env
-    const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}), ...(env !== undefined ? { env } : {}) }
+    const plugin = t.registration?.plugin !== undefined ? { plugin: t.registration.plugin, name: t.registration.name } : {}
+    const agent = { command: t.command, args: t.args, ...(t.preset !== undefined ? { preset: t.preset } : {}), ...(env !== undefined ? { env } : {}), ...plugin }
     // The registration's env, as a start gives it: the version check runs the program, and so does the probe
     const withEnv = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => applyRegistrationEnv({ ...base }, allowed.env, d.platform)
     const gate = await (d.version ?? checkAgentVersion)(agent, { platform: d.platform, env: withEnv(d.env()), fresh: true })
@@ -267,7 +292,7 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
         d.search().catch(() => null),
         d.checks.read().catch(() => ({})),
         d.stored(regs).catch(() => null),
-        Promise.all(regs.map((r) => locate({ command: r.command, args: [...r.args] }).catch(() => false)))
+        Promise.all(regs.map((r) => lookedFor(r, locate).catch(() => false)))
       ])
       const found = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
       const rows = agentRows({

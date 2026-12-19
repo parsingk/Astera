@@ -2,13 +2,13 @@
 // The same command resolution and environment as a review (spawn.ts), so a passing test means a review can start.
 import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { killOnce, openAcpSession, type AcpFailureKind, type AcpSession } from './client'
-import { dialectOf } from './dialect'
+import { agentDialectOf } from './dialect'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { isPiChat } from './piAdapter'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
-import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import type { ExternalReviewer } from '../settings/externalReviewers'
 
 export type { ReviewerProbe } from './probeTypes'
 
@@ -42,7 +42,7 @@ export async function probeReviewer(a: {
     // With the protocol line cap, as a review's agent (S5 Task 12 follow-up)
     proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: { ...agentChildEnv(a.baseEnv, a.platform), ...resolved.env }, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS }))
     // Its dialect's open limit, and its close (Hermes: a cold gateway, and the gateway its other windows share)
-    session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts, dialect: dialectOf(presetOf(a.reviewer)) })
+    session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts, dialect: agentDialectOf(a.reviewer) })
     // What answers in a chat with Pi is the adapter, by its own name and version
     const agent = gate?.version && isPiChat(a.reviewer) ? { name: 'pi', title: 'Pi', version: gate.version } : session.agent
     return { ok: true, agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }

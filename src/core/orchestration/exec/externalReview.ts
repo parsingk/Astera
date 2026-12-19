@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
 import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpSession } from '../../acp/client'
-import { dialectOf } from '../../acp/dialect'
+import { agentDialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
 import { signInStep } from '../../agents/agentAccount'
@@ -31,7 +31,7 @@ import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
-import { presetOf, type ExternalReviewer } from '../../settings/externalReviewers'
+import type { ExternalReviewer } from '../../settings/externalReviewers'
 import { policyOf } from '../convergence'
 import { endedUnproven, openReviewDispatch, workSandboxed, type OrchState } from '../state'
 import { EXTERNAL_REVIEW_SESSION_PREFIX, type Dispatch, type ReviewIndependence, type Task } from '../types'
@@ -423,7 +423,7 @@ export function createExternalReviews(c: {
         abort(d.id, false)
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
-      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log, dialect: dialectOf(presetOf(reviewer)), carryOn: goOnReading })
+      session = await openAcpSession({ proc, cwd, clientVersion: ext.clientVersion, log, dialect: agentDialectOf(reviewer), carryOn: goOnReading })
       checkpoint()
       log(`agent: ${session.agent.title ?? session.agent.name ?? 'unknown'} ${session.agent.version ?? ''}`.trimEnd())
 

@@ -13,6 +13,8 @@ import { DSH_PERMISSION, GROK_APPROVES } from '../agents/homeAgents'
 import { copilotAcpArgs } from '../agents/copilotSignIn'
 import { isRelativeCommandPath, presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { isPiChat, piArgsOf, piChatStart } from './piAdapter'
+import { declaredStartOf } from '../agents/declared'
+import { declaredCommandOf } from '../agents/declaredStart'
 
 const WITHHELD: ReadonlySet<string> = new Set<string>([...MANAGED_ENV_KEYS, ...INHERITED_AGENT_ENV_KEYS, ...COPILOT_APPROVES, GROK_APPROVES, DSH_PERMISSION])
 
@@ -69,10 +71,11 @@ export type ResolvedCommand = { ok: true; file: string; args: string[]; env?: Re
  *  A registration is given whole: its ACP start may need an argument more (copilotAcpArgs), a variable that goes over the
  *  registration's own (`env`), or another program in front of it (piAdapter.ts). */
 export async function resolveAgentCommand(
-  r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env'>,
+  r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env' | 'plugin'> & { name?: string },
   platform: NodeJS.Platform,
   o: { ensure?: (name: string) => Promise<void>; resolve?: (name: string) => string | null; exists?: (p: string) => boolean; permission?: AgentPermission } = {}
 ): Promise<ResolvedCommand> {
+  if (r.plugin !== undefined) return resolveDeclared({ plugin: r.plugin, name: r.name ?? r.plugin }, platform, o)
   if (isRelativeCommandPath(r.command))
     return { ok: false, error: `the command ${r.command} is a relative path, which would run from the reviewed folder. Use a name found on PATH or an absolute path.` }
   if (!/[\\/]/.test(r.command)) await (o.ensure ?? ensureFound)(r.command)
@@ -106,4 +109,22 @@ export async function resolveAgentCommand(
   if (!fitsWindowsCommandLine(spawnable.file, spawnable.args))
     return { ok: false, error: `The command line for ${r.command} is longer than Windows can run. Shorten its arguments.` }
   return { ok: true, file: spawnable.file, args: spawnable.args, ...env }
+}
+
+/** A declared agent's chat side (provider plugin SDK §7): refused in the list's words when it cannot start; its command
+ *  resolved as any command is (PATH, the shim, cmd.exe's refusals); its script started by Astera's Node with the
+ *  installed path whole, which no shell reads, once the file is there. */
+async function resolveDeclared(
+  r: { plugin: string; name: string },
+  platform: NodeJS.Platform,
+  o: { ensure?: (name: string) => Promise<void>; resolve?: (name: string) => string | null; exists?: (p: string) => boolean }
+): Promise<ResolvedCommand> {
+  const start = declaredStartOf(r, 'acp')
+  if (!start.ok) return { ok: false, error: start.error }
+  const line = declaredCommandOf(start.agent, 'acp', platform)
+  if (start.agent.script === undefined) return resolveAgentCommand({ command: line.command, args: line.args }, platform, o)
+  if (!(o.exists ?? existsSync)(line.args[0])) return { ok: false, error: `${r.name} cannot start: the plugin's file ${start.agent.script} is not there` }
+  if (platform === 'win32' && !fitsWindowsCommandLine(line.command, line.args))
+    return { ok: false, error: `The command line for ${r.name} is longer than Windows can run. Shorten its arguments.` }
+  return { ok: true, file: line.command, args: line.args, ...(line.env !== undefined ? { env: line.env } : {}) }
 }

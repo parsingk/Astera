@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import type { AcpConfigOption } from './connection'
 import { dialectOf, heldBack, shownCommands, shownOptions, withheldCommandIn } from './dialect'
+import { agentDialectOf } from './dialect'
+import { declaredAgentsOf, setDeclaredAgents } from '../agents/declared'
 
 const copilot = dialectOf('copilot')!
 const MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
@@ -237,5 +239,29 @@ describe('the Hermes Agent dialect', () => {
   })
   it('says it gives a chat its MCP servers 5 s to answer', () => {
     expect(hermes.mcpConnectMs).toBe(5_000)
+  })
+})
+
+const DECLARED_ROW = (agents: unknown[], over: Record<string, unknown> = {}) => ({
+  id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: 'C:\\Users\\\ud64d \uae38\ub3d9\\p\\installed\\@acme+mock-agents',
+  permissions: ['agents.register'], contributes: { agents }, ...over
+})
+const MOCK_DECL = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker', 'reviewer'], acp: { args: ['acp'] }, version: { args: ['--version'], min: '1.2.0' } }
+const ECHO_DECL = { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: ['--x'] } }
+
+// Provider plugin SDK §7: a declared agent's dialect is data only, its sign-in phrases matched as plain words
+describe('agentDialectOf', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  it('gives a declared agent its waits and its sign-in phrases, escaped, and a built-in one its preset dialect', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [DECLARED_ROW([{ ...MOCK_DECL, acp: { args: ['acp'], openMs: 90000, cancelMs: 20000, signIn: ['not signed in', 'run (login)+'] } }])] }))
+    const d = agentDialectOf({ command: '', args: [], plugin: '@acme/mock-agents:mock' })!
+    expect(d).toMatchObject({ held: [], withheldCommands: [], openMs: 90000, cancelMs: 20000 })
+    expect(d).not.toHaveProperty('closeGraceMs')
+    expect(d.signIn?.test('Error: Not Signed In')).toBe(true)
+    expect(d.signIn?.test('please run (login)+ first')).toBe(true)
+    expect(d.signIn?.test('run loginloginlogin')).toBe(false)
+    expect(agentDialectOf({ command: 'hermes', args: ['acp'], preset: 'hermes' })).toBe(dialectOf('hermes'))
+    expect(agentDialectOf({ command: 'my-agent', args: [] })).toBeUndefined()
+    expect(agentDialectOf({ command: '', args: [], plugin: '@acme/gone:mock' })).toBeUndefined()
   })
 })

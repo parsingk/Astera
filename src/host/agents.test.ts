@@ -68,6 +68,39 @@ describe('createHostAgents, a declared agent', () => {
     }
     expect((await doctor(a, { agent: '@acme/mock-agents:nope' })).status).toBe(404)
   })
+
+  it('the list says one is found by the program the plugin declares', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const looked: string[] = []
+    const b = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [REG], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)), locate: async (x) => (looked.push(x.command), x.command === 'mock-agent')
+    })
+    const rows = (await b.command({ cmd: 'agents-list', args: {}, withState: true, accounts: async () => [] })).body as { agentId: string; found?: boolean }[]
+    expect(rows.find((r) => r.agentId === '@acme/mock-agents:mock')?.found).toBe(true)
+    expect(looked).toContain('mock-agent')
+  })
+
+  it('doctor looks for and asks the program the plugin declares, and says why one cannot start', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const looked: string[] = []
+    const asked: unknown[] = []
+    const a = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [REG, GONE], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE,
+      trusted: async (all) => new Set(all.map((r) => r.id)),
+      locate: async (x) => (looked.push(x.command), true),
+      version: async (agent) => (asked.push(agent), { version: '1.0.0', min: null, refusal: null })
+    })
+    const r = await doctor(a, { agent: REG.id })
+    expect(looked).toEqual(['mock-agent'])
+    expect(asked).toEqual([expect.objectContaining({ plugin: '@acme/mock-agents:mock', name: 'Mock' })])
+    expect(r.body).toMatchObject({ checks: [{ registrationId: REG.id, command: 'mock-agent', installed: true, refusal: null }] })
+    const gone = await doctor(a, { agent: GONE.id })
+    expect(gone.body).toMatchObject({ checks: [{ registrationId: GONE.id, installed: false, refusal: 'Gone comes from the plugin @acme/gone, which is not installed (code PLUGIN_AGENT_UNAVAILABLE)' }] })
+    expect(looked).toEqual(['mock-agent'])
+  })
 })
 
 describe('createHostAgents, with its own lookup and folder', () => {

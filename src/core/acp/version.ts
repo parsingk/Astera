@@ -11,6 +11,7 @@ import { atLeast, parseCliVersion } from '../sessions/versionCompare'
 import { killProcessTree } from '../run/kill'
 import { REVIEWER_PRESETS, presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
+import { declaredAgentOf } from '../agents/declared'
 
 /** What was learnt per executable file: the identity it was learnt at, when, and the version (null: printed none to read). */
 export type VersionCache = Map<string, { key: string; at: number; version: string | null }>
@@ -141,22 +142,28 @@ export interface VersionCheck {
 /** The gate for `agent`: null when its preset knows no version (nothing is asked), else what was found. Never throws.
  *  `env`, `fresh` and `timeoutMs` go to agentVersion. */
 export async function checkAgentVersion(
-  agent: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>,
+  agent: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>,
   o: { platform: NodeJS.Platform; env?: NodeJS.ProcessEnv; fresh?: boolean; timeoutMs?: number; ask?: (command: string, args: string[]) => Promise<string | null> }
 ): Promise<VersionCheck | null> {
+  // A declared agent's rule is its plugin's (provider plugin SDK §7), asked of its command; a script has none of its own
+  const declared = agent.plugin !== undefined ? declaredAgentOf(agent.plugin) : undefined
+  if (agent.plugin !== undefined && (declared?.version === undefined || declared.command === undefined)) return null
   const key = presetOf(agent)
   const preset = REVIEWER_PRESETS.find((p) => p.key === key)
-  if (preset?.version === undefined) return null
-  const min = preset.version.min ?? null
+  const rule = declared !== undefined && declared.command !== undefined && declared.version !== undefined
+    ? { name: declared.name, command: declared.command, args: declared.version.args, min: declared.version.min }
+    : preset?.version !== undefined ? { name: preset.name, command: agent.command, args: preset.version.args, min: preset.version.min } : null
+  if (rule === null) return null
+  const min = rule.min ?? null
   let version: string | null = null
   try {
-    version = await (o.ask ?? ((c, a) => agentVersion(c, a, { platform: o.platform, env: o.env, fresh: o.fresh, timeoutMs: o.timeoutMs })))(agent.command, preset.version.args)
+    version = await (o.ask ?? ((c, a) => agentVersion(c, a, { platform: o.platform, env: o.env, fresh: o.fresh, timeoutMs: o.timeoutMs })))(rule.command, rule.args)
   } catch {
     version = null
   }
   const refusal =
     min !== null && belowMinimum(version, min)
-      ? `${preset.name} ${version} is older than ${min}, the oldest version Astera was checked with. Update it and try again.`
+      ? `${rule.name} ${version} is older than ${min}, the oldest version ${declared !== undefined ? 'its plugin names' : 'Astera was checked with'}. Update it and try again.`
       : null
   return { version, min, refusal }
 }

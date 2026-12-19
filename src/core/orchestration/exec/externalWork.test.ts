@@ -24,6 +24,7 @@ import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import type { LaunchGate } from '../../agents/launchGate'
 import { launchRefusalNextSteps } from '../../agents/trustView'
+import { declaredAgentsOf, setDeclaredAgents } from '../../agents/declared'
 
 const NOW = '2026-11-27T00:00:00.000Z'
 const AGENT_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -299,6 +300,22 @@ describe('external agent work — the launch gate', () => {
     const t = r.task()
     const run = r.state().runs.find((x) => x.id === t.runId)!
     expect(seen[0]).toEqual({ taskId: r.taskId, runId: t.runId, jobId: run.jobId })
+  })
+})
+
+// Provider plugin SDK §7: a declared agent works a Task only with a chat side and the worker role its plugin claims, even
+// when its registration is chosen directly
+describe('external agent work — a declared agent', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  it('fails an attempt of one whose plugin does not claim the worker role and starts nothing', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } }] }))
+    let gateAsked = 0
+    const r = rig({ agents: [{ ...AGENT, name: 'Mock (work)', command: '', plugin: '@acme/mock-agents:mock' }], launch: { check: async () => (gateAsked++, { ok: true as const, env: {}, secretNames: [] }) } })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.state().gates[0].question).toContain('the external agent Mock (work) cannot work a Task: Mock Agents does not let Mock Agent work one')
+    expect(r.spawned).toHaveLength(0)
+    expect(gateAsked).toBe(0)
   })
 })
 
