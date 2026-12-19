@@ -103,8 +103,9 @@ const isExecutableFile = (file: string): boolean => {
 }
 
 /** Whether the program a command line starts is there, found the way a start finds it (resolveAgentCommand), without
- *  running it: on win32 the file PATH names (a shim's own file), elsewhere an executable file on PATH or at the path. */
-async function locateProgram({ command }: { command: string }, platform: NodeJS.Platform): Promise<boolean> {
+ *  running it: on win32 the file PATH names (a shim's own file), elsewhere an executable file on PATH or at the path.
+ *  `astera plugins test` looks for a declared agent's program with it too. */
+export async function locateProgram({ command }: { command: string }, platform: NodeJS.Platform): Promise<boolean> {
   // Without its arguments: a chat with Pi starts another program in front of it
   const resolved = await resolveAgentCommand({ command, args: [] }, platform).catch(() => ({ ok: false as const }))
   if (!resolved.ok) return false

@@ -86,7 +86,7 @@ describe('astera plugins init', () => {
     const bad = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'Bad Name', template: 'ui' }, cwd: dir, version: '1.6.0' })
     expect(bad).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/is not an npm package name/) } })
     const kind = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'ok', template: 'theme' }, cwd: dir, version: '1.6.0' })
-    expect(kind).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs --template ui, host, check or source' } })
+    expect(kind).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs --template ui, host, check, source, tools, agent or adapter' } })
     const none = await pluginDevCommand({ cmd: 'plugins-init', args: { template: 'ui' }, cwd: dir, version: '1.6.0' })
     expect(none).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'plugins init needs the plugin name: astera plugins init <name> --template <kind>' } })
     expect(await fs.readdir(dir)).toEqual([])

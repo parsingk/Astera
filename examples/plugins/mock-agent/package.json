@@ -1,0 +1,38 @@
+{
+  "name": "astera-mock-agent",
+  "version": "0.1.0",
+  "displayName": "Mock Agent",
+  "description": "A plugin that adds an agent on a program of its own, in a chat and in a terminal, each account in its own folder.",
+  "license": "Apache-2.0",
+  "engines": { "astera": ">=1.5.12" },
+  "astera": {
+    "apiVersion": "2",
+    "permissions": ["agents.register"],
+    "contributes": {
+      "agents": [
+        {
+          "id": "mock",
+          "name": "Mock Agent",
+          "publisher": "Astera examples",
+          "command": "mock-agent",
+          "version": { "args": ["--version"], "min": "1.0.0" },
+          "roles": ["interactive", "worker", "reviewer"],
+          "acp": { "args": ["acp"] },
+          "terminal": {
+            "args": [],
+            "prompt": { "args": ["{prompt}"] },
+            "resume": { "args": ["--resume", "{id}"] },
+            "status": "none"
+          },
+          "account": {
+            "homeEnv": "MOCK_AGENT_HOME",
+            "pcDir": ".mock-agent",
+            "secretFiles": ["auth.json"],
+            "signIn": { "in": "terminal", "args": ["login"] },
+            "signedIn": { "files": ["auth.json"] }
+          }
+        }
+      ]
+    }
+  }
+}

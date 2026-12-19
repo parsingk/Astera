@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLUGIN_SERVED_CAPABILITIES, parseManifest } from '../core/plugins/manifest'
+import { AGENTS_MIN_ASTERA } from '../core/plugins/agentDeclarations'
 import { checkPluginFolder } from '../host/plugins/folderCheck'
 import { PLUGIN_TEMPLATES, pluginTemplate as templateWith } from './pluginTemplates'
 
@@ -29,8 +30,8 @@ const write = async (files: Record<string, string>, at: string): Promise<void> =
 }
 
 describe('plugin templates', () => {
-  it('has the four the spec names, and an agent tool plugin', () => {
-    expect([...PLUGIN_TEMPLATES]).toEqual(['ui', 'host', 'check', 'source', 'tools'])
+  it('has the four the spec names, an agent tool plugin, and two that add an agent', () => {
+    expect([...PLUGIN_TEMPLATES]).toEqual(['ui', 'host', 'check', 'source', 'tools', 'agent', 'adapter'])
   })
 
   for (const kind of PLUGIN_TEMPLATES) {
@@ -96,6 +97,23 @@ describe('plugin templates', () => {
     expect(manifest('source')).toMatchObject({ capabilities: ['job-source'], permissions: [] })
     expect(manifest('tools')).toMatchObject({ capabilities: ['agent-tool'], permissions: [] })
     expect(manifest('tools').agentTools?.map((t) => [t.name, t.effect])).toEqual([['greet', 'read']])
+    // Provider plugin SDK §9: an agent on a program of its own, and one whose adapter is a script in the plugin
+    for (const kind of ['agent', 'adapter'] as const)
+      expect(manifest(kind), kind).toMatchObject({ apiVersion: '2', permissions: ['agents.register'], capabilities: [], trust: 'trusted' })
+    expect(manifest('agent').contributes.agents).toEqual([
+      { id: 'main', name: 'My plugin', publisher: 'My plugin', command: 'my-plugin', version: { args: ['--version'] }, roles: ['interactive', 'worker'], acp: { args: ['acp'] } }
+    ])
+    expect(manifest('adapter').contributes.agents).toEqual([{ id: 'main', name: 'My plugin', publisher: 'My plugin', script: 'agent.mjs', roles: ['interactive'], acp: { args: [] } }])
+  })
+
+  // A plugin that declares agents leaves out every Astera before the first that runs them
+  it('gives the agent templates the Astera that runs declared agents', () => {
+    for (const kind of ['agent', 'adapter'] as const) expect(JSON.parse(pluginTemplate(kind, 'x')['package.json']).engines, kind).toEqual({ astera: `>=${AGENTS_MIN_ASTERA}` })
+  })
+
+  it("writes the Echo sample's adapter as the adapter template's script, byte for byte", () => {
+    const echo = readFileSync(path.join(repo, 'examples/plugins/echo-adapter/dist/echo.mjs'), 'utf8')
+    expect(pluginTemplate('adapter', 'x')['agent.mjs']).toBe(echo)
   })
 
   it('keeps every page and script of the UI template to what a plugin page may do', () => {

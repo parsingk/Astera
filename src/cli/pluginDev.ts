@@ -3,7 +3,7 @@
 // them; only installing into Astera stays the person's (`plugins install`).
 //
 //   validate  the folder checked as an install would (host/plugins/folderCheck.ts); exit 1 naming each problem
-//   init      a new plugin folder from one of four templates (cli/pluginTemplates.ts)
+//   init      a new plugin folder from a template (cli/pluginTemplates.ts)
 //   pack      a deterministic package of a folder that validates, with its checksums (host/plugins/pack.ts), read back
 //             as `install --file` will read it before it is written where asked
 //   test      the plugin run against Astera's contract in the real plugin runtime and a fake Host (cli/pluginTest.ts)
@@ -89,7 +89,7 @@ async function init(a: { args: Record<string, unknown>; cwd: string; version: st
   if (typeof name !== 'string' || name === '') return invalid('plugins init needs the plugin name: astera plugins init <name> --template <kind>')
   const kind = a.args.template
   if (typeof kind !== 'string' || !(PLUGIN_TEMPLATES as readonly string[]).includes(kind))
-    return invalid('plugins init needs --template ui, host, check or source')
+    return invalid(`plugins init needs --template ${PLUGIN_TEMPLATES.slice(0, -1).join(', ')} or ${PLUGIN_TEMPLATES.at(-1)}`)
   const id = a.args.license ?? 'Apache-2.0'
   if (typeof id !== 'string' || !(PLUGIN_LICENSES as readonly string[]).includes(id))
     return invalid(`plugins init writes the license Apache-2.0 (the default) or MIT, not ${String(id)}: give --license Apache-2.0 or --license MIT`)

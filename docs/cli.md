@@ -628,7 +628,7 @@ astera plugins settings --id <pluginId>              its settings; a secret one 
 astera plugins configure --id <pluginId> --set baseUrl=https://jira.example.com
 printf %s "$TOKEN" | astera plugins configure --id <pluginId> --stdin token   a secret, off the command line
 astera plugins validate --path ./my-plugin           checks the folder as an install would; exit 1 naming each problem
-astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check, source or tools
+astera plugins init my-plugin --template ui          writes ./my-plugin: ui, host, check, source, tools, agent or adapter
 astera plugins pack --path ./my-plugin               writes my-plugin-0.1.0.tgz beside it, with its sha256
 astera plugins dev --path ./my-plugin --yes          installs it, then again each time it changes; Ctrl+C stops
 astera plugins test --path ./my-plugin               runs it against a fake Host; exit 1 naming each failed check
@@ -640,7 +640,11 @@ notification plugin keeps running after one), starts again after its process is 
 running when the calls it was not granted are refused, and stops within 5 seconds of being asked. A completion check is
 also asked about two commits of a git repository the test makes (`stale`): an answer naming another commit than the one
 it was asked about fails, as Astera counts it as could not tell; without git that check is skipped. A restricted UI plugin's page is checked against what a panel allows, and a themes
-only plugin's themes are said to keep the theme rules. `--set
+only plugin's themes are said to keep the theme rules. Each agent a plugin adds is checked last: a program of its own is
+looked for on PATH (`<agent> program`; not found, nothing of it starts), its declared version read (`<agent> version`) and
+its terminal line said (`<agent> terminal`); its chat is asked, through Astera's own ACP client, initialize, a new
+session, one prompt, a cancel and the close, each a check of its own (`<agent> initialize` and so on), the first that fails
+ending that agent's checks with every process it started. `--set
 key=value` gives the settings it needs, and `--fixtures <file>` the Host's answers: a JSON file
 `{ "host": { "<command>": <body> or { "status": <n>, "body": <v> } }, "check": { "input": { ... } } }`, answered only for a
 call the plugin was granted, with `check.input` merged over the input a completion check is asked with. It runs the
@@ -679,7 +683,8 @@ are for an editor, so it belongs in `devDependencies`). `pack` passes the same w
 an `SDK_UNUSED` package for the maintainer.
 
 `init` writes a new folder from a template (`ui`, a panel; `host`, a plugin Astera runs; `check`, a completion check;
-`source`, a job source) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0
+`source`, a job source; `tools`, tools for agents; `agent`, an agent on a program of yours; `adapter`, an agent whose
+program is a script in the plugin) and refuses a folder that already holds files. Its package.json names the license, Apache-2.0
 unless `--license MIT` says otherwise, with the LICENSE file beside it, and pins the plugin SDK this Astera ships beside
 as a devDependency, for an editor's types only. An MIT license names its copyright holder: `--author`, else git's
 `user.name` where the folder goes; with neither, nothing is written.

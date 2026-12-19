@@ -61,7 +61,8 @@ const trusted = (name: string, entry: string, o: { permissions?: string[]; capab
 })
 
 describe('testPlugin', () => {
-  for (const kind of PLUGIN_TEMPLATES) {
+  // The agent template names a program of yours, which is not on this computer's PATH: see below
+  for (const kind of PLUGIN_TEMPLATES.filter((k) => k !== 'agent')) {
     it(`passes the ${kind} template`, async () => {
       const folder = await write(path.join(work, `tpl-${kind}`), pluginTemplate(kind, `tpl-${kind}`, APACHE))
       const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
@@ -79,12 +80,95 @@ describe('testPlugin', () => {
               ? ['starts', 'completion-check', 'stale', 'crash', 'denied', 'stops']
               : kind === 'tools'
                 ? ['starts', 'agent-tool', 'crash', 'denied', 'stops']
-                : ['starts', 'job-source', 'crash', 'denied', 'stops']
+                : kind === 'adapter'
+                  ? ['main initialize', 'main session/new', 'main prompt', 'main cancel', 'main close']
+                  : ['starts', 'job-source', 'crash', 'denied', 'stops']
       )
       // The check template names no revision: stale passes, saying so
       if (kind === 'check') expect(r.checks.find((c) => c.name === 'stale')?.detail).toMatch(/without a revision/)
     }, 60_000)
   }
+
+  // Provider plugin SDK §9: a declared agent's chat is asked what a chat asks, through Astera's own ACP connection, each
+  // step its own check; its program is looked for, and its terminal line said, as a session would start them
+  it('asks the Echo sample each step of a chat, on Astera’s Node', async () => {
+    const r = await testPlugin({ folder: path.join(examples, 'echo-adapter'), version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks).toEqual([
+      { name: 'echo initialize', ok: true, detail: 'answered protocol version 1 as echo 0.1.0' },
+      { name: 'echo session/new', ok: true, detail: 'opened the session echo-1' },
+      { name: 'echo prompt', ok: true, detail: expect.stringMatching(/^ended the turn end_turn, saying \d+ characters$/) },
+      { name: 'echo cancel', ok: true, detail: 'ended the turn cancelled after session/cancel' },
+      { name: 'echo close', ok: true, detail: 'offers no session/close; Astera ends its process, as closing a chat does' }
+    ])
+    expect(r.ok).toBe(true)
+  }, 60_000)
+
+  it('fails the first step an agent gets wrong, saying why, and asks nothing after it', async () => {
+    const files = pluginTemplate('adapter', 'broken-agent', APACHE)
+    const folder = await write(path.join(work, 'broken-agent'), { ...files, 'agent.mjs': 'process.exit(3)\n' })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks).toEqual([{ name: 'main initialize', ok: false, detail: expect.stringMatching(/exited/) }])
+    expect(r.ok).toBe(false)
+  }, 60_000)
+
+  it('names the step an agent dies in: one that exits when cancelled fails cancel, not initialize', async () => {
+    const files = pluginTemplate('adapter', 'dies-on-cancel', APACHE)
+    const agent = [
+      "import { createInterface } from 'node:readline'",
+      "const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')",
+      "const chunk = (sessionId) => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } } } })",
+      'let prompts = 0',
+      "createInterface({ input: process.stdin }).on('line', (line) => {",
+      '  const m = JSON.parse(line)',
+      "  if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } })",
+      "  else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 's1' } })",
+      "  else if (m.method === 'session/prompt') { chunk('s1'); if (++prompts === 1) send({ id: m.id, result: { stopReason: 'end_turn' } }) }",
+      "  else if (m.method === 'session/cancel') process.exit(4)",
+      '})'
+    ].join('\n')
+    const folder = await write(path.join(work, 'dies-on-cancel'), { ...files, 'agent.mjs': agent })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.map((c) => [c.name, c.ok])).toEqual([
+      ['main initialize', true],
+      ['main session/new', true],
+      ['main prompt', true],
+      ['main cancel', false]
+    ])
+    expect(r.checks.at(-1)?.detail).toMatch(/exited with code 4/)
+  }, 60_000)
+
+  it('fails the agent template until its program is on PATH, and says the line a terminal would run', async () => {
+    const folder = await write(path.join(work, 'tpl-agent'), pluginTemplate('agent', 'not-an-installed-program-x7', APACHE))
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks).toEqual([{ name: 'main program', ok: false, detail: 'not-an-installed-program-x7 is not on PATH, so nothing of it was started' }])
+    const mock = await testPlugin({ folder: path.join(examples, 'mock-agent'), version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in mock)) throw new Error(JSON.stringify(mock))
+    expect(mock.checks).toEqual([{ name: 'mock program', ok: false, detail: 'mock-agent is not on PATH, so nothing of it was started' }])
+  }, 60_000)
+
+  it('reads a declared version and says the terminal line of an agent whose program is there', async () => {
+    // A program on PATH that prints a version and speaks no ACP: what Astera reads of it before a chat starts
+    const bin = path.join(work, 'agent-bin')
+    await fs.mkdir(bin, { recursive: true })
+    const prog = path.join(bin, 'fake-cli.mjs')
+    await fs.writeFile(prog, "if (process.argv.includes('--version')) console.log('fake-cli 2.3.4')\n")
+    const pkg = {
+      name: 'fake-cli-agent', version: '0.1.0', license: 'Apache-2.0', engines: { astera: '>=1.5.12' },
+      astera: { apiVersion: '2', permissions: ['agents.register'], contributes: { agents: [
+        { id: 'fake', name: 'Fake', publisher: 'Acme', command: process.execPath, version: { args: [prog, '--version'], min: '2.0.0' }, roles: ['interactive'], terminal: { args: [prog], prompt: { args: ['{prompt}'] }, status: 'none' } }
+      ] } }
+    }
+    const folder = await write(path.join(work, 'fake-cli-agent'), { 'package.json': JSON.stringify(pkg), LICENSE: 'x' })
+    const r = await testPlugin({ folder, version: '1.6.0', launcher, timings: fast })
+    if (!('checks' in r)) throw new Error(JSON.stringify(r))
+    expect(r.checks.map((c) => [c.name, c.ok])).toEqual([['fake program', true], ['fake version', true], ['fake terminal', true]])
+    expect(r.checks[1].detail).toBe('2.3.4, at least 2.0.0 as the plugin asks')
+    expect(r.checks[2].detail).toMatch(/^a terminal session runs .+fake-cli\.mjs"? \{prompt\}$/)
+  }, 60_000)
 
   // Phase 2 remaining, final review M4: a themes-only plugin runs nothing, and says what was checked
   it('checks a themes-only sample’s themes, starting nothing', async () => {
