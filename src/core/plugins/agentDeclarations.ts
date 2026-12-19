@@ -133,7 +133,9 @@ function declarationOf(item: Record<string, unknown>, id: string, keepBuiltIn: b
   const relative = (key: string, v: unknown): string | undefined => {
     if (typeof v !== 'string' || v.trim() === '' || TEXT_CONTROL.test(v)) return bad(`${key} must be a path relative to the folder`)
     const where = pathProblem(key, v)
-    return where === null ? v : bad(where)
+    if (where !== null) return bad(where)
+    // A folder on Windows and a letter of the name elsewhere: one declaration names one file on every platform
+    return v.includes('\\') ? bad(`${key} ${v} holds a backslash: use / between folders`) : v
   }
   const relatives = (key: string, v: unknown, max: number): string[] | undefined => {
     if (v === undefined) return []

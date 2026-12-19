@@ -1284,7 +1284,8 @@ installed. `astera plugins init <name> --template agent` starts the first kind a
 - `icon`: one SVG path drawn in the text's colour, its `viewBox` four numbers and its `d` up to 4,000 characters of path
   commands and numbers. Without one, Astera draws its own agent mark.
 - `command` or `script`, one of the two: a program found on PATH, or its absolute path, with no shell syntax; or a
-  `.js`, `.mjs` or `.cjs` file in the plugin, which Astera runs from the installed copy with its own Node
+  `.js`, `.mjs` or `.cjs` file in the plugin (every path in a declaration is written with `/`, never `\`), which Astera
+  runs from the installed copy with its own Node
   (`ELECTRON_RUN_AS_NODE`, [The Node a plugin runs on](#the-node-a-plugin-runs-on)). `validate` and an install refuse a
   script that is not a file in the plugin (`SCRIPT_MISSING`). A program Astera has built in, or one another installed
   plugin already adds, is refused, by its name or, run through `npx` and the like, by its package.

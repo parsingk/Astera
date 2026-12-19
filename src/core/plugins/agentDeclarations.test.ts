@@ -85,6 +85,9 @@ describe('agentDeclarationsOf', () => {
     expect(problemOf((a) => (field(a, 'acp').signIn = '(a+)+$'))).toMatch(/acp\.signIn/)
     expect(problemOf((a) => (a.script = '../x.mjs'), echo)).toMatch(/leaves the plugin/)
     expect(problemOf((a) => (a.script = 'dist/echo.exe'), echo)).toMatch(/script/)
+    // A backslash is a folder on Windows and a letter elsewhere: the same declaration would name another file on macOS
+    expect(problemOf((a) => (a.script = 'dist\\echo.mjs'), echo)).toMatch(/script dist\\echo\.mjs holds a backslash: use \/ between folders/)
+    expect(problemOf((a) => (field(a, 'account').secretFiles = ['config\\auth.json']))).toMatch(/secretFiles config\\auth\.json holds a backslash/)
     expect(problemOf((a) => (a.version = { args: ['--version'] }), echo)).toMatch(/version/)
     expect(problemOf((a) => (a.command = 'mock-agent&calc'))).toMatch(/command/)
     expect(problemOf((a) => (a.command = './bin/mock'))).toMatch(/command/)
