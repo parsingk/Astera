@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { capabilityPermissionProblem, incompatibility, isSemver, parseManifest, pluginFolderName, type PluginManifest, type PluginPermission, contributionPermissionProblem, type PluginUiPermission, PLUGIN_SERVED_CAPABILITIES, satisfiesRange, trustWords } from '../../core/plugins/manifest'
+import { declarationIdentities } from '../../core/agents/programIdentity'
 import { PluginCopyRefused, copyPluginFolder, layoutProblem, missingDependencies } from './copyFolder'
 import { readPackage } from './packageFile'
 import type { PluginCalls } from '../../core/plugins/pluginCalls'
@@ -21,7 +22,7 @@ import { RegistryUnreadable, pluginsRoot, previousFolder, readRegistry, writeReg
 import { createActivationWatch, isVerifiedCopy } from './activation'
 import { describeSource, sourceChanged, sourceKey } from './installSource'
 import { CATALOG_CHECK_EVERY_MS, catalogFacts, fromCatalog, olderVersions, readAutoCheck, writeAutoCheck, type CatalogFacts } from './catalogWatch'
-import { deltaReasons, updateChange } from './updateChange'
+import { deltaReasons, updateChange, type AgentChanges } from './updateChange'
 import { anyDataAt, keptDataList, keptOf, removalWarning, removePluginData, settleKeptData } from './pluginRemoval'
 import { withPluginsEditLock } from './offline'
 import { OperationCancelled, createProgress, track, type ProgressStage, type ProgressTracker } from './progress'
@@ -794,6 +795,8 @@ export function createPluginManager(d: {
     trust?: { from: string; to: string }
     publisher?: { from: string; to: string }
     unreadable?: true
+    /** What the version changes of the agents the plugin declares (provider plugin SDK design §6). */
+    agents?: AgentChanges
   }
   type AutoWait = { version?: string; why: 'changes' | 'settings' | 'check-off' | 'rolled-back' | 'failed'; detail?: string; items?: AutoItems }
   const autoWaits = new Map<string, AutoWait>()
@@ -803,7 +806,8 @@ export function createPluginManager(d: {
     origins: c.newOrigins.map((o) => ({ origin: o.origin, access: o.access })),
     ...(c.trust ? { trust: { from: c.trust.from, to: c.trust.to } } : {}),
     ...(c.publisher ? { publisher: c.publisher } : {}),
-    ...(c.unreadable ? { unreadable: true as const } : {})
+    ...(c.unreadable ? { unreadable: true as const } : {}),
+    ...(c.agentChanges ? { agents: c.agentChanges } : {})
   })
 
   /** Why auto-update has not installed the version the row offers, or null. */
@@ -1129,7 +1133,29 @@ export function createPluginManager(d: {
     const isFile = (rel: string): Promise<boolean> => fs.stat(path.join(folder, rel)).then((s) => s.isFile(), () => false)
     if (m.entry !== undefined && !(await isFile(m.entry))) throw new Refused(400, `the entry ${m.entry} is not a file in the plugin`)
     if (m.ui !== undefined && !(await isFile(m.ui))) throw new Refused(400, `the ui ${m.ui} is not a file in the plugin`)
+    for (const agent of m.contributes.agents ?? [])
+      if (agent.script !== undefined && !(await isFile(agent.script))) throw new Refused(400, `the script ${agent.script} of agent ${agent.id} is not a file in the plugin`)
+    const taken = await agentProgramTaken(m)
+    if (taken !== null) throw new Refused(400, taken)
     return { manifest: m, granted, origins }
+  }
+
+  /** Why one of `m`'s agents may not install: it runs a program an agent of another installed plugin runs (provider plugin
+   *  SDK design §6, "the same program"). The plugin's own installed copy is not compared: an update replaces it. */
+  async function agentProgramTaken(m: PluginManifest): Promise<string | null> {
+    const mine = (m.contributes.agents ?? []).map((a) => ({ id: a.id, programs: declarationIdentities(a) })).filter((a) => a.programs.length > 0)
+    if (mine.length === 0) return null
+    for (const r of await readRegistry(root)) {
+      if (r.id === m.id) continue
+      const other = await readManifest(path.join(installed, r.folder))
+      if (!other.ok) continue
+      const theirs = new Set((other.manifest.contributes.agents ?? []).flatMap((a) => declarationIdentities(a)))
+      for (const a of mine) {
+        const same = a.programs.find((p) => theirs.has(p))
+        if (same !== undefined) return `astera.contributes.agents: ${a.id} runs ${same.replace(/^\w+:/, '')}, which ${other.manifest.displayName} already adds`
+      }
+    }
+    return null
   }
 
   async function install(a: { path?: unknown; npm?: unknown; file?: unknown; grant: unknown; expect?: unknown; dev?: unknown; operationId?: unknown; data?: unknown }): Promise<PluginsAnswer> {

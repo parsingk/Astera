@@ -78,7 +78,7 @@ const configure = async (): Promise<void> => {
 }
 const expectOf = async (version: string): Promise<Record<string, unknown>> => {
   const shown = await manager.catalogInspect({ id: 'astera-hello-panel', version })
-  expect(shown.status).toBe(200)
+  expect(shown.status, JSON.stringify(shown.body)).toBe(200)
   const b = body(shown)
   return { name: b.id, version: b.version, sha256: (b.catalog as Record<string, unknown>).sha256, trust: b.trust }
 }
@@ -974,7 +974,7 @@ describe('auto-update', () => {
   const recordOf = async () => (await readRegistry(pluginsRoot(profile))).find((r) => r.id === ID)
   const rowOf = async (m: PluginManager) => (body(await m.list()).plugins as Record<string, unknown>[]).find((p) => p.id === ID)
   /** The sample at `version`: asking `permissions`, with `astera` fields over its own, a host entry with `host`. */
-  async function packAs(version: string, o: { permissions?: string[]; astera?: Record<string, unknown>; name?: string; host?: boolean } = {}): Promise<Pkg> {
+  async function packAs(version: string, o: { permissions?: string[]; astera?: Record<string, unknown>; name?: string; host?: boolean; top?: Record<string, unknown> } = {}): Promise<Pkg> {
     const copy = path.join(dir, `auto-${version}-${Math.random().toString(16).slice(2)}`)
     await copyPluginFolder(path.join(examples, 'hello-panel'), copy)
     const pj = JSON.parse(await fs.readFile(path.join(copy, 'package.json'), 'utf8'))
@@ -982,6 +982,7 @@ describe('auto-update', () => {
     if (o.name !== undefined) pj.name = o.name
     pj.astera.permissions = o.permissions ?? PERMS
     Object.assign(pj.astera, o.astera ?? {}, o.host ? { entry: 'host.mjs' } : {})
+    Object.assign(pj, o.top ?? {})
     await fs.writeFile(path.join(copy, 'package.json'), JSON.stringify(pj))
     if (o.host) await fs.writeFile(path.join(copy, 'host.mjs'), 'export default {}')
     const { tgz } = await packFolder(copy)
@@ -1007,14 +1008,14 @@ describe('auto-update', () => {
   }
   /** What the manager `watching` made last logged: a check that did nothing says why there (checked). */
   let watchLogs: string[] = []
-  const watching = (o: { copy?: (src: string, dest: string) => Promise<void>; audit?: Parameters<typeof createPluginManager>[0]['audit'] } = {}) => {
+  const watching = (o: { copy?: (src: string, dest: string) => Promise<void>; audit?: Parameters<typeof createPluginManager>[0]['audit']; hostVersion?: string } = {}) => {
     const ticks: (() => void)[] = []
     const logs: string[] = []
     watchLogs = logs
     const audits: Audited[] = []
     const m = createPluginManager({
       profileDir: profile,
-      hostVersion: '1.5.5',
+      hostVersion: o.hostVersion ?? '1.5.5',
       now: () => clock,
       officialCatalog: OFFICIAL(),
       audit: o.audit ?? { record: (e) => void audits.push(e) },
@@ -1102,6 +1103,34 @@ describe('auto-update', () => {
     await publishAs(3, [versionEntry('0.1.0', p1, WIDER), versionEntry('0.2.0', p2, WIDER), versionEntry('0.3.0', p3, WIDER)])
     tick()
     await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({ version: '0.3.0', why: 'changes', detail: 'send access to https://a.example' }))
+    expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  // Provider plugin SDK design §6: what a declared agent runs is approved by a person, so a version that changes it waits
+  it('it waits on an agent that runs something else, seen only in the package', async () => {
+    const withAgent = async (version: string, args: string[]): Promise<Pkg> => {
+      const pj = JSON.parse(await fs.readFile(path.join(examples, 'hello-panel', 'package.json'), 'utf8'))
+      const agent = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args } }
+      return packAs(version, { permissions: [...PERMS, 'agents.register'], astera: { contributes: { ...pj.astera.contributes, agents: [agent] } }, top: { engines: { astera: '>=1.5.12' } } })
+    }
+    const asks = [...PERMS, 'agents.register']
+    // Declared agents need Astera 1.5.12
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.12', now: () => clock, officialCatalog: OFFICIAL() })
+    const p1 = await withAgent('0.1.0', ['acp'])
+    await publishAs(1, [versionEntry('0.1.0', p1, asks)], { trust: 'trusted' })
+    await installedAt('0.1.0', asks)
+    const p2 = await withAgent('0.2.0', ['acp', '--x'])
+    await publishAs(2, [versionEntry('0.1.0', p1, asks), versionEntry('0.2.0', p2, asks)], { trust: 'trusted' })
+    const { m } = watching({ hostVersion: '1.5.12' })
+    await m.startAll()
+    await eventually(async () =>
+      expect((await rowOf(m))?.autoUpdateWaits).toMatchObject({
+        version: '0.2.0',
+        why: 'changes',
+        detail: 'agent mock runs acp: mock-agent acp --x (was acp: mock-agent acp)',
+        items: { agents: { added: [], removed: [], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: mock-agent acp --x'] }] } }
+      })
+    )
     expect((await recordOf())?.version).toBe('0.1.0')
   })
 

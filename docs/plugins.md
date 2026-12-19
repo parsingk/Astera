@@ -889,7 +889,7 @@ LICENSE file holds the text; an MIT license names its copyright holder, from `--
 init writes nothing when it has neither. The plugin SDK this Astera ships beside is pinned as a devDependency: `npm
 install` gives an editor its types, and the plugin runs without it. `astera plugins validate --path <folder>` checks a folder the way an install would and
 names each problem by a code (`MANIFEST_INVALID` with the field it is about, `ENTRY_MISSING`, `UI_MISSING`,
-`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one. What an install still takes is a
+`SCRIPT_MISSING` for an agent's script, `COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), exit 1 when there is one. What an install still takes is a
 warning: that this Astera would not run it (`INCOMPATIBLE`), that package.json names no license (`LICENSE_MISSING`; the
 official registry lists only a plugin that names one), one that is not an SPDX id Astera knows, an expression of them,
 `LicenseRef-<name>`, `UNLICENSED` or `SEE LICENSE IN <file>` (`LICENSE_UNKNOWN`), that no LICENSE file is at the top

@@ -669,8 +669,8 @@ Neither needs a Host. An agent session started by Astera finds it through the `a
 `plugins validate`, `plugins init` and `plugins pack` are for whoever writes a plugin: they start no Host and change
 nothing in Astera, so they work without the app and inside an agent session.
 
-`validate` names each problem by a code (`MANIFEST_INVALID`, `ENTRY_MISSING`, `UI_MISSING`, `COPY_REFUSED`,
-`LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
+`validate` names each problem by a code (`MANIFEST_INVALID`, `ENTRY_MISSING`, `UI_MISSING`, `SCRIPT_MISSING`,
+`COPY_REFUSED`, `LAYOUT_REFUSED`, `MANIFEST_UNREADABLE`), the manifest field it is about when there is one, and the sentence an install
 would give. What an install still takes is a warning, not a problem: a plugin this Astera would not run
 (`INCOMPATIBLE`), no license named (`LICENSE_MISSING`), one Astera does not know (`LICENSE_UNKNOWN`), no LICENSE file at
 the top (`LICENSE_FILE_MISSING`), a name the official registry keeps for Astera's own plugins (`NAME_RESERVED`), and

@@ -109,6 +109,18 @@ describe('watchPluginFolder', () => {
     expect(r.events).toEqual([{ event: 'needsApproval', asks: { permissions: ['projects.read', 'jobs.create'], capabilities: [], trust: 'trusted' }, added: ['jobs.create'], removed: [] }, { event: 'notAsked' }])
   })
 
+  it('asks again when a declared agent runs something else, naming the lines', async () => {
+    const r = rig({ asks: async () => ({ ...approved, agents: ['mock acp: mock-agent acp --x'] }) })
+    r.change()
+    await vi.advanceTimersByTimeAsync(300)
+    await r.w.idle()
+    expect(r.installs).toEqual([])
+    expect(r.events).toEqual([
+      { event: 'needsApproval', asks: { permissions: ['projects.read'], capabilities: [], trust: 'trusted', agents: ['mock acp: mock-agent acp --x'] }, added: ['agent mock acp: mock-agent acp --x'], removed: [] },
+      { event: 'notAsked' }
+    ])
+  })
+
   it('says an install was refused, and installs again on the next change', async () => {
     let n = 0
     const r = rig({ install: async () => (++n === 1 ? { ok: false, message: 'the Host is not running' } : { ok: true, body: { version: '0.1.1' } }) })

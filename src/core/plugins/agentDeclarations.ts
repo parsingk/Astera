@@ -409,3 +409,34 @@ export function agentDeclarationsOf(v: unknown, problems: string[]): AgentDeclar
   }
   return out
 }
+
+/** An argument as a line shows it: a word as itself, anything else (a space, a quote, nothing) in JSON quotes, so two
+ *  different lists never read the same. */
+const shownArg = (a: string): string => (/^[^\s"'\\]+$/.test(a) ? a : JSON.stringify(a))
+
+/** What a person approves of one agent, a line each (provider plugin SDK design §6): what each side runs with each of its
+ *  argument lists, and where an account keeps its sign-in. An update that changes a line asks again; a name, an icon, roles
+ *  or a text Astera shows do not change one. */
+export function agentRunLines(a: AgentDeclaration): string[] {
+  const program = a.script !== undefined ? `script ${shownArg(a.script)}` : shownArg(a.command ?? '')
+  const run = (args: readonly string[]): string => [program, ...args.map(shownArg)].join(' ')
+  const words = (args: readonly string[]): string => args.map(shownArg).join(' ')
+  const t = a.terminal
+  const account = a.account
+  return [
+    ...(a.acp ? [`acp: ${run(a.acp.args)}`] : []),
+    ...(t ? [`terminal: ${run(t.args)}`] : []),
+    ...(t && 'args' in t.prompt ? [`terminal.prompt: ${words(t.prompt.args)}`] : []),
+    ...(t?.sessionId ? [`terminal.sessionId: ${words(t.sessionId.args)}`] : []),
+    ...(t?.resume ? [`terminal.resume: ${words(t.resume.args)}`] : []),
+    ...(t?.ask ? [`terminal.ask: ${words(t.ask.args)}`] : []),
+    ...(t?.skip ? [`terminal.skip: ${words(t.skip.args)}`] : []),
+    ...(account ? [`account.homeEnv: ${account.homeEnv}`] : []),
+    ...(account && account.secretFiles.length > 0 ? [`account.secretFiles: ${account.secretFiles.map(shownArg).join(', ')}`] : []),
+    ...(account && account.secretDirs.length > 0 ? [`account.secretDirs: ${account.secretDirs.map(shownArg).join(', ')}`] : []),
+    ...(account?.signIn.in === 'terminal' ? [`account.signIn: ${run(account.signIn.args)}`] : [])
+  ]
+}
+
+/** Every agent's run lines, each after its id: what `plugins dev` holds as approved and compares a folder against. */
+export const agentApprovalLines = (agents: readonly AgentDeclaration[] | undefined): string[] => (agents ?? []).flatMap((a) => agentRunLines(a).map((l) => `${a.id} ${l}`))

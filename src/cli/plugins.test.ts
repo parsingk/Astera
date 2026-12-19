@@ -193,6 +193,17 @@ describe('approving an update', () => {
     expect(approvalOf(update({ newPermissions: ['jobs.create'] }), { grant: 'jobs.read' })).toEqual({ grant: ['jobs.read'] })
   })
 
+  it('refuses --yes on an update that changes what a declared agent runs, naming the line before and after', () => {
+    const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: npx @acme/mock-agent@2 acp'] }] }
+    expect(approvalOf(update({ agentChanges }), { yes: true })).toEqual({
+      status: 400,
+      body: {
+        error:
+          '--yes grants only what was granted before, and this update changes that: agent mock runs acp: npx @acme/mock-agent@2 acp (was acp: mock-agent acp); approve with --grant <list>, naming what to grant'
+      }
+    })
+  })
+
   it('a withheld permission is not in the grant --yes sends', () => {
     // Review Focus 4: asked before and withheld, so not carried
     expect(approvalOf(update({ carried: [] }), { yes: true })).toEqual({ grant: [] })
@@ -425,6 +436,18 @@ describe('installPlugin with an approval held', () => {
     const r = await installPlugin({ args: { path: 'jira', grant: 'jobs.read' }, cwd: CWD, request: undefined, call: h.call, approved: { trust: 'restricted-ui', permissions: ['jobs.read', 'jobs.create'], capabilities: [] } })
     expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/to ask for something other than what was approved; dev asks about it in the next round/) } })
     expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
+  })
+
+  it('refuses a folder whose declared agent now runs something other than what was approved', async () => {
+    const agent = { id: 'mock', name: 'Mock', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp', '--x'] } }
+    const h = host({ status: 200, body: { ...INSPECTION, trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [agent] } } })
+    const held = { trust: 'trusted', permissions: ['agents.register'], capabilities: [], agents: ['mock acp: mock-agent acp'] }
+    const r = await installPlugin({ args: { path: 'jira', grant: 'agents.register' }, cwd: CWD, request: undefined, call: h.call, approved: held })
+    expect(r).toMatchObject({ status: 409, body: { error: expect.stringMatching(/to ask for something other than what was approved/) } })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['plugins-inspect'])
+    const same = host({ status: 200, body: { ...INSPECTION, trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [agent] } } })
+    await installPlugin({ args: { path: 'jira', grant: 'agents.register' }, cwd: CWD, request: undefined, call: same.call, approved: { ...held, agents: ['mock acp: mock-agent acp --x'] } })
+    expect(same.calls.map((c) => c.cmd)).toEqual(['plugins-inspect', 'plugins-install'])
   })
 
   it('sends the approved trust as what the Host must find', async () => {

@@ -3,6 +3,7 @@
 // The install then carries what was shown (`expect`), so the Host refuses a folder that changed in between.
 import path from 'node:path'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
+import { agentApprovalLines, type AgentDeclaration } from '../core/plugins/agentDeclarations'
 import { describeSource, type InstallSource } from '../host/plugins/installSource'
 import { deltaReasons, type UpdateChange } from '../host/plugins/updateChange'
 import { localDay } from '../core/orchestration/cliHuman'
@@ -207,7 +208,7 @@ export async function installPlugin<R extends PluginCall>(a: {
   call: (cmd: string, args: Record<string, unknown>, request: string | undefined) => Promise<R>
   /** What a person already approved (`plugins dev`): a folder asking for anything else is refused before the install, and
    *  the approved trust is what the Host must find in the copy it installs. */
-  approved?: { trust: string; permissions: string[]; capabilities: string[] }
+  approved?: { trust: string; permissions: string[]; capabilities: string[]; agents?: string[] }
   /** `plugins dev` marks the installs it makes (PE-B part 3); no other command sends it. */
   dev?: boolean
 }): Promise<R | { status: number; body: unknown } | { approve: Record<string, unknown> }> {
@@ -247,7 +248,14 @@ export async function installPlugin<R extends PluginCall>(a: {
   if (a.approved) {
     const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
     const same = (x: string[], y: string[]): boolean => x.length === y.length && [...x].sort().join('\n') === [...y].sort().join('\n')
-    if (inspection.trust !== a.approved.trust || !same(strings(inspection.permissions), a.approved.permissions) || !same(strings(inspection.capabilities), a.approved.capabilities))
+    // What its agents run counts as what it asks for (provider plugin SDK design §6)
+    const agents = agentApprovalLines((inspection.contributes as { agents?: AgentDeclaration[] } | undefined)?.agents)
+    if (
+      inspection.trust !== a.approved.trust ||
+      !same(strings(inspection.permissions), a.approved.permissions) ||
+      !same(strings(inspection.capabilities), a.approved.capabilities) ||
+      !same(agents, a.approved.agents ?? [])
+    )
       return { status: 409, body: { error: 'the folder changed to ask for something other than what was approved; dev asks about it in the next round' } }
     return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, trust: a.approved.trust, ...sha256, ...replaces }, ...dev }, a.request)
   }

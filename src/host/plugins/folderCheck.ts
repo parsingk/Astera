@@ -23,6 +23,8 @@ export type FolderProblemCode =
   | 'COPY_REFUSED'
   | 'ENTRY_MISSING'
   | 'UI_MISSING'
+  /** A declared agent's script is not a file in the plugin (provider plugin SDK design §4). */
+  | 'SCRIPT_MISSING'
   /** `plugins pack` only: the package it made would be refused by `install --file` (tarball.ts's limits and names). */
   | 'PACKAGE_REFUSED'
   /** `plugins pack` only: a dependency the package would not carry, which `install --file` would not fetch. */
@@ -115,6 +117,9 @@ export async function checkPluginFolder(
     const isFile = (rel: string): Promise<boolean> => fs.stat(path.join(at, rel)).then((s) => s.isFile(), () => false)
     if (m.entry !== undefined && !(await isFile(m.entry))) problems.push(problemOf('ENTRY_MISSING', `the entry ${m.entry} is not a file in the plugin`))
     if (m.ui !== undefined && !(await isFile(m.ui))) problems.push(problemOf('UI_MISSING', `the ui ${m.ui} is not a file in the plugin`))
+    for (const agent of m.contributes.agents ?? [])
+      if (agent.script !== undefined && !(await isFile(agent.script)))
+        problems.push(problemOf('SCRIPT_MISSING', `the script ${agent.script} of agent ${agent.id} is not a file in the plugin`))
   }
   return { plugin, problems, warnings, ...(opts.keepCopy !== undefined && walked ? { copy: opts.keepCopy } : {}) }
 }

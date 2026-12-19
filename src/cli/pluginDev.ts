@@ -188,6 +188,8 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
       if (named.entry !== undefined && !(await there(named.entry)))
         problems.push({ code: 'ENTRY_MISSING', message: `the entry ${named.entry} is left out of the package: rename it` })
       if (named.ui !== undefined && !(await there(named.ui))) problems.push({ code: 'UI_MISSING', message: `the ui ${named.ui} is left out of the package: rename it` })
+      for (const s of named.scripts)
+        if (!(await there(s.script))) problems.push({ code: 'SCRIPT_MISSING', message: `the script ${s.script} of agent ${s.id} is left out of the package: rename it` })
     }
     if (problems.length > 0) return refused(folder, { ...r, problems }, 'would not install from its package')
 
@@ -231,9 +233,11 @@ async function pack(a: { args: Record<string, unknown>; cwd: string; version: st
 }
 
 /** The entry and ui the checked copy's manifest names. */
-async function entryAndUi(copy: string): Promise<{ entry?: string; ui?: string }> {
+async function entryAndUi(copy: string): Promise<{ entry?: string; ui?: string; scripts: { id: string; script: string }[] }> {
   const parsed = parseManifest(JSON.parse(await fs.readFile(path.join(copy, 'package.json'), 'utf8')))
-  return parsed.ok ? { entry: parsed.manifest.entry, ui: parsed.manifest.ui } : {}
+  if (!parsed.ok) return { scripts: [] }
+  const scripts = (parsed.manifest.contributes.agents ?? []).flatMap((a) => (a.script !== undefined ? [{ id: a.id, script: a.script }] : []))
+  return { entry: parsed.manifest.entry, ui: parsed.manifest.ui, scripts }
 }
 
 async function test(a: { args: Record<string, unknown>; cwd: string; version: string; launcher?: string }): Promise<Outcome> {

@@ -187,6 +187,18 @@ describe('astera plugins pack, final review', () => {
     expect((await fs.readdir(dir)).sort()).toEqual(['keyed'])
   })
 
+  it('refuses a folder whose package would lose an agent script to the left-out rules', async () => {
+    await fs.mkdir(path.join(dir, 'adapter'))
+    const agent = { id: 'echo', name: 'Echo', publisher: 'Acme', script: '.env.mjs', roles: ['interactive'], acp: { args: [] } }
+    await fs.writeFile(
+      path.join(dir, 'adapter', 'package.json'),
+      JSON.stringify({ name: 'adapter', version: '1.0.0', engines: { astera: '>=1.5.12' }, astera: { apiVersion: '2', permissions: ['agents.register'], contributes: { agents: [agent] } } })
+    )
+    await fs.writeFile(path.join(dir, 'adapter', '.env.mjs'), '')
+    const r = await pluginDevCommand({ cmd: 'plugins-pack', args: { path: 'adapter' }, cwd: dir, version: '1.6.0' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringMatching(/SCRIPT_MISSING: the script \.env\.mjs of agent echo is left out of the package/) } })
+  })
+
   // I3: a file system error is an answer, not a stack trace
   it('answers an --out that is a folder, or that cannot be written, and leaves no part file', async () => {
     const init = await pluginDevCommand({ cmd: 'plugins-init', args: { name: 'outs', template: 'host' }, cwd: dir, version: '1.6.0' })

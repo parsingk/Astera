@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import type { PluginManifest } from '../../core/plugins/manifest'
 import type { OriginGrant } from '../../core/plugins/broker'
+import { agentRunLines, type AgentDeclaration } from '../../core/plugins/agentDeclarations'
 import { deltaReasons, trustRank, updateChange } from './updateChange'
 
 const manifest = (over: Partial<PluginManifest> = {}): PluginManifest => ({
@@ -20,6 +21,68 @@ const manifest = (over: Partial<PluginManifest> = {}): PluginManifest => ({
 const grant = (origin: string, by: OriginGrant['by'] = 'install'): OriginGrant => ({ origin, access: 'read', private: false, at: 1, by })
 
 const tool = (name: string, effect: 'read' | 'change' = 'read', title = name) => ({ name, title, description: 'd', effect, input: { type: 'object' as const, properties: {} } })
+
+const agent = (over: Partial<AgentDeclaration> = {}): AgentDeclaration => ({
+  id: 'mock',
+  name: 'Mock Agent',
+  publisher: 'Acme',
+  command: 'mock-agent',
+  roles: ['interactive'],
+  acp: { args: ['acp'] },
+  terminal: { args: [], prompt: { args: ['--prompt', '{prompt}'] }, skip: { args: ['--yes'] }, status: 'osc7501' },
+  account: { homeEnv: 'MOCK_HOME', secretFiles: ['auth.json'], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] } },
+  ...over
+})
+const withAgents = (agents: AgentDeclaration[], version = '1.0.0'): PluginManifest =>
+  manifest({ version, trust: 'trusted', contributes: { commands: [], panels: [], agents } as unknown as PluginManifest['contributes'] })
+
+describe('agentRunLines', () => {
+  it('says what each side runs and where an account keeps its sign-in, an argument with a space in quotes', () => {
+    expect(agentRunLines(agent({ acp: { args: ['acp', 'two words'] } }))).toEqual([
+      'acp: mock-agent acp "two words"',
+      'terminal: mock-agent',
+      'terminal.prompt: --prompt {prompt}',
+      'terminal.skip: --yes',
+      'account.homeEnv: MOCK_HOME',
+      'account.secretFiles: auth.json',
+      'account.signIn: mock-agent login'
+    ])
+    expect(agentRunLines({ id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } })).toEqual(['acp: script dist/echo.mjs'])
+  })
+})
+
+describe('updateChange of declared agents', () => {
+  it('a side that runs something else needs approval again, naming the line before and after', () => {
+    const c = updateChange(withAgents([agent()]), withAgents([agent({ acp: { args: ['acp', '--x'] } })], '1.1.0'), { version: '1.0.0', granted: [] })
+    expect(c.agentChanges).toEqual({ added: [], removed: [], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: mock-agent acp --x'] }] })
+    expect(deltaReasons(c)).toEqual(['agent mock runs acp: mock-agent acp --x (was acp: mock-agent acp)'])
+  })
+
+  it('a dropped side or account block, a new secret file and a new agent need it too', () => {
+    const { terminal: _t, account: _a, ...chatOnly } = agent()
+    expect(deltaReasons(updateChange(withAgents([agent()]), withAgents([chatOnly as AgentDeclaration], '1.1.0'), { version: '1.0.0', granted: [] }))).toEqual([
+      'agent mock no longer runs terminal: mock-agent; terminal.prompt: --prompt {prompt}; terminal.skip: --yes; account.homeEnv: MOCK_HOME; account.secretFiles: auth.json; account.signIn: mock-agent login'
+    ])
+    const more = agent({ account: { ...agent().account!, secretFiles: ['auth.json', 'token.json'] } })
+    expect(deltaReasons(updateChange(withAgents([agent()]), withAgents([more], '1.1.0'), { version: '1.0.0', granted: [] }))).toEqual([
+      'agent mock runs account.secretFiles: auth.json, token.json (was account.secretFiles: auth.json)'
+    ])
+    const echo: AgentDeclaration = { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    const added = updateChange(withAgents([agent()]), withAgents([agent(), echo], '1.1.0'), { version: '1.0.0', granted: [] })
+    expect(added.agentChanges).toEqual({ added: ['echo'], removed: [], changed: [] })
+    expect(deltaReasons(added)).toEqual(['new agent echo'])
+  })
+
+  it('a renamed agent, a new icon or install text, or a removed agent does not', () => {
+    const renamed = agent({ name: 'Mock 2', icon: { viewBox: '0 0 24 24', d: 'M0 0Z' }, install: { docs: 'https://example.com' }, roles: ['interactive', 'worker'] })
+    const c = updateChange(withAgents([agent()]), withAgents([renamed], '1.1.0'), { version: '1.0.0', granted: [] })
+    expect(c.agentChanges).toBeUndefined()
+    expect(deltaReasons(c)).toEqual([])
+    const gone = updateChange(withAgents([agent()]), withAgents([], '1.1.0'), { version: '1.0.0', granted: [] })
+    expect(gone.agentChanges).toEqual({ added: [], removed: ['mock'], changed: [] })
+    expect(deltaReasons(gone)).toEqual([])
+  })
+})
 
 describe('updateChange', () => {
   // Plugin agent tools design §1: what an agent may now do through the plugin is a change a person approves

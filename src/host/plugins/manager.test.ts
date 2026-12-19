@@ -374,6 +374,51 @@ describe('install', () => {
 })
 
 // Plugin Phase 4, the 4a review's I4: a job source's list must not wait behind an npm install
+describe('a plugin that declares agents', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }
+  const echo = { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const agents = (folder: string, name: string, list: unknown[], displayName = name): Promise<string> =>
+    plugin(folder, {
+      name,
+      permissions: ['agents.register'],
+      astera: { apiVersion: '2', entry: undefined, contributes: { agents: list } },
+      top: { displayName, engines: { astera: '>=1.5.12' } }
+    })
+  beforeEach(() => {
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.12', now: () => clock })
+  })
+
+  it('shows its agents whole before it is approved', async () => {
+    const src = await agents('mock agents', '@acme/mock-agents', [mock])
+    const r = body(await manager.inspect({ path: src }))
+    expect(r).toMatchObject({ trust: 'trusted', permissions: ['agents.register'], compatible: true })
+    expect((r.contributes as { agents: unknown[] }).agents).toEqual([mock])
+  })
+
+  it('is refused when another installed plugin already adds an agent that runs the same program, naming it', async () => {
+    const first = await agents('mock agents', '@acme/mock-agents', [mock], 'Mock Agents')
+    expect((await manager.install({ path: first, grant: ['agents.register'] })).status).toBe(200)
+    const second = await agents('other agents', '@other/agents', [{ ...mock, id: 'other', acp: { args: ['--acp'] } }])
+    expect(await manager.install({ path: second, grant: ['agents.register'] })).toEqual({
+      status: 400,
+      body: { error: 'astera.contributes.agents: other runs mock-agent, which Mock Agents already adds' }
+    })
+    // Its own update compares with nothing of its own
+    const update = await agents('mock agents', '@acme/mock-agents', [{ ...mock, acp: { args: ['acp', '--x'] } }], 'Mock Agents')
+    expect((await manager.install({ path: update, grant: ['agents.register'] })).status).toBe(200)
+  })
+
+  it('is refused when an agent script is not a file in the plugin', async () => {
+    const src = await agents('echo adapter', '@acme/echo', [echo])
+    expect(await manager.install({ path: src, grant: ['agents.register'] })).toEqual({
+      status: 400,
+      body: { error: 'the script dist/echo.mjs of agent echo is not a file in the plugin' }
+    })
+    await fs.writeFile(path.join(src, 'dist', 'echo.mjs'), '')
+    expect((await manager.install({ path: src, grant: ['agents.register'] })).status).toBe(200)
+  })
+})
+
 describe('listNow', () => {
   it('answers what list answers while a change is under way', async () => {
     let release!: () => void
