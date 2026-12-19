@@ -979,3 +979,117 @@ describe('openAcpConnection over a scripted process', () => {
     }
   })
 })
+
+/** A process in memory that answers initialize and, unless `newHangs`, session/new; `endInput` ends it when `endsOnInput`. */
+function stubProc(o: { newHangs?: boolean; endsOnInput?: boolean; turn?: Array<Record<string, unknown>>; promptError?: Record<string, unknown> }) {
+  let onLine: (l: string) => void = () => {}
+  let onExit: (e: { exitCode: number }) => void = () => {}
+  const said = (m: Record<string, unknown>) => setTimeout(() => onLine(JSON.stringify({ jsonrpc: '2.0', ...m })), 0)
+  const calls = { kills: 0, inputEnded: 0 }
+  const proc: ProcLike & { endInput(): void } = {
+    pid: 4242,
+    onLine: (cb) => void (onLine = cb),
+    onExit: (cb) => void (onExit = cb),
+    write: (line) => {
+      const m = JSON.parse(line) as { id?: number; method?: string }
+      if (m.method === 'initialize') said({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      else if (m.method === 'session/new' && o.newHangs !== true) said({ id: m.id, result: { sessionId: 's1' } })
+      else if (m.method === 'session/prompt') {
+        for (const update of o.turn ?? []) said({ method: 'session/update', params: { sessionId: 's1', update } })
+        said(o.promptError ? { id: m.id, error: o.promptError } : { id: m.id, result: { stopReason: 'end_turn' } })
+      }
+    },
+    kill: () => {
+      calls.kills++
+      setTimeout(() => onExit({ exitCode: 1 }), 0)
+    },
+    endInput: () => {
+      calls.inputEnded++
+      if (o.endsOnInput === true) setTimeout(() => onExit({ exitCode: 0 }), 10)
+    }
+  }
+  return { proc, calls }
+}
+const openOver = (proc: ProcLike, o: Partial<AcpConnectionOptions> = {}) =>
+  openAcpConnection({ proc, cwd: dir, clientVersion: '9.9.9', open: { kind: 'new' }, log: () => {}, onUpdate: () => {}, onPermission: async () => ({ outcome: 'cancelled' }), ...o })
+
+// Hermes (spec 2026-12-19 "대화"): a cold gateway takes about a minute to start, so its dialect sets how long an open waits
+describe("a dialect's open limit", () => {
+  const hermes = dialectOf('hermes')!
+  it('waits as long as the dialect says, and the caller’s own limit goes over it', async () => {
+    const t0 = Date.now()
+    expect((await failureOf(openOver(stubProc({ newHangs: true }).proc, { dialect: { ...hermes, openMs: 50 } }))).kind).toBe('timeout')
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect((await failureOf(openOver(stubProc({ newHangs: true }).proc, { dialect: { ...hermes, openMs: 600_000 }, timeouts: { openMs: 50 } }))).kind).toBe('timeout')
+  })
+})
+
+// Hermes says nobody is signed in in a message of the turn, then fails the prompt with a bare -32603 (measured, out-noprov.txt)
+describe("a sign-in said in the turn's own words", () => {
+  const hermes = dialectOf('hermes')!
+  const failing = { code: -32603, message: 'Internal error', data: { details: 'admitted_turn_failed' } }
+  it('is a sign-in failure when the dialect knows the words, and the agent’s error when it does not', async () => {
+    const noProvider = text("⚠️ Profile 'p2' has no model provider set. Provider selection is per profile: run `hermes -p p2 model`.\n\nYour request was not processed.")
+    const c = await bounded(openOver(stubProc({ turn: [noProvider], promptError: failing }).proc, { dialect: hermes }))
+    conns.push(c)
+    expect((await failureOf(c.prompt('hi'))).kind).toBe('sign-in')
+    const limit = text('custom rate-limited every one of 3 attempts. Provider said: HTTP 429: You have exceeded your usage limit.')
+    const d = await bounded(openOver(stubProc({ turn: [limit], promptError: failing }).proc, { dialect: hermes }))
+    conns.push(d)
+    expect((await failureOf(d.prompt('hi'))).kind).toBe('agent-error')
+  })
+  it('is read in the turn that said it only', async () => {
+    const noProvider = text("Profile 'p2' has no model provider set.")
+    const c = await bounded(openOver(stubProc({ turn: [noProvider] }).proc, { dialect: hermes }))
+    conns.push(c)
+    await bounded(c.prompt('hi'))
+    // The next turn fails for another reason: the words of the turn before are not this one's
+    const proc2 = stubProc({ turn: [], promptError: failing })
+    const d = await bounded(openOver(proc2.proc, { dialect: hermes }))
+    conns.push(d)
+    expect((await failureOf(d.prompt('hi'))).kind).toBe('agent-error')
+  })
+})
+
+// Hermes's gateway runs in the chat's process tree (measured 2026-12-19): a close that ends the tree ends it for every other
+// Hermes window. Its dialect gives it time to end by itself once its input is closed
+describe("a dialect's close grace", () => {
+  const grace = { held: [], withheldCommands: [], closeGraceMs: 300 }
+  it('closes the input and kills nothing when the agent ends in time', async () => {
+    const s = stubProc({ endsOnInput: true })
+    const c = await bounded(openOver(s.proc, { dialect: grace }))
+    c.dispose()
+    expect(await bounded(c.exited)).toMatchObject({ exitCode: 0 })
+    await new Promise((r) => setTimeout(r, 500))
+    expect(s.calls).toEqual({ kills: 0, inputEnded: 1 })
+  })
+  it('kills the tree when the agent is still there after the grace', async () => {
+    const s = stubProc({ endsOnInput: false })
+    const c = await bounded(openOver(s.proc, { dialect: grace }))
+    c.dispose()
+    expect(s.calls.kills).toBe(0)
+    await until(() => (s.calls.kills === 1 ? true : undefined), 5_000)
+    expect(s.calls.inputEnded).toBe(1)
+  })
+  it('kills the tree at once while a turn runs, so nothing the turn started runs on', async () => {
+    const s = stubProc({ endsOnInput: true })
+    const c = await bounded(openOver(s.proc, { dialect: grace }))
+    // A turn with no answer: the stub answers a prompt only with a turn or an error given
+    s.proc.write = ((w) => (line: string) => (JSON.parse(line).method === 'session/prompt' ? undefined : w(line)))(s.proc.write)
+    void c.prompt('hi').catch(() => {})
+    await new Promise((r) => setTimeout(r, 20))
+    c.dispose()
+    expect(s.calls).toEqual({ kills: 1, inputEnded: 0 })
+  })
+  it('kills at once with no grace, and a process that cannot close its input is killed as before', async () => {
+    const s = stubProc({ endsOnInput: true })
+    const c = await bounded(openOver(s.proc, { dialect: { held: [], withheldCommands: [] } }))
+    c.dispose()
+    expect(s.calls).toEqual({ kills: 1, inputEnded: 0 })
+    const t = stubProc({ endsOnInput: true })
+    const { endInput: _drop, ...noInput } = t.proc
+    const d = await bounded(openOver(noInput, { dialect: grace }))
+    d.dispose()
+    expect(t.calls).toEqual({ kills: 1, inputEnded: 0 })
+  })
+})

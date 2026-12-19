@@ -191,3 +191,45 @@ describe('the DeepSeek Harness dialect', () => {
     expect(dsh.signIn!.test('Internal error: turn failed: 429: {"message":"You have exceeded your usage limit."}')).toBe(false)
   })
 })
+
+// Measured on Hermes Agent 1.0.7 in the test folder (2026-12-18): a command's result is markdown, its exit code inside
+describe('the Hermes Agent dialect', () => {
+  const hermes = dialectOf('hermes')!
+  const result = (text: string) => ({ sessionUpdate: 'tool_call_update', toolCallId: 'call_1', kind: 'execute', status: 'completed', content: [{ type: 'content', content: { type: 'text', text } }] })
+
+  it('calls a command that exited with another code than 0 failed, and leaves its words', () => {
+    const failed = result('terminal result\n- **output:** nope\n- **exit_code:** 1')
+    expect(hermes.update!(failed)).toEqual({ ...failed, status: 'failed' })
+    const approved = result('terminal result\n- **exit_code:** 2\n- **approval:** Command required approval (recursive delete) and was approved by the user.')
+    expect(hermes.update!(approved).status).toBe('failed')
+  })
+  it('leaves a command that exited 0, a result whose output names an exit code too, and every other update', () => {
+    const ok = result('terminal result\n- **output:** marker=chatA\n- **exit_code:** 0')
+    expect(hermes.update!(ok)).toEqual(ok)
+    const twice = result('terminal result\n- **output:** a\n- **exit_code:** 1\n- **exit_code:** 0')
+    expect(hermes.update!(twice)).toEqual(twice)
+    const notTerminal = result('write_file result\n- **exit_code:** 1')
+    expect(hermes.update!(notTerminal)).toEqual(notTerminal)
+    const running = { ...result('terminal result\n- **exit_code:** 1'), status: 'in_progress' }
+    expect(hermes.update!(running)).toEqual(running)
+  })
+  it('asks before every edit: the edit policy stays ask, and the chat offers no choice of it', () => {
+    const policy = select('edit_approval_policy', 'workspace_session', ['ask', 'workspace_session', 'session'])
+    expect(heldBack(hermes, [policy, MODEL])).toEqual([{ id: 'edit_approval_policy', value: 'ask' }])
+    expect(heldBack(hermes, [{ ...policy, currentValue: 'ask' }])).toEqual([])
+    expect(shownOptions(hermes, [policy, MODEL])).toEqual([MODEL])
+  })
+  it('withholds the commands that stop it asking or put another conversation in its place, and keeps /compress', () => {
+    for (const c of ['/yolo', '/approvals off', '/reset', '/new', '/clear']) expect(withheldCommandIn(hermes, c), c).toBe(c.split(' ')[0])
+    expect(withheldCommandIn(hermes, '/compress')).toBeNull()
+  })
+  it('reads both of its sign-in words as a sign-in, and a limit as none', () => {
+    expect(hermes.signIn!.test("⚠️ Profile 'p2' has no model provider set. Provider selection is per profile: run `hermes -p p2 model` or set model.provider in ~/AppData/Local/hermes/profiles/p2/config.yaml.")).toBe(true)
+    expect(hermes.signIn!.test('⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to choose one.')).toBe(true)
+    expect(hermes.signIn!.test('custom rate-limited every one of 3 attempts — its usage limit resets in ~3h.\n\nProvider said: HTTP 429: You have exceeded your usage limit.')).toBe(false)
+  })
+  it('waits three minutes for its gateway to open a chat, and gives it time to close by itself', () => {
+    expect(hermes.openMs).toBe(180_000)
+    expect(hermes.closeGraceMs).toBeGreaterThan(0)
+  })
+})

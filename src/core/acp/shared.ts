@@ -36,7 +36,8 @@ export function killOnce(p: ProcLike): ProcLike {
       killed = true
       p.kill()
     },
-    ...(p.onOversize ? { onOversize: (cb: (chars: number) => void) => p.onOversize?.(cb) } : {})
+    ...(p.onOversize ? { onOversize: (cb: (chars: number) => void) => p.onOversize?.(cb) } : {}),
+    ...(p.endInput ? { endInput: () => p.endInput?.() } : {})
   }
 }
 

@@ -472,6 +472,21 @@ describe('external agent work', () => {
     expect(r.state().gates[0].question).toContain('OpenCode 0.0.1 is older than 1.0.0')
   })
 
+  // Hermes (spec 2026-12-19): a profile whose approvals are off runs a dangerous command without asking, so it works no Task
+  // while Astera asks; with Astera not asking it works as any agent
+  it('a Hermes profile that never asks is a Gate while Astera asks, and nothing is spawned', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-hermes-home-'))
+    dirs.push(home)
+    fs.writeFileSync(path.join(home, 'config.yaml'), 'approvals:\n  mode: off\n')
+    const hermes = { ...AGENT, name: 'Hermes Agent', command: 'hermes', args: ['acp'], preset: 'hermes' as const }
+    const launch: LaunchGate = { check: async () => ({ ok: true, env: { HERMES_HOME: home }, secretNames: [] }) }
+    const r = rig({ agents: [hermes], permission: 'manual', launch, versionCheck: async () => null })
+    await r.start()
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    expect(r.spawned).toHaveLength(0)
+    expect(r.state().gates[0].question).toContain('HERMES_ASKS_NEVER')
+  })
+
   it('a turn that ends with anything but end_turn is a Gate', async () => {
     const r = rig({ mode: 'stop-reason', agentArgs: ['--stop-reason', 'refusal'] })
     await r.start()

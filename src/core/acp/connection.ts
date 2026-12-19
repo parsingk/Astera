@@ -285,6 +285,9 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   /** The turn in flight, null while none is: 'answered' when its prompt response arrives (a result or an error), 'ended'
    *  when the connection ends under it. */
   let turn: Promise<'answered' | 'ended'> | null = null
+  /** The end of what the agent said in the turn in flight, kept only for a dialect that signs in in those words (`signIn`):
+   *  Hermes says it there and then fails the prompt with a bare -32603 (measured). */
+  let turnSaid = ''
   /** The agent's permission requests not answered yet, each by the one function that answers it. */
   const open = new Set<(o: AcpPermissionOutcome, why: string) => void>()
   /** Updates held until session/new names the session; null once the session is known (session/load and session/resume
@@ -410,6 +413,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       return
     }
     if (dialect?.update) u = dialect.update(u as AcpUpdate['update'])
+    if (dialect?.signIn !== undefined && turn !== null && !replay && u.sessionUpdate === 'agent_message_chunk') {
+      const said = obj(u.content)?.text
+      if (typeof said === 'string') turnSaid = (turnSaid + said).slice(-ERROR_TEXT_MAX)
+    }
     remember(u)
     if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) {
       options = configOptionsOf(u.configOptions)
@@ -581,7 +588,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
     if (how.kind === 'load' && !handshake.loadSession) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/load')
     if (how.kind === 'resume' && !handshake.sessionCapabilities.resume) throw new AcpFailure('unsupported-capability', 'the agent did not offer session/resume')
 
-    const openMs = a.timeouts?.openMs ?? OPEN_TIMEOUT_MS
+    const openMs = a.timeouts?.openMs ?? dialect?.openMs ?? OPEN_TIMEOUT_MS
     let providerSessionId = ''
     let modes: AcpModes = { availableModeIds: [] }
     let tools: 'handed' | 'none' | 'refused' = entries.length > 0 ? 'handed' : 'none'
@@ -650,6 +657,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         if (terminal) throw terminal
         let settle: (how: 'answered' | 'ended') => void = () => {}
         turn = new Promise((r) => (settle = r))
+        turnSaid = ''
         try {
           const r = obj(await peer.request('session/prompt', { sessionId: providerSessionId, prompt: [{ type: 'text', text }, ...(extra ?? [])] }))
           settle('answered')
@@ -659,7 +667,10 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
           if (e instanceof JsonRpcError) {
             settle('answered')
             const f = agentFailure(e)
-            throw saysSignIn(f) ? new AcpFailure('sign-in', f.message) : f
+            if (saysSignIn(f)) throw new AcpFailure('sign-in', f.message)
+            // The agent said so in the turn, then failed it with no word of why
+            if (dialect?.signIn?.test(turnSaid) === true) throw new AcpFailure('sign-in', redactAgentText(scrubEnv(turnSaid, entries), ERROR_TEXT_MAX))
+            throw f
           }
           settle('ended')
           if (terminal) throw terminal
@@ -712,6 +723,19 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       },
       dispose() {
         disposed = true
+        const grace = dialect?.closeGraceMs
+        // With no turn running, an agent whose tree holds what other windows of it share is let end by itself (Hermes's
+        // gateway, measured): its input closed, its tree killed only if it is still there after the grace. A turn running
+        // is ended with its tree, so nothing it started runs on (spec 12.1)
+        if (grace !== undefined && turn === null && !exitSeen && a.proc.endInput !== undefined) {
+          end(new AcpFailure('protocol', 'closed'), null, false)
+          a.proc.endInput()
+          const timer = setTimeout(() => {
+            if (!exitSeen) tree.kill()
+          }, grace)
+          void exited.then(() => clearTimeout(timer))
+          return
+        }
         end(new AcpFailure('protocol', 'closed'), null, true)
         tree.kill()
       },

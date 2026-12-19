@@ -293,7 +293,7 @@ export async function openAcpSession(a: {
       },
       timeouts: {
         initializeMs: a.timeouts?.initializeMs ?? INITIALIZE_TIMEOUT_MS,
-        openMs: a.timeouts?.newSessionMs ?? NEW_SESSION_TIMEOUT_MS,
+        openMs: a.timeouts?.newSessionMs ?? a.dialect?.openMs ?? NEW_SESSION_TIMEOUT_MS,
         configMs: a.timeouts?.setModeMs ?? SET_MODE_TIMEOUT_MS,
         ...(a.timeouts?.cancelMs !== undefined ? { cancelMs: a.timeouts.cancelMs } : {})
       }

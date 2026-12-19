@@ -93,6 +93,9 @@ export const nodeProcFactory: ProcFactory = (file, args, opts): ProcLike => {
     write: (line) => {
       if (!ended) child.stdin?.write(`${line}\n`)
     },
+    endInput: () => {
+      if (!ended) child.stdin?.end()
+    },
     kill: () => {
       if (group) {
         // Even after the leader ended: what it started may still be in the group. SIGTERM, then SIGKILL to whatever of

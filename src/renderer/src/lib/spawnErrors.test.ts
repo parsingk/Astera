@@ -98,6 +98,15 @@ describe('spawnErrorMessage', () => {
 
   // S5 Task 11: an ACP agent session's start. Enforce and a sandboxed caller never start one (ACP is no OS sandbox), and
   // an agent that needs a sign-in is named, in the app's words rather than the Host's English sentence
+  // Hermes (spec 2026-12-19): a profile whose approvals are off is not opened in a chat that asks; the person is told why
+  it('words HERMES_ASKS_NEVER with the account, and what to do about it', () => {
+    const body = { error: "work's profile never asks before a dangerous command (approvals.mode: off), so it does not open in a chat that asks", code: 'HERMES_ASKS_NEVER', agent: '회사' }
+    expect(acpStartRefusalMessage({ status: 424, body })).toEqual({ key: 'session.spawn.hermesAsksNever', params: { agent: '회사' } })
+    expect(translate('ko', 'session.spawn.hermesAsksNever', { agent: '회사' })).toBe(
+      '회사의 Hermes 프로필은 위험한 명령도 묻지 않게 되어 있어(approvals.mode: off) 묻고 실행하는 대화로 열지 않습니다. 권한 확인 없이 실행으로 열거나, 그 프로필의 config.yaml 에서 approvals.mode 를 smart 나 manual 로 바꾸세요.'
+    )
+  })
+
   it('words ENFORCE_UNAVAILABLE: acp-agent, SANDBOX_UNAVAILABLE: acp-agent and AUTH_REQUIRED with the agent name', () => {
     expect(spawnErrorMessage('ENFORCE_UNAVAILABLE: acp-agent')).toEqual({ key: 'session.spawn.enforce.acpAgent' })
     expect(spawnErrorMessage('{"error":"ENFORCE_UNAVAILABLE: acp-agent"}')).toEqual({ key: 'session.spawn.enforce.acpAgent' })

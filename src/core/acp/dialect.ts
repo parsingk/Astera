@@ -7,6 +7,8 @@
 // itself, and where a command's exit code is, are also how Orca reads it (github.com/stablyai/orca, MIT). The others were
 // measured on 2026-12-17: Grok Build 1.0.112 and 2.0.21, Kimi Code 2.10.1, Qwen Code 0.30.5, Pi 1.10.0 through pi-acp 0.0.36.
 // DeepSeek Harness was measured on 0.3.0-rc.2 and rc.3 on 2026-12-18; the words it signs in with are Orca's (DSH_AUTH_PATTERN).
+// Hermes Agent was measured on 1.0.7 on 2026-12-18 and 19; how a command's result gives its exit code (HERMES_TERMINAL_RESULT)
+// and its second sign-in sentence are Orca's hermes-dialect.ts (github.com/stablyai/orca, MIT).
 import type { PresetKey } from '../settings/externalReviewers'
 import type { AcpCommand, AcpConfigOption, AcpUpdate } from './connection'
 import { PI_ASK_CHOICES, PI_ASK_TITLE, PI_SHELL_TOOLS } from './piAsk'
@@ -33,8 +35,14 @@ export interface AcpDialect {
   errorIn?(u: AcpUpdate['update']): string | undefined
   /** What it says by itself when a declined request ends its turn: no word of the model's. */
   declinedNotice?: string
-  /** The words of an error it answers when nobody is signed in, for one that says so with no code of its own. */
+  /** The words of an error it answers when nobody is signed in, for one that says so with no code of its own; also read in
+   *  what the agent said in a turn that then failed, for one that says it there and fails with a bare error (Hermes). */
   signIn?: RegExp
+  /** How long a session/new or a reopen waits, for an agent slower to open than OPEN_TIMEOUT_MS allows. */
+  openMs?: number
+  /** How long a dispose with no turn running gives the agent to end by itself once its input is closed, before its tree is
+   *  killed: for one whose tree holds what other windows of it share (Hermes's gateway). */
+  closeGraceMs?: number
 }
 
 const COPILOT_MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
@@ -105,6 +113,20 @@ function piPermission(p: Record<string, unknown>): Record<string, unknown> {
     toolCall: { toolCallId: ask.id, title: shell ? ask.what : `${ask.tool} ${ask.what}`, kind: shell ? 'execute' : ask.tool === 'write' || ask.tool === 'edit' ? 'edit' : 'other' },
     options: Array.isArray(p.options) ? p.options.map((o) => (isObj(o) && o.name === PI_ASK_CHOICES.session ? { ...o, kind: 'allow_always' } : o)) : p.options
   }
+}
+
+/** A command's result as Hermes writes it (Orca's TERMINAL_RESULT): its output, then its exit code, then what was approved. */
+const HERMES_TERMINAL_RESULT = /^terminal result\n(?:- \*\*output:\*\* ([\s\S]*?)\n)?- \*\*exit_code:\*\* (-?\d+)(?:\n- \*\*(?:approval|error):\*\* [^\n]*)*$/u
+const HERMES_EXIT = '\n- **exit_code:** '
+
+/** Hermes calls a command `completed` whatever it exited with. Read only where its result names one exit code: an output that
+ *  names one too could be taken for it (Orca reads it so). */
+function hermesUpdate(u: AcpUpdate['update']): AcpUpdate['update'] {
+  if (u.sessionUpdate !== 'tool_call_update' || u.status !== 'completed') return u
+  const [first] = textsOf(u.content)
+  if (first === undefined || first.split(HERMES_EXIT).length !== 2) return u
+  const code = HERMES_TERMINAL_RESULT.exec(first)?.[2]
+  return code !== undefined && Number(code) !== 0 ? { ...u, status: 'failed' } : u
 }
 
 const ASKING_OR_PLANNING: HeldOption = { id: 'mode', allows: (v) => v === 'default' || v === 'plan', back: 'default' }
@@ -179,6 +201,19 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
     withheldCommands: [],
     update: dshUpdate,
     signIn: /no api key for provider route|deepseek_api_key|api key.*missing|unauthorized|authentication required|invalid api key|not signed in/i
+  },
+  hermes: {
+    // Its edits ask only while this is ask; whether a dangerous command asks is its profile's (hermesAsksNever)
+    held: [{ id: 'edit_approval_policy', allows: (v) => v === 'ask', back: 'ask' }],
+    // The last three put another conversation in the place of this one; /compress is left to it
+    withheldCommands: ['yolo', 'approvals', 'reset', 'new', 'clear'],
+    update: hermesUpdate,
+    signIn: /has no model provider set|Hermes is not connected to any AI provider yet\./,
+    // A cold gateway starts in about a minute and session/new takes up to 40 s more (measured)
+    openMs: 180_000,
+    // Its gateway is in its tree and every Hermes window of the root shares it; it ends in under half a second once its input
+    // closes (measured), and the Host waits EXIT_WAIT_MS (5 s) for the end
+    closeGraceMs: 2_000
   }
 }
 

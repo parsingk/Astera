@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { HERMES_PROFILE_PREFIX, hermesPcHomeOf, hermesProfileName, hermesRootOf, isAsteraProfile } from './hermesHome'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { HERMES_PROFILE_PREFIX, hermesAsksNever, hermesPcHomeOf, hermesProfileName, hermesRootOf, isAsteraProfile } from './hermesHome'
 
 const PROFILE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
@@ -90,5 +93,28 @@ describe('isAsteraProfile', () => {
     expect(isAsteraProfile('astera-')).toBe(false)
     expect(isAsteraProfile('Astera-work')).toBe(false)
     expect(isAsteraProfile('.deleted')).toBe(false)
+  })
+})
+
+// A profile whose approvals.mode is off runs a dangerous command without asking (spec 2026-12-19 "묻고 실행하기")
+describe('hermesAsksNever', () => {
+  const homeWith = (config: string | null): string => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
+    if (config !== null) fs.writeFileSync(path.join(home, 'config.yaml'), config)
+    return home
+  }
+  it('is a profile whose approvals are off, in either way YAML says it', async () => {
+    expect(await hermesAsksNever(homeWith('approvals:\n  mode: off\n'))).toBe(true)
+    expect(await hermesAsksNever(homeWith('approvals:\n  mode: "off"\n'))).toBe(true)
+    expect(await hermesAsksNever(homeWith('approvals:\n  mode: false\n'))).toBe(true)
+    expect(await hermesAsksNever(homeWith('approvals:\n  mode: OFF\n'))).toBe(true)
+  })
+  it('is none that asks, says nothing, or cannot be read', async () => {
+    expect(await hermesAsksNever(homeWith('approvals:\n  mode: smart\n'))).toBe(false)
+    expect(await hermesAsksNever(homeWith('approvals:\n  mode: manual\n'))).toBe(false)
+    expect(await hermesAsksNever(homeWith('model:\n  provider: custom\n'))).toBe(false)
+    expect(await hermesAsksNever(homeWith(null))).toBe(false)
+    expect(await hermesAsksNever(homeWith('approvals: [\n'))).toBe(false)
+    expect(await hermesAsksNever(path.join(os.tmpdir(), 'no-such-hermes-home'))).toBe(false)
   })
 })

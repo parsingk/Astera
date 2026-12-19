@@ -453,6 +453,19 @@ describe('openAcpSession over the fake agent', () => {
     expect(f.kind).toBe('timeout')
   })
 
+  // Hermes (spec 2026-12-19): its dialect's open limit holds for a worker too, under the caller's own
+  it("session/new waits as long as the dialect says when the caller sets no limit", async () => {
+    const { proc } = scripted(() => INIT)
+    const write = proc.write
+    proc.write = (line) => {
+      if (JSON.parse(line).method !== 'session/new') write(line)
+    }
+    const t0 = Date.now()
+    const f = await failureOf(openAcpSession({ proc, cwd: '.', clientVersion: '1', log: () => {}, dialect: { held: [], withheldCommands: [], openMs: 200 } }))
+    expect(f.kind).toBe('timeout')
+    expect(Date.now() - t0).toBeLessThan(10_000)
+  })
+
   // S5 Task 12: the one-turn session rides the multi-turn connection, so the connection's line cap holds for a review too
   it('rides the shared connection: an oversize frame fails a review as protocol', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astera-acp-oversize-'))

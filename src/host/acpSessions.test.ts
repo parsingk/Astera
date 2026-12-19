@@ -2694,6 +2694,42 @@ describe('a new chat session on a past conversation', () => {
 
   // DeepSeek Harness offers session/resume only, which replays nothing: what was said before is read from DeepSeek's own
   // record of the conversation in the account's folder (DSH_HOME), and journaled as a replay would have been
+  // Hermes (spec 2026-12-19 "묻고 실행하기"): a profile whose approvals are off runs a dangerous command without asking, so a
+  // chat that asks is not opened on it
+  describe('a Hermes chat on a profile that never asks', () => {
+    function hermesRegistered(config: string) {
+      const f = fakeAgent({ turns: [] }, fakes)
+      const program = path.join(fakes, 'hermes.exe')
+      fs.writeFileSync(program, '')
+      const home = path.join(fakes, `hermes-home-${Math.random().toString(16).slice(2)}`)
+      fs.mkdirSync(home, { recursive: true })
+      fs.writeFileSync(path.join(home, 'config.yaml'), config)
+      const reg: ExternalReviewer = { id: AGENT_ID, name: 'Hermes Agent', command: program, args: ['acp'], preset: 'hermes' }
+      const spawn: ProcFactory = (file, args, opts) => (file.endsWith('hermes.exe') ? nodeProcFactory(f.command, f.args, opts) : nodeProcFactory(file, args, opts))
+      const launch: LaunchGate = { check: async () => ({ ok: true, env: { HERMES_HOME: home }, secretNames: [] }) }
+      return { f, reg, launch, spawn }
+    }
+
+    it('is refused when the chat asks, by its own choice or Astera’s mode', async () => {
+      const h = hermesRegistered('approvals:\n  mode: off\n')
+      const asked = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch, permissionMode: async () => 'manual' })
+      await expect(asked.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER', agent: 'Hermes Agent' })
+      const own = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch })
+      await expect(own.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER' })
+      expect(asked.spawns.length + own.spawns.length).toBe(0)
+    })
+    it('opens when the chat does not ask, and on a profile that asks', async () => {
+      const off = hermesRegistered('approvals:\n  mode: off\n')
+      const ticked = managerOf([off.reg], { checkVersion: async () => null, spawn: off.spawn, launch: off.launch, permissionMode: async () => 'manual' })
+      const row = await ticked.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: true }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      const smart = hermesRegistered('approvals:\n  mode: smart\n')
+      const asking = managerOf([smart.reg], { checkVersion: async () => null, spawn: smart.spawn, launch: smart.launch, permissionMode: async () => 'manual' })
+      const other = await asking.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(other.id).includes('session.ready'))
+    })
+  })
+
   describe('a DeepSeek conversation, opened by session/resume', () => {
     const at = Date.parse('2026-12-18T08:47:00Z')
     const said = (seq: number, role: 'user' | 'assistant', text: string): unknown =>

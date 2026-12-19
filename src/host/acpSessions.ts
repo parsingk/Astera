@@ -91,6 +91,7 @@ import { HOME_STORES } from '../core/agentHistory/homeStores'
 import { accountDirOf } from '../core/agents/agentAccount'
 import { isHomePreset } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
+import { hermesAsksNever } from '../core/agents/hermesHome'
 import type { VersionCheck } from '../core/acp/version'
 import { JOURNAL_SEGMENT_MAX_BYTES, openSessionJournal, readJournal, type SessionJournal } from '../core/acpSessions/journal'
 import { chatTurnsOf, conversationOf } from '../core/acpSessions/conversation'
@@ -1025,6 +1026,13 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (!resolved.ok) throw coded(`${registration.name} cannot be started: ${resolved.error}`, 'COMMAND_REFUSED', registration.name)
     // The registration's env over agentChildEnv's, before the model profile's inline config
     const env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, d.platform), allowed.env, d.platform), ...resolved.env }
+    // Hermes asks before a dangerous command only as its profile says: one whose approvals are off is not opened in a chat
+    // that asks (spec 2026-12-19), read from the profile the chat runs on
+    if (presetOf(registration) === 'hermes') {
+      const asks = o.bypass === false || (o.bypass === undefined && (await appMode()) !== 'yolo')
+      if (asks && (await hermesAsksNever(homeOf('hermes', env, osHomedir(), accountDirOf(registration), d.platform))))
+        throw coded(`${registration.name}'s profile never asks before a dangerous command (approvals.mode: off), so it does not open in a chat that asks`, 'HERMES_ASKS_NEVER', registration.name)
+    }
     if (model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
     // The model profile's Ollama, a request: after the folder, the version gate and the command
     await model.check()

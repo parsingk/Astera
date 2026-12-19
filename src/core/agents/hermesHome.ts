@@ -3,6 +3,7 @@
 // `<root>/profiles/astera-<name>`, so the person's `hermes -p astera-<name>` opens the same one.
 import fs from 'node:fs'
 import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
 
 type Env = Record<string, string | undefined>
 
@@ -77,4 +78,17 @@ export function hermesProfileName(label: string): string {
 /** A profile of an Astera account; any other in the root is the person's own. */
 export function isAsteraProfile(name: string): boolean {
   return name.startsWith(HERMES_PROFILE_PREFIX) && name.length > HERMES_PROFILE_PREFIX.length && PROFILE_ID.test(name)
+}
+
+/** Whether the profile at `home` never asks before a dangerous command: its config.yaml says `approvals.mode: off` (YAML
+ *  reads a bare off as a word, an older writer as false). A profile that says nothing, or cannot be read, asks. */
+export async function hermesAsksNever(home: string): Promise<boolean> {
+  try {
+    const config: unknown = parseYaml(await fs.promises.readFile(path.join(home, 'config.yaml'), 'utf8'))
+    const approvals = typeof config === 'object' && config !== null ? (config as { approvals?: unknown }).approvals : undefined
+    const mode = typeof approvals === 'object' && approvals !== null ? (approvals as { mode?: unknown }).mode : undefined
+    return mode === false || (typeof mode === 'string' && mode.trim().toLowerCase() === 'off')
+  } catch {
+    return false
+  }
 }

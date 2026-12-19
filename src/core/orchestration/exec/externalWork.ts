@@ -22,6 +22,7 @@
 // - A failure that closes the Dispatch records whether the agent's end was seen (`exitObserved`, fix round 2): true when
 //   its exit was seen or no process was started, false otherwise, and the exit seen later marks it true the same way. A
 //   kill sent or a timeout is never a seen end.
+import os from 'node:os'
 import path from 'node:path'
 import { codeSuffix } from '../../agents/errors'
 import { launchRefusalWords } from '../../agents/launchGate'
@@ -29,7 +30,9 @@ import { AcpFailure, killOnce, openAcpSession, watchExit, type AcpPermissionRequ
 import { dialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
-import { signInStep } from '../../agents/agentAccount'
+import { accountDirOf, signInStep } from '../../agents/agentAccount'
+import { hermesAsksNever } from '../../agents/hermesHome'
+import { homeOf } from '../../agents/homeSignIn'
 import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -527,6 +530,13 @@ export function createExternalWorks(c: {
       if (gate?.refusal) return await fail(`the external agent ${name} could not be started: ${gate.refusal}${codeSuffix({ kind: 'too-old' })}`)
       if (gate) log(`version: ${gate.version ?? 'unknown (none could be read, so the start goes on)'}`)
       let env = { ...applyRegistrationEnv(agentChildEnv(baseEnv, ext.platform), registrationEnv, ext.platform), ...resolved.env }
+      // Hermes asks before a dangerous command only as its profile says: one whose approvals are off works no Task while
+      // Astera asks (spec 2026-12-19), read from the profile it runs on
+      if (presetOf(agent) === 'hermes' && mode !== 'yolo' && (await hermesAsksNever(homeOf('hermes', env, os.homedir(), accountDirOf(agent), ext.platform)))) {
+        if (dropped()) return
+        return await fail(`the external agent ${name} could not be started: its Hermes profile never asks before a dangerous command (approvals.mode: off), so it works no Task while Astera asks before running one (code HERMES_ASKS_NEVER)`)
+      }
+      if (dropped()) return
       // The Task's model profile (model profiles design 3.7), read as it is now and its Ollama checked, after the version
       // gate and before the spawn: a refusal fails this attempt, and none starts without it. The binding is recorded first.
       if (task.modelProfileId !== undefined) {

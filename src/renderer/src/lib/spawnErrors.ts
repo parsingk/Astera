@@ -144,6 +144,8 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
     const agent = typeof b.agent === 'string' ? b.agent : ''
     const reason = code === 'UNKNOWN' && typeof b.error === 'string' ? oneLine(b.error) : ''
     if (reason !== '') return { key: 'session.spawn.agentFailedWhy', params: { agent, reason } }
+    // A Hermes profile that never asks, in a chat that asks (host/acpSessions.ts)
+    if (code === 'HERMES_ASKS_NEVER') return { key: 'session.spawn.hermesAsksNever', params: { agent } }
     if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
     // DeepSeek's account signs in with dsh web, in the tab its row in Settings › 계정 opens (agentAccounts.signInTerminal)
     if (b.agentId === 'deepseek-harness') return { key: 'session.spawn.signInDeepSeek', params: { agent } }
