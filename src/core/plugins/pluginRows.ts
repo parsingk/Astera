@@ -4,6 +4,7 @@
 import { INVISIBLE, contributionKey, statusTextProblem, type ContributionKey, type PluginContributions } from './manifest'
 import { pluginThemeOf, pluginThemeProblem, type PluginTheme, type PluginThemeDecl } from './pluginThemes'
 import { isSidebarIcon, type SidebarIconName } from './sidebarIcons'
+import { agentDeclarationsOf } from './agentDeclarations'
 import { reorder } from '../reorder'
 
 /** One installed plugin as the Host lists it, the fields a panel needs. */
@@ -82,6 +83,10 @@ function contributionsOf(v: unknown): PluginContributions | undefined {
         .map((t) => ({ id: t.id as string, title: t.title as string, base: t.base as PluginThemeDecl['base'], colors: { ...(t.colors as PluginThemeDecl['colors']) } }))
     : []
   if (themes.length > 0) out.themes = themes
+  // Provider plugin SDK: declared agents, each held to its rules again; one Astera has built in since is kept, as a list
+  // puts it to sleep (core/agents/declared.ts)
+  const agents = agentDeclarationsOf(v.agents, [], { keepBuiltIn: true })
+  if (agents.length > 0) out.agents = agents
   return out
 }
 

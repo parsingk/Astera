@@ -31,6 +31,15 @@ describe('pluginRowsOf', () => {
     ])
     expect(pluginRowsOf(null)).toEqual([])
   })
+
+  // Provider plugin SDK: a row keeps the agents its plugin declares, each checked again
+  it('keeps the agents a row declares, leaving out one that does not hold to its rules', () => {
+    const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }
+    const [r] = pluginRowsOf({
+      plugins: [{ id: 'agents', enabled: true, status: 'ready', dir: '/p/agents', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [mock, { ...mock, id: 'bad', command: 'x|y' }] } }]
+    })
+    expect(r.contributes?.agents).toEqual([mock])
+  })
 })
 
 // PE-D part 2a: what the catalog says about a plugin, as keys the Settings dot remembers having shown

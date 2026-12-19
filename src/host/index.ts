@@ -7,6 +7,7 @@ import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
 import dns from 'node:dns'
 import { createPluginManager } from './plugins/manager'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import { createPanelBroker } from './plugins/panelBroker'
 import { createPanelNet } from './plugins/panelNet'
 import { pluginsRoot } from './plugins/registry'
@@ -1208,8 +1209,23 @@ async function main(): Promise<void> {
     audit: pluginAudit,
     watchCatalog: {},
     // A plugin the catalog turned off has its panels' requests in flight ended, as a disable does (PE-D part 2a)
-    onTurnedOff: (id) => panelBroker.cancelAll(id)
+    onTurnedOff: (id) => panelBroker.cancelAll(id),
+    // Provider plugin SDK design §5: the agents the plugins declare, read again after each change of the list
+    onListChanged: () => readDeclaredAgents()
   })
+  // The Host's list of declared agents: read now and after each change; only the newest read is taken, so one that
+  // answers late never puts back a list since changed
+  let declaredReads = 0
+  function readDeclaredAgents(): void {
+    const ticket = ++declaredReads
+    void plugins.listNow().then(
+      (r) => {
+        if (ticket === declaredReads && r.status === 200) setDeclaredAgents(declaredAgentsOf(r.body))
+      },
+      (e: unknown) => log.write(`plugins: the declared agents could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    )
+  }
+  readDeclaredAgents()
   // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once
   // main has decided which plugin the panel is and that the person just acted (PE-B part 1)
   const panelBroker = createPanelBroker({ profileDir, records: () => plugins.records(), net: createPanelNet(), runtime: pluginRuntime, audit: pluginAudit, calls: pluginCalls, agentCalls: agentCallLog })

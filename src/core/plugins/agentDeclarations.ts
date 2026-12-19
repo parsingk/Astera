@@ -111,8 +111,9 @@ export function agentsEnginesProblem(range: string | undefined): string | null {
   return floor ? null : need
 }
 
-/** One declaration read against its rules: the declaration, or the problems that leave it out. */
-function declarationOf(item: Record<string, unknown>, id: string): { ok: true; agent: AgentDeclaration } | { ok: false; problems: string[] } {
+/** One declaration read against its rules: the declaration, or the problems that leave it out. `keepBuiltIn` reads one that
+ *  names a built-in agent's id or program as any other (an installed plugin's, which a list puts to sleep instead). */
+function declarationOf(item: Record<string, unknown>, id: string, keepBuiltIn: boolean): { ok: true; agent: AgentDeclaration } | { ok: false; problems: string[] } {
   const problems: string[] = []
   const bad = (p: string): undefined => {
     problems.push(p)
@@ -161,7 +162,7 @@ function declarationOf(item: Record<string, unknown>, id: string): { ok: true; a
 
   const name = text('name', item.name, AGENT_DECLARATION_LIMITS.name)
   const publisher = text('publisher', item.publisher, AGENT_DECLARATION_LIMITS.publisher)
-  if (BUILTIN_AGENT_IDS.has(id)) bad(`${id} is an agent Astera has built in; add it from Settings instead`)
+  if (!keepBuiltIn && BUILTIN_AGENT_IDS.has(id)) bad(`${id} is an agent Astera has built in; add it from Settings instead`)
 
   let icon: AgentDeclaration['icon']
   if (item.icon !== undefined) {
@@ -341,7 +342,7 @@ function declarationOf(item: Record<string, unknown>, id: string): { ok: true; a
     }
   }
 
-  if (command !== undefined && problems.length === 0) {
+  if (!keepBuiltIn && command !== undefined && problems.length === 0) {
     const builtIn = declarationIdentities({ command, ...(acp ? { acp } : {}), ...(terminal ? { terminal } : {}) }).find((x) => BUILTIN_IDENTITIES.has(x))
     if (builtIn !== undefined) bad(`runs ${builtIn.replace(/^\w+:/, '')}, an agent Astera has built in; add it from Settings instead`)
   }
@@ -366,8 +367,8 @@ function declarationOf(item: Record<string, unknown>, id: string): { ok: true; a
 }
 
 /** `astera.contributes.agents`: each declaration checked, named once, at most AGENT_DECLARATION_LIMITS.agents, and no two on one
- *  program. Each problem is named by its field; a declaration with any is left out. */
-export function agentDeclarationsOf(v: unknown, problems: string[]): AgentDeclaration[] {
+ *  program. Each problem is named by its field; a declaration with any is left out. `o.keepBuiltIn`: see declarationOf. */
+export function agentDeclarationsOf(v: unknown, problems: string[], o: { keepBuiltIn?: boolean } = {}): AgentDeclaration[] {
   const field = 'astera.contributes.agents'
   if (v === undefined) return []
   if (!Array.isArray(v)) {
@@ -394,7 +395,7 @@ export function agentDeclarationsOf(v: unknown, problems: string[]): AgentDeclar
       problems.push(`${field} names ${id} twice`)
       continue
     }
-    const r = declarationOf(item, id)
+    const r = declarationOf(item, id, o.keepBuiltIn === true)
     if (!r.ok) {
       for (const p of r.problems) problems.push(`${field}: ${id}: ${p}`)
       continue

@@ -419,6 +419,32 @@ describe('a plugin that declares agents', () => {
   })
 })
 
+// Provider plugin SDK: the Host's list of declared agents follows every change of the registry and of Safe Mode
+describe('onListChanged', () => {
+  it('is told after an install, a turn off and on, Safe Mode on and off, and a removal', async () => {
+    let told = 0
+    manager = createPluginManager({ profileDir: profile, hostVersion: '1.5.0', now: () => clock, onListChanged: () => told++ })
+    const src = await plugin(FOLDER)
+    const steps: [string, () => Promise<unknown>][] = [
+      ['install', () => manager.install({ path: src, grant: [] })],
+      ['off', () => manager.setEnabled('@acme/astera-jira', false)],
+      ['on', () => manager.setEnabled('@acme/astera-jira', true)],
+      ['safe mode on', () => manager.safeMode({ on: true })],
+      ['safe mode off', () => manager.safeMode({ on: false })],
+      ['remove', () => manager.remove('@acme/astera-jira')]
+    ]
+    for (const [step, run] of steps) {
+      const before = told
+      await run()
+      expect(told, step).toBeGreaterThan(before)
+    }
+    // A change that changes nothing tells nothing
+    const before = told
+    await manager.safeMode({ on: false })
+    expect(told).toBe(before)
+  })
+})
+
 describe('listNow', () => {
   it('answers what list answers while a change is under way', async () => {
     let release!: () => void

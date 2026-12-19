@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createPluginListWatch } from './pluginListWatch'
-import type { PluginRow } from '../../core/plugins/pluginRows'
+import { pluginRowsOf, type PluginRow } from '../../core/plugins/pluginRows'
 
 const row = (over: Partial<PluginRow> = {}): PluginRow => ({ id: 'dusk-theme', enabled: true, status: 'ready', dir: '/p/dusk', permissions: ['themes.register'], ...over })
 
@@ -14,6 +14,20 @@ describe('createPluginListWatch', () => {
     await w.check()
     expect(sent).toBe(1)
     list = [row({ enabled: false })]
+    await w.check()
+    expect(sent).toBe(2)
+  })
+
+  // Provider plugin SDK: a declared agent that runs something else is a change the renderer's list must follow
+  it('says the list changed when only what a declared agent runs changed', async () => {
+    const body = (args: string[]) => ({
+      plugins: [{ id: 'agents', enabled: true, status: 'ready', dir: '/p/agents', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [{ id: 'mock', name: 'Mock', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args } }] } }]
+    })
+    let list = pluginRowsOf(body(['acp']))
+    let sent = 0
+    const w = createPluginListWatch({ list: async () => list, send: () => sent++ })
+    await w.check()
+    list = pluginRowsOf(body(['acp', '--x']))
     await w.check()
     expect(sent).toBe(2)
   })

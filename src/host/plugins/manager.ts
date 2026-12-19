@@ -277,12 +277,20 @@ export function createPluginManager(d: {
   startSettleMs?: number
   /** Where this Astera runs, for choosing a catalog version (PE-E): this process's own unless a test says. */
   platform?: CatalogPlatform
+  /** Told after each write of the registry and each change of Safe Mode (provider plugin SDK design §5): the Host reads
+   *  its list of declared agents again. */
+  onListChanged?: () => void
 }): PluginManager {
   const root = pluginsRoot(d.profileDir)
   // The copies live one level down, so no plugin name can be plugins.json or one of the folders the Host keeps for
   // every plugin beside it (design P4). Staging and retired folders sit beside the copies and start with a dot, which
   // no npm name does.
   const installed = path.join(root, 'installed')
+  /** Writes the registry, and says the list changed: the one way this manager writes it. */
+  const writeRecords = async (records: PluginRecord[]): Promise<void> => {
+    await writeRegistry(root, records)
+    d.onListChanged?.()
+  }
   const host = { version: d.hostVersion, capabilities: d.capabilities ?? PLUGIN_SERVED_CAPABILITIES, platform: d.platform ?? { os: process.platform, arch: process.arch } }
   // The person's npm, or where there is none Astera's own, run on the Host's own Node (plugins 2e-2).
   const npm = d.npm ?? createNpm({ profileDir: d.profileDir, env: process.env, node: process.execPath })
@@ -377,7 +385,7 @@ export function createPluginManager(d: {
       if (now === null) return
       const lost: string[] = []
       for (const r of now) if (r.previous && !(await isFolder(path.join(installed, previousFolder(r.folder))))) lost.push(r.id)
-      if (lost.length > 0) await writeRegistry(root, now.map((r) => (lost.includes(r.id) ? (({ previous: _p, ...rest }) => rest)(r) : r))).catch(() => {})
+      if (lost.length > 0) await writeRecords(now.map((r) => (lost.includes(r.id) ? (({ previous: _p, ...rest }) => rest)(r) : r))).catch(() => {})
       // PE-D part 2b: a going back that stopped in its restore. Its record written, the restore stands; not written, today's
       // data comes back from the backup the marker names
       const backupRoots = await fs.readdir(path.join(root, 'backups')).catch(() => [] as string[])
@@ -462,7 +470,7 @@ export function createPluginManager(d: {
     return previousGone || previous === undefined ? rest : { ...rest, previous }
   }
   const replaceRecord = async (r: PluginRecord): Promise<void> => {
-    await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? r : x)))
+    await writeRecords((await readRegistry(root)).map((x) => (x.id === r.id ? r : x)))
   }
   /** The operation a check's audit lines name (final review minor 8). */
   const operationOf = (r: PluginRecord): string => (r.activation ? `operation ${r.activation.operationId}` : '')
@@ -737,6 +745,7 @@ export function createPluginManager(d: {
     const { recent, loop } = crashLoopOf(await readStarts(root), at)
     if (loop) {
       await writeCrashLoopSafeMode(root, at)
+      d.onListChanged?.()
       await clearStarts(root)
       d.audit?.record({ plugin: '*', event: 'disabled', by: 'host', detail: CRASH_LOOP_DETAIL })
       d.log?.(`plugins: ${CRASH_LOOP_DETAIL}; turn off or remove the plugin at fault, then turn Safe Mode off`)
@@ -1454,7 +1463,7 @@ export function createPluginManager(d: {
         ...(o.auto && previous ? { autoUpdated: { from: previous.version, to: m.version, at: now() } } : {})
       }
       try {
-        await writeRegistry(root, [...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
+        await writeRecords([...records.filter((r) => r.id !== m.id), record].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)))
       } catch (e) {
         await undoRestore()
         await discard(final)
@@ -1541,7 +1550,7 @@ export function createPluginManager(d: {
       return { status: 200, body: { ...(await view(r)), changed: false } }
     }
     const next = { ...r, enabled }
-    await writeRegistry(root, records.map((x) => (x.id === want ? next : x)))
+    await writeRecords(records.map((x) => (x.id === want ? next : x)))
     if (enabled) await startOrFail(next)
     else await d.runtime?.stop(r.id)
     return { status: 200, body: { ...(await view(next)), changed: true } }
@@ -1782,7 +1791,7 @@ export function createPluginManager(d: {
       }
     }
     try {
-      await writeRegistry(root, records.filter((x) => x.id !== want))
+      await writeRecords(records.filter((x) => x.id !== want))
     } catch (e) {
       await putBack(e, retired, final).finally(() => startIfRunnable(r))
     }
@@ -1891,7 +1900,7 @@ export function createPluginManager(d: {
     }
     const unchanged = same !== undefined && same.access === grant.access && same.private === grant.private
     const next: PluginRecord = { ...r, origins: [...before.filter((g) => g.origin !== origin), grant] }
-    if (!unchanged) await writeRegistry(root, records.map((x) => (x.id === r.id ? next : x)))
+    if (!unchanged) await writeRecords(records.map((x) => (x.id === r.id ? next : x)))
     return { status: 200, body: { ...(await grantsBody(unchanged ? r : next)), changed: !unchanged } }
   }
 
@@ -1912,7 +1921,7 @@ export function createPluginManager(d: {
       if (changed) {
         const { origins: _gone, ...rest } = r
         now_ = { ...rest, ...originsField(left) }
-        await writeRegistry(root, records.map((x) => (x.id === r.id ? now_ : x)))
+        await writeRecords(records.map((x) => (x.id === r.id ? now_ : x)))
       }
     } else if (a.secret !== undefined) {
       const store = pluginSecrets(d.profileDir, r.folder).panel
@@ -2050,7 +2059,7 @@ export function createPluginManager(d: {
       if (!r.enabled || catalogFacts(r, c, host.version, host.platform).revoked === undefined) continue
       // Recorded at the moment it was decided, so the line comes before the stop it causes (final review minor 5)
       const at = now()
-      await writeRegistry(root, (await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
+      await writeRecords((await readRegistry(root)).map((x) => (x.id === r.id ? { ...x, enabled: false } : x)))
       d.onTurnedOff?.(r.id)
       await d.runtime?.stop(r.id)
       d.audit?.record({ plugin: r.id, event: 'disabled', by: 'catalog', detail: 'revoked by the catalog', at })
@@ -2328,7 +2337,7 @@ export function createPluginManager(d: {
     // PE-E part 1: any change of the switch ends a version a cancel left waiting
     const { autoUpdate: _was, autoUpdateCancelled: _cancelled, ...rest } = r
     const next: PluginRecord = a.on ? { ...rest, autoUpdate: true } : rest
-    await writeRegistry(root, records.map((x) => (x.id === r.id ? next : x)))
+    await writeRecords(records.map((x) => (x.id === r.id ? next : x)))
     return { status: 200, body: { ...(await view(next)), changed: true } }
   }
 
@@ -2473,6 +2482,7 @@ export function createPluginManager(d: {
       await clearStarts(root)
       for (const r of await readRegistry(root)) await startIfRunnable(r)
     }
+    d.onListChanged?.()
     return { status: 200, body: { safeMode: a.on, changed: true } }
   }
 

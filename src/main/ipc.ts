@@ -8,6 +8,7 @@ import { readPanelPlace } from '../core/plugins/panelTabs'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { createPluginListWatch } from './plugins/pluginListWatch'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import { createRevokedWatch } from './plugins/revokedWatch'
 import { createCrashLoopWatch } from './plugins/crashLoopWatch'
 import { inSafeMode, pluginRowsOf } from '../core/plugins/pluginRows'
@@ -5549,7 +5550,12 @@ export function registerIpc(
   ipcMain.handle('findings.list', (_e, all: unknown) => findings.list(all === true))
   ipcMain.handle('findings.ignore', (_e, key: unknown, note: unknown) => findings.ignore(key as string, typeof note === 'string' ? note : undefined))
   ipcMain.handle('findings.unignore', (_e, key: unknown) => findings.unignore(key as string))
-  ipcMain.handle('plugins.list', () => plugins.list())
+  // Each read of the list also gives main its list of declared agents (provider plugin SDK design §5)
+  ipcMain.handle('plugins.list', async () => {
+    const r = await plugins.list()
+    if (r.ok) setDeclaredAgents(declaredAgentsOf(r.body))
+    return r
+  })
   // Plugin panels (ADR-008): the panel guests read the Host's plugin list, the renderer prepares a panel before its tab
   // draws the guest, and a guest's bridge is answered through the guard's guest channel, by the guest it is
   const panelGuests =
@@ -5591,6 +5597,7 @@ export function registerIpc(
       if (r.ok) {
         revokedWatch.seen(r.body)
         crashLoopWatch.seen(r.body)
+        setDeclaredAgents(declaredAgentsOf(r.body))
       }
       return r.ok ? pluginRowsOf(r.body) : null
     },
