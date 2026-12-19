@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILTIN_CATALOG, catalogEntry, catalogIdOf, customEntry, installGuideFor } from './catalog'
+import { BUILTIN_CATALOG, agentEntry, catalogEntry, catalogIdOf, customEntry, declaredEntry, installGuideFor, orphanEntry } from './catalog'
+import { declaredAgentsOf, setDeclaredAgents, type DeclaredAgent } from './declared'
 import { statusFrom } from './evidence'
 import { ROLES, type Capability } from './types'
 import { REVIEWER_PRESETS } from '../settings/externalReviewers'
@@ -449,5 +450,78 @@ describe('customEntry', () => {
     expect(installGuideFor(catalogEntry('opencode')!, 'win32')).toEqual({ docs: 'https://opencode.ai/docs', command: 'npm install -g @opencode/cli' })
     expect(installGuideFor(catalogEntry('opencode')!, 'freebsd')).toEqual({ docs: 'https://opencode.ai/docs' })
     expect(installGuideFor(catalogEntry('claude')!, 'win32')).toBeUndefined()
+  })
+})
+
+// Provider plugin SDK §7: a declared agent's row, its roles the plugin's claim narrowed by the sides it has
+describe('declaredEntry and orphanEntry', () => {
+  const MOCK = {
+    id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker', 'reviewer', 'coordinator'],
+    install: { docs: 'https://example.com/mock', command: { win32: 'npm i -g mock-agent' } },
+    acp: { args: ['acp'] },
+    terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'osc7501' },
+    account: { homeEnv: 'MOCK_HOME', secretFiles: ['auth.json'], secretDirs: [], clearEnv: [], signIn: { in: 'session' } }
+  }
+  const row = (agent: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', installedAt: 1,
+    permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [agent] }, ...over
+  })
+  const declared = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): DeclaredAgent => declaredAgentsOf({ plugins: [row(agent, over)] }).agents[0]
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('is a plugin row keyed by the declaration, every capability it has unverified', () => {
+    const e = declaredEntry(declared(MOCK))
+    expect(e).toMatchObject({ id: '@acme/mock-agents:mock', name: 'Mock Agent', kind: 'plugin', source: 'plugin', publisher: 'Acme', stage: 'preview' })
+    expect(e.install).toEqual({ docs: 'https://example.com/mock', commands: { win32: 'npm i -g mock-agent' } })
+    expect(e.notice).toBeUndefined()
+    const statuses = [...Object.values(e.capabilities.roles), ...Object.entries(e.capabilities).filter(([k]) => k !== 'roles').map(([, v]) => v)].map((c) => (c as { status: string }).status)
+    expect(statuses).not.toContain('supported')
+    for (const k of ['structuredChat', 'terminalSession', 'mcp', 'chatCoordinator', 'cancel', 'accountSelection'] as const) expect(e.capabilities[k].status, k).toBe('unverified')
+    for (const role of ROLES) expect(e.capabilities.roles[role].status, role).toBe('unverified')
+    for (const k of ['usage', 'accountRolling', 'modelProfiles', 'limitResume'] as const) expect(e.capabilities[k]).toMatchObject({ status: 'unsupported', reason: 'declared by a plugin' })
+  })
+
+  it('works and reviews only from a chat side, and coordinates from a terminal only when its status is OSC 7501', () => {
+    const term = declared({ ...MOCK, acp: undefined, account: undefined })
+    const e = declaredEntry(term)
+    expect(e.capabilities.roles.interactive.status).toBe('unverified')
+    expect(e.capabilities.roles.worker.status).toBe('unsupported')
+    expect(e.capabilities.roles.reviewer.status).toBe('unsupported')
+    expect(e.capabilities.roles.coordinator.status).toBe('unverified')
+    expect(e.capabilities.chatCoordinator.status).toBe('unsupported')
+    expect(e.capabilities.structuredChat.status).toBe('unsupported')
+    expect(e.capabilities.accountSelection.status).toBe('unsupported')
+    const quiet = declaredEntry(declared({ ...MOCK, terminal: { ...MOCK.terminal, status: 'none' } }))
+    expect(quiet.capabilities.roles.coordinator.status).toBe('unsupported')
+    // Its chat still coordinates
+    expect(quiet.capabilities.chatCoordinator.status).toBe('unverified')
+    const chatOnly = declaredEntry(declared({ ...MOCK, terminal: undefined }))
+    expect(chatOnly.capabilities.terminalSession.status).toBe('unsupported')
+    expect(chatOnly.capabilities.roles.worker.status).toBe('unverified')
+  })
+
+  it('takes no role the plugin does not claim', () => {
+    const e = declaredEntry(declared({ ...MOCK, roles: ['interactive'] }))
+    for (const role of ['worker', 'reviewer', 'coordinator'] as const) expect(e.capabilities.roles[role].status, role).toBe('unsupported')
+    expect(e.capabilities.chatCoordinator.status).toBe('unsupported')
+  })
+
+  it('asleep, takes no role and says why', () => {
+    const e = declaredEntry(declared(MOCK, { enabled: false }))
+    expect(e.notice).toBe('Mock Agents is turned off')
+    for (const role of ROLES) expect(e.capabilities.roles[role]).toMatchObject({ status: 'unsupported', reason: 'Mock Agents is turned off' })
+  })
+
+  it('an orphan row takes no role, with the reason', () => {
+    const e = orphanEntry('@acme/gone:mock', 'Mock Agent')
+    expect(e).toMatchObject({ id: '@acme/gone:mock', name: 'Mock Agent', kind: 'plugin', source: 'plugin', notice: 'the plugin that adds it is not installed' })
+    for (const role of ROLES) expect(e.capabilities.roles[role]).toMatchObject({ status: 'unsupported', reason: 'the plugin that adds it is not installed' })
+  })
+
+  it('agentEntry finds a built-in id, then a declared key, then nothing', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [row(MOCK)] }))
+    expect(agentEntry('opencode')?.id).toBe('opencode')
+    expect(agentEntry('@acme/mock-agents:mock')?.kind).toBe('plugin')
+    expect(agentEntry('@acme/mock-agents:other')).toBeUndefined()
   })
 })

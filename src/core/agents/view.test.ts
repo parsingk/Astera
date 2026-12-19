@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import { agentDetail, agentRows, findAgent } from './view'
 import { BUILTIN_CATALOG } from './catalog'
 import { ROLES } from './types'
 import type { ExternalReviewer } from '../settings/externalReviewers'
+import { declaredAgentsOf, setDeclaredAgents } from './declared'
 
 const AGY: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 const CUSTOM: ExternalReviewer = { id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'] }
@@ -96,6 +97,60 @@ describe('agentRows', () => {
     const withEnv: ExternalReviewer = { ...CUSTOM, env: [{ name: 'SECRET', secret: false, value: 'x-value-1' }] }
     const custom = rows([], [withEnv]).at(-1)!
     expect(JSON.stringify(custom)).not.toContain('x-value-1')
+  })
+})
+
+// Provider plugin SDK §7: the agents plugins declare are rows after the built-in ones, before the custom ones
+describe('agentRows, declared agents', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker'], acp: { args: ['acp'] } }
+  const echo = { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const plugin = (over: Record<string, unknown> = {}) => ({
+    id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', installedAt: 1,
+    permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [mock] }, ...over
+  })
+  const MOCK_REG: ExternalReviewer = { id: 'ext_0000beef', name: 'Mock (work)', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+  const GONE_REG: ExternalReviewer = { id: 'ext_0000dead', name: 'Gone one', command: '', args: [], plugin: '@acme/gone:mock' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('lists a live declared agent after the built-in rows and before the custom ones, its registrations its instances', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin()] }))
+    const r = rows([], [CUSTOM, MOCK_REG])
+    expect(r.map((x) => x.agentId).slice(BUILTIN_CATALOG.length)).toEqual(['@acme/mock-agents:mock', `custom.${CUSTOM.id}`])
+    const row = findAgent(r, '@acme/mock-agents:mock')!
+    expect(row).toMatchObject({ name: 'Mock Agent', kind: 'plugin', source: 'plugin' })
+    expect(row.instances.map((i) => (i.kind === 'external' ? i.id : ''))).toEqual([MOCK_REG.id])
+    expect(row.roles.worker.status).toBe('unverified')
+    expect(findAgent(r, MOCK_REG.id)?.agentId).toBe('@acme/mock-agents:mock')
+    expect(agentDetail(row).capabilities.roles.worker.status).toBe('unverified')
+  })
+
+  it('lists one with no registration too, as an agent nobody added yet', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin()] }))
+    expect(findAgent(rows(), '@acme/mock-agents:mock')?.roles.interactive.reason).toContain('NOT_REGISTERED')
+  })
+
+  it('lists an asleep one only when it has a registration, and then refuses its roles with the reason', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin({ enabled: false, contributes: { commands: [], panels: [], agents: [mock, echo] } })] }))
+    const r = rows([], [MOCK_REG])
+    expect(findAgent(r, '@acme/mock-agents:echo')).toBeUndefined()
+    const row = findAgent(r, '@acme/mock-agents:mock')!
+    expect(row.notice).toBe('Mock Agents is turned off')
+    for (const role of ROLES) expect(row.roles[role].eligible, role).toBe(false)
+  })
+
+  it('lists a registration whose plugin is gone as its own row, every role refused with why', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin()] }))
+    const r = rows([], [GONE_REG, CUSTOM])
+    expect(r.map((x) => x.agentId).slice(BUILTIN_CATALOG.length)).toEqual(['@acme/mock-agents:mock', '@acme/gone:mock', `custom.${CUSTOM.id}`])
+    const row = findAgent(r, '@acme/gone:mock')!
+    expect(row).toMatchObject({ name: 'Gone one', kind: 'plugin', notice: 'the plugin that adds it is not installed' })
+    for (const role of ROLES) expect(row.roles[role].eligible, role).toBe(false)
+    expect(agentDetail(row).evidence.length).toBeGreaterThan(0)
+    // A plugin still there that no longer declares it, and a list not read here, are said as such
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin({ contributes: { commands: [], panels: [] } })] }))
+    expect(findAgent(rows([], [MOCK_REG]), '@acme/mock-agents:mock')?.notice).toBe('Mock Agents no longer adds it')
+    setDeclaredAgents({ agents: [], plugins: [], read: false })
+    expect(findAgent(rows([], [MOCK_REG]), '@acme/mock-agents:mock')?.notice).toBe("the plugins' list was not read here")
   })
 })
 

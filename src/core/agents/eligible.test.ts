@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import { eligibleAgents } from './eligible'
 import { agentRows } from './view'
 import { emptyState, type OrchState } from '../orchestration/state'
 import type { ExternalReviewer } from '../settings/externalReviewers'
+import { declaredAgentsOf, setDeclaredAgents } from './declared'
 
 const AGY: ExternalReviewer = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'agy', args: ['acp'], preset: 'antigravity' }
 // An invented agent: nothing in the code knows it, and it is a candidate all the same
@@ -130,5 +131,24 @@ describe('eligibleAgents', () => {
     ])
     expect(a.findIndex((e) => e.agentId === 'codex')).toBeGreaterThan(a.findIndex((e) => e.agentId === 'claude'))
     expect(eligibleAgents(withRun(true), { runId: 'run_1', rows: rows(), callerSandboxed: false })).toEqual(a)
+  })
+})
+
+// Provider plugin SDK §7: a registration of a declared agent is a candidate for the roles its plugin claims and its sides allow
+describe('eligibleAgents, declared agents', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker'], acp: { args: ['acp'] } }
+  const MOCK_REG: ExternalReviewer = { id: 'ext_0000f00d', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+  const GONE_REG: ExternalReviewer = { id: 'ext_0000dead', name: 'Gone', command: '', args: [], plugin: '@acme/gone:mock' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('lists one for the worker role it claims, unverified, and not for a role it does not claim; an orphan for none', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const r = eligibleAgents(emptyState(), { rows: agentRows({ accounts: [], registrations: [MOCK_REG, GONE_REG], platform: 'win32', trusted: new Set([MOCK_REG.id]) }), callerSandboxed: false })
+    const mine = r.filter((e) => e.ref === MOCK_REG.id)
+    expect(mine.find((e) => e.role === 'worker')).toMatchObject({ agentId: '@acme/mock-agents:mock', eligible: true, status: 'unverified' })
+    expect(mine.find((e) => e.role === 'reviewer')).toMatchObject({ eligible: false, statusReason: 'the plugin does not claim this role' })
+    const gone = r.filter((e) => e.ref === GONE_REG.id)
+    expect(gone.length).toBeGreaterThan(0)
+    for (const e of gone) expect(e.eligible, e.role).toBe(false)
   })
 })

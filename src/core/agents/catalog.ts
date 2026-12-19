@@ -6,6 +6,7 @@ import { EVIDENCE, recordsOf, statusFrom } from './evidence'
 import type { AgentCapabilities, Capability, CatalogEntry, InstallGuide, Role } from './types'
 import { ROLES } from './types'
 import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
+import { declaredAgents, type DeclaredAgent } from './declared'
 
 type Key = keyof AgentCapabilities | `role:${Role}`
 
@@ -256,6 +257,82 @@ export function customEntry(agentId: string, name: string): CatalogEntry {
 
 export function catalogEntry(id: string): CatalogEntry | undefined {
   return BUILTIN_CATALOG.find(e => e.id === id)
+}
+
+/** Why a declared agent's usage, rolling, History store and model profiles are not offered (provider plugin SDK §7). */
+const DECLARED = 'declared by a plugin'
+/** Why a registration's row takes no role when the plugin that declared its agent is gone. */
+export const ORPHAN_NOTICE = 'the plugin that adds it is not installed'
+
+/** A declared agent's (or an orphan's, with neither side) capabilities: what a side gives, each unverified with no record,
+ *  the roles the plugin claims narrowed by its sides (spec §7 table). `asleep`: every role refused with that reason. */
+function declaredCaps(id: string, d: Pick<DeclaredAgent, 'roles' | 'acp' | 'terminal' | 'account'> | null, asleep?: string): AgentCapabilities {
+  const chat = d?.acp !== undefined
+  const term = d?.terminal !== undefined
+  const claims = (r: Role): boolean => d?.roles.includes(r) === true
+  const role = (r: Role, side: boolean, short: string): Capability =>
+    asleep !== undefined ? cap<boolean>(id, `role:${r}`, false, undefined, asleep) : cap<boolean>(id, `role:${r}`, claims(r) && side, undefined, !claims(r) ? 'the plugin does not claim this role' : short)
+  const off = (k: Key): Capability => cap<boolean>(id, k, false, undefined, DECLARED)
+  return {
+    roles: {
+      interactive: role('interactive', chat || term, 'it declares no side'),
+      worker: role('worker', chat, 'only a chat side works a Task'),
+      reviewer: role('reviewer', chat, 'only a chat side is held to reading'),
+      // From a terminal only when Astera sees it working and waiting; a chat coordinates through `chatCoordinator`
+      coordinator: role('coordinator', term && d?.terminal?.status === 'osc7501', term ? 'its terminal reports no status (OSC 7501)' : NO_TERMINAL_COORDINATOR),
+    },
+    structuredChat: cap(id, 'structuredChat', chat),
+    terminalSession: cap(id, 'terminalSession', term),
+    streaming: cap(id, 'streaming', chat),
+    toolCalls: cap(id, 'toolCalls', chat),
+    permission: cap(id, 'permission', chat, 'host-mediated' as const),
+    resume: cap(id, 'resume', chat || d?.terminal?.resume !== undefined, 'native' as const),
+    fork: cap(id, 'fork', false),
+    modelSelection: cap(id, 'modelSelection', chat),
+    modelProfiles: off('modelProfiles'),
+    reasoningSelection: cap(id, 'reasoningSelection', chat),
+    configOptions: cap(id, 'configOptions', chat),
+    usage: cap(id, 'usage', false, 'unavailable' as const, DECLARED),
+    accountSelection: cap(id, 'accountSelection', d?.account !== undefined),
+    accountRolling: off('accountRolling'),
+    limitResume: off('limitResume'),
+    mcp: cap(id, 'mcp', chat),
+    chatCoordinator: asleep !== undefined ? cap<boolean>(id, 'chatCoordinator', false, undefined, asleep) : cap(id, 'chatCoordinator', chat && claims('coordinator')),
+    attachments: cap(id, 'attachments', chat),
+    cancel: cap(id, 'cancel', chat),
+    remote: cap(id, 'remote', false),
+    filesystemIsolation: cap(id, 'filesystemIsolation', true, 'none' as const),
+  }
+}
+
+/** The row of an agent a plugin declares: keyed by `<plugin>:<id>`, every capability it has unverified; one asleep takes no
+ *  role and says why (its notice). */
+export function declaredEntry(a: DeclaredAgent): CatalogEntry {
+  const asleep = a.dormant?.reason
+  const i = a.install
+  const install: InstallGuide | undefined = i !== undefined && (i.docs !== undefined || i.command !== undefined) ? { docs: i.docs ?? '', commands: { ...i.command } } : undefined
+  return {
+    schemaVersion: 1, id: a.key, name: a.name, kind: 'plugin', adapterVersion: '1', publisher: a.publisher, source: 'plugin', stage: 'preview',
+    ...(asleep !== undefined ? { notice: asleep } : {}),
+    ...(install !== undefined ? { install } : {}),
+    installPolicy: 'user-managed', capabilities: declaredCaps(a.key, a, asleep), modelProviderHints: [],
+  }
+}
+
+/** The row of a registration whose declared agent the list does not hold: no role, and `notice` says why. */
+export function orphanEntry(key: string, name: string, notice: string = ORPHAN_NOTICE): CatalogEntry {
+  return {
+    schemaVersion: 1, id: key, name, kind: 'plugin', adapterVersion: '1', publisher: 'plugin', source: 'plugin', stage: 'preview', notice,
+    installPolicy: 'user-managed', capabilities: declaredCaps(key, null, notice), modelProviderHints: [],
+  }
+}
+
+/** The entry an id names: a built-in agent's, else a declared agent's in this process's list (core/agents/declared.ts). */
+export function agentEntry(id: string): CatalogEntry | undefined {
+  const builtIn = catalogEntry(id)
+  if (builtIn !== undefined) return builtIn
+  const d = declaredAgents().agents.find((a) => a.key === id)
+  return d !== undefined ? declaredEntry(d) : undefined
 }
 
 /** The preset of a catalog id whose agent opens as a terminal session; null for any other agent. */

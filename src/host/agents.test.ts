@@ -1,12 +1,13 @@
 // The Host's agents with their own defaults (universal agents Task 6): the program lookup that runs nothing, and the
 // probe's folder, made empty and removed. The command layer's cases are in command.test.ts with every part replaced.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createAgentChecksStore } from '../core/agents/agentChecksFile'
 import { contentHashOf } from '../core/agents/agentChecks'
 import { createHostAgents } from './agents'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import { usePiAdapter } from '../core/acp/piAdapter'
 import type { ExternalReviewer } from '../core/settings/externalReviewers'
 import type { ProcFactory } from '../core/sessions/proc'
@@ -46,6 +47,28 @@ const hostAgents = (registrations: ExternalReviewer[], probe?: typeof probeRevie
 
 const doctor = (a: ReturnType<typeof hostAgents>, args: Record<string, unknown>) =>
   a.command({ cmd: 'agents-doctor', args, accounts: async () => [] })
+
+// Provider plugin SDK §7: a declared agent is named by its key in list, inspect and doctor
+describe('createHostAgents, a declared agent', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'worker'], acp: { args: ['acp'] } }
+  const REG: ExternalReviewer = { id: 'ext_0000f00d', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+  const GONE: ExternalReviewer = { id: 'ext_0000dead', name: 'Gone', command: '', args: [], plugin: '@acme/gone:mock' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('inspects it and its orphan by key, and doctor knows both', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
+    const a = hostAgents([REG, GONE], undefined, OPEN_GATE, async () => false)
+    const inspect = (agent: string) => a.command({ cmd: 'agents-inspect', args: { agent }, accounts: async () => [] })
+    expect((await inspect('@acme/mock-agents:mock')).body).toMatchObject({ agentId: '@acme/mock-agents:mock', kind: 'plugin', source: 'plugin' })
+    expect((await inspect('@acme/gone:mock')).body).toMatchObject({ agentId: '@acme/gone:mock', notice: 'the plugin that adds it is not installed' })
+    for (const agent of ['@acme/mock-agents:mock', '@acme/gone:mock', REG.id]) {
+      const r = await doctor(a, { agent })
+      expect(r.status, agent).toBe(200)
+      expect(r.body, agent).toMatchObject({ agentId: agent === REG.id ? '@acme/mock-agents:mock' : agent })
+    }
+    expect((await doctor(a, { agent: '@acme/mock-agents:nope' })).status).toBe(404)
+  })
+})
 
 describe('createHostAgents, with its own lookup and folder', () => {
   it('finds a program that is there and not one that is not, without running either', async () => {

@@ -9,7 +9,7 @@ import type { OrchState } from '../orchestration/state'
 import type { ReviewIndependence } from '../orchestration/types'
 import { eligibleAgents, entryOf, statusReasonOf, COLLABORATION_ROLES, type EligibleAgent } from './eligible'
 import { ACP_CLASS, recordsOf, type CollaborationRecord, type EVIDENCE } from './evidence'
-import { catalogEntry } from './catalog'
+import { agentEntry } from './catalog'
 import type { AgentInstance } from './resolve'
 import type { Role } from './types'
 import type { AgentRow } from './view'
@@ -78,7 +78,7 @@ const kindsOf = (kinds: readonly RunRecordKind[]): RunRecordKind[] => [...new Se
 /** Whether a record's agent names this agent: its own catalog id, or the class `acp` (ACP_CLASS), which names every agent
  *  whose integration is ACP, a built-in ACP entry or a registered custom one, and no other. */
 const names = (recorded: string, agentId: string): boolean =>
-  recorded === agentId || (recorded === ACP_CLASS && (agentId.startsWith('custom.') || catalogEntry(agentId)?.kind === 'acp'))
+  recorded === agentId || (recorded === ACP_CLASS && (agentId.startsWith('custom.') || agentEntry(agentId)?.kind === 'acp'))
 
 /** The kinds of record of this pair (or, given a reviewer, this triple). A triple's record shows its pair ran too; a
  *  pair's record shows no reviewer did. */

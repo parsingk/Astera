@@ -3,7 +3,8 @@
 // its instances and the roles it may take. Pure: nothing here starts a process or reads a file, so the Host, the CLI's
 // `agents capabilities --json` and the later eligibility read all build the same rows.
 import { ACP_CONTRACT, EVIDENCE, type EvidenceRecord } from './evidence'
-import { BUILTIN_CATALOG, catalogIdOf, customEntry, installGuideFor } from './catalog'
+import { BUILTIN_CATALOG, catalogIdOf, customEntry, declaredEntry, installGuideFor, orphanEntry } from './catalog'
+import { DECLARED_AGENT_KEY, declaredAgents } from './declared'
 import { bestState, externalStateOf, nativeStateOf, unregisteredStateOf, type AgentState, type AgentStateInput } from './agentState'
 import { resolveAgent, type AdmissionContext, type AgentInstance, type RoleAdmission } from './resolve'
 import { ROLES, type AgentCapabilities, type AgentDescriptor, type AgentKind, type CatalogEntry, type Role } from './types'
@@ -136,11 +137,43 @@ export function agentRows(input: { accounts: AccountRef[]; registrations: Extern
     }
     rows.push(rowOf(entry, instances, ctx, input.state))
   }
+  // The agents plugins declare (provider plugin SDK §7): each live one, and an asleep one a registration is of
+  const list = declaredAgents()
+  const instancesOf = (key: string): AgentInstance[] => input.registrations.filter((r) => r.plugin === key).map((r) => externalOf(r, input.trusted, input.state))
+  for (const a of list.agents) {
+    const instances = instancesOf(a.key)
+    if (a.dormant === null || instances.length > 0) rows.push(rowOf(declaredEntry(a), instances, ctx, input.state))
+  }
+  // A registration whose declared agent the list does not hold: one row per key, saying why it takes no role
+  for (const key of new Set(input.registrations.flatMap((r) => (r.plugin !== undefined && !list.agents.some((a) => a.key === r.plugin) ? [r.plugin] : [])))) {
+    const instances = instancesOf(key)
+    rows.push(rowOf(orphanEntry(key, (instances[0] as { name: string }).name, orphanNotice(key)), instances, ctx, input.state))
+  }
   for (const r of input.registrations) {
     const id = catalogIdOf(r)
     if (id.startsWith('custom.')) rows.push(rowOf(customEntry(id, r.name), [externalOf(r, input.trusted, input.state)], ctx, input.state))
   }
   return rows
+}
+
+/** Why the list holds no declared agent `key` that a registration is of: not read here (the offline CLI), the plugin gone,
+ *  or the plugin no longer declaring it. */
+function orphanNotice(key: string): string | undefined {
+  const list = declaredAgents()
+  if (!list.read) return "the plugins' list was not read here"
+  const plugin = list.plugins.find((p) => p.id === key.slice(0, key.indexOf(':')))
+  return plugin !== undefined ? `${plugin.displayName} no longer adds it` : undefined
+}
+
+/** The entry a row is of: a built-in one, a registered agent's `custom.<ext id>`, a declared agent's, or for a declared key
+ *  the list no longer holds, an orphan's. */
+export function rowEntryOf(row: Pick<AgentRow, 'agentId' | 'name' | 'notice'>): CatalogEntry | undefined {
+  if (row.agentId.startsWith('custom.')) return customEntry(row.agentId, row.name)
+  if (DECLARED_AGENT_KEY.test(row.agentId)) {
+    const d = declaredAgents().agents.find((a) => a.key === row.agentId)
+    return d !== undefined ? declaredEntry(d) : orphanEntry(row.agentId, row.name, row.notice)
+  }
+  return BUILTIN_CATALOG.find((e) => e.id === row.agentId)
 }
 
 /** The row an id names: a catalog id, `custom.<ext id>`, or a bare ext id, which is the row its registration is under. */
@@ -149,10 +182,11 @@ export function findAgent(rows: readonly AgentRow[], id: string): AgentRow | und
   return rows.find((r) => r.agentId === id)
 }
 
-/** The row with its entry's capabilities and evidence: a custom agent's are the generic ACP contract's. */
+/** The row with its entry's capabilities and evidence: a custom or declared agent's are the generic ACP contract's. */
 export function agentDetail(row: AgentRow): AgentDetail {
-  const custom = row.agentId.startsWith('custom.')
-  const entry = custom ? customEntry(row.agentId, row.name) : BUILTIN_CATALOG.find((e) => e.id === row.agentId)
+  // A declared agent's, as a custom one's, rest on the generic ACP contract
+  const custom = row.agentId.startsWith('custom.') || DECLARED_AGENT_KEY.test(row.agentId)
+  const entry = rowEntryOf(row)
   if (entry === undefined) throw new Error(`no catalog entry for ${row.agentId}`)
   const evidence = custom
     ? ACP_CONTRACT.map((r) => ({ capability: r.capability, evidence: r.evidence }))

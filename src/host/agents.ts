@@ -17,7 +17,7 @@ import { accessSync, constants, existsSync, promises as fs, statSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { agentDetail, agentRows, findAgent, type AgentCommands } from '../core/agents/view'
-import { catalogEntry, catalogIdOf } from '../core/agents/catalog'
+import { agentEntry, catalogIdOf } from '../core/agents/catalog'
 import { agentErrorOf, codeSuffix } from '../core/agents/errors'
 import { checkOf, contentHashOf } from '../core/agents/agentChecks'
 import type { AgentChecksStore } from '../core/agents/agentChecksFile'
@@ -195,14 +195,15 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
       agentId = catalogIdOf(r)
       targets = [asTarget(r)]
     } else {
-      const entry = catalogEntry(id)
-      if (entry === undefined) return notFound(id)
-      agentId = entry.id
+      // A built-in id, a declared agent's key, or the key of registrations whose plugin is gone (provider plugin SDK §7)
+      const entry = agentEntry(id)
       const mine = regs.filter((r) => catalogIdOf(r) === id)
+      if (entry === undefined && mine.length === 0) return notFound(id)
+      agentId = id
       targets =
         mine.length > 0
           ? mine.map(asTarget)
-          : entry.launch !== undefined
+          : entry?.launch !== undefined
             ? [{ command: entry.launch.command, args: [...entry.launch.args], ...(entry.presetKey !== undefined ? { preset: entry.presetKey } : {}) }]
             : []
     }
