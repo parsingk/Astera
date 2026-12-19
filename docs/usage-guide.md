@@ -104,7 +104,7 @@ account. If checkpoint creation fails, Astera falls back to ordinary resume.
 ## Use the other agents
 
 Besides Claude Code and Codex, Astera can run Google Antigravity, GitHub Copilot, Grok Build, Kimi Code,
-Qwen Code, Pi, DeepSeek Harness and OpenCode, each from its own installed program.
+Qwen Code, Pi, DeepSeek Harness, Hermes Agent and OpenCode, each from its own installed program.
 
 Antigravity runs on accounts, as Claude Code and Codex do. In the account list of the sidebar, click
 **Add**, choose **Antigravity** and give the account a name. Then start a session on it in a terminal
@@ -188,6 +188,44 @@ Astera has been tried with DeepSeek Harness 0.3.0-rc.2 and 0.3.0-rc.3 and dsh-tu
 account, on a model standing in for DeepSeek's: chats, approvals and refusals, stopping a turn, reopening a
 past conversation, the errors for a missing key and a usage limit, and the terminal. Signing in, DeepSeek's
 settings page, the first run of dsh-tui, 0.3.0-rc.1, macOS and Linux have not been checked.
+
+Hermes Agent runs on accounts too. Click **Add**, choose **Hermes Agent** and give the account a name: each
+account is a Hermes profile of its own, `astera-<name>` under `profiles` in the folder this computer's Hermes
+keeps its data in. To sign in, open **Settings → Accounts** and click **Sign in with hermes model** on that
+account's row: a terminal tab named after the account opens in the bottom panel and runs `hermes model`, where
+you choose a provider and a model. Close the tab when you are done. A chat that fails because the account has no
+provider offers the same button. **Auto-detect** finds the Hermes this computer already uses. The
+settings import copies the personality file (`SOUL.md`), memories and skills only: the config and key files are
+not copied, so the sign-in does not come along.
+
+- It needs Hermes Agent 1.0.7 or later. Install it with Hermes's own installer
+  (`iex (irm https://hermes-agent.nousresearch.com/install.ps1)` on Windows,
+  `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash` on macOS and Linux) and update it with
+  `hermes update`. Astera finds it where the installer puts it even when it is not on your `PATH`.
+- On Windows it needs Git Bash, and says so itself when it is missing.
+- When Astera asks before running, a Hermes chat asks before file edits and dangerous commands (`rm -rf` and the
+  like) only, and runs any other shell command without asking. Its terminal asks before dangerous commands only;
+  open a chat when you want edits asked too. A profile whose `approvals.mode` is `off` asks nothing, so Astera
+  does not open it in a chat that asks.
+- Hermes shares its sign-ins between its profiles by design: a provider you sign in to in one account can be
+  used by the others, and the provider key variables of your system (such as `OPENROUTER_API_KEY`) reach every
+  profile. Its accounts keep apart the provider and model each one is set to, its settings and its
+  conversations.
+- Hermes runs its conversations in a background process, one for all its profiles. The first program that
+  starts it gives it its environment, and it stays up to 10 minutes after the last Hermes window closes, Astera
+  included. So do not run `hermes` inside the shell of another Astera agent session: that session's Astera
+  identity would reach every Hermes shell until that process ends. Astera hands Hermes's own shell none of its
+  session, only a mark that it is an agent's shell, which stops it from running Astera commands meant for you.
+  When you started Hermes yourself before Astera did, that mark is missing too.
+- Hermes is not offered as a reviewer, since it asks before no ordinary shell command and a review cannot be
+  held to reading. Its terminal cannot coordinate a Run either; its chat can.
+- History lists its conversations from each account's profile and from this computer's own. A conversation in
+  which nothing was said yet is not listed.
+
+Astera has been tried with Hermes Agent 1.0.7 on Windows, without an account, on a model running on this
+computer: chats, approvals, the terminal, reopening a past conversation and History. Signing in with
+`hermes model`, a real provider's usage limit, macOS and Linux, and a Hermes you already run yourself have not
+been checked.
 
 OpenCode needs no account. Astera finds it by itself and lists it in **New session** and in the account
 list of the sidebar.
@@ -348,8 +386,8 @@ an image into their chats. Account selection is choosing among several accounts 
 OpenCode reads Unsupported although you pick the agent itself as the Account. Remote is running the
 agent's sessions on a paired Runtime.
 
-Usage here is what a session reports while it runs. Copilot and Grok Build report tokens, Qwen Code and Pi
-only how full the context is, and Antigravity, Kimi Code and DeepSeek Harness nothing. Antigravity's remaining
+Usage here is what a session reports while it runs. Copilot and Grok Build report tokens, Qwen Code, Pi and
+Hermes Agent only how full the context is, and Antigravity, Kimi Code and DeepSeek Harness nothing. Antigravity's remaining
 allowance shows beside its account in **Settings → Accounts** and in the **New session** account list.
 
 ## Schedule work and receive updates

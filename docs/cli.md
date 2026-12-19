@@ -2590,8 +2590,11 @@ astera sessions resume --id acp_0123456789ab --checkpoint
 
 **`sessions create --agent <ext_id> --kind terminal` opens the agent's own terminal program instead**, a
 terminal agent session: the Host runs it in a pty, Astera open or closed, and answers its row once the
-program runs. Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness and
-OpenCode open in a terminal; any other registration is a 2 naming them, with `code` `UNSUPPORTED_AGENT`.
+program runs. Google Antigravity, GitHub Copilot, Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness,
+Hermes Agent and OpenCode open in a terminal; any other registration is a 2 naming them, with `code`
+`UNSUPPORTED_AGENT`. Hermes Agent opens in its own TUI, which asks before dangerous commands only (a chat with
+it asks before an edit too). Its shell is handed none of Astera's session, so a Hermes terminal is no Run's
+coordinator (`agents eligible --role coordinator` says why); a Hermes chat can be one.
 DeepSeek Harness opens in dsh-tui, and only where a person installed it beside the `dsh` they confirmed, else 1
 with `code` `DSH_TUI_MISSING`. On Windows dsh-tui runs commands without asking, so it opens there only when
 Astera's "Run agents without permission checks" is on, else 1 with `code` `DSH_TUI_ASKS_NEVER`.
