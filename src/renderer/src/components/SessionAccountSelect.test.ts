@@ -1,8 +1,9 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import { t as translate } from '../../../core/i18n'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import { sessionPickGroups } from '../lib/sessionPick'
 import { SessionAccountSelect, accountsOnly, sessionPickOptions } from './SessionAccountSelect'
 import { AccountSelect } from './AccountSelect'
@@ -115,5 +116,33 @@ describe('an unverified agent row', () => {
     const g = (over: object): never => [{ kind: 'opencode', items: [{ pick: { kind: 'agent', id: 'ext_1' }, kind: 'opencode', name: 'OpenCode', disabled: false, missing: false, usage: null, unverified: true, ...over }] }] as never
     expect(sessionPickOptions(g({}), tko as never)[0].meta).toBe('미검증')
     expect(sessionPickOptions(g({ missing: true, disabled: true }), tko as never)[0].meta).toBe('못 찾음')
+  })
+})
+
+describe('SessionAccountSelect, a plugin\u2019s agents', () => {
+const ACCOUNT_DECL = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] } }
+  const declaredPlugins = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [
+        { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' }, account: ACCOUNT_DECL },
+        { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+      ] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [{ id: 'off', name: 'Off Agent', publisher: 'Acme', command: 'off-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } }
+    ] }))
+  const MOCK_REG = { id: 'ext_0000000f', name: '회사 Mock', command: '', args: [], plugin: '@acme/mock-agents:mock', env: [{ name: 'MOCK_HOME', secret: false as const, value: 'C:/u/.astera-agent-accounts/@acme+mock-agents+mock/a1' }] }
+  const ECHO_REG = { id: 'ext_00000011', name: 'Echo Adapter', command: '', args: [], plugin: '@acme/mock-agents:echo' }
+  const OFF_REG = { id: 'ext_00000012', name: 'Off Agent', command: '', args: [], plugin: '@acme/off:off' }
+  const GONE_REG = { id: 'ext_00000013', name: 'Gone', command: '', args: [], plugin: '@acme/gone:sample' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('draws each with its plugin\u2019s badge under its agent\u2019s name, one on this PC\u2019s sign-in saying so', () => {
+    declaredPlugins()
+    const g = sessionPickGroups({ sessionKind: 'chat', accounts: [], regs: [MOCK_REG, ECHO_REG], commandExists: {}, usage: {}, now: 0, terminalAgents: true, chatAccounts: true, chatAgents: true })
+    const options = sessionPickOptions(g, tko as never)
+    expect(options.map(({ value, label, group, meta }) => ({ value, label, group, meta }))).toEqual([
+      { value: 'agent:ext_0000000f', label: '회사 Mock', group: 'Mock Agent', meta: undefined },
+      { value: 'agent:ext_00000011', label: 'Echo Adapter', group: 'Echo Adapter', meta: '이 PC 로그인' }
+    ])
+    expect(renderToStaticMarkup(options[0].icon as React.ReactElement)).toContain('class="provider-badge plugin"')
   })
 })

@@ -14,6 +14,7 @@ import { capabilityGaps, EXTERNAL_AGENT_CAPABILITIES } from '../../../core/provi
 import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import {
+  declaredLineOf,
   fieldsOfLine,
   lineOfReviewer,
   reviewerChoicesOf,
@@ -30,6 +31,9 @@ import { useAgentRegistrations } from '../hooks/useAgentRegistrations'
 import { Select } from './Select'
 import { ModelProfileField } from './ModelProfileField'
 import { AgentDetailsDialog } from './AgentDetailsDialog'
+import { AgentBadge } from './ProviderBadge'
+import { agentBadgeKindOf } from '../lib/agentStatusBar'
+import { catalogIdOf } from '../../../core/agents/catalog'
 
 const CUSTOM = 'custom'
 type FieldError = 'limit' | 'name' | 'command'
@@ -137,7 +141,7 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
 
   const items = [
     { value: '', label: t('settings.reviewer.auto') },
-    ...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name }))
+    ...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name, icon: <AgentBadge kind={agentBadgeKindOf(catalogIdOf(r)) ?? 'custom'} agentId={catalogIdOf(r)} /> }))
   ]
 
   return (
@@ -225,21 +229,24 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
                 {r.name}
               </span>
               {unconfirmed(r) && <span className="settings-hint is-warning">{t('agents.trust.needed')}</span>}
-              <code className="settings-reviewer-line" title={lineOfReviewer(r)}>
-                {lineOfReviewer(r)}
+              {/* A plugin's agent runs the lines its plugin declares, which are not edited here */}
+              <code className="settings-reviewer-line" title={r.plugin !== undefined ? declaredLineOf(r.plugin, t) : lineOfReviewer(r)}>
+                {r.plugin !== undefined ? declaredLineOf(r.plugin, t) : lineOfReviewer(r)}
               </code>
               <span className="settings-reviewer-actions">
                 {unconfirmed(r) && <button onClick={() => void confirmRow(r)}>{t('agents.trust.confirm')}</button>}
-                <button
-                  onClick={() => {
-                    setEditing(r.id)
-                    setEditName(r.name)
-                    setEditLine(lineOfReviewer(r))
-                    setError(null)
-                  }}
-                >
-                  {t('settings.reviewer.edit')}
-                </button>
+                {r.plugin === undefined && (
+                  <button
+                    onClick={() => {
+                      setEditing(r.id)
+                      setEditName(r.name)
+                      setEditLine(lineOfReviewer(r))
+                      setError(null)
+                    }}
+                  >
+                    {t('settings.reviewer.edit')}
+                  </button>
+                )}
                 <button onClick={() => setDetails(r.id)}>{t('agents.details.open')}</button>
                 <button disabled={testing[r.id] === true} onClick={() => test(r.id, r.name)}>
                   {t('settings.reviewer.test')}

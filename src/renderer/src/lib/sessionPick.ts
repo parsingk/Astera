@@ -3,7 +3,8 @@
 // pick. Node-free: the dialog and its tests import it.
 import { isTerminalPresetRegistration } from '../../../core/agentTerminals/ids'
 import { agentUsageView, type AgentUsageStore, type AgentUsageView } from '../../../core/agentTerminals/usage'
-import { ACCOUNT_PRESETS } from '../../../core/agents/agentAccount'
+import { ACCOUNT_PRESETS, accountDirOf } from '../../../core/agents/agentAccount'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import { DETECTED_NAME, isTerminalPreset, NONE_FOUND, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
 import type { Message } from '../../../core/i18n'
 import { providerOf } from '../../../core/providers/meta'
@@ -12,8 +13,9 @@ import type { AgentStates } from '../../../core/agents/trustView'
 import type { Account, CoreApi, DefaultAgent } from '../../../core/types'
 
 export type SessionPick = { kind: 'account'; id: string } | { kind: 'agent'; id: string }
-export type PickKind = 'claude' | 'codex' | TerminalPresetKey | 'custom'
-export const PICK_KIND_LABEL: Record<Exclude<PickKind, 'custom'>, string> = {
+/** 'plugin': a declared agent's, one group for each agent under its name. */
+export type PickKind = 'claude' | 'codex' | TerminalPresetKey | 'custom' | 'plugin'
+export const PICK_KIND_LABEL: Record<Exclude<PickKind, 'custom' | 'plugin'>, string> = {
   ...DETECTED_NAME, claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity(Gemini)'
 }
 export interface PickItem {
@@ -27,10 +29,17 @@ export interface PickItem {
   unverified?: boolean
   /** The registration is not confirmed yet: it stays selectable and says so after its name (a start would be refused). */
   untrusted?: true
+  /** A declared agent's key, for its badge. Absent for any other item. */
+  agentId?: string
+  /** A declared agent's registration with no folder of its own: it runs on this PC's own sign-in, and says so. */
+  pcLogin?: true
 }
 export interface PickGroup {
   kind: PickKind
   items: PickItem[]
+  /** A declared agent's group: its key and its name. Absent for any other group. */
+  agentId?: string
+  name?: string
 }
 
 /** The saved registrations whose id is not confirmed. Only what is known is marked: states that could not be read, or
@@ -89,11 +98,27 @@ export function sessionPickGroups(o: {
     }
   }
   const agents = o.sessionKind === 'terminal' ? o.terminalAgents : o.chatAgents
+  // A declared agent's groups, in the order their registrations come
+  const declared = new Map<string, PickGroup>()
   if (agents) {
     // The entry gate's rule (pickableIds): a hidden registration is not listed, and one outside it otherwise is missing
     const pickable = pickableIds(o.regs, o.commandExists)
     for (const r of o.regs) {
       if (r.hidden === true) continue
+      if (r.plugin !== undefined) {
+        // Only one that can start now, in the list of a side it has (provider plugin SDK §11)
+        const a = declaredAgentOf(r.plugin)
+        if (a === undefined || a.dormant !== null || (o.sessionKind === 'terminal' ? a.terminal : a.acp) === undefined) continue
+        const group = declared.get(a.key) ?? { kind: 'plugin' as const, agentId: a.key, name: a.name, items: [] }
+        declared.set(a.key, group)
+        const missing = !pickable.has(r.id)
+        group.items.push({
+          pick: { kind: 'agent', id: r.id }, kind: 'plugin', name: r.name, disabled: missing, missing, usage: null, agentId: a.key,
+          ...(accountDirOf(r) === null ? { pcLogin: true as const } : {}),
+          ...(o.untrusted?.has(r.id) ? { untrusted: true as const } : {})
+        })
+        continue
+      }
       if (o.sessionKind === 'terminal' && !isTerminalPresetRegistration(r)) continue
       const p = presetOf(r)
       const kind: PickKind = isTerminalPreset(p) ? p : 'custom'
@@ -105,7 +130,8 @@ export function sessionPickGroups(o: {
       })
     }
   }
-  return ORDER.filter((k) => by[k].length > 0).map((kind) => ({ kind, items: by[kind] }))
+  const builtIn = ORDER.filter((k) => k !== 'custom' && by[k].length > 0).map((kind) => ({ kind, items: by[kind] }))
+  return [...builtIn, ...declared.values(), ...(by.custom.length > 0 ? [{ kind: 'custom' as const, items: by.custom }] : [])]
 }
 
 export const pickValue = (p: SessionPick): string => `${p.kind}:${p.id}`

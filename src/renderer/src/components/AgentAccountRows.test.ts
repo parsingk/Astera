@@ -2,7 +2,7 @@
 // PC the list is as it was before the agents came; a found one is a row in the Claude/Codex row's form, carrying only what
 // applies to it: its logo, its name, Antigravity's weekly usage in the usage slot, its path as the row's tooltip, and the
 // remove button, which takes it out of the list.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +10,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NONE_FOUND } from '../../../core/agents/detect'
 import { t as translate } from '../../../core/i18n'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import type { Account, AccountUsage } from '../../../core/types'
 
 vi.mock('../i18n/I18nProvider', () => ({
@@ -283,7 +284,9 @@ describe('the sign-in of a DeepSeek account', () => {
     expect(side).not.toContain('<button')
   })
   it('opens the tab for that account from Settings, Settings closing so the tab is seen', () => {
-    expect(src).toContain('onSignIn={onSignIn && signsInByTerminal(row.preset) ? () => onSignIn(row.reg) : undefined}')
+    expect(src).toContain('onSignIn={onSignIn && signInButtonOf(row) !== null ? () => onSignIn(row.reg) : undefined}')
+    // A built-in agent's row has it by signsInByTerminal; a plugin's agent's by its declaration (signInButtonOf)
+    expect(src).toContain("row.preset !== 'plugin' && signsInByTerminal(row.preset)")
     expect(settingsSrc).toContain('onSignIn={onSignIn && ((reg) => onSignIn(reg.id))}')
     const app = readFileSync(path.join(here, '../App.tsx'), 'utf8')
     expect(app).toContain('<AccountSettings accounts={accounts} onSignIn={(id) => {')
@@ -308,12 +311,13 @@ describe('the sign-in of a DeepSeek account', () => {
   })
   it('is offered in a DeepSeek chat that failed for a sign-in, with the same button', () => {
     const pane = readFileSync(path.join(here, 'conversation/AcpConversationPane.tsx'), 'utf8')
+    // Its words and button by chatSignInOf (agentAccounts.test), which a plugin's agent's account shares
     expect(pane).toContain('acp.signInNeeded === true && signInTab !== null && onSignIn !== undefined')
-    expect(pane).toContain('{t(SIGN_IN_TAB[signInTab].chat)}')
-    expect(pane).toContain('{t(SIGN_IN_TAB[signInTab].button)}')
-    expect(pane).toContain('const signInTab = terminalSignInOf(agentId)')
+    expect(pane).toContain('{tm(signInTab.chat)}')
+    expect(pane).toContain('{tm(signInTab.button)}')
+    expect(pane).toContain('const signInTab = chatSignInOf(agentId)')
     const grid = readFileSync(path.join(here, 'PaneGrid.tsx'), 'utf8')
-    expect(grid).toContain('onSignIn={terminalSignInOf(a.agentId) !== null && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}')
+    expect(grid).toContain('onSignIn={chatSignInOf(a.agentId) !== null && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}')
     expect(readFileSync(path.join(here, '../App.tsx'), 'utf8')).toContain('onSignInAccount={(id) => void signInAccount(id)}')
     expect(translate('ko', 'chat.signIn.deepseek')).toBe('DeepSeek 에 로그인해야 합니다. 이 계정의 로그인 탭에서 dsh web 으로 로그인한 뒤 다시 보내세요.')
   })
@@ -337,5 +341,36 @@ describe('the sign-in of a Hermes account', () => {
     expect(translate('ko', 'chat.signIn.hermes')).toBe('Hermes 에 로그인해야 합니다. 이 계정의 로그인 탭에서 hermes model 로 공급자와 모델을 고른 뒤 다시 보내세요.')
     expect(translate('ko', 'account.hermes.mergeNote')).toBe('성격 파일(SOUL.md), 메모, 스킬만 복사합니다. 로그인이 따라가지 않도록 설정 파일과 키 파일은 복사하지 않습니다.')
     expect(settingsSrc).toContain("hermes: 'account.hermes.mergeNote'")
+  })
+})
+
+// Provider plugin SDK §4 and the approved mockup: a plugin's agent's accounts are rows of the same form, with its plugin's
+// logo; one whose plugin is gone stays, dimmed, with the puzzle and 플러그인 없음, until a person takes it out
+describe('a plugin\u2019s agent\u2019s accounts', () => {
+  const KEY = '@acme/mock-agents:mock'
+  const ACCOUNT = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] } }
+  const MOCK = { id: 'ext_0000000f', name: '회사 Mock', command: '', args: [], plugin: KEY, color: '#a855f7', env: [{ name: 'MOCK_HOME', secret: false, value: 'C:/Users/me/.astera-agent-accounts/@acme+mock-agents+mock/a1' }] }
+  const GONE = { id: 'ext_00000010', name: '테스트용', command: '', args: [], plugin: '@acme/gone:sample' }
+  const declare = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT, icon: { viewBox: '0 0 24 24', d: 'M2 2h20v20H2z' } }] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('draws each as a built-in account\u2019s row with its plugin\u2019s logo, and the one whose plugin is gone dimmed with a puzzle', () => {
+    declare()
+    const side = renderToStaticMarkup(React.createElement(AgentAccountRowList, { settings: { reviewers: [MOCK, GONE], reviewBy: null }, det: FOUND, usage: {}, now: NOW, expandedId: null, onToggle: () => {} }))
+    const rows = side.split('<li ').slice(1)
+    expect(rows).toHaveLength(2)
+    for (const s of ['class="account-row"', 'background:#a855f7', 'class="provider-badge plugin" title="Mock Agent"', 'd="M2 2h20v20H2z"', '<span class="account-label">회사 Mock</span>']) expect(rows[0]).toContain(s)
+    for (const s of ['class="account-row dormant"', 'lucide-puzzle', '<span class="account-label">테스트용</span>', '<span class="account-gone">플러그인 없음</span>']) expect(rows[1]).toContain(s)
+  })
+
+  it('has the sign-in its plugin declares on its row in Settings, no settings import, and its × takes it out through main', () => {
+    declare()
+    const html = list({ settings: { reviewers: [MOCK], reviewBy: null }, det: FOUND, onSync: () => {}, onSignIn: () => {} })
+    expect(html).toContain('<button class="ghost" aria-label="mock-agent login 로 로그인" title="mock-agent login 로 로그인">')
+    expect(html).not.toContain(translate('ko', 'account.sync.title'))
+    expect(html).toContain(`aria-label="${translate('ko', 'account.remove.button')}"`)
+    expect(settingsSrc).toContain('if (!isAccountPreset(presetOf(agentRemove)) && agentRemove.plugin === undefined) {')
   })
 })

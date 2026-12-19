@@ -46,7 +46,8 @@ describe('ReviewerSettings', () => {
     const from = source.indexOf('const items = [')
     const items = source.slice(from, source.indexOf('\n  ]\n', from))
     expect(items).toContain("{ value: '', label: t('settings.reviewer.auto') }")
-    expect(items).toContain('...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name }))')
+    // Each with its agent's logo since the provider plugin SDK (reviewerSettingsView.test)
+    expect(items).toContain('...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name, icon: <AgentBadge')
     expect(items).not.toContain('filter')
     expect(source).toContain("onChange={(v) => settings && save({ ...settings, reviewBy: v === '' ? null : v })}")
   })
@@ -81,6 +82,13 @@ describe('ReviewerSettings', () => {
     expect(body).toContain('await window.api.agentAccounts.remove(r.id, false)')
     expect(body).toContain('toast.error(agentInUseText(out.titles, t))')
     expect(body).toContain('reload()')
+  })
+
+  // Provider plugin SDK: a plugin's agent's program is its plugin's, so its row shows the lines it declares and has no
+  // [수정], which would turn it into an agent added by hand
+  it('shows a plugin\u2019s agent\u2019s declared lines, and no edit', () => {
+    expect(source).toContain("r.plugin !== undefined ? declaredLineOf(r.plugin, t) : lineOfReviewer(r)")
+    expect(source).toContain('{r.plugin === undefined && (')
   })
 
   // Provider plugin SDK: a plugin's agent is taken out by main as an account is (in-use check, its PC login remembered)

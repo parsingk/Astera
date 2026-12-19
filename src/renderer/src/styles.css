@@ -634,6 +634,10 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .account-label { flex: 1; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .color-dot { width: 8px; height: 8px; border-radius: var(--radius-sm); flex-shrink: 0; }
 .account-row .color-dot { width: 9px; height: 9px; }
+/* A plugin's agent that cannot start (its plugin gone or asleep): kept, dimmed, and said when the plugin is gone; its ×
+   stays as readable as any other */
+.account-row.dormant > :not(.account-row-actions) { opacity: 0.55; }
+.account-gone { flex: none; font-size: 11px; color: var(--text-dim); }
 .badge { font-size: 9px; font-family: var(--mono); color: var(--text-dim); background: var(--elevated); border-radius: var(--radius-sm); padding: 0 4px; flex-shrink: 0; }
 .badge.ok { color: var(--ok); background: var(--ok-bg); }
 .login-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; } /* grey, not logged in */
@@ -1143,10 +1147,11 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 /* The kind of an account to add or import: one card a kind, its logo over its name, three a row (the add dialog's five a row
    is below). The radio inside is
    there for the keyboard and a screen reader (.sr-only); the card shows it picked and focused. `label.account-kind` to win
-   over `.field label`, which would draw it as a field's small caption. */
+   over `.field label`, which would draw it as a field's small caption. A card never grows: one left alone on a row (a
+   plugin's eleventh) keeps the others' size and starts at the left (provider plugin SDK mockup). */
 .account-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
 label.account-kind {
-  position: relative; flex: 1 1 calc(33.333% - 6px); min-width: 0; margin: 0; padding: 14px 8px 11px;
+  position: relative; flex: 0 1 calc(33.333% - 6px); min-width: 0; margin: 0; padding: 14px 8px 11px;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   font-size: 12px; color: var(--text-dim); background: var(--bg);
   border: 1px solid var(--line-soft); border-radius: var(--radius); cursor: pointer;

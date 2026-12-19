@@ -1,6 +1,7 @@
 // The coordinator pick of New Run and the source-Job screen (universal agents, app agent coordinator Task 6): what the
 // pick sends to the Host, which agents it marks unverified, and when agents are offered at all. Node-free.
 import { isTerminalPreset } from '../../../core/agents/detect'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import { HOST_FEATURE_AGENT_COORDINATOR, HOST_FEATURE_CHAT_COORDINATOR } from '../../../core/host/protocol'
 import type { McpAccess } from '../../../core/types'
 import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
@@ -67,6 +68,8 @@ export function chatCoordinatorsOffered(a: { chatHost: boolean; mcpAccess: McpAc
 export function coordinatorKindOf(item: PickItem | undefined, chosen: CoordinatorKind, chatOffered: boolean): CoordinatorKind {
   if (item === undefined || item.pick.kind !== 'agent') return 'terminal'
   if (item.kind === 'custom') return 'chat'
+  // A plugin's agent coordinates from the side of the list it was picked from (declaredCoordinates)
+  if (item.kind === 'plugin') return chatOffered ? 'chat' : 'terminal'
   if (isTerminalPreset(item.kind)) return chatOffered ? chosen : 'terminal'
   return 'terminal'
 }
@@ -74,4 +77,12 @@ export function coordinatorKindOf(item: PickItem | undefined, chosen: Coordinato
 /** Whether the terminal or chat choice is drawn: for an agent that has both kinds, while chat is offered. */
 export function kindToggleShown(item: PickItem | undefined, chatOffered: boolean): boolean {
   return chatOffered && item !== undefined && item.pick.kind === 'agent' && isTerminalPreset(item.kind)
+}
+
+/** Whether the declared agent `key` may coordinate from `side` (provider plugin SDK §7): only with the coordinator claim,
+ *  from a chat side, or from a terminal side whose working and waiting Astera reads (osc7501). */
+export function declaredCoordinates(key: string | undefined, side: CoordinatorKind): boolean {
+  const a = key !== undefined ? declaredAgentOf(key) : undefined
+  if (a === undefined || !a.roles.includes('coordinator')) return false
+  return side === 'chat' ? a.acp !== undefined : a.terminal?.status === 'osc7501'
 }

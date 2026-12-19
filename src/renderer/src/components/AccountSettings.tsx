@@ -144,11 +144,11 @@ export function AccountSettings({
     }
   }
 
-  // An agent's account is taken out by main, log-out included, which refuses it while a session runs on it. OpenCode
-  // is only hidden: the start-up search would register it again.
+  // An agent's account is taken out by main, log-out included, which refuses it while a session runs on it, and so is a
+  // plugin's agent. OpenCode is only hidden: the start-up search would register it again.
   const confirmAgentRemove = async (): Promise<void> => {
     if (!agentRemove || removing) return
-    if (!isAccountPreset(presetOf(agentRemove))) {
+    if (!isAccountPreset(presetOf(agentRemove)) && agentRemove.plugin === undefined) {
       agents.hide(agentRemove.id)
       setAgentRemove(null)
       return

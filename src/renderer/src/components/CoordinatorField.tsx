@@ -3,7 +3,8 @@ import type { Account, McpAccess } from '../../../core/types'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
 import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import { useI18n } from '../i18n/I18nProvider'
-import { chatCoordinatorsOffered, coordinatorKindOf, kindToggleShown, staleAgentPick, unverifiedCoordinators, type CoordinatorKind } from '../lib/coordinatorPick'
+import { chatCoordinatorsOffered, coordinatorKindOf, declaredCoordinates, kindToggleShown, staleAgentPick, unverifiedCoordinators, type CoordinatorKind } from '../lib/coordinatorPick'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import type { OrchDoor } from '../lib/orchDoor'
 import { PICK_KIND_LABEL, loadAgentPickData, pickItemOf, sessionPickGroups, type PickGroup, type SessionPick } from '../lib/sessionPick'
 import { AccountSelect } from './AccountSelect'
@@ -40,14 +41,18 @@ export function coordinatorGroups(o: {
   return sessionPickGroups({
     sessionKind: o.chatOffered ? 'chat' : 'terminal', accounts: o.accounts, regs: o.data?.regs ?? [], commandExists: o.data?.commandExists ?? {},
     usage: o.data?.usage ?? {}, now: o.now ?? Date.now(), terminalAgents: true, chatAccounts: o.chatOffered, chatAgents: o.chatOffered, untrusted: o.data?.untrusted
-  }).map((g) => ({
-    ...g,
-    items: g.items.map((i) => {
-      if (i.pick.kind !== 'agent') return i
-      const set = o.unverified[coordinatorKindOf(i, o.kind, o.chatOffered)]
-      return set.has(i.pick.id) ? { ...i, unverified: true } : i
-    })
-  }))
+  })
+    // A plugin's agent only where its plugin lets it coordinate from the list's side
+    .map((g) => (g.kind === 'plugin' ? { ...g, items: g.items.filter((i) => declaredCoordinates(i.agentId, o.chatOffered ? 'chat' : 'terminal')) } : g))
+    .filter((g) => g.items.length > 0)
+    .map((g) => ({
+      ...g,
+      items: g.items.map((i) => {
+        if (i.pick.kind !== 'agent') return i
+        const set = o.unverified[coordinatorKindOf(i, o.kind, o.chatOffered)]
+        return set.has(i.pick.id) ? { ...i, unverified: true } : i
+      })
+    }))
 }
 
 /** The terminal or chat choice of an agent that has both, drawn as New Session draws its session kind. */
@@ -183,7 +188,8 @@ export function CoordinatorField({
     if (effKind !== kind) onKind(effKind)
   }, [agent, item, effKind, kind, onKind])
   const listsAgents = coordinatorListsAgents(agentsOffered, groups, value)
-  const agentName = item !== undefined && item.kind !== 'custom' ? PICK_KIND_LABEL[item.kind].replace('(Gemini)', '') : (item?.name ?? '')
+  const agentName =
+    item === undefined ? '' : item.kind === 'custom' ? item.name : item.kind === 'plugin' ? (declaredAgentOf(item.agentId ?? '')?.name ?? item.name) : PICK_KIND_LABEL[item.kind].replace('(Gemini)', '')
 
   return (
     <>

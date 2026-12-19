@@ -2,12 +2,13 @@
 // found on this PC, each a row of the Claude/Codex form, Antigravity's usage for that row's usage slot, and the edit a row
 // makes. Node-free. Every result survives reviewerSettingsOf.
 import type { AgentHistoryKind } from '../../../core/agentHistory/types'
-import { accountDirOf } from '../../../core/agents/agentAccount'
+import { accountDirOf, declaredSignInCommandOf, terminalSignInOf } from '../../../core/agents/agentAccount'
+import { declaredAgentOf, declaredRefusal } from '../../../core/agents/declared'
 import { isHomePreset } from '../../../core/agents/homeAgents'
 import { registrationsForPreset } from '../../../core/agentTerminals/ids'
 import type { AgentUsageRecord } from '../../../core/agentTerminals/usage'
 import { DETECTED_NAME, TERMINAL_PRESET_ORDER, type AgentDetection, type TerminalPresetKey } from '../../../core/agents/detect'
-import type { MessageKey, MessageParams } from '../../../core/i18n'
+import type { Message, MessageKey, MessageParams } from '../../../core/i18n'
 import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AccountUsage, AgentSignIn } from '../../../core/types'
 import type { AgentTerminalTab } from './agentTerminals'
@@ -19,14 +20,29 @@ export const SIGN_IN_TAB: Record<'deepseek-harness' | 'hermes', { button: Messag
   hermes: { button: 'account.signIn.hermes', chat: 'chat.signIn.hermes' }
 }
 
+/** The sign-in tab a chat that failed for a sign-in offers, by its agent's catalog id: DeepSeek's and Hermes's in their
+ *  words, a plugin's agent's whose account signs in from a tab with the command it declares. Null for any other agent. */
+export function chatSignInOf(agentId: unknown): { chat: Message; button: Message } | null {
+  const tab = terminalSignInOf(agentId)
+  if (tab !== null) return { chat: { key: SIGN_IN_TAB[tab].chat }, button: { key: SIGN_IN_TAB[tab].button } }
+  const command = declaredSignInCommandOf(agentId)
+  const a = command !== null && typeof agentId === 'string' ? declaredAgentOf(agentId) : undefined
+  return command !== null && a !== undefined ? { chat: { key: 'chat.signIn.plugin', params: { agent: a.name, command } }, button: { key: 'account.signIn.plugin', params: { command } } } : null
+}
+
 export interface AgentAccountRowView {
   key: string
-  preset: TerminalPresetKey
+  /** 'plugin': a declared agent's registration, whose agent is `plugin`. */
+  preset: TerminalPresetKey | 'plugin'
   reg: ExternalReviewer | null
   status: 'found' | 'missing'
   source: 'detected' | 'manual' | null
   path: string | null
   hidden: boolean
+  /** The declared agent's key. Absent for a built-in agent's row. */
+  plugin?: string
+  /** A declared agent that cannot start now: its plugin gone (or no longer declaring it), or asleep. Absent otherwise. */
+  dormant?: 'gone' | 'asleep'
 }
 
 /** The program each row's preset is read by (see presetOf) */
@@ -59,7 +75,18 @@ export function agentAccountRows(regs: readonly ExternalReviewer[], det: AgentDe
  *  account of its own a person added whether its program is there or not, as a Claude account is. None is the list as it was
  *  before the agents came, with nothing added. */
 export function foundAgentRows(regs: readonly ExternalReviewer[], det: AgentDetection | null): (AgentAccountRowView & { reg: ExternalReviewer })[] {
-  return agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && (r.status === 'found' || accountDirOf(r.reg) !== null) && !r.hidden)
+  const builtIn = agentAccountRows(regs, det).filter((r): r is AgentAccountRowView & { reg: ExternalReviewer } => r.reg !== null && (r.status === 'found' || accountDirOf(r.reg) !== null) && !r.hidden)
+  return [...builtIn, ...declaredAccountRows(regs)]
+}
+
+/** A declared agent's registrations, after the built-in ones in their order (provider plugin SDK §4): each kept whatever
+ *  its plugin does now, as a Claude account is kept with its program gone, and marked when the agent cannot start. */
+function declaredAccountRows(regs: readonly ExternalReviewer[]): (AgentAccountRowView & { reg: ExternalReviewer })[] {
+  return regs.flatMap((reg) => {
+    if (reg.plugin === undefined || reg.hidden === true) return []
+    const dormant = declaredRefusal(reg.plugin) === null ? undefined : declaredAgentOf(reg.plugin) === undefined ? ('gone' as const) : ('asleep' as const)
+    return [{ key: reg.id, preset: 'plugin' as const, reg, status: 'found' as const, source: 'manual' as const, path: accountDirOf(reg), hidden: false, plugin: reg.plugin, ...(dormant !== undefined ? { dormant } : {}) }]
+  })
 }
 
 /** Why an agent's account was not taken out: the sessions still on it, or that the Host could not say (`titles` empty). */

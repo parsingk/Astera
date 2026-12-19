@@ -1384,9 +1384,11 @@ export const ko = {
   'session.spawn.signInSession': '{agent}에 로그인해야 합니다. 이 계정으로 터미널 세션을 열어 로그인한 뒤 다시 시도하세요.',
   'session.spawn.signInDeepSeek': '{agent}에 로그인해야 합니다. 설정 › 계정에서 이 계정의 dsh web 으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.',
   'session.spawn.signInHermes': '{agent}에 로그인해야 합니다. 설정 › 계정에서 이 계정의 hermes model 로 로그인을 누르고, 열린 탭에서 공급자와 모델을 고른 뒤 다시 시도하세요.',
+  'session.spawn.signInPlugin': '{agent}에 로그인해야 합니다. 설정 › 계정에서 이 계정의 {command} 로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.',
   'session.spawn.hermesAsksNever': '{agent}의 Hermes 프로필은 위험한 명령도 묻지 않게 되어 있어(approvals.mode: off) 묻고 실행하는 대화로 열지 않습니다. 권한 확인 없이 실행으로 열거나, 그 프로필의 config.yaml 에서 approvals.mode 를 smart 나 manual 로 바꾸세요.',
   'chat.signIn.deepseek': 'DeepSeek 에 로그인해야 합니다. 이 계정의 로그인 탭에서 dsh web 으로 로그인한 뒤 다시 보내세요.',
   'chat.signIn.hermes': 'Hermes 에 로그인해야 합니다. 이 계정의 로그인 탭에서 hermes model 로 공급자와 모델을 고른 뒤 다시 보내세요.',
+  'chat.signIn.plugin': '{agent}에 로그인해야 합니다. 이 계정의 로그인 탭에서 {command} 로 로그인한 뒤 다시 보내세요.',
   'session.spawn.agentFailed': '{agent}을(를) 시작하지 못했습니다({code}).',
   'session.spawn.agentFailedWhy': '{agent}을(를) 시작하지 못했습니다: {reason}',
   // The sandbox's refusals (sandbox design §6, E5): `SANDBOX_UNAVAILABLE: <code>` (core/sandbox/unavailable.ts)
@@ -2286,6 +2288,8 @@ export const ko = {
     '로그인은 이 계정으로 연 세션 터미널에서 /login을 입력해 진행합니다. Pi에는 실행하기 전에 묻는 기능이 없어서 Astera가 대신 묻습니다.',
   'account.add.loginHintDeepSeek': '로그인은 이 계정으로 연 터미널에서 dsh web 을 실행해, 브라우저에 열리는 DeepSeek 설정 화면에서 진행합니다. API 키를 넣거나 DeepSeek 계정으로 로그인하세요.',
   'account.add.loginHintHermes': '로그인은 이 계정으로 연 터미널에서 hermes model 을 실행해, 공급자와 모델을 골라 진행합니다.',
+  'account.add.loginHintPlugin': '{plugin} 플러그인 안내: {hint}',
+  'account.add.loginHintPluginTerminal': '로그인은 계정 줄의 로그인 단추로 여는 터미널 탭에서 {command} 로 진행합니다.',
   'account.add.asksHermes': 'Hermes 는 파일 고치기와 위험한 명령(rm -rf 등)만 묻고, 그 밖의 셸 명령은 묻지 않고 실행합니다. 터미널로 열면 위험한 명령만 묻습니다.',
   'account.add.terminalProgram': '터미널 프로그램: {path}',
   'account.add.terminalProgramNote': '추가하면 이 프로그램도 이 계정으로 실행하도록 허용합니다. 사람이 직접 설치한 공동체 프로그램입니다.',
@@ -2323,6 +2327,7 @@ export const ko = {
   // slots this value into {detail}, so the two cannot share a name — it was split into the
   // account.error.* namespace, alongside account.error.raw.
   'account.agent.pcLogin': '이 PC의 {agent}',
+  'account.agent.pluginGone': '플러그인 없음',
   'account.agy.mergeNote':
     'GEMINI.md, AGENTS.md, 스킬과 규칙, MCP 서버, 설정 파일을 합칩니다. 같은 항목은 원본 값으로 덮어쓰고, 이 계정에만 있는 항목과 신뢰한 폴더는 남습니다. 로그인과 대화 기록은 복사하지 않습니다.',
   'account.agent.inUse':
@@ -2343,6 +2348,7 @@ export const ko = {
   'account.signIn.unconfirmed': '{agent} 계정은 설정 › 에이전트에서 확인한 뒤에 로그인할 수 있습니다. 확인 전에는 Astera 가 그 계정의 프로그램을 실행하지 않습니다.',
   'account.signIn.deepseek': 'dsh web 으로 로그인',
   'account.signIn.hermes': 'hermes model 로 로그인',
+  'account.signIn.plugin': '{command} 로 로그인',
   'account.agent.notInstalled': '{agent} 프로그램을 찾지 못했습니다. 설치한 뒤 설정 › 에이전트에서 ‘다시 찾기’를 눌러 주세요.',
   'account.agent.hostOld': '아직 이전 버전의 호스트가 실행 중이라 {agent} 계정을 제대로 열 수 없습니다. 아래 상태 표시줄의 ‘호스트 업데이트’를 눌러 다시 시작한 뒤 추가해 주세요.',
   'account.agent.nameTooLong': '이름은 {max}자까지 쓸 수 있습니다.',
@@ -2396,6 +2402,7 @@ export const ko = {
   'session.pick.usageReset': '{bucket} 리셋됨 · 아직 확인 안 함',
   'session.pick.group.custom': '직접 등록한 에이전트',
   'session.pick.missing': '못 찾음',
+  'session.pick.pcLogin': '이 PC 로그인',
   'session.pick.unverified': '미검증',
   'settings.agentAccounts.hide': '목록에서 빼기',
   'session.new.kindLabel': '세션 방식',

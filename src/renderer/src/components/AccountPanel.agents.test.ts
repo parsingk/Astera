@@ -1,7 +1,7 @@
 // The sidebar's account list holds the Antigravity and OpenCode found on this PC too (the person, 2026-12-16, "왼쪽
 // 사이드바에 계정 목록에도 추가되야지"): each is the row Settings > 계정 draws, without its remove button, as a Claude or Codex
 // account's row here has none. With none found the list is as it was.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,7 @@ import { NONE_FOUND, type AgentDetection } from '../../../core/agents/detect'
 import type { ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { Account } from '../../../core/types'
 import { foundAgentRows } from '../lib/agentAccounts'
+import { declaredAgents, declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, params?: Record<string, string | number>) => translate('ko', key as never, params), tm: (m: unknown) => String(m) })
@@ -20,7 +21,7 @@ vi.mock('../i18n/I18nProvider', () => ({
 vi.mock('../hooks/useAccountStatus', () => ({ useAccountStatus: () => ({ loginMap: { c1: true }, emailMap: {}, defaultIdByProvider: { claude: 'c1', codex: null } }) }))
 vi.mock('../hooks/useAccountUsage', () => ({ useAccountUsage: () => ({}) }))
 
-const { AccountKindPicker, AccountPanel, LOGIN_HINT, TerminalProgramNote } = await import('./AccountPanel')
+const { AccountKindPicker, AccountPanel, LOGIN_HINT, TerminalProgramNote, accountKindsOf, loginHintOf } = await import('./AccountPanel')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const AGY = { id: 'ext_0000000a', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const, source: 'detected' as const }
@@ -114,7 +115,20 @@ describe('the sidebar’s account list', () => {
   it('lays the kind cards three a row', () => {
     const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
     const at = css.indexOf('label.account-kind {')
-    expect(css.slice(at, css.indexOf('}', at))).toContain('flex: 1 1 calc(33.333% - 6px)')
+    expect(css.slice(at, css.indexOf('}', at))).toContain('flex: 0 1 calc(33.333% - 6px)')
+  })
+
+  // The approved mockup (provider plugin SDK): an eleventh card, a plugin's, keeps the size of the others and starts the
+  // next row on the left, in the add dialog and in the import dialog; no rule lets a card grow into a row it is alone on
+  it('keeps every card one size, however many there are', () => {
+    const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
+    const rules = [...css.matchAll(/([^{}]*account-kind[^{}]*)\{([^}]*)\}/g)].filter((m) => /(^|[\s,])label\.account-kind\b|\.account-add label\.account-kind/.test(m[1]))
+    expect(rules.length).toBeGreaterThan(0)
+    for (const [, selector, body] of rules) {
+      const flex = /(?:^|;)\s*flex:\s*([^;]+)/.exec(body)?.[1]
+      if (flex !== undefined) expect(flex.trim().split(/\s+/)[0], selector).toBe('0')
+      expect(body, selector).not.toMatch(/flex-grow:\s*[1-9]/)
+    }
   })
 
   // Ten kinds with Hermes: the add dialog alone widens to 740px and lays them five a row, two rows of cards as wide as
@@ -172,5 +186,48 @@ describe('the sidebar’s account list', () => {
     expect(app).toContain('const agentAccounts = useAgentAccounts(showSettings, agentTabs)')
     expect(app).toContain('<AccountPanel accounts={accounts} agents={agentAccounts} />')
     expect(app).toContain("{t('session.statusbar.accountCount', { count: accounts.length + agentAccounts.count })}")
+  })
+})
+
+// Provider plugin SDK §4 (D2) and the approved mockup: a plugin that gives its agent accounts adds a card after the
+// built-in ones, with the plugin's logo; picked, the dialog says how its plugin signs it in
+describe('a plugin\u2019s agent in the add dialog', () => {
+  const ACCOUNT = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] } }
+  const agent = (id: string, name: string, more: Record<string, unknown> = {}) => ({ id, name, publisher: 'Acme', command: `${id}-agent`, roles: ['interactive'], acp: { args: ['acp'] }, ...more })
+  const plugin = (id: string, agents: unknown[], over: Record<string, unknown> = {}) => ({ id, displayName: id === '@acme/mock-agents' ? 'Mock Agents' : id, enabled: true, status: 'ready', dir: `/p/${id}`, permissions: ['agents.register'], contributes: { agents }, ...over })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('adds a card for each live agent its plugin gives accounts, with its name and logo; none for one without, or asleep', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      plugin('@acme/mock-agents', [agent('mock', 'Mock Agent', { account: ACCOUNT, icon: { viewBox: '0 0 24 24', d: 'M2 2h20v20H2z' } }), agent('echo', 'Echo Adapter')]),
+      plugin('@acme/off', [agent('off', 'Off Agent', { account: ACCOUNT })], { enabled: false })
+    ] }))
+    const kinds = accountKindsOf(declaredAgents())
+    expect(kinds.slice(10)).toEqual(['@acme/mock-agents:mock'])
+    const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds, value: '@acme/mock-agents:mock', onChange: () => {} }))
+    const cards = html.split('<label class="account-kind">').slice(1)
+    expect(cards).toHaveLength(11)
+    for (const s of ['checked=""', 'provider-badge plugin', 'd="M2 2h20v20H2z"', '<span class="account-kind-name">Mock Agent</span>']) expect(cards[10]).toContain(s)
+  })
+
+  it('says how its plugin signs it in: the tab and the command, the plugin\u2019s own words, or the screen\u2019s', () => {
+    const declare = (signIn: unknown): void => setDeclaredAgents(declaredAgentsOf({ plugins: [plugin('@acme/mock-agents', [agent('mock', 'Mock Agent', { account: { ...ACCOUNT, signIn } })])] }))
+    declare({ in: 'terminal', args: ['login'] })
+    expect(loginHintOf('@acme/mock-agents:mock')).toEqual({ key: 'account.add.loginHintPluginTerminal', params: { command: 'mock-agent login' } })
+    declare({ in: 'session', hint: 'Type /login and follow the steps' })
+    expect(loginHintOf('@acme/mock-agents:mock')).toEqual({ key: 'account.add.loginHintPlugin', params: { plugin: 'Mock Agents', hint: 'Type /login and follow the steps' } })
+    declare({ in: 'session' })
+    expect(loginHintOf('@acme/mock-agents:mock')).toEqual({ key: 'account.add.loginHintScreen' })
+    expect(loginHintOf('hermes')).toEqual({ key: 'account.add.loginHintHermes' })
+    expect(translate('ko', 'account.add.loginHintPlugin', { plugin: 'Mock Agents', hint: 'x' })).toBe('Mock Agents 플러그인 안내: x')
+  })
+
+  it('adds one through main under its key, with no settings to copy, and imports a found one the same way', () => {
+    const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
+    const from = src.indexOf('const submitAdd = async (')
+    const body = src.slice(from, src.indexOf('\n  }\n', from))
+    expect(body).toContain('await window.api.agentAccounts.add({ plugin: addProvider, label })')
+    expect(src).toContain('{!isDeclaredKind(addProvider) && (')
+    expect(src).toContain('window.api.agentAccounts.add({ plugin: item.kind, label: item.label.trim(), dir: item.dir })')
   })
 })

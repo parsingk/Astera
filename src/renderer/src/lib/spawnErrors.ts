@@ -1,7 +1,8 @@
 // What a failed session start says. The session folder codes come from core/sessions (the app's own
 // spawn) and from the Host (host/spawner.ts, host/sessionCreate.ts); everything else a start can fail
 // with is a worktree's, and worktreeErrors.ts already reads those.
-import { signsInInSession, terminalSignInOf } from '../../../core/agents/agentAccount'
+import { declaredSignInCommandOf, signsInInSession, terminalSignInOf } from '../../../core/agents/agentAccount'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import type { Message } from '../../../core/i18n'
 import type { PluginsCallAnswer } from '../../../core/types'
 import { sandboxRefusalMessage, sandboxSetupAccountOf } from '../../../core/sandbox/unavailable'
@@ -151,6 +152,14 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
     // (agentAccounts.signInTerminal)
     const tab = terminalSignInOf(b.agentId)
     if (tab !== null) return { key: tab === 'hermes' ? 'session.spawn.signInHermes' : 'session.spawn.signInDeepSeek', params: { agent } }
+    // A plugin's agent, by its name, signs in as its plugin declares: in its account's sign-in tab, in a session of the
+    // account's own, or with no accounts declared on the PC's own sign-in (provider plugin SDK D2)
+    const declared = typeof b.agentId === 'string' ? declaredAgentOf(b.agentId) : undefined
+    if (declared !== undefined) {
+      const command = declaredSignInCommandOf(declared.key)
+      if (command !== null) return { key: 'session.spawn.signInPlugin', params: { agent: declared.name, command } }
+      return { key: declared.account !== undefined ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent: declared.name } }
+    }
     return { key: signsInInSession(b.agentId) ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }
   // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence

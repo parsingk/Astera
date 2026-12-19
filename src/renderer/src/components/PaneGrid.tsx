@@ -46,8 +46,7 @@ import type { RemoteFacts, RemoteSessionRef } from '../lib/remoteSessions'
 import { acpTabEnded, acpTabNeedsYou, agentTabTitle, localAcpCall, remoteAcpCall, type AcpSessionRow, type AcpTabRef } from '../lib/acpSessions'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import type { ExternalReviewer } from '../../../core/settings/externalReviewers'
-import { agentColorOf } from '../lib/agentAccounts'
-import { terminalSignInOf } from '../../../core/agents/agentAccount'
+import { agentColorOf, chatSignInOf } from '../lib/agentAccounts'
 import { agentBadgeKindOf } from '../lib/agentStatusBar'
 import { agentTabDraw, type AgentTerminalRow, type AgentTerminalTab } from '../lib/agentTerminals'
 import { AgentTerminalPane } from './AgentTerminalPane'
@@ -527,7 +526,7 @@ export function PaneGrid({
                   schedState={schedStates[a.id] ?? null}
                   onOpen={(row) => onOpenAcp?.(row, null, a.route)}
                   onRow={onAcpRow}
-                  onSignIn={terminalSignInOf(a.agentId) !== null && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}
+                  onSignIn={chatSignInOf(a.agentId) !== null && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}
                 />
               )}
             </div>

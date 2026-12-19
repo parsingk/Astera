@@ -45,6 +45,15 @@ export const signsInByTerminal = (preset: string | null): preset is 'deepseek-ha
 export const terminalSignInOf = (catalogId: unknown): 'deepseek-harness' | 'hermes' | null =>
   catalogId === 'deepseek-harness' ? 'deepseek-harness' : catalogId === 'hermes-agent' ? 'hermes' : null
 
+/** The command line a declared agent's account signs in with in the tab the app opens for it, when its plugin declares a
+ *  terminal sign-in (provider plugin SDK D2): the program as a person knows it, then the declared args. Null for any other
+ *  catalog id (a declared agent's is its key, catalogIdOf). */
+export const declaredSignInCommandOf = (catalogId: unknown): string | null => {
+  const a = typeof catalogId === 'string' ? declaredAgentOf(catalogId) : undefined
+  const signIn = a?.account?.signIn
+  return a !== undefined && signIn?.in === 'terminal' ? [a.command ?? a.name, ...signIn.args].join(' ') : null
+}
+
 /** Whether the agent of a catalog id is one whose account signs in from a session of its own. */
 export const signsInInSession = (catalogId: unknown): catalogId is string => (ACCOUNT_CATALOG_IDS as readonly unknown[]).includes(catalogId)
 const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness', 'hermes-agent']
@@ -54,11 +63,9 @@ const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-b
  *  the app opens for that account (agentAccounts.signInTerminal), as Orca does. */
 export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>): string => {
   // A declared agent signs in as its plugin declares (provider plugin SDK D2)
-  const declared = r.plugin !== undefined ? declaredAgentOf(r.plugin) : undefined
-  const signIn = declared?.account?.signIn
-  if (declared !== undefined && signIn?.in === 'terminal')
-    return `Run \`${[declared.command ?? declared.name, ...signIn.args].join(' ')}\` in a terminal with that account in Astera and sign in there first.`
-  if (declared !== undefined && signIn?.in === 'session') return 'Open a terminal session with it in Astera and sign in there first.'
+  const command = declaredSignInCommandOf(r.plugin)
+  if (command !== null) return `Run \`${command}\` in a terminal with that account in Astera and sign in there first.`
+  if (r.plugin !== undefined && declaredAgentOf(r.plugin)?.account?.signIn.in === 'session') return 'Open a terminal session with it in Astera and sign in there first.'
   if (r.plugin !== undefined) return "Sign in with that agent's own CLI in a terminal first."
   const preset = presetOf(r)
   if (preset === 'deepseek-harness') return 'Run `dsh web` in a terminal with that account in Astera and sign in there first.'

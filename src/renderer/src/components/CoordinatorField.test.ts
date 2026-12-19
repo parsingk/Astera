@@ -1,11 +1,13 @@
 // The coordinator field of the New Run and source-Job windows. With no Antigravity/OpenCode coordinator to offer it is the
 // field as c102087c drew it (the person's rule, 2026-12-12); the grouped list comes with an agent. Static markup: no DOM.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { CATALOGS, LANGS } from '../../../core/i18n'
 import type { Account } from '../../../core/types'
 import { sessionPickGroups } from '../lib/sessionPick'
+import { coordinatorKindOf } from '../lib/coordinatorPick'
 import { AccountSelect } from './AccountSelect'
 import { CoordinatorField, CoordinatorKindToggle, CoordinatorLimit, coordinatorGroups, coordinatorLimitOffered, coordinatorListsAgents, resetLimitUnlessOffered } from './CoordinatorField'
 
@@ -159,5 +161,30 @@ describe('CoordinatorField', () => {
       ja: 'コーディネーターのアカウント',
       es: 'Cuenta del coordinador'
     })
+  })
+})
+
+// Provider plugin SDK §7: a plugin's agent coordinates only as its plugin claims, from a chat side, or from a terminal side
+// whose working and waiting Astera reads (osc7501); the list New Session shares offers no other
+describe('a plugin\u2019s agent as a coordinator', () => {
+  const agent = (id: string, roles: string[], more: Record<string, unknown> = {}) => ({ id, name: `${id} agent`, publisher: 'Acme', command: id, roles, ...more })
+  const ACP = { acp: { args: ['acp'] } }
+  const term = (status: string) => ({ terminal: { args: [], prompt: { args: ['{prompt}'] }, status } })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  it('is offered by the side the list is of, only with the coordinator claim, and coordinates from that side', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/a', displayName: 'A', enabled: true, status: 'ready', dir: '/p/a', permissions: ['agents.register'], contributes: { agents: [
+      agent('lead', ['interactive', 'coordinator'], { ...ACP, ...term('osc7501') }),
+      agent('chatlead', ['interactive', 'coordinator'], ACP),
+      agent('blind', ['interactive', 'coordinator'], term('none')),
+      agent('plain', ['interactive'], { ...ACP, ...term('osc7501') })
+    ] } }] }))
+    const regs = ['lead', 'chatlead', 'blind', 'plain'].map((id, i) => ({ id: `ext_0000002${i}`, name: id, command: '', args: [], plugin: `@acme/a:${id}` }))
+    const data = { regs, commandExists: {}, usage: {} }
+    const unverified = { terminal: new Set<string>(), chat: new Set<string>() }
+    const items = (chatOffered: boolean) => coordinatorGroups({ agentsOffered: true, chatOffered, kind: 'terminal', accounts, data, unverified, now: 0 }).flatMap((g) => g.items).filter((i) => i.pick.kind === 'agent')
+    expect(items(true).map((i) => i.pick.id)).toEqual(['ext_00000020', 'ext_00000021'])
+    expect(items(false).map((i) => i.pick.id)).toEqual(['ext_00000020'])
+    expect(coordinatorKindOf(items(true)[0], 'terminal', true)).toBe('chat')
+    expect(coordinatorKindOf(items(false)[0], 'terminal', false)).toBe('terminal')
   })
 })

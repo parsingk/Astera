@@ -16,8 +16,7 @@ import { draftOf, forgetDraft } from "./drafts";
 import { confirmModal } from "../../lib/confirm";
 import { confirmModelChange, sendAcceptingModelChange } from "../../lib/modelProfileChange";
 import type { Message } from "../../../../core/i18n";
-import { terminalSignInOf } from "../../../../core/agents/agentAccount";
-import { SIGN_IN_TAB } from "../../lib/agentAccounts";
+import { chatSignInOf } from "../../lib/agentAccounts";
 import { callErrorText, sameOrNext, type RemoteSessionRef } from "../../lib/remoteSessions";
 import { headShowsModel } from "../../lib/acpModelControl";
 import {
@@ -71,7 +70,8 @@ export function AcpConversationPane({
   /** The folder this computer's Host's session was opened through (`call`'s route): its `@` list searches it. A paired
    *  Runtime's chat has none, and no `@` or `/` list. */
   route?: string;
-  /** A DeepSeek or Hermes account's sign-in tab, offered when the chat failed for a sign-in (the Host's `signInNeeded`). */
+  /** A DeepSeek or Hermes account's sign-in tab, or a plugin's agent's that signs in from one, offered when the chat failed
+   *  for a sign-in (the Host's `signInNeeded`). */
   onSignIn?: () => void;
 }): ReactNode {
   const { t, tm } = useI18n();
@@ -241,8 +241,8 @@ export function AcpConversationPane({
       )}
     </>
   );
-  // The agent whose account signs in from a tab of its own, which the sign-in note below names
-  const signInTab = terminalSignInOf(agentId);
+  // The agent whose account signs in from a tab of its own, which the sign-in note below names (a plugin's agent's too)
+  const signInTab = chatSignInOf(agentId);
   const notices = acp && (
     <>
       {acp.uncertain && <div className="remote-chat-note is-block">{t("acp.session.uncertain")}</div>}
@@ -251,9 +251,9 @@ export function AcpConversationPane({
       {acp.restartOf && <div className="remote-chat-note is-block">{t("acp.session.restartOf", { id: acp.restartOf })}</div>}
       {acp.signInNeeded === true && signInTab !== null && onSignIn !== undefined && (
         <div className="remote-chat-note is-block">
-          {t(SIGN_IN_TAB[signInTab].chat)}{" "}
+          {tm(signInTab.chat)}{" "}
           <button type="button" className="remote-chat-button" onClick={onSignIn}>
-            {t(SIGN_IN_TAB[signInTab].button)}
+            {tm(signInTab.button)}
           </button>
         </div>
       )}

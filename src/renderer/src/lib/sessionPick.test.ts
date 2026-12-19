@@ -1,8 +1,9 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { NONE_FOUND } from '../../../core/agents/detect'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import {
   PICK_KIND_LABEL,
   sessionPickGroups, pickValue, pickOfValue, pickAfterKindSwitch, defaultAgentPick, pickUsageSummary, loadAgentPickData, untrustedIds,
@@ -207,5 +208,44 @@ describe('pickableAtOnce', () => {
     expect(await pickableAtOnce(mk(async () => { throw new Error('no handler') }).api)).toBe(false)
     const noSettings = { agentAccounts: { peek: async () => ({ ...DET, commandExists: { [AGY.id]: true } }) }, settings: { getReviewerSettings: async () => { throw new Error('x') } } }
     expect(await pickableAtOnce(noSettings as never)).toBe(false)
+  })
+})
+
+// Provider plugin SDK §11 and the approved mockup: a plugin's agent in New Session, under its own name, in the list of
+// the side it has; one that cannot start now is not offered
+describe('a plugin\u2019s agents in New Session', () => {
+const ACCOUNT_DECL = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn: { in: 'terminal', args: ['login'] } }
+  const declaredPlugins = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [
+        { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' }, account: ACCOUNT_DECL },
+        { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+      ] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [{ id: 'off', name: 'Off Agent', publisher: 'Acme', command: 'off-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } }
+    ] }))
+  const MOCK_REG = { id: 'ext_0000000f', name: '회사 Mock', command: '', args: [], plugin: '@acme/mock-agents:mock', env: [{ name: 'MOCK_HOME', secret: false as const, value: 'C:/u/.astera-agent-accounts/@acme+mock-agents+mock/a1' }] }
+  const ECHO_REG = { id: 'ext_00000011', name: 'Echo Adapter', command: '', args: [], plugin: '@acme/mock-agents:echo' }
+  const OFF_REG = { id: 'ext_00000012', name: 'Off Agent', command: '', args: [], plugin: '@acme/off:off' }
+  const GONE_REG = { id: 'ext_00000013', name: 'Gone', command: '', args: [], plugin: '@acme/gone:sample' }
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('lists each under its agent\u2019s name, by the side it has, before the agents added by hand; never one asleep or gone', () => {
+    declaredPlugins()
+    const regs = [GEMINI, MOCK_REG, ECHO_REG, OFF_REG, GONE_REG]
+    const chat = sessionPickGroups({ ...base, regs, sessionKind: 'chat' })
+    expect(chat.slice(2).map((g) => [g.kind, g.agentId, g.name, g.items.map((i) => i.pick.id)])).toEqual([
+      ['plugin', '@acme/mock-agents:mock', 'Mock Agent', ['ext_0000000f']],
+      ['plugin', '@acme/mock-agents:echo', 'Echo Adapter', ['ext_00000011']],
+      ['custom', undefined, undefined, ['ext_00000010']]
+    ])
+    // Echo has no terminal side
+    const terminal = sessionPickGroups({ ...base, regs, sessionKind: 'terminal' })
+    expect(terminal.slice(2).map((g) => g.agentId)).toEqual(['@acme/mock-agents:mock'])
+  })
+
+  it('says a registration with no folder of its own runs on this PC\u2019s sign-in, and carries the agent for its badge', () => {
+    declaredPlugins()
+    const items = sessionPickGroups({ ...base, regs: [MOCK_REG, ECHO_REG], sessionKind: 'chat' }).slice(2).map((g) => g.items[0])
+    expect(items.map((i) => [i.agentId, i.pcLogin])).toEqual([['@acme/mock-agents:mock', undefined], ['@acme/mock-agents:echo', true]])
   })
 })

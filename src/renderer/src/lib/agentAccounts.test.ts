@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import { reviewerSettingsOf, type ReviewerSettings } from '../../../core/settings/externalReviewers'
-import { agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSignOutNote } from './agentAccounts'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
+import { chatSignInOf, agentAccountRows, agentAccountUsage, agentColorOf, agentInUseText, agentStoreColorOf, foundAgentRows, signInWatch, withAgentHidden, writeAgentSettings, agentLoadOutcome, agentSignOutNote } from './agentAccounts'
 import { loadAgentPickData, sessionPickGroups } from './sessionPick'
 import { agentChoices } from './agentHistory'
 import { withReviewerAdded } from './reviewerSettingsView'
@@ -210,5 +211,48 @@ describe('agentSignOutNote', () => {
     expect(agentSignOutNote({ name: 'x', command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' } as never, t as never)).toBe('account.agent.signInStays {"agent":"DeepSeek Harness"}')
     // Antigravity's window has the log-out box, and OpenCode's is not an account
     for (const p of ['antigravity', 'opencode']) expect(of(p)).toBeUndefined()
+  })
+})
+
+describe('a plugin\u2019s agent\u2019s rows', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  it('come after the built-in ones, one per registration not taken out; one whose plugin cannot run it is marked, gone or asleep', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [{ id: 'off', name: 'Off Agent', publisher: 'Acme', command: 'off-agent', roles: ['interactive'], acp: { args: ['acp'] } }] } }
+    ] }))
+    const mine = { id: 'ext_0000000f', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+    const off = { id: 'ext_00000011', name: 'Off', command: '', args: [], plugin: '@acme/off:off' }
+    const gone = { id: 'ext_00000010', name: 'Gone', command: '', args: [], plugin: '@acme/gone:sample' }
+    const hidden = { id: 'ext_00000012', name: 'Hidden', command: '', args: [], plugin: '@acme/mock-agents:mock', hidden: true }
+    const rows = foundAgentRows([mine, AGY, off, gone, hidden], DET)
+    expect(rows.map((r) => [r.key, r.preset, r.plugin, r.dormant])).toEqual([
+      ['ext_0000000a', 'antigravity', undefined, undefined],
+      ['ext_0000000f', 'plugin', '@acme/mock-agents:mock', undefined],
+      ['ext_00000011', 'plugin', '@acme/off:off', 'asleep'],
+      ['ext_00000010', 'plugin', '@acme/gone:sample', 'gone']
+    ])
+  })
+})
+
+describe('a chat\u2019s sign-in tab', () => {
+  const ACCOUNT_DECL = (signIn: Record<string, unknown>) => ({ homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn })
+  const declare = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [
+      { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT_DECL({ in: 'terminal', args: ['login'] }) },
+      { id: 'web', name: 'Web Agent', publisher: 'Acme', command: 'web-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT_DECL({ in: 'session', hint: 'Sign in at the page it opens.' }) },
+      { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    ] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('is offered for DeepSeek and Hermes in their words, and for a plugin\u2019s agent whose account signs in from a tab, with its command', () => {
+    declare()
+    expect(chatSignInOf('deepseek-harness')).toEqual({ chat: { key: 'chat.signIn.deepseek' }, button: { key: 'account.signIn.deepseek' } })
+    expect(chatSignInOf('hermes-agent')).toEqual({ chat: { key: 'chat.signIn.hermes' }, button: { key: 'account.signIn.hermes' } })
+    expect(chatSignInOf('@acme/mock-agents:mock')).toEqual({
+      chat: { key: 'chat.signIn.plugin', params: { agent: 'Mock Agent', command: 'mock-agent login' } },
+      button: { key: 'account.signIn.plugin', params: { command: 'mock-agent login' } }
+    })
+    for (const id of ['@acme/mock-agents:web', '@acme/mock-agents:echo', '@acme/gone:x', 'google-antigravity', undefined]) expect(chatSignInOf(id)).toBeNull()
   })
 })

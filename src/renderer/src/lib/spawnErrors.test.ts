@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import { acpStartRefusalMessage, agentTerminalCodeMessage, sandboxSetupAccountOf, sandboxSetupOutcome, spawnErrorMessage } from './spawnErrors'
 import { t as translate } from '../../../core/i18n'
 
@@ -239,5 +240,27 @@ describe('agentTerminalCodeMessage agent launch refusals', () => {
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_UNTRUSTED' } }, 'Mine')).toEqual({ key: 'agents.refusal.untrusted', params: { agent: 'Mine' } })
     expect(agentTerminalCodeMessage({ status: 409, body: { code: 'AGENT_SECRET_MISSING', agent: 'A', details: { missing: ['K'] } } }, 'Mine')).toEqual({ key: 'agents.refusal.secretMissing', params: { agent: 'A', names: 'K' } })
     expect(agentTerminalCodeMessage({ status: 424, body: { code: 'AGENT_TRUST_UNAVAILABLE' } }, 'Mine')).toEqual({ key: 'agents.refusal.unavailable', params: { agent: 'Mine' } })
+  })
+})
+
+// Provider plugin SDK D2: a plugin's agent that wants a sign-in says so in its plugin's terms: the tab its account row
+// opens with the command it declares, a session of the account's own, or, with no accounts, the PC's own sign-in
+describe('acpStartRefusalMessage for a plugin\u2019s agent that wants a sign-in', () => {
+  const ACCOUNT_DECL = (signIn: Record<string, unknown>) => ({ homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: [], secretDirs: [], clearEnv: [], signIn })
+  const declare = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [
+      { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT_DECL({ in: 'terminal', args: ['login'] }) },
+      { id: 'web', name: 'Web Agent', publisher: 'Acme', command: 'web-agent', roles: ['interactive'], acp: { args: ['acp'] }, account: ACCOUNT_DECL({ in: 'session', hint: 'Sign in at the page it opens.' }) },
+      { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    ] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  const signIn = (agentId: string) => ({ status: 424, body: { error: 'x', code: 'AUTH_REQUIRED', agent: '회사', agentId } })
+  it('names the agent and the way its plugin declares', () => {
+    declare()
+    expect(acpStartRefusalMessage(signIn('@acme/mock-agents:mock'))).toEqual({ key: 'session.spawn.signInPlugin', params: { agent: 'Mock Agent', command: 'mock-agent login' } })
+    expect(acpStartRefusalMessage(signIn('@acme/mock-agents:web'))).toEqual({ key: 'session.spawn.signInSession', params: { agent: 'Web Agent' } })
+    expect(acpStartRefusalMessage(signIn('@acme/mock-agents:echo'))).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Echo Adapter' } })
+    expect(translate('ko', 'session.spawn.signInPlugin', { agent: 'Mock Agent', command: 'mock-agent login' })).toBe('Mock Agent에 로그인해야 합니다. 설정 › 계정에서 이 계정의 mock-agent login 로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
   })
 })

@@ -2,12 +2,24 @@ import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AccountUsage, AgentSignIn } from '../../../core/types'
-import { accountDirOf, isAccountPreset, signsInByTerminal } from '../../../core/agents/agentAccount'
+import { accountDirOf, declaredSignInCommandOf, isAccountPreset, signsInByTerminal } from '../../../core/agents/agentAccount'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import { useI18n } from '../i18n/I18nProvider'
 import { agentAccountUsage, foundAgentRows, SIGN_IN_TAB, type AgentAccountRowView } from '../lib/agentAccounts'
 import { AccountUsageDetail, AccountUsageMeter, hasUsage } from './AccountUsageMeter'
 import { AgentBadge } from './ProviderBadge'
 import { LogIn } from 'lucide-react'
+import type { MessageKey, MessageParams } from '../../../core/i18n'
+
+/** The sign-in tab's button of a row, by the agent that signs in there: DeepSeek's or Hermes's words, or the command a
+ *  plugin declares. Null for a row that signs in no such way. */
+function signInButtonOf(row: AgentAccountRowView): { key: MessageKey; params?: MessageParams } | null {
+  if (row.plugin !== undefined) {
+    const command = declaredSignInCommandOf(row.plugin)
+    return command !== null ? { key: 'account.signIn.plugin', params: { command } } : null
+  }
+  return row.preset !== 'plugin' && signsInByTerminal(row.preset) ? { key: SIGN_IN_TAB[row.preset === 'hermes' ? 'hermes' : 'deepseek-harness'].button } : null
+}
 
 interface RowProps {
   row: AgentAccountRowView
@@ -32,15 +44,17 @@ interface RowProps {
 export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signIn, onSync, onRemove, onSignIn }: RowProps): React.JSX.Element {
   const { t } = useI18n()
   const name = row.reg?.name ?? ''
-  const account = isAccountPreset(row.preset)
   const own = row.reg && accountDirOf(row.reg)
+  // A declared agent's registration is an account when its plugin gives it accounts, or it has a folder of its own
+  const account = isAccountPreset(row.preset) || (row.plugin !== undefined && (declaredAgentOf(row.plugin)?.account !== undefined || own !== null))
+  const signInButton = signInButtonOf(row)
   const usage = signIn?.loggedIn === false ? undefined : reading
   const removeLabel = t(account ? 'account.remove.button' : 'settings.agentAccounts.hide')
   const openable = hasUsage(usage)
   const toggle = openable ? onToggle : undefined
   return (
     <li
-      className={expanded && openable ? 'account-row expanded' : 'account-row'}
+      className={`account-row${expanded && openable ? ' expanded' : ''}${row.dormant !== undefined ? ' dormant' : ''}`}
       title={signIn?.who ? `${name} · ${signIn.who}` : (own ?? row.path ?? undefined)}
       onClick={toggle}
       tabIndex={toggle ? 0 : undefined}
@@ -56,8 +70,9 @@ export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signI
       }
     >
       <span className="color-dot" style={{ background: row.reg?.color ?? '#888' }} />
-      <AgentBadge kind={row.preset} />
+      <AgentBadge kind={row.preset} agentId={row.plugin} />
       <span className="account-label">{name}</span>
+      {row.dormant === 'gone' && <span className="account-gone">{t('account.agent.pluginGone')}</span>}
       {account && own === null && signIn?.loggedIn && <span className="badge">default</span>}
       <AccountUsageMeter usage={usage} />
       {signIn ? (
@@ -67,12 +82,13 @@ export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signI
       )}
       {onRemove && (
         <span className="account-row-actions" onClick={(e) => e.stopPropagation()}>
-          {onSignIn && (
-            <button className="ghost" aria-label={t(SIGN_IN_TAB[row.preset === 'hermes' ? 'hermes' : 'deepseek-harness'].button)} title={t(SIGN_IN_TAB[row.preset === 'hermes' ? 'hermes' : 'deepseek-harness'].button)} onClick={onSignIn}>
+          {onSignIn && signInButton !== null && (
+            <button className="ghost" aria-label={t(signInButton.key, signInButton.params)} title={t(signInButton.key, signInButton.params)} onClick={onSignIn}>
               <LogIn size={14} strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
-          {onSync && own !== null && <SettingsImportButton onClick={onSync} />}
+          {/* A plugin's agent has no settings Astera knows to import */}
+          {onSync && own !== null && row.plugin === undefined && <SettingsImportButton onClick={onSync} />}
           <button className="ghost danger" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
               <line x1="4" y1="4" x2="12" y2="12" />
@@ -111,7 +127,7 @@ interface ListProps {
   signIn?: Record<string, AgentSignIn>
   onSync?: (reg: ExternalReviewer) => void
   onRemove?: (reg: ExternalReviewer) => void
-  /** Offered on a DeepSeek or Hermes account's row alone */
+  /** Offered on a DeepSeek or Hermes account's row, and a plugin's agent's that signs in from a terminal tab */
   onSignIn?: (reg: ExternalReviewer) => void
 }
 
@@ -129,7 +145,7 @@ export function AgentAccountRowList({ settings, det, usage, now, expandedId, onT
           signIn={signIn?.[row.reg.id]}
           onSync={onSync && (() => onSync(row.reg))}
           onRemove={onRemove && (() => onRemove(row.reg))}
-          onSignIn={onSignIn && signsInByTerminal(row.preset) ? () => onSignIn(row.reg) : undefined}
+          onSignIn={onSignIn && signInButtonOf(row) !== null ? () => onSignIn(row.reg) : undefined}
         />
       ))}
     </>
