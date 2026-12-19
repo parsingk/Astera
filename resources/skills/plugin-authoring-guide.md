@@ -20,14 +20,16 @@ Pick the first kind that does the job. A plugin may mix them, and each mix asks 
    code serves a capability (`event`, `notification`, `job-source`, `completion-check`, `agent-tool`), takes settings, and calls
    `ctx.astera`. Tell the person a plugin with an entry is trusted code: its permissions limit what it asks Astera for,
    not what it can do.
+4. **An agent (trusted code).** An agent Astera starts itself, declared in `astera.contributes.agents` (see Agents
+   below). The program it names runs with the person's rights, so this too is trusted code, with or without an entry.
 
 ## The manifest
 
 - `name` (the npm name, which is the plugin's id), `version` (semver), `license` (an SPDX id, with a LICENSE file), and
   optional `displayName` and `description`.
-- `astera.apiVersion`: `"2"` for a page, contributions or themes; Host code runs under either. Of `init`'s templates, the
-  `ui` template writes `"2"`, and the `host`, `check`, `source` and `tools` templates write `"1"`, which is right for Host code
-  alone: change it to `"2"` when you add a page.
+- `astera.apiVersion`: `"2"` for a page, contributions, themes or agents; Host code runs under either. Of `init`'s
+  templates, the `ui`, `agent` and `adapter` templates write `"2"`, and the `host`, `check`, `source` and `tools`
+  templates write `"1"`, which is right for Host code alone: change it to `"2"` when you add a page.
 - `astera.entry` and `astera.ui`: relative to the folder, never leaving it.
 - `astera.permissions`: only what the plugin uses. `astera.capabilities`: what its Host code serves.
 - `astera.settingsSchema`, `astera.network.origins`, `astera.contributes`, `astera.minAsteraVersion` and, at the top,
@@ -48,14 +50,16 @@ astera plugins publish --path my-plugin --artifact-url <url> --publisher <name>
 ```
 
 1. **Start.** `init` writes a new folder from a template, `./my-plugin` here: `ui` (a panel), `host` (Host code),
-   `check` (a completion check), `source` (a job source) or `tools` (tools for agents). It names Apache-2.0 unless `--license MIT --author <name>`,
+   `check` (a completion check), `source` (a job source), `tools` (tools for agents), `agent` (an agent on a program of
+   the person's) or `adapter` (an agent in a script). It names Apache-2.0 unless `--license MIT --author <name>`,
    and pins the SDK this Astera ships beside. Every command after it names that folder with `--path`. For a plugin
    folder that already exists, name that folder instead, never a folder that is not the plugin's.
 2. **Validate after every change.** `validate` names each problem by its code and the field it is about. Fix the cause;
    its warnings name what an install or the official registry still takes (a license, a LICENSE file).
 3. **Test.** `test` runs the plugin against a fake Host: it starts, answers its capability, lives through refused calls,
-   starts again after a crash, and stops. Give settings with `--set key=value`, and Host answers and a completion
-   check's input with `--fixtures <file>`. It runs the plugin's code on this machine.
+   starts again after a crash, and stops; each agent it declares is asked what a chat asks. Give settings with
+   `--set key=value`, and Host answers and a completion check's input with `--fixtures <file>`. It runs the plugin's
+   code on this machine.
 4. **Try it in Astera.** Ask the person to run `astera plugins dev --path <folder> --yes` in their own terminal: it
    installs the folder, installs it again on each change, and asks them about any new permission. An agent session
    cannot run it.
@@ -79,11 +83,32 @@ Look every member up in `astera plugins guide --api` (or, in a folder with the S
 `node_modules/@astera-app/plugin-sdk/dist/plugin-api.md` and the package's `.d.ts` files). When what the person wants
 needs a method the reference does not list, it does not exist: say so, and do not guess a name.
 
+## Agents
+
+A plugin can add an agent that Astera starts itself, in a chat over ACP, in a terminal, or both. The plugin starts
+nothing: it declares the agent in `contributes.agents`, and Astera runs the program the declaration names when a
+session opens. The person then adds the agent in Settings, Agents, with its accounts.
+
+- It needs Plugin API 2, the `agents.register` permission and `engines.astera` of `">=1.5.12"`, which leaves out every
+  Astera before the first that runs agents. At most 4 agents to a plugin, and no two on one program.
+- `init`'s `agent` template declares an agent on a program the person installs (`command`, found on PATH), with a
+  `version` rule; its `adapter` template writes a whole ACP agent in a script (`script`) that Astera's Node runs from
+  the installed copy, which needs nothing installed.
+- A program Astera has built in, or one another installed plugin adds, is refused at install, by its name or, through
+  `npx` and the like, by its package. Never declare one of Astera's own agents again through an adapter.
+- Give an `account` block only for a program that keeps its sign in in a folder a variable names; without one, the
+  agent uses the computer's own sign in.
+- `astera plugins test --path <folder>` asks each agent, as a chat would: initialize, a new session, one prompt, a cancel
+  and the close, each its own check. An agent on a program that is not on PATH fails its first check, and nothing of it
+  starts. Fix what a failed check names before the person installs it.
+- Every field, its limits, what an install shows the person and what happens to open sessions on an update or a
+  removal are in the guide's Agents section (docs/plugins.md#agents).
+
 ## Permissions, secrets and the panel broker
 
 - **Permissions.** Each `ctx.astera` method needs one Host command permission (the reference lists which), granted
   only to a plugin with an entry. The UI permissions are `commands.register`, `panels.register`, `workspace.read`,
-  `themes.register`, `network.request`, `files.read` and `files.write`. `event` and `notification` need
+  `themes.register`, `agents.register`, `network.request`, `files.read` and `files.write`. `event` and `notification` need
   `events.subscribe`. Ask for each permission the plugin uses and no other.
 - **Secrets in Host code.** Keep them in `ctx.secrets`, or as a setting marked `secret` in `astera.settingsSchema`, which
   the person sets themselves. Never print one or put it in the log.

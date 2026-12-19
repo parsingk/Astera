@@ -21,6 +21,7 @@ import {
 import { createNamespaces } from '../../../packages/client/src/namespaces'
 import { PLUGIN_COMMAND_PERMISSIONS, SDK_COMMANDS_CLOSED_TO_PLUGINS } from '../host/pluginGate'
 import { PLUGIN_UI_PERMISSIONS } from './manifest'
+import { AGENTS_MIN_ASTERA } from './agentDeclarations'
 import { BROKER_LIMITS } from './broker'
 import { BRIDGE_MAX_CALLS_PER_SECOND, BRIDGE_RULES } from './panelGuest'
 import { NOUNS } from '../orchestration/cliArgs'
@@ -401,9 +402,17 @@ describe('resources/skills/plugin-authoring-guide.md', () => {
     const byVersion = (v: string): string[] =>
       PLUGIN_TEMPLATES.filter((k) => (JSON.parse(pluginTemplate(k, `t-${k}`, { id: 'Apache-2.0', year: 2026 })['package.json']) as { astera: { apiVersion: string } }).astera.apiVersion === v)
     const list = (kinds: string[]): string => kinds.map((k) => `\`${k}\``).join(kinds.length > 2 ? ', ' : ' and ').replace(/, ([^,]+)$/, ' and $1')
+    const writes = (v: string): string => `the ${list(byVersion(v))} ${byVersion(v).length === 1 ? 'template writes' : 'templates write'} \`"${v}"\``
     const text = prose(doc)
-    expect(text).toContain(`the ${list(byVersion('1'))} templates write \`"1"\``)
-    expect(text).toContain(`the ${list(byVersion('2'))} template writes \`"2"\``)
+    expect(text).toContain(writes('1'))
+    expect(text).toContain(writes('2'))
+  })
+
+  // Provider plugin SDK §9: an agent sends a plugin that adds an agent to its section of the guide
+  it('says how a plugin adds an agent, with its permission, the Astera it needs and the check before an install', () => {
+    const agents = prose(section(doc, '## Agents'))
+    for (const word of ['`contributes.agents`', '`agents.register`', `>=${AGENTS_MIN_ASTERA}`, '`agent`', '`adapter`', 'astera plugins test', 'docs/plugins.md#agents'])
+      expect(agents, word).toContain(word)
   })
 
   // Final review I1: `init <name>` writes ./<name>, so the commands after it work on that folder, not on where init ran

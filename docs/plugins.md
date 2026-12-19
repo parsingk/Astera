@@ -995,13 +995,15 @@ Astera reads Plugin API 2 manifests (`"apiVersion": "2"`), which carry what
   `{ "id", "title", "panel" }`, each opening one of the panels. An id is lower-case letters, digits and `. _ -`, up to
   64; a title is up to 64 characters. At most 20 panels and 50 commands.
 - `astera.contributes.sidebar`, `astera.contributes.statusBar` and `astera.contributes.themes` add
-  [sidebar views](#sidebar-views), [status bar items](#status-bar-items) and [themes](#themes).
+  [sidebar views](#sidebar-views), [status bar items](#status-bar-items) and [themes](#themes), and
+  `astera.contributes.agents` adds [agents](#agents).
 - Four permissions are for the UI: `commands.register` and `panels.register`, which commands, panels, sidebar views and
-  status bar items need; `themes.register`, which themes need; and `workspace.read`.
+  status bar items need; `themes.register`, which themes need; and `workspace.read`. Agents need `agents.register`.
 - `engines.astera`, at the top of package.json as npm's own field, is a range of comparators such as
   `">=1.7.0 <2.0.0"` that this Astera must satisfy.
 
-A plugin with an `astera.entry` is trusted code, as every API 1 plugin is. A plugin with a `ui` and no entry is
+A plugin with an `astera.entry`, or one that declares agents, is trusted code, as every API 1 plugin is. A plugin with a
+`ui` and no entry is
 **restricted UI**: it starts no program, declares no capabilities or settings, and asks only for the UI permissions. A
 plugin with neither, only themes, is **declarative**: it runs no code and shows no page, and asks only for
 `themes.register`. Astera lists either as `ready` once it is enabled with what it needs granted, and its install prompt
@@ -1221,6 +1223,115 @@ Astera refuses a theme, at install and again before it applies it, when:
 Turning the plugin off or removing it shows the default theme and keeps the choice, so turning it on again brings the
 theme back. [Dusk theme](../examples/plugins/dusk-theme) is a themes-only plugin to start from.
 
+## Agents
+
+A plugin can add an agent that Astera starts itself, as it starts Claude or Codex: in a chat over the Agent Client
+Protocol (ACP), in a terminal, or both. The agent is listed in Settings, Agents with its icon and the plugin it comes
+from; you add it and give it accounts there, and it starts from New Session, works a Task or reviews one as any agent
+Astera knows. The plugin itself starts nothing: it declares the agent in `astera.contributes.agents` (Plugin API 2), and
+Astera runs the program the declaration names, as you, when a session opens. So a plugin that declares an agent is
+trusted code, with or without an `entry`. An ACP agent only you will use needs no plugin: add it in Settings, Agents, and
+give a Task `--external-agent` ([jobs.md](jobs.md)).
+
+Declaring agents needs the `agents.register` permission and `engines.astera` of `">=1.5.12"`, which leaves out every
+Astera before the first that runs them; Plugin API 1 cannot declare one. At most 4 agents to a plugin, and no two on one
+program. [Mock Agent](../examples/plugins/mock-agent) declares one on a program of its own, in a chat and a terminal,
+with accounts; [Echo adapter](../examples/plugins/echo-adapter) is a whole agent in a script, which needs nothing
+installed. `astera plugins init <name> --template agent` starts the first kind and `--template adapter` the second.
+
+```json
+{
+  "name": "@acme/mock-agents",
+  "version": "1.0.0",
+  "license": "MIT",
+  "engines": { "astera": ">=1.5.12" },
+  "astera": {
+    "apiVersion": "2",
+    "permissions": ["agents.register"],
+    "contributes": {
+      "agents": [
+        {
+          "id": "mock",
+          "name": "Mock Agent",
+          "publisher": "Acme",
+          "icon": { "viewBox": "0 0 24 24", "d": "M4 6h16v2H4zM4 11h10v2H4zM4 16h16v2H4z" },
+          "command": "mock-agent",
+          "version": { "args": ["--version"], "min": "1.2.0" },
+          "install": { "docs": "https://example.com/mock-agent", "command": { "win32": "npm install -g mock-agent" } },
+          "roles": ["interactive", "worker", "reviewer"],
+          "acp": { "args": ["acp"], "openMs": 120000, "cancelMs": 10000, "closeGraceMs": 2000 },
+          "terminal": { "args": [], "prompt": { "args": ["--prompt", "{prompt}"] }, "resume": { "args": ["--resume", "{id}"] }, "status": "osc7501" },
+          "account": {
+            "homeEnv": "MOCK_HOME",
+            "pcDir": ".mock",
+            "secretFiles": ["auth.json"],
+            "clearEnv": ["MOCK_API_KEY"],
+            "signIn": { "in": "terminal", "args": ["login"] },
+            "signedIn": { "files": ["auth.json"] }
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+- `id`: the agent's id in the plugin, lower-case letters, digits and `. _ -`. Astera knows the agent as
+  `<plugin id>:<id>`, which `astera agents list` shows and an agent you add keeps.
+- `name` and `publisher`: up to 40 characters each, shown as written, beside the plugin's name.
+- `icon`: one SVG path drawn in the text's colour, its `viewBox` four numbers and its `d` up to 4,000 characters of path
+  commands and numbers. Without one, Astera draws its own agent mark.
+- `command` or `script`, one of the two: a program found on PATH, or its absolute path, with no shell syntax; or a
+  `.js`, `.mjs` or `.cjs` file in the plugin, which Astera runs from the installed copy with its own Node
+  (`ELECTRON_RUN_AS_NODE`, [The Node a plugin runs on](#the-node-a-plugin-runs-on)). `validate` and an install refuse a
+  script that is not a file in the plugin (`SCRIPT_MISSING`). A program Astera has built in, or one another installed
+  plugin already adds, is refused, by its name or, run through `npx` and the like, by its package.
+- `version`: for a command, the arguments that print its version (up to 8) and the oldest it works with (`min`); an older
+  one is refused when a session starts, saying so.
+- `install`: what someone without the program reads: a `docs` address (https) and a `command` for each of `win32`,
+  `darwin` and `linux`, up to 300 characters. Astera shows them and never runs them.
+- `roles`: what you claim it can be, from `interactive`, `worker`, `reviewer` and `coordinator`. Astera gives each only
+  where a side can hold it: a chat side works a Task and reviews (Astera answers its permission requests, and a reviewer
+  may not write); a terminal side is a terminal tab, and coordinates only with `status` `osc7501`.
+- `acp`: the chat side. Its `args` follow the program (up to 32, each up to 1,000 characters). `openMs` is how long a
+  new session may take to open, 10 to 600 seconds; `cancelMs` how long a cancel waits for the turn to end, 1 to 60
+  seconds; `closeGraceMs` how long it may take to end by itself once a chat closes, 0 to 4 seconds; `signIn` up to 8
+  phrases it says when nobody is signed in.
+- `terminal`: the terminal side. Its `args` follow the program, and a session's first message reaches it by
+  `prompt.args`, which hold `{prompt}` once, or `prompt.typed.after`, the text it shows once its input takes typing
+  (with `status` `osc7501`). `sessionId` and `resume` hold `{id}` once: the conversation Astera names for a new session,
+  and the one a resume goes back into. `ask` and `skip` are the arguments of a session that asks before it runs things
+  and of one that runs without permission checks; a session it has no arguments for is refused when it starts. `status`
+  is `osc7501` when the program reports working and waiting, else `none`; `ready` is what it shows once it takes
+  typing.
+- `account`: where it keeps its sign in, so that each Astera account is a folder of its own. `homeEnv` is the variable
+  that names its folder (upper case, and not Astera's, the system's or a built-in agent's); `pcDir` this computer's own
+  folder, from your home folder; `secretFiles` and `secretDirs` what a sandboxed session may not read in it (up to 16
+  each); `clearEnv` variables it would read before its folder, removed for an account; `signIn` how an account signs in,
+  in its first session (`{ "in": "session", "hint": "..." }`) or with a command in a terminal
+  (`{ "in": "terminal", "args": ["login"] }`); `signedIn` the files whose presence means it is signed in. Account
+  folders are under `~/.astera-agent-accounts`, one for each plugin and agent. Without `account`, the agent uses this
+  computer's own sign in.
+
+**What you approve.** An install shows each line Astera will run for each agent: what its chat runs, what its terminal
+runs and with which arguments, and where its accounts keep their sign in. An agent you add keeps only its name: every
+start reads the installed declaration. An update that adds an agent or changes a line one runs is asked about again:
+`--yes` refuses it (name what to grant with `--grant`), and auto-update waits for you.
+
+**While it runs.** A declared agent is a process like any agent's: one that exits, never answers, or floods its output
+fails its session with the reason, and everything it started ends with it; the Host and the other agents go on. Usage,
+account rolling and model profiles are not offered for it. `astera plugins test` asks each agent what a chat asks, one
+check a step ([cli.md](cli.md)).
+
+**Turning it off, updating, removing.** While a chat or terminal of its agents is open, turning the plugin off, updating
+it and removing it wait: the Host refuses with `PLUGIN_AGENT_IN_USE`, naming the sessions, and the app asks whether to end
+them first; `--end-sessions` ends them from the CLI. An agent's work on a Task is never ended for it: that waits until it
+is done. Once the plugin is off or gone, its agents leave every list, and what you added stays in Settings, Agents,
+marked as from a plugin that is not installed; a start is refused with `PLUGIN_AGENT_UNAVAILABLE` and the reason until
+the plugin is back or you remove it. Safe Mode puts every declared agent to sleep and ends its sessions, and a
+revocation by the catalog does the same for that plugin's. Going back to an earlier version brings back that version's
+agents. An agent a later Astera builds in is put to sleep with the reason, to be added from Settings instead.
+
 ## Catalog
 
 A catalog lists plugins at exact versions in a signed index, and Astera installs from it only the bytes the index
@@ -1406,6 +1517,3 @@ version. [The migration guide](plugin-migration.md) says what each step asks of 
   adapters (DAP launch and attach, breakpoints, stepping, variables), workflow triggers (a signed, idempotent outside
   event that makes an approved Job), lifecycle hooks (before and after steps that cannot bypass a required approval or
   check), and a remote editor inside a Remote Runtime's file permissions.
-- A plugin that adds a kind of worker. An agent that speaks ACP already works a Task without one: register it in
-  Settings, Agents, and give the Task `--external-agent` ([jobs.md](jobs.md)). `astera agents capabilities` says what
-  such a worker can do.

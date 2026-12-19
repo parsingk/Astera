@@ -11,6 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { PLUGIN_API_VERSIONS, PLUGIN_CAPABILITIES, PLUGIN_CONTRIBUTION_LIMITS, PLUGIN_PERMISSIONS, PLUGIN_TRUST_WARNING, capabilityPermissionProblem, parseManifest } from './manifest'
 import { STATUS_ITEMS_MAX } from './pluginRows'
+import { AGENT_DECLARATION_LIMITS, AGENTS_MIN_ASTERA } from './agentDeclarations'
+import { ROLES } from '../agents/types'
 import { CATALOG_ARTIFACT_MAX_BYTES, CATALOG_SCREENSHOTS_MAX } from './catalog'
 import { BRIGHTEST_SURFACE, THEME_CONTRAST_CHECKS } from '../theme/contrastChecks'
 import { themeById } from '../theme/themes'
@@ -281,6 +283,39 @@ describe('docs/plugins.md', () => {
   it('names each kind of plugin this Astera does not run yet, and no kind it runs', () => {
     const notYet = section(guide, '## Not yet')
     for (const c of PLUGIN_CAPABILITIES) expect(notYet.includes(`\`${c}\``), c).toBe(!PLUGIN_SERVED_CAPABILITIES.includes(c))
+    // Provider plugin SDK: a plugin adds an agent now
+    expect(prose(notYet)).not.toContain('kind of worker')
+  })
+
+  // Provider plugin SDK §4 to §9: an agent a plugin adds, as the manifest reads it and the Host starts and ends it
+  it('says how a plugin adds an agent, with the rules the parser keeps and what the Host does with it', () => {
+    const agents = prose(section(guide, '## Agents'))
+    expect(agents).toContain('`agents.register`')
+    expect(agents).toContain(`\`engines.astera\` of \`">=${AGENTS_MIN_ASTERA}"\``)
+    expect(agents).toContain(`At most ${AGENT_DECLARATION_LIMITS.agents} agents`)
+    for (const f of ['id', 'name', 'publisher', 'icon', 'command', 'script', 'version', 'install', 'roles', 'acp', 'terminal', 'account']) expect(agents, f).toContain(`\`${f}\``)
+    for (const r of ROLES) expect(agents, r).toContain(`\`${r}\``)
+    for (const k of ['openMs', 'cancelMs', 'closeGraceMs']) expect(agents, k).toContain(`\`${k}\``)
+    expect(agents).toContain(`${AGENT_DECLARATION_LIMITS.openMs[0] / 1000} to ${AGENT_DECLARATION_LIMITS.openMs[1] / 1000} seconds`)
+    for (const k of ['homeEnv', 'pcDir', 'secretFiles', 'secretDirs', 'clearEnv', 'signIn', 'signedIn']) expect(agents, k).toContain(`\`${k}\``)
+    for (const code of ['PLUGIN_AGENT_IN_USE', 'PLUGIN_AGENT_UNAVAILABLE', 'SCRIPT_MISSING']) expect(agents, code).toContain(`\`${code}\``)
+    expect(agents).toContain('`--end-sessions`')
+    expect(agents).toContain('ELECTRON_RUN_AS_NODE')
+    // Each example declaration in the section is one the parser takes, and the samples are linked both ways
+    const blocks = fenced(section(guide, '## Agents'), 'json')
+    expect(blocks.length).toBeGreaterThan(0)
+    for (const b of blocks) {
+      const parsed = parseManifest(JSON.parse(b))
+      expect(parsed.ok ? [] : parsed.problems).toEqual([])
+    }
+    for (const sample of ['echo-adapter', 'mock-agent']) {
+      expect(guide, sample).toContain(`](../examples/plugins/${sample})`)
+      expect(read(`examples/plugins/${sample}/README.md`), sample).toContain('docs/plugins.md#agents)')
+    }
+    // Plugin API 2 names the contribution and its permission, and the trust it gives
+    const api2 = prose(section(guide, '## Plugin API 2'))
+    expect(api2).toContain('`astera.contributes.agents`')
+    expect(api2).toContain('`agents.register`')
   })
 
   // Plugin Phase 3 N4-N9: the event capability as the code runs it
