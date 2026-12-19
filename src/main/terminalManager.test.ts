@@ -299,6 +299,19 @@ describe('TerminalManager', () => {
       expect(again.adopt({ kind: 'terminal', id: 'other', pty: new FakePty(), restore: { projectPath: 'D:/p', label: 7 } })).toEqual({ id: 'other', projectPath: 'D:/p' })
     })
 
+    // An account's sign-in tab says whose it is (DeepSeek's, Hermes's), after a restart too
+    it('keeps the agent it is badged with beside its name', async () => {
+      const { mgr, spawned } = setup()
+      const info = await mgr.open('D:/p', undefined, undefined, { label: 'work', badge: 'hermes' })
+      expect(info).toEqual({ id: info.id, projectPath: 'D:/p', label: 'work', badge: 'hermes' })
+      expect(spawned[0].opts.meta).toEqual({ kind: 'terminal', id: info.id, restore: { projectPath: 'D:/p', label: 'work', badge: 'hermes' } })
+      expect(mgr.list('D:/p')).toEqual([{ id: info.id, buffer: '', label: 'work', badge: 'hermes' }])
+      const again = setup().mgr
+      expect(again.adopt({ kind: 'terminal', id: info.id, pty: new FakePty(), restore: { projectPath: 'D:/p', label: 'work', badge: 'hermes' } })).toEqual({ id: info.id, projectPath: 'D:/p', label: 'work', badge: 'hermes' })
+      expect(again.list('D:/p')[0].badge).toBe('hermes')
+      expect(again.adopt({ kind: 'terminal', id: 'other', pty: new FakePty(), restore: { projectPath: 'D:/p', label: 'w', badge: 1 } })).toEqual({ id: 'other', projectPath: 'D:/p', label: 'w' })
+    })
+
     it('types its line, written for the shell it got, once that shell has printed something, and once only', async () => {
       const { mgr, spawned } = setup()
       await mgr.open('D:/p', undefined, undefined, { input: (shell) => `run in ${shell}\r` })

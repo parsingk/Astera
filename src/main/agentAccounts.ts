@@ -20,6 +20,7 @@ import { homeOf, homeSignInOf } from '../core/agents/homeSignIn'
 import { canonicalOf } from '../core/agents/trustView'
 import { comparablePath } from '../core/files/tree'
 import type { Message } from '../core/i18n'
+import { AGENT_SHELL_ENV, MANAGED_ENV_KEYS } from '../core/sessions/cliEnvKeys'
 import { atLeast } from '../core/sessions/versionCompare'
 import {
   MAX_EXTERNAL_REVIEWERS, MAX_REVIEWER_NAME, newExternalReviewerId, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type ReviewerSettings
@@ -28,6 +29,8 @@ import type { AgentAccountInput, AgentCandidate, AgentSignIn } from '../core/typ
 
 type Env = Record<string, string | undefined>
 type Answer = { ok: true } | { ok: false; message: Message }
+/** The agents whose account signs in from a terminal tab of its own, which says whose it is. */
+export type SignInTerminalAgent = 'deepseek-harness' | 'hermes'
 export interface AgentRun { code: number | null; out: string; err: string }
 
 export interface AgentAccountStore {
@@ -43,10 +46,14 @@ export interface AgentAccountStore {
    *  then nothing is signed out either. `logoutFailed`: it is out of the list, and still signed in. */
   remove(id: string, logout: boolean): Promise<{ ok: boolean; titles: string[]; logoutFailed?: Message }>
   syncSettings(id: string): Promise<{ ok: boolean; message?: Message }>
-  /** What a DeepSeek account's sign-in tab runs (`dsh web`, as Orca does): its confirmed `dsh`, the variables over the app's
-   *  (its own folder, and none of the PC's DeepSeek variables, null; nothing for the PC's own) and its name. Refused for
-   *  another agent's account, and for one the person has not confirmed, which runs nothing. */
-  signInTerminal(id: string): Promise<{ ok: true; dsh: string; env: Record<string, string | null>; label: string } | { ok: false; message: Message }>
+  /** What a DeepSeek or Hermes account's sign-in tab runs (`dsh web`, `hermes model`, as Orca does): its confirmed program
+   *  and the word after it, the variables over the app's (its own folder, and none of the PC's variables of that agent,
+   *  null; nothing for the PC's own; for Hermes none of Astera's session either, and the mark of an agent's shell), its name
+   *  and whose it is. Refused for another agent's account, and for one the person has not confirmed, which runs nothing. */
+  signInTerminal(id: string): Promise<
+    | { ok: true; program: string; args: string[]; env: Record<string, string | null>; label: string; badge: SignInTerminalAgent }
+    | { ok: false; message: Message }
+  >
   /** The accounts' own folders, whose conversations History lists: each registered one's and each left under its root. */
   accountDirs(): Record<AccountPreset, string[]>
 }
@@ -375,16 +382,21 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
 
     async signInTerminal(id) {
       const { r, preset } = accountOf(id)
-      if (preset !== 'deepseek-harness') return raw(`${r.name} does not sign in with dsh web`)
+      if (preset !== 'deepseek-harness' && preset !== 'hermes') return raw(`${r.name} does not sign in from a terminal tab`)
       if ((await d.envOf(r)) === null) return { ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: DETECTED_NAME[preset] } } }
       const dir = accountDirOf(r)
       const home = HOME_AGENTS[preset]
       const env: Record<string, string | null> = {}
+      // Hermes's shell is handed none of Astera's session, here as in its chats and terminals (spec 2026-12-19)
+      if (preset === 'hermes') {
+        for (const name of MANAGED_ENV_KEYS) env[name] = null
+        env[AGENT_SHELL_ENV] = '1'
+      }
       if (dir !== null) {
         for (const name of Object.keys(process.env)) if (home.before?.(name) === true) env[name] = null
         env[home.env] = dir
       }
-      return { ok: true, dsh: r.command, env, label: r.name }
+      return { ok: true, program: r.command, args: [preset === 'hermes' ? 'model' : 'web'], env, label: r.name, badge: preset }
     },
 
     async syncSettings(id) {

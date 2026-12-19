@@ -6,6 +6,7 @@ import { createAgentAccounts, type AgentAccountsDeps } from './agentAccounts'
 import { accountDirOf, accountFields, type AccountPreset } from '../core/agents/agentAccount'
 import { agyAccountDirOf, agyAccountFields } from '../core/agents/agyAccount'
 import type { AgentAccountInput } from '../core/types'
+import { MANAGED_ENV_KEYS } from '../core/sessions/cliEnvKeys'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
 
 const AGY = path.resolve('/tools/agy')
@@ -373,7 +374,7 @@ describe('DeepSeek accounts and their dsh-tui', () => {
       await p.add({ preset: 'deepseek-harness', label: 'work' })
       const dir = path.join(home, '.dsh-accounts', 'work')
       const opened = await p.signInTerminal('ext_aaaa0001')
-      expect(opened).toEqual({ ok: true, dsh, label: 'work', env: expect.objectContaining({ DSH_HOME: dir, DEEPSEEK_API_KEY: null }) })
+      expect(opened).toEqual({ ok: true, program: dsh, args: ['web'], label: 'work', badge: 'deepseek-harness', env: expect.objectContaining({ DSH_HOME: dir, DEEPSEEK_API_KEY: null }) })
       // An account nobody confirmed runs nothing
       const refused = await makeAll({ envOf: async () => null }).signInTerminal('ext_aaaa0001')
       expect(refused).toEqual({ ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: 'DeepSeek Harness' } } })
@@ -388,7 +389,7 @@ describe('DeepSeek accounts and their dsh-tui', () => {
     const p = makeAll({ command: async (preset) => (preset === 'copilot' ? COPILOT : dsh), run: async () => { throw new Error('nothing is run') } })
     await fs.mkdir(path.join(home, '.dsh'), { recursive: true })
     await p.add({ preset: 'deepseek-harness', label: 'DeepSeek Harness', dir: null })
-    expect(await p.signInTerminal('ext_aaaa0001')).toEqual({ ok: true, dsh, label: 'DeepSeek Harness', env: {} })
+    expect(await p.signInTerminal('ext_aaaa0001')).toEqual({ ok: true, program: dsh, args: ['web'], label: 'DeepSeek Harness', badge: 'deepseek-harness', env: {} })
     await p.add({ preset: 'copilot', label: 'gh' })
     const copilot = current.reviewers.find((r) => r.preset === 'copilot')!
     expect(await p.signInTerminal(copilot.id)).toMatchObject({ ok: false })
@@ -606,6 +607,29 @@ describe('Hermes accounts', () => {
       expect.objectContaining({ dir: profile('astera-old'), label: 'old', removed: true })
     ])
     expect(store().accountDirs().hermes).toEqual([profile('astera-old')])
+  })
+
+  // Signing in is `hermes model` in a terminal tab of the account's own (spec 2026-12-19): its profile, and like its
+  // chats and terminals, none of Astera's session, only the mark that the shell is an agent's
+  it('sign in with hermes model in a terminal on their own profile, handed no Astera session', async () => {
+    const p = store()
+    await p.add({ preset: 'hermes', label: 'work' })
+    const opened = await p.signInTerminal('ext_aaaa0001')
+    expect(opened).toMatchObject({ ok: true, program, args: ['model'], label: 'work', badge: 'hermes' })
+    const env = (opened as { env: Record<string, string | null> }).env
+    expect(env).toMatchObject({ HERMES_HOME: profile('astera-work'), ASTERA_AGENT_SHELL: '1' })
+    for (const k of MANAGED_ENV_KEYS) if (k !== 'ASTERA_AGENT_SHELL') expect(env[k], k).toBeNull()
+    // An account nobody confirmed runs nothing
+    expect(await store({ envOf: async () => null }).signInTerminal('ext_aaaa0001')).toEqual({ ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: 'Hermes Agent' } } })
+  })
+
+  it('the PC’s own signs in on the profile Hermes has in use, no HERMES_HOME given', async () => {
+    await put(path.join(hroot(), 'config.yaml'), 'model:\n  provider: nous\n')
+    const p = store()
+    await p.add({ preset: 'hermes', label: 'Hermes Agent', dir: null })
+    const opened = await p.signInTerminal('ext_aaaa0001')
+    expect(opened).toMatchObject({ ok: true, args: ['model'], badge: 'hermes', env: expect.objectContaining({ ASTERA_AGENT_SHELL: '1', ASTERA_SESSION: null }) })
+    expect((opened as { env: Record<string, string | null> }).env).not.toHaveProperty('HERMES_HOME')
   })
 
   it('are in the root Hermes uses on this PC when nothing names another', async () => {

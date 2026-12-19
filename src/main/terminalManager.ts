@@ -52,10 +52,12 @@ export interface TerminalDeps {
 }
 
 /** What a terminal is opened with besides a shell (agentAccounts.signInTerminal): `env` over the app's, null taking a
- *  variable away; `label`, its name; `input`, a line typed once the shell has printed something, written for that shell. */
+ *  variable away; `label`, its name; `badge`, the agent whose account's sign-in tab it is; `input`, a line typed once the
+ *  shell has printed something, written for that shell. */
 export interface TerminalExtra {
   env?: Record<string, string | null>
   label?: string
+  badge?: string
   input?: (shell: string) => string
 }
 
@@ -63,6 +65,7 @@ interface LiveTerminal {
   id: string
   projectPath: string
   label?: string
+  badge?: string
   pty: PtyLike
   buffer: string
   /** Set for an agent terminal session the Host started (`adoptAgent`): its note. Never one of a project's terminals. */
@@ -117,15 +120,15 @@ export class TerminalManager {
       if (value === null) delete env[name]
       else env[name] = value
     }
-    const label = extra.label !== undefined ? { label: extra.label } : {}
+    const named = { ...(extra.label !== undefined ? { label: extra.label } : {}), ...(extra.badge !== undefined ? { badge: extra.badge } : {}) }
     const pty = this.ptyFactory(shell.file, shell.args, {
       cwd: projectPath,
       cols: cols ?? 120,
       rows: rows ?? 30,
       env,
-      meta: { kind: 'terminal', id, restore: { projectPath, ...label } }
+      meta: { kind: 'terminal', id, restore: { projectPath, ...named } }
     })
-    return this.track({ id, projectPath, ...label }, pty, undefined, extra.input?.(shell.file))
+    return this.track({ id, projectPath, ...named }, pty, undefined, extra.input?.(shell.file))
   }
 
   /** The bookkeeping half of an open: the live record, the replay buffer and the two callbacks.
@@ -173,9 +176,9 @@ export class TerminalManager {
     // Checked before the field below, because `projectPath` alone is a strict subset of a run's note: a
     // run adopted here would come back rebuilt as a terminal, and read as one from then on.
     if (a.kind !== 'terminal') return null
-    const { projectPath, label } = a.restore
+    const { projectPath, label, badge } = a.restore
     if (typeof projectPath !== 'string' || !projectPath) return null
-    return this.track({ id: a.id, projectPath, ...(typeof label === 'string' ? { label } : {}) }, a.pty)
+    return this.track({ id: a.id, projectPath, ...(typeof label === 'string' ? { label } : {}), ...(typeof badge === 'string' ? { badge } : {}) }, a.pty)
   }
 
   /** Takes over the pty of an agent terminal session the Host started (S5b, note kind `agent`), as `adopt` does a
@@ -237,7 +240,7 @@ export class TerminalManager {
   list(projectPath: string): TerminalBuffer[] {
     return [...this.terminals.values()]
       .filter((t) => t.projectPath === projectPath && !t.agent)
-      .map((t) => ({ id: t.id, buffer: t.buffer.slice(-OUTPUT_LIMIT), ...(t.label !== undefined ? { label: t.label } : {}) }))
+      .map((t) => ({ id: t.id, buffer: t.buffer.slice(-OUTPUT_LIMIT), ...(t.label !== undefined ? { label: t.label } : {}), ...(t.badge !== undefined ? { badge: t.badge } : {}) }))
   }
 
   /** App shutdown (will-quit). Closes the terminals whose ptys are this process's own children and
