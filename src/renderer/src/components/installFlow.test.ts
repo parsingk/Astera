@@ -43,7 +43,8 @@ describe('endingSessionsFirst', () => {
     const [r] = asked
     expect([r.title, r.body, r.confirmLabel]).toEqual(['Mock 플러그인 끄기', 'BODY', '세션 끝내고 끄기'])
     expect(r.notice?.title).toBe('이 플러그인의 에이전트로 세션 1개가 돌고 있습니다')
-    expect(r.notice?.items.map((i) => [i.label, i.meta])).toEqual([['Mock Agent 대화', '대화']])
+    // Each session by its agent and kind (only the kind while its agent is not listed), its tab's name beside it (0b39bd974)
+    expect(r.notice?.items.map((i) => [i.label, i.meta])).toEqual([['대화', 'Mock Agent 대화']])
     const icon = r.notice?.items[0].icon
     expect(isValidElement(icon) && (icon.props as { agentId?: string; kind?: string })).toEqual({ kind: 'plugin', agentId: '@acme/mock:mock' })
     expect(r.notice?.note).toBe('끄려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.')

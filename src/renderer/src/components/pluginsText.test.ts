@@ -208,24 +208,29 @@ describe('installPrompt and the agents a plugin adds', () => {
     const p = installPrompt(AGENTS, 'C:\\work\\mock-agents', ko)
     expect(p.notice).toEqual({
       tone: 'plain',
-      title: '이 플러그인이 추가하는 에이전트 2개',
-      hint: '세션을 열 때 아래 프로그램을 이 컴퓨터에서 사용자 권한으로 실행합니다. 업데이트로 명령이 바뀌면 다시 묻습니다.',
+      title: '추가하는 에이전트',
       items: [
         {
           label: 'Mock Agent',
-          meta: 'Acme · 대화, 터미널',
+          meta: '대화 · 터미널',
           mark: HEX,
           rows: [
             { label: '대화', value: 'mock-agent acp', code: true },
             { label: '터미널', value: 'mock-agent', code: true },
-            { label: '계정', value: '계정마다 폴더를 따로 씀', note: '(MOCK_HOME)' }
+            { label: '계정 폴더', value: 'MOCK_HOME', code: true }
           ]
         },
-        { label: 'Echo Adapter', meta: 'Acme · 대화', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] }
+        { label: 'Echo Adapter', meta: '대화', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] }
       ]
     })
-    expect(p.choices).toEqual([{ id: 'agents.register', label: '에이전트 추가', hint: 'agents.register', defaultChecked: true }])
-    expect(p.footer.split(lf)[0]).toBe('체크를 끈 권한은 주지 않습니다. 에이전트 추가를 끄면 위 에이전트를 추가하지 않습니다.')
+    expect(p.choices).toEqual([{ id: 'agents.register', label: '에이전트 추가', defaultChecked: true }])
+    // The approved mockup: the version and where it comes from under the title, the choices under a heading, and the trust
+    // sentence shortened beside the buttons with the whole of it on hover
+    expect(p.consent).toEqual({
+      meta: '버전 1.0.0 · C:\\work\\mock-agents',
+      choicesTitle: '권한',
+      trust: { short: '이 컴퓨터에서 사용자 권한으로 실행됩니다', full: ko('settings.plugins.install.trust') }
+    })
     for (const t of [en, ja, es]) expect(permissionLabel('agents.register', t)).not.toBe('agents.register')
     expect(installPrompt(INSPECTION, 'D:/work', ko).notice).toBeUndefined()
   })
@@ -237,7 +242,6 @@ describe('installPrompt and the agents a plugin adds', () => {
     expect(installPrompt(update, 'C:/work/mock-agents', ko).notice).toEqual({
       tone: 'warn',
       title: '이 업데이트는 실행할 프로그램을 바꿉니다',
-      hint: '아래 명령은 다음 세션부터 씁니다. 동의하지 않으면 1.0.0 버전을 그대로 씁니다. 자동 업데이트는 이 동의를 기다립니다.',
       items: [
         {
           label: 'Mock Agent',
@@ -252,7 +256,7 @@ describe('installPrompt and the agents a plugin adds', () => {
     // An agent it adds is listed as an install lists it, and one it no longer adds by its id
     const more = { ...update, installed: { ...update.installed, change: { ...change, agentChanges: { added: ['echo'], removed: ['old'], changed: [] } } } }
     expect(installPrompt(more, 'C:/work/mock-agents', ko).notice?.items).toEqual([
-      { label: 'Echo Adapter', meta: 'Acme · 대화 · 새 에이전트', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] },
+      { label: 'Echo Adapter', meta: '대화 · 새 에이전트', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] },
       { label: 'old', meta: '더 이상 추가하지 않음', mark: null, rows: [] }
     ])
     // An update that changes nothing an agent runs shows no box
@@ -272,7 +276,7 @@ describe('installPrompt and the agents a plugin adds', () => {
       { label: '터미널', value: 'mock-agent', code: true },
       { label: '묻고 실행', value: '--ask', code: true },
       { label: '권한 확인 없이 실행', value: '--yolo', code: true },
-      { label: '계정', value: '계정마다 폴더를 따로 씀', note: '(MOCK_HOME)' },
+      { label: '계정 폴더', value: 'MOCK_HOME', code: true },
       { label: '로그인', value: 'mock-agent login', code: true }
     ])
     const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
@@ -295,16 +299,21 @@ describe('installPrompt and the agents a plugin adds', () => {
 })
 
 describe('installPrompt (spec §31)', () => {
-  // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons.
-  it('asks for each permission, all checked, and puts the trust sentence after them', () => {
+  // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons. The approved consent
+  // mockup (12-20) keeps that order with the sentence shortened beside the buttons, the whole of it on hover.
+  it('asks for each permission, all checked, and puts the trust sentence after them, shortened beside the buttons', () => {
     const p = installPrompt(INSPECTION, 'D:/work/jira 플러그인', en)
-    expect(p.title).toBe('Jira plugin requests:')
+    expect(p.title).toBe('Install Jira')
     expect(p.choices).toEqual([
-      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
-      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create', defaultChecked: true }
+      { id: 'jobs.read', label: 'Read Jobs', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', defaultChecked: true }
     ])
-    expect(p.body.split(lf)).toEqual(['@acme/astera-jira, version 1.0.0', 'From D:/work/jira 플러그인'])
-    expect(p.footer.split(lf)).toEqual(['A permission you uncheck is not granted.', '', PLUGIN_TRUST_WARNING])
+    expect(p.body).toBe('')
+    expect(p.consent).toEqual({
+      meta: 'Version 1.0.0 · D:/work/jira 플러그인',
+      choicesTitle: 'Permissions',
+      trust: { short: en('settings.plugins.install.trustShort'), full: PLUGIN_TRUST_WARNING }
+    })
     expect(p.confirmLabel).toBe('Install')
   })
 
@@ -319,13 +328,14 @@ describe('installPrompt (spec §31)', () => {
       { permissions: ['jobs.read'], requested: ['jobs.read', 'jobs.create'] }
     )
     expect(p.choices).toEqual([
-      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
-      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
-      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'events.subscribe · new in this version', defaultChecked: false }
+      { id: 'jobs.read', label: 'Read Jobs', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', hint: 'not granted before', defaultChecked: false },
+      { id: 'events.subscribe', label: 'Subscribe to events', hint: 'new in this version', defaultChecked: false }
     ])
   })
 
-  it('says what it replaces, what it does, why it will not run, what it serves, and that it asks for nothing', () => {
+  // The approved consent mockup (12-20) leaves out the plugin's own description: the Plugins tab shows it
+  it('says what it replaces, why it will not run, what it serves, and that it asks for nothing, without its description', () => {
     const p = installPrompt(
       {
         ...INSPECTION,
@@ -341,29 +351,26 @@ describe('installPrompt (spec §31)', () => {
     )
     expect(p.choices).toEqual([])
     expect(p.body.split(lf)).toEqual([
-      '@acme/astera-jira, version 1.0.0',
-      'From D:/work/jira',
       'It replaces the installed version 0.9.0.',
-      'Turns Jira issues into Jobs',
       'Capabilities: job-source',
       'It will not run on this Astera: this Astera does not serve job-source plugins yet'
     ])
-    expect(p.footer.split(lf)).toEqual(['It asks for no permissions.', '', PLUGIN_TRUST_WARNING])
+    expect(p.consent).toMatchObject({ meta: 'Version 1.0.0 · D:/work/jira', empty: 'It asks for no permissions.' })
   })
 
   // Plugins 2e: a package from npm says so where a folder would be named.
   it('names the npm package it comes from', () => {
     // The words the user chose on 2026-10-13: the package, where it comes from.
-    expect(installPrompt({ ...INSPECTION, source: { npm: '@acme/astera-jira@^1.0.0', version: '1.0.0' } }, { npm: '@acme/astera-jira@^1.0.0' }, en).body.split(lf)[1]).toBe(
-      'From the npm package @acme/astera-jira@^1.0.0'
+    expect(installPrompt({ ...INSPECTION, source: { npm: '@acme/astera-jira@^1.0.0', version: '1.0.0' } }, { npm: '@acme/astera-jira@^1.0.0' }, en).consent.meta).toBe(
+      'Version 1.0.0 · From the npm package @acme/astera-jira@^1.0.0'
     )
-    expect(installPrompt(INSPECTION, { npm: '@acme/astera-jira' }, ko).body.split(lf)[1]).toBe('출처: npm 패키지 @acme/astera-jira')
+    expect(installPrompt(INSPECTION, { npm: '@acme/astera-jira' }, ko).consent.meta).toBe('버전 1.0.0 · 출처: npm 패키지 @acme/astera-jira')
     expect(ko('settings.plugins.installNpm')).toBe('패키지 이름으로 설치')
     expect(ko('settings.plugins.npmPlaceholder')).toBe('패키지 이름 (예: @acme/astera-jira)')
   })
 
   it('reads in Korean too', () => {
-    expect(installPrompt(INSPECTION, 'D:/x', ko).footer).toContain('신뢰된 코드')
+    expect(installPrompt(INSPECTION, 'D:/x', ko).consent.trust.full).toContain('신뢰된 코드')
   })
 })
 
@@ -382,9 +389,9 @@ describe('an update’s dialog', () => {
   it('a new permission starts unchecked, a withheld one says it was not granted before', () => {
     const p = installPrompt(update({ newPermissions: ['network.request'] }), 'D:/work/jira', en, PREVIOUS)
     expect(p.choices).toEqual([
-      { id: 'jobs.read', label: 'Read Jobs', hint: 'jobs.read', defaultChecked: true },
-      { id: 'jobs.create', label: 'Create Jobs', hint: 'jobs.create · not granted before', defaultChecked: false },
-      { id: 'network.request', label: expect.any(String), hint: 'network.request · new in this version', defaultChecked: false }
+      { id: 'jobs.read', label: 'Read Jobs', defaultChecked: true },
+      { id: 'jobs.create', label: 'Create Jobs', hint: 'not granted before', defaultChecked: false },
+      { id: 'network.request', label: expect.any(String), hint: 'new in this version', defaultChecked: false }
     ])
   })
 
@@ -401,8 +408,8 @@ describe('an update’s dialog', () => {
     )
     const origins = p.choices.filter((c) => c.id.startsWith('origin:'))
     expect(origins.map((c) => [c.id, c.defaultChecked, c.hint])).toEqual([
-      ['origin:https://a.example', false, 'https://a.example · new in this version'],
-      ['origin:https://b.example', false, 'https://b.example · new in this version']
+      ['origin:https://a.example', false, 'new in this version'],
+      ['origin:https://b.example', false, 'new in this version']
     ])
   })
 
@@ -837,23 +844,20 @@ describe('the trust level in Settings', () => {
 
   it('ends a UI-only plugin’s install prompt with the restricted UI notice, never the trusted code warning', () => {
     const ui = installPrompt({ ...INSPECTION, trust: 'restricted-ui', permissions: ['panels.register'] }, 'D:/work/hello', en)
-    expect(ui.footer).toContain(en('settings.plugins.install.restrictedUi'))
-    expect(ui.footer).not.toContain(en('settings.plugins.install.trust'))
+    expect(ui.consent.trust).toEqual({ short: en('settings.plugins.install.restrictedUiShort'), full: en('settings.plugins.install.restrictedUi') })
     const both = installPrompt({ ...INSPECTION, trust: 'trusted' }, 'D:/work/both', en)
-    expect(both.footer).toContain(en('settings.plugins.install.trust'))
+    expect(both.consent.trust).toEqual({ short: en('settings.plugins.install.trustShort'), full: en('settings.plugins.install.trust') })
   })
 
   // Phase 4: a catalog install says who published it and the sha256 of the bytes that will install
   it('says a catalog install is from the catalog, by its publisher and sha256', () => {
     const ui = installPrompt(INSPECTION, { catalog: { publisher: 'example', sha256: 'a'.repeat(64) } }, en)
-    expect(ui.body).toContain(en('settings.plugins.install.fromCatalog', { publisher: 'example', sha256: 'a'.repeat(64) }))
+    expect(ui.consent.meta).toContain(en('settings.plugins.install.fromCatalog', { publisher: 'example', sha256: 'a'.repeat(64) }))
   })
 
   it('ends a themes-only plugin’s install prompt with the declarative notice', () => {
     const themes = installPrompt({ ...INSPECTION, trust: 'declarative', permissions: ['themes.register'] }, 'D:/work/dusk', en)
-    expect(themes.footer).toContain(en('settings.plugins.install.declarative'))
-    expect(themes.footer).not.toContain(en('settings.plugins.install.trust'))
-    expect(themes.footer).not.toContain(en('settings.plugins.install.restrictedUi'))
+    expect(themes.consent.trust).toEqual({ short: en('settings.plugins.install.declarativeShort'), full: en('settings.plugins.install.declarative') })
   })
 })
 
@@ -876,8 +880,8 @@ describe('installPrompt and declared origins', () => {
   it('an install shows a choice per declared origin', () => {
     const p = installPrompt({ ...UI, network: [{ origin: 'https://api.example.com', access: 'send' }, { origin: 'http://localhost:3000', access: 'read' }] }, 'D:/work/http', en)
     expect(p.choices.slice(2)).toEqual([
-      { id: 'origin:https://api.example.com', label: 'Connect to https://api.example.com (read and send)', hint: 'https://api.example.com', defaultChecked: true },
-      { id: 'origin:http://localhost:3000', label: 'Connect to http://localhost:3000 (read)', hint: 'http://localhost:3000', defaultChecked: true }
+      { id: 'origin:https://api.example.com', label: 'Connect to https://api.example.com (read and send)', defaultChecked: true },
+      { id: 'origin:http://localhost:3000', label: 'Connect to http://localhost:3000 (read)', defaultChecked: true }
     ])
     expect(p.choices[1]).toMatchObject({ id: 'network.request', label: 'Make network requests you allow' })
   })

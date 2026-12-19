@@ -173,6 +173,67 @@ describe('ConfirmView', () => {
     expect(styles).toMatch(/\.confirm-modal \.confirm-notice ~ \.confirm-choices\s*\{[^}]*flex-shrink:\s*0/)
   })
 
+  // The approved consent mockup (12-20, "주절주절 쓸데없는 말이 많아"): a plugin's install or update consent is a head of its
+  // tile, its title and one line of its version and source; then its agents in cards under their heading and its choices
+  // in one card under theirs; then the trust sentence shortened beside the buttons, the whole of it on hover
+  it('draws a plugin consent as the approved mockup: a head, sections of cards, then the trust line beside the buttons', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'TITLE',
+          body: '',
+          consent: { meta: 'META-LINE', choicesTitle: 'PERMS-TITLE', trust: { short: 'TRUST-SHORT', full: 'TRUST-FULL' } },
+          notice: {
+            tone: 'plain',
+            title: 'AGENTS-TITLE',
+            items: [{ label: 'Mock Agent', meta: 'SIDES', icon: React.createElement('i', { className: 'ICON' }), rows: [{ label: 'CHAT', value: 'mock-agent acp', code: true }] }]
+          },
+          choices: [{ id: 'a', label: 'CHOICE-LABEL' }],
+          confirmLabel: 'INSTALL',
+          resolve: () => {}
+        },
+        checked: ['a'],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    expect(html).toContain('class="modal confirm-modal confirm-consent"')
+    const order = [
+      'consent-head', 'plugin-tile', 'TITLE', 'META-LINE', 'consent-body', 'AGENTS-TITLE', 'ICON', 'Mock Agent', 'SIDES', 'CHAT',
+      'PERMS-TITLE', 'CHOICE-LABEL', 'consent-foot', 'TRUST-SHORT', 'INSTALL'
+    ]
+    for (let i = 1; i < order.length; i++) expect(at(order[i - 1]), `${order[i - 1]} before ${order[i]}`).toBeLessThan(at(order[i]))
+    expect(html).toMatch(/<span class="consent-trust" title="TRUST-FULL">/)
+    expect(html).toMatch(/<dt>CHAT<\/dt><dd><code class="consent-code">mock-agent acp<\/code><\/dd>/)
+    // An empty body draws no paragraph, and the trust sentence is said once, on hover
+    expect(html).not.toContain('confirm-body')
+    expect(html.match(/TRUST-FULL/g)).toHaveLength(1)
+    // The window scrolls its middle, its head and its buttons staying in view
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-consent \.consent-body\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/)
+    expect(styles).toMatch(/\.modal\.confirm-consent\s*\{[^}]*padding:\s*0[^}]*overflow:\s*hidden/)
+  })
+
+  it('keeps what an update changes above a consent\u2019s sections, says it asks for nothing in its choices\u2019 card, and strikes an update\u2019s old line', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'T',
+          body: 'REPLACES-LINE',
+          consent: { meta: 'M', choicesTitle: 'PERMS-TITLE', empty: 'ASKS-NOTHING', trust: { short: 'S', full: 'F' } },
+          notice: { tone: 'warn', title: 'CHANGES-TITLE', items: [{ label: 'Mock Agent', rows: [{ label: 'CHAT', value: 'old acp', code: true, gone: true }, { label: '', value: 'new acp', code: true }] }] },
+          resolve: () => {}
+        },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    for (const [a, b] of [['REPLACES-LINE', 'CHANGES-TITLE'], ['CHANGES-TITLE', 'PERMS-TITLE'], ['PERMS-TITLE', 'ASKS-NOTHING']]) expect(at(a), `${a} before ${b}`).toBeLessThan(at(b))
+    expect(html).toContain('class="consent-heading warn"')
+    expect(html).toMatch(/<dd class="gone"><code class="consent-code">old acp<\/code><\/dd>/)
+  })
+
   // A plugin's secret came in a white box with its name in the dialog's body type: the dialog's field is a label holding a
   // span and a password input, which neither `.field label` nor `.field input[type="text"]` reaches
   it('draws a secret’s field as the app’s forms draw theirs', () => {

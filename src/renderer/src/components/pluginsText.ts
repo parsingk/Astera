@@ -197,11 +197,12 @@ export function installPrompt(
 ): {
   title: string
   body: string
-  footer: string
   confirmLabel: string
-  choices: { id: string; label: string; hint: string; group?: string; defaultChecked: boolean }[]
+  choices: { id: string; label: string; hint?: string; group?: string; defaultChecked: boolean }[]
   /** Provider plugin SDK §6: the agents it adds and what they run, or what an update changes of that. */
   notice?: AgentNotice
+  /** The approved consent mockup's head line, choices' heading and trust line (ConfirmRequest.consent). */
+  consent: NonNullable<ConfirmRequest['consent']>
 } {
   const permissions = list(inspection.permissions)
   const capabilities = list(inspection.capabilities)
@@ -211,17 +212,20 @@ export function installPrompt(
   const change = changeOf(inspection)
   // PE-D part 3: the kept data of a removed plugin of the same id, used or deleted
   const keptNow = keptInstallLine(inspection, t)
-  const lines = [
-    t('settings.plugins.install.what', { id: str(inspection.id), version: str(inspection.version) }),
+  // The approved consent mockup (12-20): the version and where it comes from go in one line under the title, a folder by
+  // its path alone; the plugin's own description is left to the Plugins tab
+  const meta = [
+    t('settings.plugins.install.version', { version: str(inspection.version) }),
     typeof from === 'string'
-      ? t('settings.plugins.install.from', { folder: from })
+      ? from
       : 'npm' in from
         ? t('settings.plugins.install.fromNpm', { spec: from.npm })
-        : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 }),
+        : t('settings.plugins.install.fromCatalog', { publisher: from.catalog.publisher, sha256: from.catalog.sha256 })
+  ].join(' · ')
+  const lines = [
     ...(installed && typeof installed.version === 'string' ? [replacesLine(installed as Record<string, unknown>, installed.version, t)] : []),
     ...(keptNow !== null ? [keptNow] : []),
     ...(change ? changeLines(change, str(installed?.version), str(inspection.version), t) : []),
-    ...(str(inspection.description) !== '' ? [str(inspection.description)] : []),
     ...(capabilities.length > 0 ? [t('settings.plugins.install.capabilities', { list: capabilities.join(', ') })] : []),
     ...(agentTools.length > 0
       ? [
@@ -247,61 +251,60 @@ export function installPrompt(
   // A new origin, or one it now wants to send to, starts unchecked too
   const originNew = (o: string): boolean => (change ? change.newOrigins.some((x) => x.origin === o) : installed !== undefined && previous !== undefined && !declaredBefore.includes(o))
   const restore = change?.downgrade === true && change.backup ? change.backup : null
-  const notice = agentNoticeOf(inspection, change, str(installed?.version), t)
+  const notice = agentNoticeOf(inspection, change, t)
+  // A choice's hint says only why it starts unchecked: its label already names it
+  const why = (withheldIt: boolean, newIt: boolean): { hint?: string } =>
+    withheldIt ? { hint: t('settings.plugins.install.notGrantedBefore') } : newIt ? { hint: t('settings.plugins.install.newInUpdate') } : {}
+  const choices = [
+      ...permissions.map((p) => ({
+        id: p,
+        label: permissionLabel(p, t),
+      ...why(withheld(p), isNew(p)),
+      defaultChecked: !withheld(p) && !isNew(p)
+    })),
+    ...declared.map((o) => ({
+      id: `origin:${o.origin}`,
+      label: t('settings.plugins.install.origin', {
+        origin: o.origin,
+        access: t(o.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read')
+      }),
+      ...why(originWithheld(o.origin), originNew(o.origin)),
+      defaultChecked: !originWithheld(o.origin) && !originNew(o.origin)
+    })),
+    // PE-D part 2b (the person's decision 3): going back restores the backup from that version unless unchecked
+    ...(restore
+      ? [
+          {
+            id: RESTORE_CHOICE,
+            label: t('settings.plugins.install.restore', { version: str(inspection.version), date: new Date(restore.at).toLocaleDateString() }),
+            hint: t('settings.plugins.install.restoreHint'),
+            group: t('settings.plugins.install.dataGroup'),
+            defaultChecked: true
+          }
+        ]
+      : [])
+  ]
+  // ADR-008: a UI-only plugin is never introduced as trusted code, and a plugin with code always is; a themes-only one
+  // runs no code and shows no page (Phase 2 remaining). Spec §31's trust sentence stays last before the buttons, said
+  // short beside them and whole on hover
+  const trust =
+    inspection.trust === 'restricted-ui'
+      ? { short: t('settings.plugins.install.restrictedUiShort'), full: t('settings.plugins.install.restrictedUi') }
+      : inspection.trust === 'declarative'
+        ? { short: t('settings.plugins.install.declarativeShort'), full: t('settings.plugins.install.declarative') }
+        : { short: t('settings.plugins.install.trustShort'), full: t('settings.plugins.install.trust') }
   return {
     title: t('settings.plugins.install.title', { name: str(inspection.displayName) || str(inspection.id) }),
     body: lines.join('\n'),
     ...(notice !== null ? { notice } : {}),
-    footer: [
-      permissions.length > 0
-        ? // Provider plugin SDK §6: unchecking agents.register adds none of the agents listed above
-          permissions.includes('agents.register') && consentAgentsOf(inspection.contributes).length > 0
-          ? t('settings.plugins.install.uncheckAgents')
-          : t('settings.plugins.install.uncheck')
-        : t('settings.plugins.install.noPermissions'),
-      '',
-      // ADR-008: a UI-only plugin is never introduced as trusted code, and a plugin with code always is; a themes-only one
-      // runs no code and shows no page (Phase 2 remaining)
-      inspection.trust === 'restricted-ui'
-        ? t('settings.plugins.install.restrictedUi')
-        : inspection.trust === 'declarative'
-          ? t('settings.plugins.install.declarative')
-          : t('settings.plugins.install.trust')
-    ].join('\n'),
     confirmLabel: t('settings.plugins.install.button'),
-    choices: [
-      ...permissions.map((p) => ({
-        id: p,
-        label: permissionLabel(p, t),
-        hint: withheld(p) ? `${p} · ${t('settings.plugins.install.notGrantedBefore')}` : isNew(p) ? `${p} · ${t('settings.plugins.install.newInUpdate')}` : p,
-        defaultChecked: !withheld(p) && !isNew(p)
-      })),
-      ...declared.map((o) => ({
-        id: `origin:${o.origin}`,
-        label: t('settings.plugins.install.origin', {
-          origin: o.origin,
-          access: t(o.access === 'send' ? 'settings.plugins.install.origin.send' : 'settings.plugins.install.origin.read')
-        }),
-        hint: originWithheld(o.origin)
-          ? `${o.origin} · ${t('settings.plugins.install.notGrantedBefore')}`
-          : originNew(o.origin)
-            ? `${o.origin} · ${t('settings.plugins.install.newInUpdate')}`
-            : o.origin,
-        defaultChecked: !originWithheld(o.origin) && !originNew(o.origin)
-      })),
-      // PE-D part 2b (the person's decision 3): going back restores the backup from that version unless unchecked
-      ...(restore
-        ? [
-            {
-              id: RESTORE_CHOICE,
-              label: t('settings.plugins.install.restore', { version: str(inspection.version), date: new Date(restore.at).toLocaleDateString() }),
-              hint: t('settings.plugins.install.restoreHint'),
-              group: t('settings.plugins.install.dataGroup'),
-              defaultChecked: true
-            }
-          ]
-        : [])
-    ]
+    choices,
+    consent: {
+      meta,
+      choicesTitle: t('settings.plugins.install.permissionsTitle'),
+      ...(choices.length === 0 ? { empty: t('settings.plugins.install.noPermissions') } : {}),
+      trust
+    }
   }
 }
 
@@ -315,7 +318,6 @@ const RESTORE_CHOICE = 'data:restore'
 export type AgentNotice = {
   tone: 'plain' | 'warn'
   title: string
-  hint: string
   items: { label: string; meta?: string; mark: { viewBox: string; d: string } | null; rows: { label: string; value: string; code?: true; note?: string; gone?: true }[] }[]
 }
 
@@ -327,18 +329,13 @@ function agentRows(a: ConsentAgent, t: T): AgentNotice['items'][number]['rows'] 
     ...(a.terminal !== undefined ? [{ label: t('settings.plugins.install.agents.terminal'), value: a.terminal, code: true as const, ...script }] : []),
     ...(a.ask !== undefined ? [{ label: t('settings.plugins.install.agents.ask'), value: a.ask, code: true as const }] : []),
     ...(a.skip !== undefined ? [{ label: t('settings.plugins.install.agents.skip'), value: a.skip, code: true as const }] : []),
-    ...(a.homeEnv !== undefined ? [{ label: t('settings.plugins.install.agents.account'), value: t('settings.plugins.install.agents.accountFolder'), note: `(${a.homeEnv})` }] : []),
+    ...(a.homeEnv !== undefined ? [{ label: t('settings.plugins.install.agents.account'), value: a.homeEnv, code: true as const }] : []),
     ...(a.signIn !== undefined ? [{ label: t('settings.plugins.install.agents.signIn'), value: a.signIn, code: true as const, ...script }] : [])
   ]
 }
-/** Its publisher and the sides it has, as the mockup's quieter words beside the name. */
+/** The sides it has, as the mockup's quieter words beside the name. */
 const agentMeta = (a: ConsentAgent, t: T): string =>
-  [
-    ...(a.publisher !== '' ? [a.publisher] : []),
-    [...(a.chat !== undefined ? [t('settings.plugins.install.agents.chat')] : []), ...(a.terminal !== undefined ? [t('settings.plugins.install.agents.terminal')] : [])].join(', ')
-  ]
-    .filter((x) => x !== '')
-    .join(' · ')
+  [...(a.chat !== undefined ? [t('settings.plugins.install.agents.chat')] : []), ...(a.terminal !== undefined ? [t('settings.plugins.install.agents.terminal')] : [])].join(' · ')
 /** A run line's key in words (agentRunLines' keys); one Astera adds later reads as it is written until it is named here. */
 const RUN_KEYS: Record<string, MessageKey> = {
   acp: 'settings.plugins.install.agents.chat',
@@ -355,15 +352,14 @@ const RUN_KEYS: Record<string, MessageKey> = {
 }
 
 /** The box of agents an install or an update shows, or null when it adds none and changes nothing they run. */
-function agentNoticeOf(inspection: Record<string, unknown>, change: UpdateChangeShown | null, installedVersion: string, t: T): AgentNotice | null {
+function agentNoticeOf(inspection: Record<string, unknown>, change: UpdateChangeShown | null, t: T): AgentNotice | null {
   const agents = consentAgentsOf(inspection.contributes)
   const mark = (a: ConsentAgent | undefined) => a?.icon ?? null
   if (change === null) {
     if (agents.length === 0) return null
     return {
       tone: 'plain',
-      title: t('settings.plugins.install.agents.title', { count: agents.length }),
-      hint: t('settings.plugins.install.agents.hint'),
+      title: t('settings.plugins.install.agents.title'),
       items: agents.map((a) => ({ label: a.name, meta: agentMeta(a, t), mark: mark(a), rows: agentRows(a, t) }))
     }
   }
@@ -378,8 +374,7 @@ function agentNoticeOf(inspection: Record<string, unknown>, change: UpdateChange
         ({ l, gone }, i) => {
           const p = runLineParts(l)
           const label = i === 0 ? (Object.hasOwn(RUN_KEYS, key) ? t(RUN_KEYS[key]) : key) : ''
-          const value = key === 'account.homeEnv' ? { value: t('settings.plugins.install.agents.accountFolder'), note: `(${p.value})` } : { value: p.value, code: true as const }
-          return { label, ...value, ...(p.script && key !== 'account.homeEnv' ? { note: t('settings.plugins.install.agents.script') } : {}), ...(gone ? { gone: true as const } : {}) }
+          return { label, value: p.value, code: true as const, ...(p.script && key !== 'account.homeEnv' ? { note: t('settings.plugins.install.agents.script') } : {}), ...(gone ? { gone: true as const } : {}) }
         }
       )
     )
@@ -393,7 +388,6 @@ function agentNoticeOf(inspection: Record<string, unknown>, change: UpdateChange
   return {
     tone: 'warn',
     title: t('settings.plugins.install.agentChanges.title'),
-    hint: t('settings.plugins.install.agentChanges.hint', { version: installedVersion }),
     items: [...changed, ...added, ...removed]
   }
 }

@@ -22,8 +22,8 @@ export type ConfirmRequest = {
   /** Drawn after the body in a code block, as it is: a command the person must see before it runs, as a Claude Code
    *  marketplace's (Claude plugin sharing §5.4). With it, Cancel has focus, so a stray Enter does not run the command. */
   code?: string
-  /** Drawn after the choices, before the buttons: what to read last, as the plugin install warning's trust sentence
-   *  (spec §31). */
+  /** Drawn after the choices, before the buttons: what to read last, as a git question's line of the agent sessions in its
+   *  folder. */
   footer?: string
   /** Drawn after the body in a box: what stands in the way, item by item with its icon and a quieter word beside it, then a
    *  closing note, as the sessions of a plugin's agents its removal would end (provider plugin SDK §8); a warning box unless
@@ -37,6 +37,11 @@ export type ConfirmRequest = {
     items: { label: string; meta?: string; icon?: ReactNode; rows?: { label: string; value: string; code?: boolean; note?: string; gone?: boolean }[] }[]
     note?: string
   }
+  /** A plugin's install or update consent, drawn as the approved mockup (12-20): a head of the plugin's tile, the title
+   *  and `meta` (its version and where it comes from); the body, the notice's items as cards under its title, and the
+   *  choices in one card under `choicesTitle` (`empty` in their place when there are none); then the trust sentence
+   *  beside the buttons, `short` with `full` on hover (spec §31). */
+  consent?: { meta: string; choicesTitle: string; empty?: string; trust: { short: string; full: string } }
   confirmLabel?: string
   cancelLabel?: string
   choices?: ConfirmChoice[]

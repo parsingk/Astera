@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { Puzzle, Shield } from 'lucide-react'
 import { settle, subscribe, type PendingConfirm } from '../lib/confirm'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
@@ -56,7 +57,8 @@ export function ConfirmHost(): React.JSX.Element | null {
   return <ConfirmView pending={pending} checked={checked} onChecked={setChecked} text={text} onText={setText} />
 }
 
-/** The modal itself, apart from the store so it is tested as markup: title, body, choices, footer, buttons. */
+/** The modal itself, apart from the store so it is tested as markup: title, body, choices, footer, buttons; a plugin's
+ *  consent in the approved mockup's head, sections and foot. */
 export function ConfirmView({
   pending,
   checked,
@@ -83,6 +85,103 @@ export function ConfirmView({
   }, [pending])
   const confirm = (): void => {
     if (!blank) settle(true, checked, pending.input !== undefined ? text : undefined)
+  }
+  const choiceRows = pending.choices?.map((c, i) => {
+    // A group's name is drawn once, above its first choice, with a rule before every group but the first
+    const startsGroup = c.group !== undefined && (i === 0 || pending.choices?.[i - 1]?.group !== c.group)
+    return (
+      <Fragment key={c.id}>
+        {startsGroup && i > 0 && <hr className="confirm-choices-rule" />}
+        {startsGroup && <span className="confirm-choices-group">{c.group}</span>}
+        <label className="check-small">
+          <input
+            type="checkbox"
+            checked={checked.includes(c.id)}
+            onChange={(e) =>
+              onChecked((prev) =>
+                e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)
+              )
+            }
+          />
+          <span>
+            {c.label}
+            {c.hint && <span className="confirm-choice-hint">{c.hint}</span>}
+          </span>
+        </label>
+      </Fragment>
+    )
+  })
+  /* A confirmation that shows a command can open without a click (a plugin job asking, Claude plugin sharing §5.4),
+     so Cancel has focus there and a stray Enter does not run the command; so does a confirm that loses work */
+  const buttons = (
+    <div className="row right">
+      <button type="button" autoFocus={(pending.code !== undefined || pending.cancelFocus === true) && pending.input === undefined && pending.focusNone !== true} onClick={() => settle(false)}>
+        {pending.cancelLabel ?? t('common.cancel')}
+      </button>
+      <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.cancelFocus !== true && pending.input === undefined && pending.focusNone !== true} onClick={confirm}>
+        {pending.confirmLabel ?? t('common.confirm')}
+      </button>
+    </div>
+  )
+  const consent = pending.consent
+  if (consent !== undefined) {
+    const notice = pending.notice
+    return (
+      <div className="modal-backdrop" {...backdropProps(() => settle(false, [], undefined, true))}>
+        <div ref={box} className="modal confirm-modal confirm-consent" onClick={(e) => e.stopPropagation()} {...(pending.focusNone === true ? { tabIndex: -1 } : {})}>
+          <div className="consent-head">
+            <span className="plugin-tile" aria-hidden="true">
+              <Puzzle size={16} />
+            </span>
+            <div className="consent-head-text">
+              <h2>{pending.title}</h2>
+              <p className="consent-meta">{consent.meta}</p>
+            </div>
+          </div>
+          <div className="consent-body">
+            {pending.body !== '' && <p className="confirm-text consent-lines">{pending.body}</p>}
+            {notice !== undefined && (
+              <section className="consent-section">
+                <h3 className={`consent-heading${notice.tone === 'plain' ? '' : ' warn'}`}>{notice.title}</h3>
+                {notice.items.map((it, i) => (
+                  <div key={i} className="consent-card">
+                    <div className="consent-agent">
+                      {it.icon}
+                      <span className="consent-agent-name">{it.label}</span>
+                      {it.meta !== undefined && <span className="consent-agent-meta">{it.meta}</span>}
+                    </div>
+                    {it.rows !== undefined && it.rows.length > 0 && (
+                      <dl className="consent-rows">
+                        {it.rows.map((r, j) => (
+                          <Fragment key={j}>
+                            <dt>{r.label}</dt>
+                            <dd {...(r.gone === true ? { className: 'gone' } : {})}>
+                              {r.code === true ? <code className="consent-code">{r.value}</code> : <span>{r.value}</span>}
+                              {r.note !== undefined && <span className="consent-note">{r.note}</span>}
+                            </dd>
+                          </Fragment>
+                        ))}
+                      </dl>
+                    )}
+                  </div>
+                ))}
+              </section>
+            )}
+            <section className="consent-section">
+              <h3 className="consent-heading">{consent.choicesTitle}</h3>
+              <div className="consent-card consent-choices">{choiceRows !== undefined && choiceRows.length > 0 ? choiceRows : <span className="consent-empty">{consent.empty}</span>}</div>
+            </section>
+          </div>
+          <div className="consent-foot">
+            <span className="consent-trust" title={consent.trust.full}>
+              <Shield size={13} aria-hidden="true" />
+              {consent.trust.short}
+            </span>
+            {buttons}
+          </div>
+        </div>
+      </div>
+    )
   }
   return (
     <div className="modal-backdrop" {...backdropProps(() => settle(false, [], undefined, true))}>
@@ -144,47 +243,10 @@ export function ConfirmView({
         )}
         {/* 곁가지 선택. 되돌릴 수 없는 동작에 딸린 결정을 이 자리에서 받는다 — 확인 창을 닫고 다른
             곳에서 다시 묻게 하면 사람이 무엇을 고른 채로 지웠는지 알 수 없다 */}
-        {pending.choices && pending.choices.length > 0 && (
-          <div className="confirm-choices">
-            {pending.choices.map((c, i) => {
-              // A group's name is drawn once, above its first choice, with a rule before every group but the first
-              const startsGroup = c.group !== undefined && (i === 0 || pending.choices?.[i - 1]?.group !== c.group)
-              return (
-                <Fragment key={c.id}>
-                  {startsGroup && i > 0 && <hr className="confirm-choices-rule" />}
-                  {startsGroup && <span className="confirm-choices-group">{c.group}</span>}
-                  <label className="check-small">
-                    <input
-                      type="checkbox"
-                      checked={checked.includes(c.id)}
-                      onChange={(e) =>
-                        onChecked((prev) =>
-                          e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)
-                        )
-                      }
-                    />
-                    <span>
-                      {c.label}
-                      {c.hint && <span className="confirm-choice-hint">{c.hint}</span>}
-                    </span>
-                  </label>
-                </Fragment>
-              )
-            })}
-          </div>
-        )}
-        {/* Read last, after the choices: the plugin install warning's trust sentence (spec §31). */}
+        {pending.choices && pending.choices.length > 0 && <div className="confirm-choices">{choiceRows}</div>}
+        {/* Read last, after the choices: a git question's line of the agent sessions in its folder */}
         {pending.footer !== undefined && pending.footer !== '' && <p className="confirm-text confirm-body">{pending.footer}</p>}
-        {/* A confirmation that shows a command can open without a click (a plugin job asking, Claude plugin sharing §5.4),
-            so Cancel has focus there and a stray Enter does not run the command; so does a confirm that loses work */}
-        <div className="row right">
-          <button type="button" autoFocus={(pending.code !== undefined || pending.cancelFocus === true) && pending.input === undefined && pending.focusNone !== true} onClick={() => settle(false)}>
-            {pending.cancelLabel ?? t('common.cancel')}
-          </button>
-          <button className="primary" type="button" disabled={blank} autoFocus={pending.code === undefined && pending.cancelFocus !== true && pending.input === undefined && pending.focusNone !== true} onClick={confirm}>
-            {pending.confirmLabel ?? t('common.confirm')}
-          </button>
-        </div>
+        {buttons}
       </div>
     </div>
   )
