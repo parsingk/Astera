@@ -185,6 +185,86 @@ describe('installPrompt and a source change', () => {
   })
 })
 
+// Provider plugin SDK §6, the approved consent mockup: an install lists each agent it adds with the line each side runs,
+// whatever is checked, and an update shows what it changes of that in a warning box, the old line struck through
+describe('installPrompt and the agents a plugin adds', () => {
+  const HEX = { viewBox: '0 0 24 24', d: 'M12 2 21 7v10l-9 5-9-5V7z' }
+  const MOCK = {
+    id: 'mock',
+    name: 'Mock Agent',
+    publisher: 'Acme',
+    icon: HEX,
+    command: 'mock-agent',
+    roles: ['interactive'],
+    acp: { args: ['acp'] },
+    terminal: { args: [], prompt: { mode: 'stdin' } },
+    account: { homeEnv: 'MOCK_HOME', secretFiles: [], secretDirs: [], signIn: { in: 'session' } }
+  }
+  const ECHO = { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const AGENTS = { ...INSPECTION, apiVersion: '2', trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [MOCK, ECHO] } }
+
+  it('lists each agent with what each side runs, a script on Astera’s Node and each account’s folder, and names the permission', () => {
+    const p = installPrompt(AGENTS, 'C:\\work\\mock-agents', ko)
+    expect(p.notice).toEqual({
+      tone: 'plain',
+      title: '더하는 에이전트 2개',
+      hint: '세션을 열 때 아래 프로그램을 이 컴퓨터에서 사용자 권한으로 실행합니다. 업데이트로 명령이 바뀌면 다시 묻습니다.',
+      items: [
+        {
+          label: 'Mock Agent',
+          meta: 'Acme · 대화, 터미널',
+          mark: HEX,
+          rows: [
+            { label: '대화', value: 'mock-agent acp', code: true },
+            { label: '터미널', value: 'mock-agent', code: true },
+            { label: '계정', value: '계정마다 폴더를 따로 씀', note: '(MOCK_HOME)' }
+          ]
+        },
+        { label: 'Echo Adapter', meta: 'Acme · 대화', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] }
+      ]
+    })
+    expect(p.choices).toEqual([{ id: 'agents.register', label: '에이전트 추가', hint: 'agents.register', defaultChecked: true }])
+    expect(p.footer.split(lf)[0]).toBe('체크를 끈 권한은 주지 않습니다. 에이전트 추가를 끄면 위 에이전트를 더하지 않습니다.')
+    for (const t of [en, ja, es]) expect(permissionLabel('agents.register', t)).not.toBe('agents.register')
+    expect(installPrompt(INSPECTION, 'D:/work', ko).notice).toBeUndefined()
+  })
+
+  it('shows what an update changes of what an agent runs, the line before struck through and the line after', () => {
+    const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
+    const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: npx @acme/mock-agent@2 acp'] }] }
+    const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
+    expect(installPrompt(update, 'C:/work/mock-agents', ko).notice).toEqual({
+      tone: 'warn',
+      title: '이 업데이트는 실행할 프로그램을 바꿉니다',
+      hint: '아래 명령은 다음 세션부터 씁니다. 동의하지 않으면 1.0.0을(를) 그대로 씁니다. 자동 업데이트는 이 동의를 기다립니다.',
+      items: [
+        {
+          label: 'Mock Agent',
+          mark: HEX,
+          rows: [
+            { label: '대화', value: 'mock-agent acp', code: true, gone: true },
+            { label: '', value: 'npx @acme/mock-agent@2 acp', code: true }
+          ]
+        }
+      ]
+    })
+    // An agent it adds is listed as an install lists it, and one it no longer adds by its id
+    const more = { ...update, installed: { ...update.installed, change: { ...change, agentChanges: { added: ['echo'], removed: ['old'], changed: [] } } } }
+    expect(installPrompt(more, 'C:/work/mock-agents', ko).notice?.items).toEqual([
+      { label: 'Echo Adapter', meta: 'Acme · 대화 · 새 에이전트', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] },
+      { label: 'old', meta: '더 이상 더하지 않음', mark: null, rows: [] }
+    ])
+    // An update that changes nothing an agent runs shows no box
+    expect(installPrompt({ ...update, installed: { ...update.installed, change } }, 'C:/work/mock-agents', ko).notice).toBeUndefined()
+  })
+
+  // An install refused because another installed plugin already adds the same program says it as the Host does
+  it('says a refusal for a program another plugin already adds as the Host words it', () => {
+    const message = 'astera.contributes.agents: mock runs mock-agent, which Other Agents already adds'
+    expect(installFailureLine({ ok: false, code: 'INVALID_ARGUMENTS', message }, ko)).toBe(message)
+  })
+})
+
 describe('installPrompt (spec §31)', () => {
   // 2d final review M7: spec §31 lists the permissions, then the trust sentence, then the buttons.
   it('asks for each permission, all checked, and puts the trust sentence after them', () => {

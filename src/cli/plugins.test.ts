@@ -178,6 +178,42 @@ describe('a source change', () => {
   })
 })
 
+// Provider plugin SDK §6, the approved consent mockup: an install says what each declared agent runs on this computer,
+// whatever is granted, and an update what it changes of that, before and after
+describe('approving a plugin that adds agents', () => {
+  const MOCK = {
+    id: 'mock',
+    name: 'Mock Agent',
+    publisher: 'Acme',
+    command: 'mock-agent',
+    roles: ['interactive'],
+    acp: { args: ['acp'] },
+    terminal: { args: [], prompt: { mode: 'stdin' } },
+    account: { homeEnv: 'MOCK_HOME', secretFiles: [], secretDirs: [], signIn: { in: 'session' } }
+  }
+  const ECHO = { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+  const AGENTS = { ...INSPECTION, apiVersion: '2', trust: 'trusted', permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [MOCK, ECHO] } }
+
+  it('names each agent with the line each side runs, a script on Astera’s Node, and the folder of each account', () => {
+    expect(approvalMessage(AGENTS)).toContain(
+      ' It adds 2 agents, which run on this computer as you when a session opens (an update that changes what they run asks again): ' +
+        'Mock Agent by Acme, chat: mock-agent acp, terminal: mock-agent, each account in its own folder (MOCK_HOME); ' +
+        'Echo Adapter by Acme, chat: dist/echo.mjs (run on Astera’s Node).'
+    )
+    expect(approvalMessage({ ...AGENTS, contributes: { commands: [], panels: [], agents: [ECHO] } })).toContain(' It adds 1 agent, which runs on this computer as you')
+    expect(approvalMessage(INSPECTION)).not.toContain('agent')
+  })
+
+  it('says what an update changes of what an agent runs, the line before and after', () => {
+    const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
+    const agentChanges = { added: ['echo'], removed: ['old'], changed: [{ id: 'mock', before: ['acp: mock-agent acp'], after: ['acp: npx @acme/mock-agent@2 acp'] }] }
+    const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
+    expect(approvalMessage(update)).toContain(
+      ' Its agents change what they run: Mock Agent, chat: mock-agent acp becomes chat: npx @acme/mock-agent@2 acp. New agents: Echo Adapter. No longer adds the agents: old.'
+    )
+  })
+})
+
 // PE-D part 2b: an update says what it changes, --yes grants only what was granted before, going back asks about the data
 describe('approving an update', () => {
   const change = (over: Record<string, unknown> = {}) => ({ newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['jobs.read'], ...over })

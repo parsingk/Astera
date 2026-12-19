@@ -113,11 +113,17 @@ function DeclaredBadge({ agentId }: { agentId?: string }): React.JSX.Element {
       </span>
     )
   }
+  return <AgentMark mark={a.icon ?? null} title={a.name} />
+}
+
+/** A declared agent's own mark, in currentColor as the built-in marks are, or a bot when it declares none: its badge, and
+ *  the consent's before the plugin is installed (provider plugin SDK §6), where no list holds it yet. */
+export function AgentMark({ mark, title }: { mark: { viewBox: string; d: string } | null; title?: string }): React.JSX.Element {
   return (
-    <span className="provider-badge plugin" title={a.name}>
-      {a.icon !== undefined ? (
-        <svg width="12" height="12" viewBox={a.icon.viewBox} fill="none" aria-hidden="true">
-          <path d={a.icon.d} fill="currentColor" fillRule="evenodd" />
+    <span className="provider-badge plugin" {...(title !== undefined ? { title } : {})}>
+      {mark !== null ? (
+        <svg width="12" height="12" viewBox={mark.viewBox} fill="none" aria-hidden="true">
+          <path d={mark.d} fill="currentColor" fillRule="evenodd" />
         </svg>
       ) : (
         <Bot size={12} aria-hidden="true" />

@@ -25,9 +25,18 @@ export type ConfirmRequest = {
   /** Drawn after the choices, before the buttons: what to read last, as the plugin install warning's trust sentence
    *  (spec §31). */
   footer?: string
-  /** Drawn after the body in a warning box: what stands in the way, item by item with its icon and a quieter word beside
-   *  it, then a closing note, as the sessions of a plugin's agents its removal would end (provider plugin SDK §8). */
-  notice?: { title: string; items: { label: string; meta?: string; icon?: ReactNode }[]; note?: string }
+  /** Drawn after the body in a box: what stands in the way, item by item with its icon and a quieter word beside it, then a
+   *  closing note, as the sessions of a plugin's agents its removal would end (provider plugin SDK §8); a warning box unless
+   *  `tone` is plain. An item's `rows` are label and value pairs under it, a value in code or words with a quieter note,
+   *  struck through when `gone`: what an agent an install adds runs, and the line an update replaces (§6). `hint` is under
+   *  the title. */
+  notice?: {
+    tone?: 'warn' | 'plain'
+    title: string
+    hint?: string
+    items: { label: string; meta?: string; icon?: ReactNode; rows?: { label: string; value: string; code?: boolean; note?: string; gone?: boolean }[] }[]
+    note?: string
+  }
   confirmLabel?: string
   cancelLabel?: string
   choices?: ConfirmChoice[]

@@ -7,6 +7,7 @@ import { compareVersions } from '../../../core/plugins/catalog'
 import { SAFE_MODE_REASON, SAFE_MODE_STILL_RUNNING } from '../../../core/plugins/safeModeReasons'
 import type { ConfirmRequest } from '../lib/confirm'
 import type { PluginAgentsInUse } from '../../../core/types'
+import { consentAgentsOf, runLineParts, type ConsentAgent } from '../../../core/plugins/agentDeclarations'
 import { formatBytes } from './WorktreeCreateStatus'
 
 type T = (key: MessageKey, params?: MessageParams) => string
@@ -35,7 +36,9 @@ const PERMISSIONS: Record<string, MessageKey> = {
   // The panel broker's (PE-B part 1)
   'network.request': 'settings.plugins.perm.network.request',
   'files.read': 'settings.plugins.perm.files.read',
-  'files.write': 'settings.plugins.perm.files.write'
+  'files.write': 'settings.plugins.perm.files.write',
+  // Provider plugin SDK §6
+  'agents.register': 'settings.plugins.perm.agents.register'
 }
 
 const STATUSES: Record<string, MessageKey> = {
@@ -190,7 +193,15 @@ export function installPrompt(
   from: string | { npm: string } | { catalog: { publisher: string; sha256: string } },
   t: T,
   previous?: { permissions?: unknown; requested?: unknown; origins?: unknown; network?: unknown }
-): { title: string; body: string; footer: string; confirmLabel: string; choices: { id: string; label: string; hint: string; group?: string; defaultChecked: boolean }[] } {
+): {
+  title: string
+  body: string
+  footer: string
+  confirmLabel: string
+  choices: { id: string; label: string; hint: string; group?: string; defaultChecked: boolean }[]
+  /** Provider plugin SDK §6: the agents it adds and what they run, or what an update changes of that. */
+  notice?: AgentNotice
+} {
   const permissions = list(inspection.permissions)
   const capabilities = list(inspection.capabilities)
   const agentTools = Array.isArray(inspection.agentTools) ? (inspection.agentTools as Array<{ name?: unknown; effect?: unknown }>) : []
@@ -235,11 +246,18 @@ export function installPrompt(
   // A new origin, or one it now wants to send to, starts unchecked too
   const originNew = (o: string): boolean => (change ? change.newOrigins.some((x) => x.origin === o) : installed !== undefined && previous !== undefined && !declaredBefore.includes(o))
   const restore = change?.downgrade === true && change.backup ? change.backup : null
+  const notice = agentNoticeOf(inspection, change, str(installed?.version), t)
   return {
     title: t('settings.plugins.install.title', { name: str(inspection.displayName) || str(inspection.id) }),
     body: lines.join('\n'),
+    ...(notice !== null ? { notice } : {}),
     footer: [
-      permissions.length > 0 ? t('settings.plugins.install.uncheck') : t('settings.plugins.install.noPermissions'),
+      permissions.length > 0
+        ? // Provider plugin SDK §6: unchecking agents.register adds none of the agents listed above
+          permissions.includes('agents.register') && consentAgentsOf(inspection.contributes).length > 0
+          ? t('settings.plugins.install.uncheckAgents')
+          : t('settings.plugins.install.uncheck')
+        : t('settings.plugins.install.noPermissions'),
       '',
       // ADR-008: a UI-only plugin is never introduced as trusted code, and a plugin with code always is; a themes-only one
       // runs no code and shows no page (Phase 2 remaining)
@@ -290,6 +308,84 @@ export function installPrompt(
 const RESTORE_CHOICE = 'data:restore'
 
 /** What an update changes, as the Host's inspect says it (PE-D part 2b), or null for a first install or an older Host. */
+/** The consent's box of agents (provider plugin SDK §6, the approved mockup): on an install a plain box with each agent it
+ *  adds and the line each side runs; on an update a warning box with what changes, the old line struck through (`gone`).
+ *  `mark`: the agent's own icon, null for the bot. */
+export type AgentNotice = {
+  tone: 'plain' | 'warn'
+  title: string
+  hint: string
+  items: { label: string; meta?: string; mark: { viewBox: string; d: string } | null; rows: { label: string; value: string; code?: true; note?: string; gone?: true }[] }[]
+}
+
+/** The rows of one agent as an install lists it: each side's line, and where each account's folder goes. */
+function agentRows(a: ConsentAgent, t: T): AgentNotice['items'][number]['rows'] {
+  const script = a.script ? { note: t('settings.plugins.install.agents.script') } : {}
+  return [
+    ...(a.chat !== undefined ? [{ label: t('settings.plugins.install.agents.chat'), value: a.chat, code: true as const, ...script }] : []),
+    ...(a.terminal !== undefined ? [{ label: t('settings.plugins.install.agents.terminal'), value: a.terminal, code: true as const, ...script }] : []),
+    ...(a.homeEnv !== undefined ? [{ label: t('settings.plugins.install.agents.account'), value: t('settings.plugins.install.agents.accountFolder'), note: `(${a.homeEnv})` }] : [])
+  ]
+}
+/** Its publisher and the sides it has, as the mockup's quieter words beside the name. */
+const agentMeta = (a: ConsentAgent, t: T): string =>
+  [
+    ...(a.publisher !== '' ? [a.publisher] : []),
+    [...(a.chat !== undefined ? [t('settings.plugins.install.agents.chat')] : []), ...(a.terminal !== undefined ? [t('settings.plugins.install.agents.terminal')] : [])].join(', ')
+  ]
+    .filter((x) => x !== '')
+    .join(' · ')
+/** A run line's key in words: the two sides and the account's folder by name, any other key as it is written. */
+const RUN_KEYS: Record<string, MessageKey> = {
+  acp: 'settings.plugins.install.agents.chat',
+  terminal: 'settings.plugins.install.agents.terminal',
+  'account.homeEnv': 'settings.plugins.install.agents.account'
+}
+
+/** The box of agents an install or an update shows, or null when it adds none and changes nothing they run. */
+function agentNoticeOf(inspection: Record<string, unknown>, change: UpdateChangeShown | null, installedVersion: string, t: T): AgentNotice | null {
+  const agents = consentAgentsOf(inspection.contributes)
+  const mark = (a: ConsentAgent | undefined) => a?.icon ?? null
+  if (change === null) {
+    if (agents.length === 0) return null
+    return {
+      tone: 'plain',
+      title: t('settings.plugins.install.agents.title', { count: agents.length }),
+      hint: t('settings.plugins.install.agents.hint'),
+      items: agents.map((a) => ({ label: a.name, meta: agentMeta(a, t), mark: mark(a), rows: agentRows(a, t) }))
+    }
+  }
+  const c = change.agentChanges
+  if (c === undefined) return null
+  const byId = (id: string) => agents.find((a) => a.id === id)
+  const changed = c.changed.map(({ id, before, after }) => {
+    // Each key's old lines struck through, then its new ones, the key named once
+    const keys = [...new Set([...before, ...after].map((l) => runLineParts(l).key))]
+    const rows = keys.flatMap((key) =>
+      [...before.filter((l) => runLineParts(l).key === key).map((l) => ({ l, gone: true })), ...after.filter((l) => runLineParts(l).key === key).map((l) => ({ l, gone: false }))].map(
+        ({ l, gone }, i) => {
+          const p = runLineParts(l)
+          const label = i === 0 ? (Object.hasOwn(RUN_KEYS, key) ? t(RUN_KEYS[key]) : key) : ''
+          const value = key === 'account.homeEnv' ? { value: t('settings.plugins.install.agents.accountFolder'), note: `(${p.value})` } : { value: p.value, code: true as const }
+          return { label, ...value, ...(p.script && key !== 'account.homeEnv' ? { note: t('settings.plugins.install.agents.script') } : {}), ...(gone ? { gone: true as const } : {}) }
+        }
+      )
+    )
+    return { label: byId(id)?.name ?? id, mark: mark(byId(id)), rows }
+  })
+  const added = c.added.flatMap((id) => {
+    const a = byId(id)
+    return a ? [{ label: a.name, meta: [agentMeta(a, t), t('settings.plugins.install.agentChanges.added')].filter((x) => x !== '').join(' · '), mark: mark(a), rows: agentRows(a, t) }] : []
+  })
+  const removed = c.removed.map((id) => ({ label: id, meta: t('settings.plugins.install.agentChanges.removed'), mark: null, rows: [] }))
+  return {
+    tone: 'warn',
+    title: t('settings.plugins.install.agentChanges.title'),
+    hint: t('settings.plugins.install.agentChanges.hint', { version: installedVersion }),
+    items: [...changed, ...added, ...removed]
+  }
+}
+
 type UpdateChangeShown = {
   newPermissions: string[]
   removedPermissions: string[]
@@ -301,6 +397,8 @@ type UpdateChangeShown = {
   backup?: { version: string; at: number }
   newTools?: string[]
   toolsNowChange?: string[]
+  /** Provider plugin SDK §6: the agents it adds and no longer adds, and the run lines it changes. */
+  agentChanges?: { added: string[]; removed: string[]; changed: { id: string; before: string[]; after: string[] }[] }
 }
 function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null {
   const c = (inspection.installed as { change?: unknown } | undefined)?.change
@@ -321,8 +419,20 @@ function changeOf(inspection: Record<string, unknown>): UpdateChangeShown | null
     ...(o.downgrade === true ? { downgrade: true as const } : {}),
     ...(backup && typeof backup.version === 'string' && typeof backup.at === 'number' ? { backup: { version: backup.version, at: backup.at } } : {}),
     ...(list(o.newTools).length > 0 ? { newTools: list(o.newTools) } : {}),
-    ...(list(o.toolsNowChange).length > 0 ? { toolsNowChange: list(o.toolsNowChange) } : {})
+    ...(list(o.toolsNowChange).length > 0 ? { toolsNowChange: list(o.toolsNowChange) } : {}),
+    ...agentChangesOf(o.agentChanges)
   }
+}
+
+/** The Host's `agentChanges` as it came, or nothing when it is not that (provider plugin SDK §6). */
+function agentChangesOf(v: unknown): { agentChanges?: NonNullable<UpdateChangeShown['agentChanges']> } {
+  if (typeof v !== 'object' || v === null) return {}
+  const o = v as { added?: unknown; removed?: unknown; changed?: unknown }
+  const changed = (Array.isArray(o.changed) ? o.changed : []).flatMap((x) => {
+    const c = x as { id?: unknown; before?: unknown; after?: unknown }
+    return typeof c === 'object' && c !== null && typeof c.id === 'string' ? [{ id: c.id, before: list(c.before), after: list(c.after) }] : []
+  })
+  return { agentChanges: { added: list(o.added), removed: list(o.removed), changed } }
 }
 
 /** The lines an update's dialog adds: what it no longer asks for, a lower trust level, and going back with its data. */

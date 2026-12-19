@@ -6,7 +6,7 @@ import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { PluginsCallAnswer } from '../../../core/types'
 import { confirmModal, confirmModalWithChoices, type ConfirmRequest } from '../lib/confirm'
 import { toast } from '../lib/toast'
-import { AgentBadge } from './ProviderBadge'
+import { AgentBadge, AgentMark } from './ProviderBadge'
 import { failureLine, inUseAsk, installFailureLine, installPrompt, replacesOf, splitChoices, updateConfirm, type InUseAction } from './pluginsText'
 
 type T = (key: MessageKey, params?: MessageParams) => string
@@ -46,7 +46,12 @@ export async function approveInstall(
 ): Promise<{ grant: string[]; data?: 'restore' } | null> {
   const first = updateConfirm(inspection, t)
   if (first && !(await confirmModal(first))) return null
-  const answer = await confirmModalWithChoices(installPrompt(inspection, from, t, previous))
+  const { notice, ...prompt } = installPrompt(inspection, from, t, previous)
+  // Provider plugin SDK §6: each agent it adds drawn with its own mark
+  const answer = await confirmModalWithChoices({
+    ...prompt,
+    ...(notice !== undefined ? { notice: { ...notice, items: notice.items.map(({ mark, ...it }) => ({ ...it, icon: createElement(AgentMark, { mark }) })) } } : {})
+  })
   if (!answer.ok) return null
   return splitChoices(answer.checked)
 }

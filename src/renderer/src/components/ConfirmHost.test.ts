@@ -49,6 +49,44 @@ describe('ConfirmView', () => {
     expect(at('ITEM-TWO')).toBeGreaterThan(-1)
   })
 
+  // Provider plugin SDK §6, the approved consent mockup: a plain box of the agents an install adds, each with its rows of
+  // what each side runs (a command in code, a line an update replaces struck through), its hint under the title
+  it('draws a plain notice with its hint, and each item’s rows: the label, the value in code or words, its note, struck when gone', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'T',
+          body: 'B',
+          notice: {
+            tone: 'plain',
+            title: 'AGENTS-TITLE',
+            hint: 'AGENTS-HINT',
+            items: [
+              {
+                label: 'Mock Agent',
+                rows: [
+                  { label: 'CHAT-LABEL', value: 'mock-agent acp', code: true, gone: true },
+                  { label: '', value: 'npx mock acp', code: true },
+                  { label: 'ACCOUNT-LABEL', value: 'FOLDER-WORDS', note: '(MOCK_HOME)' }
+                ]
+              }
+            ]
+          },
+          resolve: () => {}
+        },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    expect(html).toContain('class="confirm-notice plain"')
+    expect(at('AGENTS-TITLE')).toBeLessThan(at('AGENTS-HINT'))
+    expect(at('AGENTS-HINT')).toBeLessThan(at('Mock Agent'))
+    expect(html).toMatch(/<dd class="gone"><code>mock-agent acp<\/code><\/dd>/)
+    expect(html).toMatch(/<dt><\/dt><dd><code>npx mock acp<\/code><\/dd>/)
+    expect(html).toMatch(/<dt>ACCOUNT-LABEL<\/dt><dd><span>FOLDER-WORDS<\/span><span class="confirm-notice-meta">\(MOCK_HOME\)<\/span><\/dd>/)
+  })
+
   // A question whose confirm loses work (a hunk discard): Cancel holds the focus, so a stray Enter keeps the work
   it('gives Cancel the focus when asked to', () => {
     const html = renderToStaticMarkup(React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', cancelFocus: true, resolve: () => {} }, checked: [], onChecked: () => {} }))

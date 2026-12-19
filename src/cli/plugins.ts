@@ -3,7 +3,7 @@
 // The install then carries what was shown (`expect`), so the Host refuses a folder that changed in between.
 import path from 'node:path'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
-import { agentApprovalLines, type AgentDeclaration } from '../core/plugins/agentDeclarations'
+import { agentApprovalLines, consentAgentsOf, type AgentDeclaration } from '../core/plugins/agentDeclarations'
 import { describeSource, type InstallSource } from '../host/plugins/installSource'
 import { deltaReasons, type UpdateChange } from '../host/plugins/updateChange'
 import { localDay } from '../core/orchestration/cliHuman'
@@ -73,10 +73,50 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
     tools.length > 0
       ? ` Agents may call its tools: ${tools.map((t) => String(t.name)).join(', ')}${changing.length > 0 ? ` (${changing.join(', ')} ${changing.length === 1 ? 'changes' : 'change'} things, each time with your approval in its panel)` : ''}.`
       : ''
+  // Provider plugin SDK §6: what each agent it adds runs on this computer, whatever is granted
+  const agentWords = consentAgentWords(inspection)
   return (
-    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${toolWords}${from}${deprecatedWords}${replaces}${keptWords}${changed} ` +
+    `${String(inspection.displayName)} ${String(inspection.version)} (${String(inspection.id)}) asks for: ${asks}.${toolWords}${agentWords}${from}${deprecatedWords}${replaces}${keptWords}${changed} ` +
     `${trust}${wontRun}${how}`
   )
+}
+
+/** The agents a plugin adds, each with the line each side runs (provider plugin SDK §6), with its leading space. */
+function consentAgentWords(inspection: Record<string, unknown>): string {
+  const agents = consentAgentsOf(inspection.contributes)
+  if (agents.length === 0) return ''
+  const one = agents.length === 1
+  const each = agents.map((a) =>
+    [
+      `${a.name}${a.publisher !== '' ? ` by ${a.publisher}` : ''}`,
+      ...(a.chat !== undefined ? [`chat: ${a.chat}${a.script ? ' (run on Astera’s Node)' : ''}`] : []),
+      ...(a.terminal !== undefined ? [`terminal: ${a.terminal}${a.script ? ' (run on Astera’s Node)' : ''}`] : []),
+      ...(a.homeEnv !== undefined ? [`each account in its own folder (${a.homeEnv})`] : [])
+    ].join(', ')
+  )
+  return ` It adds ${agents.length} agent${one ? '' : 's'}, which run${one ? 's' : ''} on this computer as you when a session opens (an update that changes what they run asks again): ${each.join('; ')}.`
+}
+
+/** What an update changes of its agents (provider plugin SDK §6): each line before and after, then the agents it adds and
+ *  the ones it no longer adds, each sentence with its leading space. */
+function agentChangeWords(c: UpdateChange, inspection: Record<string, unknown>): string[] {
+  const a = c.agentChanges
+  if (a === undefined) return []
+  const names = new Map(consentAgentsOf(inspection.contributes).map((x) => [x.id, x.name]))
+  const shown = (line: string): string => line.replace(/^acp: /, 'chat: ')
+  const changed = a.changed.map(({ id, before, after }) => {
+    const name = names.get(id) ?? id
+    return after.length === 0
+      ? `${name} no longer runs ${before.map(shown).join(', ')}`
+      : before.length === 0
+        ? `${name} now runs ${after.map(shown).join(', ')}`
+        : `${name}, ${before.map(shown).join(', ')} becomes ${after.map(shown).join(', ')}`
+  })
+  return [
+    ...(changed.length > 0 ? [` Its agents change what they run: ${changed.join('; ')}.`] : []),
+    ...(a.added.length > 0 ? [` New agents: ${a.added.map((id) => names.get(id) ?? id).join(', ')}.`] : []),
+    ...(a.removed.length > 0 ? [` No longer adds the agents: ${a.removed.join(', ')}.`] : [])
+  ]
 }
 
 /** What an update changes, as the approval says it (PE-D part 2b), each sentence with its leading space. */
@@ -92,6 +132,7 @@ function changeWords(c: UpdateChange, inspection: Record<string, unknown>, insta
     ...(c.publisher ? [` Publisher changes from ${c.publisher.from} to ${c.publisher.to}.`] : []),
     ...(c.newTools !== undefined && c.newTools.length > 0 ? [` New agent tools: ${c.newTools.join(', ')}.`] : []),
     ...(c.toolsNowChange !== undefined && c.toolsNowChange.length > 0 ? [` Agent tools that now change things: ${c.toolsNowChange.join(', ')}.`] : []),
+    ...agentChangeWords(c, inspection),
     ...(c.downgrade
       ? [
           ` This goes back from ${String(installedVersion)} to ${version}.`,

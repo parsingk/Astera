@@ -439,5 +439,65 @@ export function agentRunLines(a: AgentDeclaration): string[] {
   ]
 }
 
+/** A declared agent as an install's consent shows it (provider plugin SDK design §6, the approved mockup): the line each side
+ *  runs, written as agentRunLines writes it, whether its program is a script Astera's Node runs, and the variable each
+ *  account's folder goes in. */
+export type ConsentAgent = {
+  id: string
+  name: string
+  publisher: string
+  icon?: { viewBox: string; d: string }
+  chat?: string
+  terminal?: string
+  script: boolean
+  homeEnv?: string
+}
+
+/** The agents an inspection's `contributes` declares (it came as JSON from the Host, so anything else in the list is left
+ *  out), as the consent shows them. */
+export function consentAgentsOf(contributes: unknown): ConsentAgent[] {
+  const agents = typeof contributes === 'object' && contributes !== null ? (contributes as { agents?: unknown }).agents : undefined
+  if (!Array.isArray(agents)) return []
+  const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+  const args = (v: unknown): string[] | undefined => {
+    const a = typeof v === 'object' && v !== null ? (v as { args?: unknown }).args : undefined
+    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : undefined
+  }
+  return agents.flatMap((raw): ConsentAgent[] => {
+    if (typeof raw !== 'object' || raw === null) return []
+    const a = raw as Record<string, unknown>
+    const id = text(a.id)
+    if (id === undefined) return []
+    const script = text(a.script)
+    const program = shownArg(script ?? text(a.command) ?? '')
+    const line = (side: string[] | undefined): string | undefined => (side === undefined ? undefined : [program, ...side.map(shownArg)].join(' '))
+    const chat = line(args(a.acp))
+    const terminal = line(args(a.terminal))
+    const icon = a.icon as { viewBox?: unknown; d?: unknown } | undefined
+    const homeEnv = typeof a.account === 'object' && a.account !== null ? text((a.account as { homeEnv?: unknown }).homeEnv) : undefined
+    return [
+      {
+        id,
+        name: text(a.name) ?? id,
+        publisher: text(a.publisher) ?? '',
+        ...(icon && typeof icon.viewBox === 'string' && typeof icon.d === 'string' ? { icon: { viewBox: icon.viewBox, d: icon.d } } : {}),
+        ...(chat !== undefined ? { chat } : {}),
+        ...(terminal !== undefined ? { terminal } : {}),
+        script: script !== undefined,
+        ...(homeEnv !== undefined ? { homeEnv } : {})
+      }
+    ]
+  })
+}
+
+/** One of agentRunLines' lines taken apart: its key (`acp`, `terminal`, `account.homeEnv`, …), what follows, and whether
+ *  the program it names is a script Astera's Node runs. */
+export function runLineParts(line: string): { key: string; value: string; script: boolean } {
+  const at = line.indexOf(': ')
+  const key = at === -1 ? '' : line.slice(0, at)
+  const rest = at === -1 ? line : line.slice(at + 2)
+  return rest.startsWith('script ') ? { key, value: rest.slice('script '.length), script: true } : { key, value: rest, script: false }
+}
+
 /** Every agent's run lines, each after its id: what `plugins dev` holds as approved and compares a folder against. */
 export const agentApprovalLines = (agents: readonly AgentDeclaration[] | undefined): string[] => (agents ?? []).flatMap((a) => agentRunLines(a).map((l) => `${a.id} ${l}`))

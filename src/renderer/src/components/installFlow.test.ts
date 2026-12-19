@@ -5,13 +5,15 @@ import type { PluginsCallAnswer } from '../../../core/types'
 import type { ConfirmRequest } from '../lib/confirm'
 
 const asked: ConfirmRequest[] = []
+const askedChoices: ConfirmRequest[] = []
 let answer = true
 vi.mock('../lib/confirm', () => ({
   confirmModal: async (r: ConfirmRequest) => (asked.push(r), answer),
-  confirmModalWithChoices: async () => ({ ok: false, checked: [] })
+  confirmModalWithChoices: async (r: ConfirmRequest) => (askedChoices.push(r), { ok: false, checked: [] })
 }))
 
-const { endingSessionsFirst } = await import('./installFlow')
+const { approveInstall, endingSessionsFirst } = await import('./installFlow')
+const { AgentMark } = await import('./ProviderBadge')
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
 
 const SESSIONS = [{ id: 'acp_1', title: 'Mock Agent 대화', kind: 'chat' as const, agent: '@acme/mock:mock' }]
@@ -58,5 +60,21 @@ describe('endingSessionsFirst', () => {
     const run = vi.fn(async (): Promise<PluginsCallAnswer> => refused(['Fix the login']))
     expect(await endingSessionsFirst(DIALOG, ko, run)).toEqual(refused(['Fix the login']))
     expect(asked).toEqual([])
+  })
+})
+
+// Provider plugin SDK §6: the consent's box of agents draws each with its own mark, or the bot when it has none
+describe('approveInstall and the agents a plugin adds', () => {
+  it('draws each agent’s mark in the box the consent shows', async () => {
+    askedChoices.length = 0
+    const HEX = { viewBox: '0 0 24 24', d: 'M12 2 21 7v10l-9 5-9-5V7z' }
+    const agents = [
+      { id: 'mock', name: 'Mock Agent', publisher: 'Acme', icon: HEX, command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } },
+      { id: 'echo', name: 'Echo Adapter', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    ]
+    const inspection = { id: '@acme/mock-agents', name: '@acme/mock-agents', displayName: 'Mock Agents', version: '1.0.0', apiVersion: '2', trust: 'trusted', capabilities: [], permissions: ['agents.register'], compatible: true, contributes: { agents } }
+    expect(await approveInstall(inspection, 'C:/work/mock-agents', ko)).toBeNull()
+    const icons = askedChoices[0].notice?.items.map((i) => i.icon)
+    expect(icons?.map((i) => isValidElement(i) && i.type === AgentMark && (i.props as { mark: unknown }).mark)).toEqual([HEX, null])
   })
 })

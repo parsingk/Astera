@@ -91,14 +91,30 @@ export function ConfirmView({
         <p className="confirm-text confirm-body">{pending.body}</p>
         {pending.code !== undefined && <pre className="confirm-code">{pending.code}</pre>}
         {pending.notice !== undefined && (
-          <div className="confirm-notice">
+          <div className={`confirm-notice${pending.notice.tone === 'plain' ? ' plain' : ''}`}>
             <strong className="confirm-notice-title">{pending.notice.title}</strong>
+            {pending.notice.hint !== undefined && <p className="confirm-notice-hint">{pending.notice.hint}</p>}
             <ul>
               {pending.notice.items.map((it, i) => (
                 <li key={i}>
-                  {it.icon}
-                  <span>{it.label}</span>
-                  {it.meta !== undefined && <span className="confirm-notice-meta">{it.meta}</span>}
+                  <div className="confirm-notice-head">
+                    {it.icon}
+                    <span>{it.label}</span>
+                    {it.meta !== undefined && <span className="confirm-notice-meta">{it.meta}</span>}
+                  </div>
+                  {it.rows !== undefined && it.rows.length > 0 && (
+                    <dl className="confirm-notice-rows">
+                      {it.rows.map((r, j) => (
+                        <Fragment key={j}>
+                          <dt>{r.label}</dt>
+                          <dd {...(r.gone === true ? { className: 'gone' } : {})}>
+                            {r.code === true ? <code>{r.value}</code> : <span>{r.value}</span>}
+                            {r.note !== undefined && <span className="confirm-notice-meta">{r.note}</span>}
+                          </dd>
+                        </Fragment>
+                      ))}
+                    </dl>
+                  )}
                 </li>
               ))}
             </ul>
