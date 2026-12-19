@@ -5,6 +5,7 @@ import { HOST_ONLY_ENV } from '../host/hostOnlyEnv'
 import { INHERITED_AGENT_ENV_KEYS, MANAGED_ENV_KEYS } from '../sessions/cliEnvKeys'
 import { COPILOT_APPROVES } from './copilotAccount'
 import { DSH_PERMISSION, GROK_APPROVES, HOME_AGENTS } from './homeAgents'
+import { declaredAgents } from './declared'
 
 export const ENV_NAME: RegExp = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 export const MAX_ENV_VARS = 20
@@ -96,6 +97,9 @@ export function applyRegistrationEnv(
   }
   for (const agent of Object.values(HOME_AGENTS))
     if (agent.before !== undefined && Object.keys(add).some((k) => k.toUpperCase() === agent.env)) Object.keys(env).filter(agent.before).forEach(drop)
+  // A declared agent's account the same, by what its plugin declares (provider plugin SDK §4 `clearEnv`)
+  for (const { account } of declaredAgents().agents)
+    if (account !== undefined && Object.keys(add).some((k) => k.toUpperCase() === account.homeEnv)) account.clearEnv.forEach(drop)
   for (const [name, value] of Object.entries(add)) {
     drop(name)
     env[name] = value

@@ -8,6 +8,7 @@ import { agyAccountDirOf, agyAccountFields } from '../core/agents/agyAccount'
 import type { AgentAccountInput } from '../core/types'
 import { MANAGED_ENV_KEYS } from '../core/sessions/cliEnvKeys'
 import { narrowedReviewerSettings, type ExternalReviewer, type ReviewerSettings } from '../core/settings/externalReviewers'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 
 const AGY = path.resolve('/tools/agy')
 const pc: ExternalReviewer = { id: 'ext_00000001', name: 'Antigravity', command: AGY, args: ['acp'], preset: 'antigravity', source: 'detected' }
@@ -78,7 +79,7 @@ const make = (o: Partial<AgentAccountsDeps> = {}) => {
   const p = makeAll({ ...o, command: async (preset) => (preset === 'antigravity' ? (o.command ?? (async () => AGY))(preset) : null) })
   return {
     ...p,
-    add: (input: Omit<AgentAccountInput, 'preset'>) => p.add({ preset: 'antigravity', ...input }),
+    add: (input: Omit<Extract<AgentAccountInput, { preset: AccountPreset }>, 'preset'>) => p.add({ preset: 'antigravity', ...input }),
     candidates: async (withRemoved: boolean) => (await p.candidates(withRemoved)).map(({ preset: _preset, ...c }) => c)
   }
 }
@@ -645,5 +646,93 @@ describe('Hermes accounts', () => {
     await p.add({ preset: 'hermes', label: 'w' })
     const root = process.platform === 'win32' ? path.join(home, 'L', 'hermes') : path.join(home, '.hermes')
     expect(accountDirOf(current.reviewers[0])).toBe(path.join(root, 'profiles', 'astera-w'))
+  })
+})
+
+// Provider plugin SDK D2: a declared agent whose plugin declares accounts has them as the built-in agents do, each a folder
+// of its own under Astera's root of declared accounts, named to the agent by the variable the plugin declares
+describe('a declared agent\u2019s accounts', () => {
+  const KEY = '@acme/mock-agents:mock'
+  const ACCOUNT = { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: ['auth.json'], secretDirs: [], clearEnv: ['MOCK_API_KEY'], signIn: { in: 'terminal', args: ['login'] }, signedIn: { files: ['auth.json'] } }
+  const declare = (account: Record<string, unknown> | null = ACCOUNT, installed = true) =>
+    setDeclaredAgents(
+      declaredAgentsOf({
+        plugins: installed
+          ? [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' }, ...(account !== null ? { account } : {}) }] } }]
+          : []
+      })
+    )
+  const accounts = (): string => path.join(home, '.astera-agent-accounts', '@acme+mock-agents+mock')
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('adds one under its nickname in a folder of its own, confirmed, and a second of the same name beside it', async () => {
+    declare()
+    const p = makeAll({ command: async () => null })
+    expect(await p.add({ plugin: KEY, label: '회사' })).toEqual({ ok: true, id: 'ext_aaaa0001' })
+    expect(await p.add({ plugin: KEY, label: '회사' })).toEqual({ ok: true, id: 'ext_aaaa0002' })
+    const dir = path.join(accounts(), '회사')
+    expect((await fs.stat(dir)).isDirectory()).toBe(true)
+    expect((await fs.stat(`${dir}-2`)).isDirectory()).toBe(true)
+    expect(current.reviewers[0]).toEqual({ id: 'ext_aaaa0001', name: '회사', command: '', args: [], plugin: KEY, source: 'detected', env: [{ name: 'MOCK_HOME', secret: false, value: dir }] })
+    expect(confirmed).toEqual(['ext_aaaa0001', 'ext_aaaa0002'])
+  })
+
+  it('is refused for an agent whose plugin declares no accounts, one asleep, and one the list does not hold', async () => {
+    const p = makeAll()
+    declare(null)
+    expect(await p.add({ plugin: KEY, label: 'x' })).toMatchObject({ ok: false })
+    declare(ACCOUNT, false)
+    expect(await p.add({ plugin: KEY, label: 'x' })).toEqual({ ok: false, message: { key: 'agentList.orphan.not-installed', params: { plugin: '@acme/mock-agents' } } })
+    expect(current.reviewers).toEqual([])
+  })
+
+  it('offers the PC folder and a folder left behind once the plugin is back, and says who is signed in by its file', async () => {
+    declare()
+    await fs.mkdir(path.join(home, '.mock'), { recursive: true })
+    await fs.writeFile(path.join(home, '.mock', 'auth.json'), '{"t":1}')
+    await fs.mkdir(path.join(accounts(), 'old'), { recursive: true })
+    await fs.writeFile(path.join(accounts(), 'old', 'auth.json'), '')
+    const p = makeAll({ command: async () => null })
+    expect(await p.candidates(false)).toEqual([{ plugin: KEY, dir: null, path: path.join(home, '.mock'), label: 'Mock Agent', loggedIn: true, removed: false }])
+    expect(await p.candidates(true)).toEqual([
+      { plugin: KEY, dir: null, path: path.join(home, '.mock'), label: 'Mock Agent', loggedIn: true, removed: false },
+      { plugin: KEY, dir: path.join(accounts(), 'old'), path: path.join(accounts(), 'old'), label: 'old', loggedIn: false, removed: true }
+    ])
+    await p.add({ plugin: KEY, label: '예전', dir: path.join(accounts(), 'old') })
+    await p.add({ plugin: KEY, label: 'Mock Agent', dir: null })
+    expect(current.reviewers.map((r) => [r.name, r.env])).toEqual([
+      ['예전', [{ name: 'MOCK_HOME', secret: false, value: path.join(accounts(), 'old') }]],
+      ['Mock Agent', undefined]
+    ])
+    const { states } = await p.signIn()
+    expect(states).toEqual({ ext_aaaa0001: { loggedIn: false, who: null }, ext_aaaa0002: { loggedIn: true, who: null } })
+  })
+
+  it('takes one out and keeps its folder; the PC login taken out is not offered by itself again', async () => {
+    declare()
+    await fs.mkdir(path.join(home, '.mock'), { recursive: true })
+    const p = makeAll({ command: async () => null })
+    await p.add({ plugin: KEY, label: 'work' })
+    await p.add({ plugin: KEY, label: 'Mock Agent', dir: null })
+    expect(await p.remove('ext_aaaa0001', false)).toEqual({ ok: true, titles: [] })
+    expect(await p.remove('ext_aaaa0002', false)).toEqual({ ok: true, titles: [] })
+    expect((await fs.stat(path.join(accounts(), 'work'))).isDirectory()).toBe(true)
+    expect(dismissed).toEqual(new Set([KEY]))
+    expect(await p.candidates(false)).toEqual([])
+  })
+
+  it('opens its sign-in tab with the declared words on its own folder, none of what it reads before it, and its plugin key for a badge', async () => {
+    declare()
+    const p = makeAll({ command: async () => null })
+    await p.add({ plugin: KEY, label: 'work' })
+    expect(await p.signInTerminal('ext_aaaa0001')).toEqual({
+      ok: true, program: 'mock-agent', args: ['login'], env: { MOCK_HOME: path.join(accounts(), 'work'), MOCK_API_KEY: null }, label: 'work', badge: KEY
+    })
+    expect(await makeAll({ envOf: async () => null }).signInTerminal('ext_aaaa0001')).toEqual({ ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: 'Mock Agent' } } })
+    declare({ ...ACCOUNT, signIn: { in: 'session' } })
+    expect(await p.signInTerminal('ext_aaaa0001')).toMatchObject({ ok: false })
+    // Gone from the list: it runs nothing
+    declare(ACCOUNT, false)
+    expect(await p.signInTerminal('ext_aaaa0001')).toMatchObject({ ok: false })
   })
 })

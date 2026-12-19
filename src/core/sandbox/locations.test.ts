@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { declaredAgentsOf, setDeclaredAgents } from '../agents/declared'
 import { AGENT_LOGIN_FILE, agentAccountFolders, agentLoginEntries, agyLoginEntries, appKeyDenies, appKeyEntries, credentialStoreDenies, credentialStoreEntries, ensureOwnFolders, homeLoginEntries, hostSocketDenies, installRootOf, localAsteraDir, namedPathFor, namedPaths, otherHostFolders, presentOrNull, profileReadOnly, publicShuttleFiles, sandboxReadOnly, sensitiveEntries, sensitiveLocations, updaterCacheDir } from './locations'
 
 describe('sandbox locations', () => {
@@ -574,6 +575,32 @@ describe('agyLoginEntries', () => {
 
 // Where the operating system has no store, Copilot's config.json holds its token; its MCP sign-ins are in folders of their own
 describe('homeLoginEntries', () => {
+  // Provider plugin SDK §4: what a declared agent keeps of its sign-in, in the PC's folder it declares and in every account of it
+  it('names what a declared agent\u2019s plugin says it keeps of a sign-in, in its PC folder and every account folder', () => {
+    const h = mkdtempSync(path.join(os.tmpdir(), 'astera-declared-login-'))
+    try {
+      setDeclaredAgents(
+        declaredAgentsOf({
+          plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' }, account: { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: ['auth.json'], secretDirs: ['keys'], clearEnv: [], signIn: { in: 'session' } } }] } }]
+        })
+      )
+      const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
+      const byPath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : 1)
+      const accounts = '.astera-agent-accounts/@acme+mock-agents+mock'
+      for (const d of ['.mock/keys', `${accounts}/work`, `${accounts}/new`]) mkdirSync(path.join(h, d), { recursive: true })
+      for (const f of ['.mock/auth.json', '.mock/settings.json', `${accounts}/work/auth.json`]) writeFileSync(path.join(h, f), '{}')
+      expect([...homeLoginEntries(h, {})].sort(byPath)).toEqual(
+        [
+          { path: at('.mock/auth.json'), kind: 'file' },
+          { path: at('.mock/keys'), kind: 'folder' },
+          { path: at(`${accounts}/work/auth.json`), kind: 'file' }
+        ].sort(byPath)
+      )
+    } finally {
+      setDeclaredAgents({ agents: [], plugins: [], read: false })
+      rmSync(h, { recursive: true, force: true })
+    }
+  })
   it("names the sign-in file and the MCP sign-ins of the PC's Copilot and of every account folder", () => {
     const h = mkdtempSync(path.join(os.tmpdir(), 'astera-copilot-login-'))
     try {

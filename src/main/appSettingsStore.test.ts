@@ -647,6 +647,22 @@ describe('AppSettingsStore and the crash loop told', () => {
 
 // Agent accounts: an agent's PC login a person took out of the list is not offered by itself again (agentAccounts.ts)
 describe('AppSettingsStore and the agents’ PC logins taken out', () => {
+  // Provider plugin SDK D2: a declared agent's, by its key
+  it('remembers a declared agent\u2019s PC login taken out by its key, and drops what is not a key', async () => {
+    const f = file()
+    const a = new AppSettingsStore(f)
+    await a.load()
+    await a.setPcLoginDismissed('@acme/mock-agents:mock', true)
+    expect(JSON.parse(await fs.readFile(f, 'utf8')).declaredPcLoginDismissed).toEqual(['@acme/mock-agents:mock'])
+    const b = new AppSettingsStore(f)
+    await b.load()
+    expect([b.getPcLoginDismissed('@acme/mock-agents:mock'), b.getPcLoginDismissed('@acme/mock-agents:other')]).toEqual([true, false])
+    await b.setPcLoginDismissed('@acme/mock-agents:mock', false)
+    expect(JSON.parse(await fs.readFile(f, 'utf8'))).not.toHaveProperty('declaredPcLoginDismissed')
+    await fs.writeFile(f, JSON.stringify({ declaredPcLoginDismissed: ['bad key', 7, '@acme/mock-agents:mock'] }), 'utf8')
+    await b.load()
+    expect([b.getPcLoginDismissed('@acme/mock-agents:mock'), b.getPcLoginDismissed('bad key')]).toEqual([true, false])
+  })
   it('remembers it across a reload, drops it once added again, and forgets it with a corrupt or missing file', async () => {
     const f = file()
     const a = new AppSettingsStore(f)

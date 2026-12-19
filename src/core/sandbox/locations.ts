@@ -7,6 +7,8 @@ import { lstat, readdir } from 'node:fs/promises'
 import { AGY_ACCOUNTS_ROOT, AGY_SIGN_IN_DIR, isAgySignInFile } from '../agents/agyAccount'
 import { hermesRootOf } from '../agents/hermesHome'
 import { HOME_AGENTS } from '../agents/homeAgents'
+import { declaredAgents } from '../agents/declared'
+import { declaredAccountRoot } from '../agents/declaredAccount'
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
 
@@ -134,6 +136,25 @@ export function agyLoginEntries(homeDir: string): DenyEntry[] {
  *  person's own ones too, wherever the environment has Hermes keep them. */
 export function homeLoginEntries(homeDir: string, env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): DenyEntry[] {
   const home = slashed(homeDir)
+  return [...builtInLoginEntries(home, homeDir, env, platform), ...declaredLoginEntries(home)]
+}
+
+/** What a declared agent's plugin says it keeps of a sign-in (provider plugin SDK §4 `account`), there now in the PC's folder
+ *  it declares and in each folder under its accounts' root. A name may hold a `/`, so each is looked for where it would be. */
+function declaredLoginEntries(home: string): DenyEntry[] {
+  return declaredAgents().agents.flatMap((a) => {
+    const account = a.account
+    if (account === undefined) return []
+    const root = `${home}/${declaredAccountRoot(a)}`
+    const folders = [...(account.pcDir !== undefined ? [`${home}/${slashed(account.pcDir)}`] : []), ...entriesOf(root, onDisk).filter((e) => e.isDirectory()).map((e) => `${root}/${e.name}`)]
+    return folders.flatMap((dir) => [
+      ...account.secretFiles.map((f): DenyEntry => ({ path: `${dir}/${slashed(f)}`, kind: 'file' })),
+      ...account.secretDirs.map((f): DenyEntry => ({ path: `${dir}/${slashed(f)}`, kind: 'folder' }))
+    ]).filter((e) => existsSync(e.path))
+  })
+}
+
+function builtInLoginEntries(home: string, homeDir: string, env: Record<string, string | undefined>, platform: NodeJS.Platform): DenyEntry[] {
   return Object.values(HOME_AGENTS).flatMap(({ root, pcDir, secretFiles, secretDirs, inHermesRoot }) => {
     const top = inHermesRoot ? slashed(hermesRootOf(env, homeDir, platform)) : `${home}/${pcDir}`
     const accounts = inHermesRoot ? `${top}/profiles` : `${home}/${root}`

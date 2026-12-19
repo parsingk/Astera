@@ -99,9 +99,22 @@ export function subscribeDeclaredAgents(listener: () => void): () => void {
   return () => void listeners.delete(listener)
 }
 
+/** The folder in the home folder each declared agent's accounts are under: `<root>/<plugin folder>+<agent id>`. */
+export const DECLARED_ACCOUNTS_ROOT = '.astera-agent-accounts'
+
+/** Why the account registration `r` of `a` cannot start: a variable of it names a folder of `a`'s accounts, and `a` no
+ *  longer declares accounts under that variable (an update took its `account` away, or renamed `homeEnv`). Such an account
+ *  must not start on the PC's own sign-in instead. Null for any other registration. */
+export function declaredAccountRefusal(r: { name: string; env?: ReadonlyArray<{ name: string; secret: boolean; value?: string }> }, a: DeclaredAgent): string | null {
+  const mark = `/${DECLARED_ACCOUNTS_ROOT}/${a.plugin.folder}+${a.id}/`.toLowerCase()
+  const own = (r.env ?? []).find((v) => !v.secret && typeof v.value === 'string' && `${v.value.replace(/\\/g, '/')}/`.toLowerCase().includes(mark))
+  if (own === undefined || own.name === a.account?.homeEnv) return null
+  return `${r.name} is an account of ${a.name}, and ${a.plugin.displayName} no longer gives it accounts`
+}
+
 /** The declared agent a registration starts on `side`, or why it cannot, each case in its own words. */
 export function declaredStartOf(
-  r: { plugin?: string; name: string },
+  r: { plugin?: string; name: string; env?: ReadonlyArray<{ name: string; secret: boolean; value?: string }> },
   side: 'acp' | 'terminal'
 ): { ok: true; agent: DeclaredAgent } | { ok: false; error: string; code: 'PLUGIN_AGENT_UNAVAILABLE' } {
   const no = (error: string) => ({ ok: false as const, error, code: 'PLUGIN_AGENT_UNAVAILABLE' as const })
@@ -116,5 +129,7 @@ export function declaredStartOf(
   if (!agent) return no(`${r.name} comes from ${plugin.displayName}, which no longer adds an agent ${agentId}`)
   if (agent.dormant) return no(`${r.name} cannot start: ${agent.dormant.reason}`)
   if (agent[side] === undefined) return no(`${r.name} has no ${side === 'acp' ? 'chat' : 'terminal'} side in ${plugin.displayName}`)
+  const account = declaredAccountRefusal(r, agent)
+  if (account !== null) return no(account)
   return { ok: true, agent }
 }

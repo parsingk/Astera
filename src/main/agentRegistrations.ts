@@ -55,7 +55,7 @@ export interface AgentRegistrations {
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** Why the declared agent `key` cannot be registered now, in the words Settings › Agents shows; null when it can. */
-function declaredRefusal(key: string): Message | null {
+export function declaredRefusal(key: string): Message | null {
   const list = declaredAgents()
   if (!list.read) return { key: 'agentList.declared.notRead' }
   const pluginId = key.includes(':') ? key.slice(0, key.indexOf(':')) : key

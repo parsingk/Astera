@@ -1386,10 +1386,16 @@ export interface ExplorerFolder {
 /** A new account of an agent that is no Claude or Codex. `dir` absent: a folder of its own is made; null: the sign-in the
  *  agent has on this PC; else an account folder `candidates` listed. `copySettings`: with the PC login's settings, for a new
  *  folder. */
-export interface AgentAccountInput { preset: AccountPreset; label: string; dir?: string | null; copySettings?: boolean }
+/** A built-in agent's account, or a declared agent's (`plugin`: its key; provider plugin SDK D2), which copies no settings. */
+export type AgentAccountInput =
+  | { preset: AccountPreset; label: string; dir?: string | null; copySettings?: boolean }
+  | { plugin: string; label: string; dir?: string | null }
 /** A sign-in on this PC no account has. `loggedIn` null: it is not known. `removed`: a person took it out of the list
  *  before. */
-export interface AgentCandidate { preset: AccountPreset; dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean }
+export type AgentCandidate = { dir: string | null; path: string; label: string; loggedIn: boolean | null; removed: boolean } & (
+  | { preset: AccountPreset; plugin?: undefined }
+  | { plugin: string; preset?: undefined }
+)
 /** `who`: an Antigravity account's email, a Copilot account's GitHub user. */
 export interface AgentSignIn { loggedIn: boolean; who: string | null }
 

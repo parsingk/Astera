@@ -4,7 +4,7 @@
 // Signing in is the person's own step in a session's terminal; nothing here reads a sign-in, and `agy logout` runs only for
 // the PC's own.
 import { execFile } from 'node:child_process'
-import { existsSync, promises as fs, readdirSync } from 'node:fs'
+import { existsSync, promises as fs, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { slugify, uniqueDir } from '../core/accounts/registry'
 import { syncAgySettings, syncHomeSettings } from '../core/accounts/settingsSync'
@@ -26,11 +26,20 @@ import {
   MAX_EXTERNAL_REVIEWERS, MAX_REVIEWER_NAME, newExternalReviewerId, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type ReviewerSettings
 } from '../core/settings/externalReviewers'
 import type { AgentAccountInput, AgentCandidate, AgentSignIn } from '../core/types'
+import { declaredAgentOf, declaredAgents, declaredStartOf, type DeclaredAgent } from '../core/agents/declared'
+import { declaredAccountFields, declaredAccountRoot, declaredSignedIn } from '../core/agents/declaredAccount'
+import { declaredCommandOf } from '../core/agents/declaredStart'
+import { DECLARED_AGENT_KEY } from '../core/agents/declaredKey'
+import { declaredRefusal } from './agentRegistrations'
+
+/** A declared agent's key (`<plugin id>:<agent id>`), by which its PC login is remembered as taken out. */
+type DeclaredKey = string
 
 type Env = Record<string, string | undefined>
 type Answer = { ok: true } | { ok: false; message: Message }
-/** The agents whose account signs in from a terminal tab of its own, which says whose it is. */
-export type SignInTerminalAgent = 'deepseek-harness' | 'hermes'
+/** The agents whose account signs in from a terminal tab of its own, which says whose it is: DeepSeek's and Hermes's, or a
+ *  declared agent's by its plugin key (provider plugin SDK D2). */
+export type SignInTerminalAgent = 'deepseek-harness' | 'hermes' | (string & {})
 export interface AgentRun { code: number | null; out: string; err: string }
 
 export interface AgentAccountStore {
@@ -77,7 +86,7 @@ export interface AgentAccountsDeps {
   hostCannot(preset: AccountPreset, ownFolder: boolean, before: number): boolean
   /** Whether the person took an agent's PC login out of the list, so it is not offered by itself again. A folder left under
    *  the accounts' root needs no such record: it is there because it was an account (core/accounts/suggest.ts). */
-  pcLoginDismissed: { get(preset: AccountPreset): boolean; set(preset: AccountPreset, v: boolean): Promise<void> }
+  pcLoginDismissed: { get(kind: AccountPreset | DeclaredKey): boolean; set(kind: AccountPreset | DeclaredKey, v: boolean): Promise<void> }
   newId?: () => string
   /** The accounts changed: History has other folders to read. */
   onChanged(): void
@@ -118,6 +127,12 @@ export async function runAgent(command: string, args: string[], env: Env): Promi
 /** What agentAccounts.add is given, as the renderer sends it. */
 export function agentAccountInputOf(v: unknown): AgentAccountInput {
   const o = v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  // A declared agent's (provider plugin SDK D2)
+  if (o.plugin !== undefined) {
+    if (typeof o.plugin !== 'string' || !DECLARED_AGENT_KEY.test(o.plugin) || typeof o.label !== 'string' || !(o.dir === undefined || o.dir === null || typeof o.dir === 'string'))
+      throw new Error('INVALID_AGENT_ACCOUNT: an account of a declared agent is { plugin, label, dir? }')
+    return { plugin: o.plugin, label: o.label, ...(o.dir !== undefined ? { dir: o.dir } : {}) }
+  }
   const preset = ACCOUNT_PRESETS.find((p) => p === o.preset)
   if (preset === undefined || typeof o.label !== 'string' || !(o.dir === undefined || o.dir === null || typeof o.dir === 'string'))
     throw new Error('INVALID_AGENT_ACCOUNT: an account is { preset, label, dir?, copySettings? }')
@@ -239,6 +254,13 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
       const a = answers[i]
       if (a !== null) states[r.id] = a
     })
+    // A declared agent's account is signed in by the file its plugin names (provider plugin SDK D2)
+    for (const r of d.settings().reviewers) {
+      const a = r.hidden === true || r.plugin === undefined ? undefined : declaredAgentOf(r.plugin)
+      if (a?.account === undefined || (await d.envOf(r).catch(() => null)) === null) continue
+      const answer = declaredSignInOf(a, accountDirOf(r))
+      if (answer !== null) states[r.id] = answer
+    }
     const who = new Map(Object.entries(states).flatMap(([id, s]) => (s.who !== null ? [[id, s.who] as const] : [])))
     const before = d.settings()
     if (namedBySignIn(before, who) === before) return { states, renamed: false }
@@ -248,7 +270,7 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
   let reading: ReturnType<typeof readSignIn> | null = null
 
   /** A record that cannot be written undoes nothing: the list is saved already, and the PC login is at worst offered again. */
-  const keepDismissed = async (preset: AccountPreset, v: boolean): Promise<void> => {
+  const keepDismissed = async (preset: AccountPreset | DeclaredKey, v: boolean): Promise<void> => {
     if (d.pcLoginDismissed.get(preset) === v) return
     await d.pcLoginDismissed.set(preset, v).catch((e) => d.log(`agent accounts: whether the PC login was taken out could not be saved (${messageOf(e)})`))
   }
@@ -256,7 +278,7 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
   // One at a time: two adds of one nickname would find the same folder free
   let adding: Promise<unknown> = Promise.resolve()
 
-  const add = async (input: AgentAccountInput): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }> => {
+  const add = async (input: Extract<AgentAccountInput, { preset: AccountPreset }>): Promise<{ ok: true; id: string; warning?: Message } | { ok: false; message: Message }> => {
     const { preset } = input
     const agent = DETECTED_NAME[preset]
     const name = input.label.trim()
@@ -351,16 +373,145 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     return out
   }
 
+  // A declared agent's accounts (provider plugin SDK D2): folders under its root of declared accounts in the home folder,
+  // its PC folder where its plugin names one, signed in by the files its plugin names. Nobody is signed out of one
+  const homePath = (rel: string): string => path.join(d.homedir, ...rel.split('/'))
+  const declaredPcDir = (a: DeclaredAgent): string | null => (a.account?.pcDir === undefined ? null : homePath(a.account.pcDir))
+  const sizeIn = (dir: string) => (file: string): number | null => {
+    try {
+      return statSync(path.join(dir, ...file.split('/'))).size
+    } catch {
+      return null
+    }
+  }
+  /** Who is signed in to the folder `dir` (null: the PC's own); null when that is not known. The PC's own may also run on a
+   *  key of the environment, which its folder does not say. */
+  const declaredSignInOf = (a: DeclaredAgent, dir: string | null): AgentSignIn | null => {
+    const at = dir ?? declaredPcDir(a)
+    const loggedIn = at === null ? null : declaredSignedIn(a, sizeIn(at))
+    return loggedIn === null || (!loggedIn && dir === null) ? null : { loggedIn, who: null }
+  }
+  const declaredFoldersLeft = (a: DeclaredAgent): string[] => {
+    const root = homePath(declaredAccountRoot(a))
+    try {
+      return readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(root, e.name))
+    } catch {
+      return [] // no account folder yet
+    }
+  }
+  const declaredPcLoginIn = (s: ReviewerSettings, key: string): ExternalReviewer | undefined => {
+    const all = s.reviewers.filter((r) => r.plugin === key && isPcLogin(r))
+    return all.find((r) => r.hidden !== true) ?? all[0]
+  }
+  const declaredHasDir = (s: ReviewerSettings, key: string, dir: string): ExternalReviewer | undefined =>
+    s.reviewers.find((r) => {
+      const own = r.plugin === key ? accountDirOf(r) : null
+      return own !== null && comparablePath(own) === comparablePath(dir)
+    })
+
+  const addDeclared = async (input: Extract<AgentAccountInput, { plugin: string }>): Promise<{ ok: true; id: string } | { ok: false; message: Message }> => {
+    const key = input.plugin
+    const refused = declaredRefusal(key)
+    if (refused !== null) return { ok: false, message: refused }
+    const a = declaredAgentOf(key) as DeclaredAgent
+    if (a.account === undefined) return raw(`${a.name} has no accounts of its own: it runs on this PC's sign-in`)
+    const name = input.label.trim()
+    if (name === '') return raw('an account needs a name')
+    if (name.length > MAX_REVIEWER_NAME) return { ok: false, message: { key: 'account.agent.nameTooLong', params: { max: MAX_REVIEWER_NAME } } }
+    const inList = (s: ReviewerSettings): ExternalReviewer | undefined =>
+      input.dir === undefined ? undefined : input.dir === null ? declaredPcLoginIn(s, key) : declaredHasDir(s, key, input.dir)
+    const now = d.settings()
+    const known = inList(now)
+    if (known === undefined && now.reviewers.length >= MAX_EXTERNAL_REVIEWERS)
+      return { ok: false, message: { key: 'settings.reviewer.limit', params: { max: MAX_EXTERNAL_REVIEWERS } } }
+    let dir = input.dir ?? null
+    if (dir !== null && known === undefined) {
+      const given = comparablePath(dir)
+      if (!declaredFoldersLeft(a).some((f) => comparablePath(f) === given)) return raw(`not an account folder of ${a.name}: ${dir}`)
+    }
+    const fresh = input.dir === undefined
+    if (fresh) {
+      dir = await uniqueDir(homePath(declaredAccountRoot(a)), slugify(name))
+      await fs.mkdir(dir, { recursive: true })
+    }
+    let id = ''
+    try {
+      const saved = await d.change((s) => {
+        const old = dir === null ? declaredPcLoginIn(s, key) : declaredHasDir(s, key, dir)
+        id = old?.id ?? newId()
+        const r: ExternalReviewer = { id, name, command: '', args: [], plugin: key, source: 'detected', ...(dir !== null ? declaredAccountFields(a, dir) : {}) }
+        if (old === undefined) return { next: { ...s, reviewers: [...s.reviewers, r] }, confirm: [id] }
+        const { hidden: _hidden, ...shown } = old
+        return { next: { ...s, reviewers: s.reviewers.map((x) => (x.id === id ? { ...shown, name } : x)) }, confirm: canonicalOf(old) === canonicalOf(r) ? [id] : [] }
+      })
+      if (!saved.reviewers.some((r) => r.id === id)) throw new Error('the account could not be saved')
+    } catch (e) {
+      if (fresh && dir !== null) await fs.rmdir(dir).catch(() => undefined)
+      return raw(messageOf(e))
+    }
+    if (dir === null) await keepDismissed(key, false)
+    d.onChanged()
+    return { ok: true, id }
+  }
+
+  const declaredCandidatesOf = (a: DeclaredAgent, withRemoved: boolean): AgentCandidate[] => {
+    if (a.account === undefined || a.dormant !== null) return []
+    const s = d.settings()
+    const out: AgentCandidate[] = []
+    const pcDir = declaredPcDir(a)
+    const pc = declaredPcLoginIn(s, a.key)
+    const removed = pc?.hidden === true || d.pcLoginDismissed.get(a.key)
+    if (pcDir !== null && existsSync(pcDir) && (pc === undefined || pc.hidden === true) && (withRemoved || !removed))
+      out.push({ plugin: a.key, dir: null, path: pcDir, label: a.name, loggedIn: declaredSignInOf(a, null)?.loggedIn ?? null, removed })
+    if (!withRemoved) return out
+    for (const dir of declaredFoldersLeft(a).filter((f) => declaredHasDir(s, a.key, f) === undefined))
+      out.push({ plugin: a.key, dir, path: dir, label: path.basename(dir), loggedIn: declaredSignInOf(a, dir)?.loggedIn ?? null, removed: true })
+    return out
+  }
+
+  /** Takes a declared agent's registration out, its plugin there or not; its folder stays. */
+  const removeDeclared = async (r: ExternalReviewer): Promise<{ ok: boolean; titles: string[] }> => {
+    const users = await d.users()
+    if (users === 'unknown') return { ok: false, titles: [] }
+    const titles = users.filter((u) => u.agentId === r.id).map((u) => u.title)
+    if (titles.length > 0) return { ok: false, titles }
+    const pc = isPcLogin(r)
+    const saved = await d.change((s) => ({ next: { ...s, reviewers: s.reviewers.filter((x) => x.id !== r.id), reviewBy: s.reviewBy === r.id ? null : s.reviewBy } }))
+    if (pc && r.plugin !== undefined && declaredPcLoginIn(saved, r.plugin) === undefined) await keepDismissed(r.plugin, true)
+    d.onChanged()
+    return { ok: true, titles: [] }
+  }
+
+  /** A declared account's sign-in tab: the program its plugin declares and the words of its `signIn`, on its own folder
+   *  without what the agent reads before it; refused unless the plugin signs it in from a terminal now. */
+  const declaredSignInTerminal = async (r: ExternalReviewer): Promise<Awaited<ReturnType<AgentAccountStore['signInTerminal']>>> => {
+    const side = r.plugin !== undefined && declaredAgentOf(r.plugin)?.acp !== undefined ? 'acp' : 'terminal'
+    const start = declaredStartOf(r, side)
+    if (!start.ok) return raw(start.error)
+    const a = start.agent
+    const signIn = a.account?.signIn
+    if (signIn?.in !== 'terminal') return raw(`${r.name} does not sign in from a terminal tab`)
+    if ((await d.envOf(r)) === null) return { ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: a.name } } }
+    const line = declaredCommandOf(a, side, process.platform)
+    const env: Record<string, string | null> = { ...line.env }
+    const dir = accountDirOf(r)
+    if (dir !== null) {
+      for (const name of (a.account as NonNullable<DeclaredAgent['account']>).clearEnv) env[name] = null
+      env[(a.account as NonNullable<DeclaredAgent['account']>).homeEnv] = dir
+    }
+    return { ok: true, program: line.command, args: [...(a.script !== undefined ? [line.args[0]] : []), ...signIn.args], env, label: r.name, badge: a.key }
+  }
+
   return {
     add: (input) => {
-      const run = adding.then(() => add(input))
+      const run = adding.then(() => ('plugin' in input ? addDeclared(input) : add(input)))
       adding = run.catch(() => undefined)
       return run
     },
 
     async candidates(withRemoved) {
       const each = await Promise.all(ACCOUNT_PRESETS.map((preset) => candidatesOf(preset, withRemoved)))
-      return each.flat()
+      return [...each.flat(), ...declaredAgents().agents.flatMap((a) => declaredCandidatesOf(a, withRemoved))]
     },
 
     signIn() {
@@ -369,6 +520,8 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     },
 
     async remove(id, logout) {
+      const declared = d.settings().reviewers.find((x) => x.id === id && x.plugin !== undefined)
+      if (declared !== undefined) return removeDeclared(declared)
       const { r, preset } = accountOf(id)
       const signOut = logout ? kinds[preset].signOut : undefined
       const users = await d.users()
@@ -384,6 +537,8 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     },
 
     async signInTerminal(id) {
+      const declared = d.settings().reviewers.find((x) => x.id === id && x.plugin !== undefined)
+      if (declared !== undefined) return declaredSignInTerminal(declared)
       const { r, preset } = accountOf(id)
       if (preset !== 'deepseek-harness' && preset !== 'hermes') return raw(`${r.name} does not sign in from a terminal tab`)
       if ((await d.envOf(r)) === null) return { ok: false, message: { key: 'account.signIn.unconfirmed', params: { agent: DETECTED_NAME[preset] } } }

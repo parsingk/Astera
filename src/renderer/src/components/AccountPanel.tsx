@@ -138,7 +138,7 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
       if (isAuto && candidates.length + own.length === 0) return // the automatic trigger only opens when there are candidates
       setDetectItems([
         ...candidates.map((c) => ({ path: c.configDir, loggedIn: c.loggedIn, label: c.suggestedLabel, selected: true, kind: c.provider })),
-        ...own.map((c) => ({ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: c.preset, dir: c.dir }))
+        ...own.flatMap((c) => (c.preset === undefined ? [] : [{ path: c.path, loggedIn: c.loggedIn, label: c.label, selected: !c.removed, kind: c.preset, dir: c.dir }]))
       ])
     } catch (err) {
       console.warn('Account auto-detection failed', err)

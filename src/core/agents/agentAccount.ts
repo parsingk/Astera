@@ -5,6 +5,8 @@ import { MAX_REVIEWER_NAME, presetOf, REVIEWER_PRESETS, type ExternalReviewer, t
 import { AGY_ACCOUNTS_ROOT, agyAccountDirOf, agyAccountFields } from './agyAccount'
 import { DETECTED_NAME } from './detect'
 import { HOME_AGENTS, HOME_PRESETS, homeDirOf, isHomePreset, type HomePreset } from './homeAgents'
+import { declaredAgentOf } from './declared'
+import { declaredAccountDirOf } from './declaredAccount'
 
 export type AccountPreset = 'antigravity' | HomePreset
 export const ACCOUNT_PRESETS: readonly AccountPreset[] = ['antigravity', ...HOME_PRESETS]
@@ -15,7 +17,7 @@ export const ACCOUNT_ROOT = Object.fromEntries(
   ACCOUNT_PRESETS.map((p) => [p, isHomePreset(p) ? HOME_AGENTS[p].root : AGY_ACCOUNTS_ROOT])
 ) as Record<AccountPreset, string>
 
-type Registered = Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env'>
+type Registered = Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'env' | 'plugin'>
 
 /** What a registration of the account in `dir` starts its agent with. */
 export const accountFields = (preset: AccountPreset, dir: string): Pick<ExternalReviewer, 'args' | 'env'> =>
@@ -25,12 +27,15 @@ export const accountFields = (preset: AccountPreset, dir: string): Pick<External
 
 /** The folder a registration's agent runs on; null for one on the PC's own, and for an agent without accounts. */
 export function accountDirOf(r: Registered): string | null {
+  if (r.plugin !== undefined) return declaredAccountDirOf(r)
   const preset = presetOf(r)
   return preset === 'antigravity' ? agyAccountDirOf(r) : isHomePreset(preset) ? homeDirOf(preset, r) : null
 }
 
 /** Whether a registration is the sign-in its agent has on this PC, outside Astera too. */
-export const isPcLogin = (r: Registered): boolean => isAccountPreset(presetOf(r)) && accountDirOf(r) === null
+export const isPcLogin = (r: Registered): boolean =>
+  // A declared agent's, when its plugin declares accounts (provider plugin SDK D2); one that declares none has no PC login row
+  r.plugin !== undefined ? declaredAgentOf(r.plugin)?.account !== undefined && accountDirOf(r) === null : isAccountPreset(presetOf(r)) && accountDirOf(r) === null
 
 /** Whether an agent of that kind signs in from a sign-in tab of its own the app opens for an account
  *  (agentAccounts.signInTerminal): DeepSeek's `dsh web`, Hermes's `hermes model`, as Orca does. */
@@ -47,7 +52,14 @@ const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-b
 /** What a person does about a sign-in the agent `r` asks for, in English for a Task's record. An account signs in from a
  *  session of its own: its CLI typed in any other terminal signs in the PC's. DeepSeek's with `dsh web`, in the sign-in tab
  *  the app opens for that account (agentAccounts.signInTerminal), as Orca does. */
-export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): string => {
+export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>): string => {
+  // A declared agent signs in as its plugin declares (provider plugin SDK D2)
+  const declared = r.plugin !== undefined ? declaredAgentOf(r.plugin) : undefined
+  const signIn = declared?.account?.signIn
+  if (declared !== undefined && signIn?.in === 'terminal')
+    return `Run \`${[declared.command ?? declared.name, ...signIn.args].join(' ')}\` in a terminal with that account in Astera and sign in there first.`
+  if (declared !== undefined && signIn?.in === 'session') return 'Open a terminal session with it in Astera and sign in there first.'
+  if (r.plugin !== undefined) return "Sign in with that agent's own CLI in a terminal first."
   const preset = presetOf(r)
   if (preset === 'deepseek-harness') return 'Run `dsh web` in a terminal with that account in Astera and sign in there first.'
   if (preset === 'hermes') return 'Run `hermes model` in a terminal with that account in Astera and sign in there first.'
