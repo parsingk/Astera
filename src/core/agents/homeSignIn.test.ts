@@ -27,11 +27,19 @@ describe('homeOf', () => {
     expect(homeOf('deepseek-harness', { DSH_HOME: '/d' }, '/h/me')).toBe('/d')
     expect(homeOf('kimi', { KIMI_CODE_HOME: '/k' }, '/h/me', '/h/me/.kimi-accounts/work')).toBe('/h/me/.kimi-accounts/work')
   })
+
+  // Hermes's is where Hermes itself runs (hermesHome.ts): HERMES_HOME, else the profile its root says is in use, else the root
+  it('is Hermes’s own folder, an account’s profile or what HERMES_HOME names', () => {
+    expect(homeOf('hermes', { LOCALAPPDATA: 'C:\\L' }, 'C:\\Users\\me', null, 'win32')).toBe('C:\\L\\hermes')
+    expect(homeOf('hermes', {}, '/home/me', null, 'linux')).toBe('/home/me/.hermes')
+    expect(homeOf('hermes', { HERMES_HOME: 'D:\\h\\profiles\\work' }, 'C:\\Users\\me', null, 'win32')).toBe('D:\\h\\profiles\\work')
+    expect(homeOf('hermes', {}, 'C:\\Users\\me', 'C:\\L\\hermes\\profiles\\astera-work', 'win32')).toBe('C:\\L\\hermes\\profiles\\astera-work')
+  })
 })
 
 describe('homeSignInOf', () => {
   it('a folder nothing was written to is signed out', async () => {
-    for (const preset of ['grok', 'kimi', 'qwen', 'pi', 'deepseek-harness'] as const) {
+    for (const preset of ['grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes'] as const) {
       expect(await homeSignInOf(preset, dir), preset).toBe(false)
       expect(await homeSignInOf(preset, path.join(dir, 'missing')), preset).toBe(false)
     }
@@ -90,6 +98,23 @@ describe('homeSignInOf', () => {
     await put('.credentials.yaml', 'refs:\n  X: y\n')
     expect(await homeSignInOf('deepseek-harness', dir)).toBe(true)
   })
+  // `hermes model` writes the provider it signed in to into config.yaml; its keys go to .env and auth.json, which are not read
+  it('Hermes is signed in once its config names a provider; `auto` leaves it to the keys it finds, so nobody can say', async () => {
+    expect(await homeSignInOf('hermes', dir)).toBe(false)
+    await put('config.yaml', 'model:\n  default: m\n')
+    expect(await homeSignInOf('hermes', dir)).toBe(false)
+    await put('config.yaml', "model:\n  provider: ''\n")
+    expect(await homeSignInOf('hermes', dir)).toBe(false)
+    await put('config.yaml', 'model: [unclosed\n')
+    expect(await homeSignInOf('hermes', dir)).toBe(false)
+    await put('config.yaml', 'model:\n  provider: "auto"\n')
+    expect(await homeSignInOf('hermes', dir)).toBeNull()
+    await put('config.yaml', 'model:\n  provider: custom\n  base_url: http://127.0.0.1:1/v1\n  default: m\n')
+    expect(await homeSignInOf('hermes', dir)).toBe(true)
+    await put('config.yaml', 'model:\n  provider: nous\n')
+    expect(await homeSignInOf('hermes', dir)).toBe(true)
+  })
+
   it('an empty .credentials.yaml is no sign-in', async () => {
     await put('.credentials.yaml', '')
     expect(await homeSignInOf('deepseek-harness', dir)).toBe(false)

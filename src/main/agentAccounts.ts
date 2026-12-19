@@ -14,6 +14,7 @@ import { AGY_LOGIN_MIN_VERSION, AGY_SIGN_IN_DIR, agyDirFlag, agyEmailOf, isAgySi
 import { copilotLoginOf } from '../core/agents/copilotSignIn'
 import { DETECTED_NAME } from '../core/agents/detect'
 import { dshTuiBeside } from '../core/agents/dshTui'
+import { HERMES_PROFILE_PREFIX, hermesProfileName, hermesRootOf, isAsteraProfile } from '../core/agents/hermesHome'
 import { HOME_AGENTS, HOME_PRESETS, type HomePreset } from '../core/agents/homeAgents'
 import { homeOf, homeSignInOf } from '../core/agents/homeSignIn'
 import { canonicalOf } from '../core/agents/trustView'
@@ -171,7 +172,9 @@ function homeKind(d: AgentAccountsDeps, preset: HomePreset): AccountKind {
 export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
   const newId = d.newId ?? newExternalReviewerId
   const kinds = { antigravity: antigravityKind(d), ...Object.fromEntries(HOME_PRESETS.map((p) => [p, homeKind(d, p)])) } as Record<AccountPreset, AccountKind>
-  const rootOf = (preset: AccountPreset): string => path.join(d.homedir, ACCOUNT_ROOT[preset])
+  // A Hermes account is a profile in the root of the Hermes this PC runs (hermesHome.ts), the others' a folder in the home one
+  const rootOf = (preset: AccountPreset): string =>
+    preset === 'hermes' ? path.join(hermesRootOf(d.baseEnv(), d.homedir, process.platform), 'profiles') : path.join(d.homedir, ACCOUNT_ROOT[preset])
   const presetOfAccount = (r: ExternalReviewer): AccountPreset | null => {
     const preset = presetOf(r)
     return isAccountPreset(preset) ? preset : null
@@ -199,7 +202,10 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
   const foldersLeft = (preset: AccountPreset): string[] => {
     const root = rootOf(preset)
     try {
-      return readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(root, e.name))
+      // Every other profile of a Hermes root is the person's own
+      return readdirSync(root, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && (preset !== 'hermes' || isAsteraProfile(e.name)))
+        .map((e) => path.join(root, e.name))
     } catch {
       return [] // no account folder yet
     }
@@ -271,7 +277,7 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     }
     const fresh = input.dir === undefined
     if (fresh) {
-      dir = await uniqueDir(rootOf(preset), slugify(name))
+      dir = await uniqueDir(rootOf(preset), preset === 'hermes' ? hermesProfileName(name) : slugify(name))
       await fs.mkdir(dir, { recursive: true })
     }
 
@@ -330,7 +336,8 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     if (!withRemoved) return out
     const left = foldersLeft(preset).filter((dir) => hasDir(s, preset, dir) === undefined)
     const asked = await Promise.all(left.map(ask))
-    left.forEach((dir, i) => out.push({ preset, dir, path: dir, label: path.basename(dir), loggedIn: asked[i]?.loggedIn ?? null, removed: true }))
+    const labelOf = (dir: string): string => (preset === 'hermes' ? path.basename(dir).slice(HERMES_PROFILE_PREFIX.length) : path.basename(dir))
+    left.forEach((dir, i) => out.push({ preset, dir, path: dir, label: labelOf(dir), loggedIn: asked[i]?.loggedIn ?? null, removed: true }))
     return out
   }
 

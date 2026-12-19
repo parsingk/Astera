@@ -5,6 +5,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { AGY_ACCOUNTS_ROOT, AGY_SIGN_IN_DIR, isAgySignInFile } from '../agents/agyAccount'
+import { hermesRootOf } from '../agents/hermesHome'
 import { HOME_AGENTS } from '../agents/homeAgents'
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -129,12 +130,14 @@ export function agyLoginEntries(homeDir: string): DenyEntry[] {
 }
 
 /** What the agents of homeAgents.ts keep of their sign-ins and keys, as agyLoginEntries names agy's: the ones there now in
- *  the PC's own folder of each and in each of its account folders. */
-export function homeLoginEntries(homeDir: string): DenyEntry[] {
+ *  the PC's own folder of each and in each of its account folders. Hermes's are its root and every profile in it, the
+ *  person's own ones too, wherever the environment has Hermes keep them. */
+export function homeLoginEntries(homeDir: string, env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): DenyEntry[] {
   const home = slashed(homeDir)
-  return Object.values(HOME_AGENTS).flatMap(({ root, pcDir, secretFiles, secretDirs }) => {
-    const accounts = `${home}/${root}`
-    const folders = [`${home}/${pcDir}`, ...entriesOf(accounts, onDisk).filter((e) => e.isDirectory()).map((e) => `${accounts}/${e.name}`)]
+  return Object.values(HOME_AGENTS).flatMap(({ root, pcDir, secretFiles, secretDirs, inHermesRoot }) => {
+    const top = inHermesRoot ? slashed(hermesRootOf(env, homeDir, platform)) : `${home}/${pcDir}`
+    const accounts = inHermesRoot ? `${top}/profiles` : `${home}/${root}`
+    const folders = [top, ...entriesOf(accounts, onDisk).filter((e) => e.isDirectory()).map((e) => `${accounts}/${e.name}`)]
     return folders.flatMap((dir) =>
       entriesOf(dir, onDisk).flatMap((e): DenyEntry[] => {
         const folder = e.isDirectory()

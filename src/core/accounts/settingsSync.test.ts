@@ -527,7 +527,9 @@ describe('syncHomeSettings', () => {
     ['qwen', ['QWEN.md', 'settings.json', 'skills/a/SKILL.md', 'agents/r.md', 'commands/c.md'], ['oauth_creds.json', '.env', 'trustedFolders.json', 'projects/x/chats/a.jsonl']],
     ['pi', ['AGENTS.md', 'settings.json', 'skills/a/SKILL.md', 'extensions/e.ts', 'prompts/p.md', 'themes/t.json'], ['auth.json', 'models.json', 'trust.json', 'mcp-auth.json', 'sessions/x/a.jsonl']],
     // A profile's cordis.patch.yml names the person's own providers, an apiKey among them as in Pi's models.json
-    ['deepseek-harness', ['AGENTS.md', 'skills/a/SKILL.md'], ['.credentials.yaml', '.env', '.anonymous-user-id', 'profiles/acp/cordis.patch.yml', 'profiles/dsh-tui/node_modules/x/package.json', 'storages/workspace.json', 'sessions/--x--/a/session.v4.jsonl.zstd']]
+    ['deepseek-harness', ['AGENTS.md', 'skills/a/SKILL.md'], ['.credentials.yaml', '.env', '.anonymous-user-id', 'profiles/acp/cordis.patch.yml', 'profiles/dsh-tui/node_modules/x/package.json', 'storages/workspace.json', 'sessions/--x--/a/session.v4.jsonl.zstd']],
+    // Hermes's personality, memories and skills; its config.yaml names a provider and may hold a key, so a sign-in would follow it
+    ['hermes', ['SOUL.md', 'memories/MEMORY.md', 'memories/USER.md', 'skills/a/SKILL.md'], ['config.yaml', '.env', 'auth.json', '.anthropic_oauth.json', 'state.db', 'sessions/x.json', 'active_profile', 'profiles/work/config.yaml', 'memories/notes.md']]
   ] as const)('%s: its settings, instructions and personal content, and none of its sign-in, keys, trust or conversations', async (preset, copied, left) => {
     const src = path.join(home, 'pc')
     for (const f of [...copied, ...left]) {

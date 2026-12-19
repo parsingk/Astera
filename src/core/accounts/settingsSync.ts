@@ -214,7 +214,7 @@ const AGY_SETTINGS: AgentSettingsFiles = {
 
 /** Not the file that holds a sign-in, a key or the folders an account trusts, nor the approvals given in one: Copilot's
  *  config.json and permissions-config.json, Grok's and Kimi's config.toml, Pi's models.json, DeepSeek Harness's profiles (their
- *  cordis.patch.yml names the person's own providers, a key among them). Qwen keeps all in one file. Nor where
+ *  cordis.patch.yml names the person's own providers, a key among them), Hermes's config.yaml. Qwen keeps all in one file. Nor where
  *  the PC has its conversations kept: an account's are in its own folder. */
 const HOME_SETTINGS: Record<HomePreset, AgentSettingsFiles> = {
   copilot: {
@@ -227,7 +227,9 @@ const HOME_SETTINGS: Record<HomePreset, AgentSettingsFiles> = {
   qwen: { json: [{ file: 'settings.json', keep: ['security', 'env', 'modelProviders', 'model', 'channels', 'experimental', 'advanced.runtimeOutputDir'] }], text: ['QWEN.md'], dirs: ['skills', 'agents', 'commands'] },
   pi: { json: [{ file: 'settings.json', keep: ['sessionDir'] }, { file: 'mcp.json' }, { file: 'keybindings.json' }], text: ['AGENTS.md'], dirs: ['skills', 'extensions', 'prompts', 'themes'] },
   // Its instructions and skills (dsh-agent-instructions and dsh-skill-filesystem READMEs)
-  'deepseek-harness': { json: [], text: ['AGENTS.md'], dirs: ['skills'] }
+  'deepseek-harness': { json: [], text: ['AGENTS.md'], dirs: ['skills'] },
+  // Its personality, its two memory files and its skills (Hermes 1.0.7); config.yaml names the provider signed in to
+  hermes: { json: [], text: ['SOUL.md', 'memories/MEMORY.md', 'memories/USER.md'], dirs: ['skills'] }
 }
 
 /** Copies the PC's settings of an agent into an account's own folder (main/agentAccounts.ts), as the two imports above do:
@@ -265,6 +267,7 @@ async function syncAgentSettings(files: AgentSettingsFiles, srcDir: string, targ
     }
     const targetFile = path.join(targetDir, file)
     await fs.copyFile(targetFile, targetFile + '.bak').catch(() => {}) // ignored when the target is absent
+    await fs.mkdir(path.dirname(targetFile), { recursive: true })
     await fs.writeFile(targetFile, text, 'utf8')
     copied = true
   }

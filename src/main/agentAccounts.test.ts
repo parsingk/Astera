@@ -403,7 +403,7 @@ describe('the folders History reads', () => {
     await fs.mkdir(b, { recursive: true })
     const elsewhere = path.join(home, 'elsewhere')
     current = { reviewers: [pc, { ...pc, id: 'ext_00000003', ...agyAccountFields(a) }, { ...pc, id: 'ext_00000004', ...agyAccountFields(elsewhere) }], reviewBy: null }
-    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [], grok: [], kimi: [], qwen: [], pi: [], 'deepseek-harness': [] })
+    expect(make().accountDirs()).toEqual({ antigravity: [a, elsewhere, b], copilot: [], grok: [], kimi: [], qwen: [], pi: [], 'deepseek-harness': [], hermes: [] })
   })
 })
 
@@ -498,7 +498,7 @@ describe('Copilot accounts', () => {
     const dir = path.join(rootOf(), 'work')
     await fs.mkdir(dir, { recursive: true })
     current = { reviewers: [pcCopilot, work(dir)], reviewBy: null }
-    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir], grok: [], kimi: [], qwen: [], pi: [], 'deepseek-harness': [] })
+    expect(makeAll().accountDirs()).toEqual({ antigravity: [], copilot: [dir], grok: [], kimi: [], qwen: [], pi: [], 'deepseek-harness': [], hermes: [] })
     expect(accountDirOf(current.reviewers[0])).toBeNull()
   })
 })
@@ -545,5 +545,73 @@ describe.each<[AccountPreset, string, string, string, string, string]>([
     await signInAt(dir)
     expect(await p.remove('ext_aaaa0001', true)).toEqual({ ok: true, titles: [] })
     expect(await fs.readFile(path.join(dir, signInFile), 'utf8')).toBe(signedInText)
+  })
+})
+
+// Hermes Agent (spec 2026-12-19): an account is a profile of the person's own Hermes, <root>/profiles/astera-<name>. Here the
+// root is what HERMES_HOME names; Astera writes nothing of the person's own profiles or of the root's.
+describe('Hermes accounts', () => {
+  const program = path.resolve('/tools/hermes')
+  const hroot = (): string => path.join(home, 'hroot')
+  const profile = (name: string): string => path.join(hroot(), 'profiles', name)
+  const store = (o: Partial<AgentAccountsDeps> = {}) =>
+    makeAll({ command: async () => program, baseEnv: () => ({ HERMES_HOME: hroot() }), run: async () => { throw new Error('nothing is run') }, ...o })
+  const put = async (file: string, text: string): Promise<void> => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, text)
+  }
+
+  it('are profiles named astera- and the nickname, and leave the person’s own root and profiles as they were', async () => {
+    await put(path.join(hroot(), 'config.yaml'), 'model:\n  provider: nous\n')
+    await put(path.join(profile('work'), 'config.yaml'), 'model:\n  provider: custom\n')
+    const p = store()
+    expect(await p.add({ preset: 'hermes', label: 'Work Laptop!' })).toEqual({ ok: true, id: 'ext_aaaa0001' })
+    expect(current.reviewers[0]).toMatchObject({ command: program, args: ['acp'], preset: 'hermes', env: [{ name: 'HERMES_HOME', secret: false, value: profile('astera-work-laptop') }] })
+    expect((await fs.stat(profile('astera-work-laptop'))).isDirectory()).toBe(true)
+    expect(await fs.readFile(path.join(hroot(), 'config.yaml'), 'utf8')).toBe('model:\n  provider: nous\n')
+    expect(await fs.readdir(profile('work'))).toEqual(['config.yaml'])
+  })
+
+  it('never take a profile the person made under a name Astera would give: the nickname gets a number', async () => {
+    await fs.mkdir(profile('astera-x'), { recursive: true })
+    const p = store()
+    await p.add({ preset: 'hermes', label: 'x' })
+    expect(accountDirOf(current.reviewers[0])).toBe(profile('astera-x-2'))
+  })
+
+  it('name a nickname of no letters a profile takes astera-account, and a second one astera-account-2', async () => {
+    const p = store()
+    await p.add({ preset: 'hermes', label: '개인' })
+    await p.add({ preset: 'hermes', label: '업무' })
+    expect(current.reviewers.map((r) => accountDirOf(r))).toEqual([profile('astera-account'), profile('astera-account-2')])
+    expect(current.reviewers.map((r) => r.name)).toEqual(['개인', '업무'])
+  })
+
+  it('say they are signed in once their config names a provider', async () => {
+    const p = store()
+    await p.add({ preset: 'hermes', label: 'work' })
+    expect((await p.signIn()).states.ext_aaaa0001).toEqual({ loggedIn: false, who: null })
+    await put(path.join(profile('astera-work'), 'config.yaml'), 'model:\n  provider: openrouter\n')
+    expect((await p.signIn()).states.ext_aaaa0001).toEqual({ loggedIn: true, who: null })
+  })
+
+  it('offer the PC’s own Hermes, and of the profiles left only Astera’s, named without astera-', async () => {
+    await put(path.join(hroot(), 'config.yaml'), 'model:\n  provider: nous\n')
+    await fs.mkdir(profile('work'), { recursive: true })
+    await fs.mkdir(profile('astera-old'), { recursive: true })
+    await fs.mkdir(profile('.deleted'), { recursive: true })
+    const found = (await store().candidates(true)).filter((c) => c.preset === 'hermes')
+    expect(found).toEqual([
+      expect.objectContaining({ dir: null, path: hroot(), label: 'Hermes Agent', loggedIn: true }),
+      expect.objectContaining({ dir: profile('astera-old'), label: 'old', removed: true })
+    ])
+    expect(store().accountDirs().hermes).toEqual([profile('astera-old')])
+  })
+
+  it('are in the root Hermes uses on this PC when nothing names another', async () => {
+    const p = makeAll({ command: async () => program, baseEnv: () => ({ LOCALAPPDATA: path.join(home, 'L') }), run: async () => { throw new Error('nothing is run') } })
+    await p.add({ preset: 'hermes', label: 'w' })
+    const root = process.platform === 'win32' ? path.join(home, 'L', 'hermes') : path.join(home, '.hermes')
+    expect(accountDirOf(current.reviewers[0])).toBe(path.join(root, 'profiles', 'astera-w'))
   })
 })

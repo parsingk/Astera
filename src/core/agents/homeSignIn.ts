@@ -1,15 +1,20 @@
 // Where an agent of homeAgents.ts keeps its data, and whether that folder is signed in. Copilot says as whom too
-// (copilotSignIn.ts); Grok Build, Kimi Code, Qwen Code, Pi and DeepSeek Harness keep no name, so theirs is a yes or a no. Only whether a file
+// (copilotSignIn.ts); Grok Build, Kimi Code, Qwen Code, Pi, DeepSeek Harness and Hermes keep no name, so theirs is a yes or a no. Only whether a file
 // is there and has anything in it is looked at; no token is read out of one, and nothing is written.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { parseJsonc } from '../jsonc'
 import { readTomlObject } from '../providers/configWrite'
+import { hermesPcHomeOf } from './hermesHome'
 import { HOME_AGENTS, type HomePreset } from './homeAgents'
 
-/** The folder an agent keeps its data in: an account's own, else the one the environment names, else the PC's. */
-export function homeOf(preset: HomePreset, env: Record<string, string | undefined>, homedir: string, own?: string | null): string {
-  return own ?? (env[HOME_AGENTS[preset].env] || path.join(homedir, HOME_AGENTS[preset].pcDir))
+/** The folder an agent keeps its data in: an account's own, else the one the environment names, else the PC's. Hermes's PC
+ *  folder is the profile its root says is in use (hermesHome.ts). */
+export function homeOf(preset: HomePreset, env: Record<string, string | undefined>, homedir: string, own?: string | null, platform: NodeJS.Platform = process.platform): string {
+  if (own) return own
+  if (HOME_AGENTS[preset].inHermesRoot) return hermesPcHomeOf(env, homedir, platform)
+  return env[HOME_AGENTS[preset].env] || path.join(homedir, HOME_AGENTS[preset].pcDir)
 }
 
 type Obj = Record<string, unknown>
@@ -36,6 +41,12 @@ const authJson = async (dir: string): Promise<boolean> => some(await readObject(
 const tomlHas = async (dir: string, key: string): Promise<boolean> => some((await readObject(path.join(dir, 'config.toml'), readTomlObject))[key])
 
 const DSH_OWN_PROVIDER = /^\s*-\s*id:\s*['"]?llm-pi-ai['"]?\s*$/m
+
+/** The provider Hermes's config.yaml names, `hermes model` writing it; '' for none. */
+const hermesProvider = async (dir: string): Promise<string> => {
+  const { model } = await readObject(path.join(dir, 'config.yaml'), parseYaml)
+  return isObj(model) && typeof model.provider === 'string' ? model.provider.trim().toLowerCase() : ''
+}
 
 const SIGNS: Record<Exclude<HomePreset, 'copilot'>, Signs> = {
   grok: { signedIn: authJson, ownModels: (dir) => tomlHas(dir, 'model') },
@@ -65,6 +76,11 @@ const SIGNS: Record<Exclude<HomePreset, 'copilot'>, Signs> = {
       }
       return false
     }
+  },
+  // `auto` has Hermes pick from the keys it finds, which are not read here, so nobody can say (hermes_cli/runtime_provider.py)
+  hermes: {
+    signedIn: async (dir) => !['', 'auto'].includes(await hermesProvider(dir)),
+    ownModels: async (dir) => (await hermesProvider(dir)) === 'auto'
   }
 }
 

@@ -580,7 +580,7 @@ describe('homeLoginEntries', () => {
       const at = (p: string) => `${h.split(path.sep).join('/')}/${p}`
       for (const d of ['.copilot/mcp-oauth-config', '.copilot/session-state', '.copilot-accounts/work/mcp-secrets', '.copilot-accounts/new']) mkdirSync(path.join(h, d), { recursive: true })
       for (const f of ['.copilot/config.json', '.copilot/settings.json', '.copilot-accounts/work/config.json', '.copilot-accounts/work/providers.json']) writeFileSync(path.join(h, f), '{}')
-      expect(homeLoginEntries(h)).toEqual([
+      expect(homeLoginEntries(h, {})).toEqual([
         { path: at('.copilot/config.json'), kind: 'file' },
         { path: at('.copilot/mcp-oauth-config'), kind: 'folder' },
         { path: at('.copilot-accounts/work/config.json'), kind: 'file' },
@@ -608,13 +608,38 @@ describe('homeLoginEntries', () => {
         if (kind === 'file') writeFileSync(path.join(h, p), '{}')
       }
       const byPath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : 1)
-      expect([...homeLoginEntries(h)].sort(byPath)).toEqual(secrets.map(([p, kind]) => ({ path: at(p), kind })).sort(byPath))
+      expect([...homeLoginEntries(h, {})].sort(byPath)).toEqual(secrets.map(([p, kind]) => ({ path: at(p), kind })).sort(byPath))
+    } finally {
+      rmSync(h, { recursive: true, force: true })
+    }
+  })
+  // Hermes keeps its root and every profile in it, the person's own ones too, in the folder Hermes itself uses (hermesHome.ts)
+  it('names where Hermes keeps a sign-in or a key, in its root and in every profile of it', () => {
+    const h = mkdtempSync(path.join(os.tmpdir(), 'astera-hermes-login-'))
+    try {
+      const root = process.platform === 'win32' ? 'AppData/Local/hermes' : '.hermes'
+      const at = (p: string) => `${h.split(path.sep).join('/')}/${root}/${p}`
+      const secrets: Array<[string, 'file' | 'folder']> = [
+        ['.env', 'file'], ['auth.json', 'file'], ['.anthropic_oauth.json', 'file'], ['config.yaml', 'file'],
+        ['profiles/work/auth.json', 'file'], ['profiles/astera-x/.env', 'file'], ['profiles/astera-x/config.yaml', 'file']
+      ]
+      for (const [p] of [...secrets, ['SOUL.md'], ['state.db'], ['profiles/work/SOUL.md'], ['active_profile']] as const) {
+        mkdirSync(path.dirname(path.join(h, root, p)), { recursive: true })
+        writeFileSync(path.join(h, root, p), 'x')
+      }
+      const byPath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : 1)
+      expect([...homeLoginEntries(h, {})].sort(byPath)).toEqual(secrets.map(([p, kind]) => ({ path: at(p), kind })).sort(byPath))
+      // A HERMES_HOME that is a profile elsewhere names its root
+      const other = path.join(h, 'other')
+      mkdirSync(path.join(other, 'profiles', 'p'), { recursive: true })
+      writeFileSync(path.join(other, 'profiles', 'p', '.env'), 'x')
+      expect(homeLoginEntries(h, { HERMES_HOME: path.join(other, 'profiles', 'p') }).filter((e) => e.path.includes('/other/'))).toEqual([{ path: `${other.split(path.sep).join('/')}/profiles/p/.env`, kind: 'file' }])
     } finally {
       rmSync(h, { recursive: true, force: true })
     }
   })
   it('names none for a home where none of them was used, and never throws', () => {
-    expect(homeLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'))).toEqual([])
+    expect(homeLoginEntries(path.join(os.tmpdir(), 'astera-no-such-home-xyz'), {})).toEqual([])
   })
 })
 
