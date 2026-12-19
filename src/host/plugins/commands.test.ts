@@ -417,7 +417,7 @@ describe('index.ts gives the Host a plugin manager', () => {
     expect(src).toContain('agentsInUse: async (pluginId) =>\n      agentsInUseOf(pluginId, {')
     expect(src).toContain('inFlight: wiring?.checks.externalInFlight() ?? new Set(),')
     expect(src).toContain('endAgentSessions: (ids) => endAgentSessions(ids)')
-    expect(src).toContain('const ending = sessionsToEnd(list, [...(acpSessions?.rows() ?? []), ...agentTerminals.list()])')
+    expect(src).toContain('const declaredReader = createDeclaredReader({\n    list: () => plugins.listNow(),\n    sessions: () => [...(acpSessions?.rows() ?? []), ...agentTerminals.list()],')
     // PE-D part 1: the runtime's word feeds the manager's health check
     expect(src).toMatch(/onState: \(id, state, reason\) => plugins\.runtimeChanged\(id, state, reason\)/)
     expect(src).toMatch(/createHostOrch\(\{[\s\S]*?\n    plugins,\n/)
