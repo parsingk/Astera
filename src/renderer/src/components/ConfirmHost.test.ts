@@ -232,6 +232,9 @@ describe('ConfirmView', () => {
     for (const [a, b] of [['REPLACES-LINE', 'CHANGES-TITLE'], ['CHANGES-TITLE', 'PERMS-TITLE'], ['PERMS-TITLE', 'ASKS-NOTHING']]) expect(at(a), `${a} before ${b}`).toBeLessThan(at(b))
     expect(html).toContain('class="consent-heading warn"')
     expect(html).toMatch(/<dd class="gone"><code class="consent-code">old acp<\/code><\/dd>/)
+    // The line keeps only the body's gap below it: .confirm-text's own margin, declared later, made it twice as far
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-consent \.consent-lines\s*\{[^}]*margin:\s*0;/)
   })
 
   // A plugin's secret came in a white box with its name in the dialog's body type: the dialog's field is a label holding a
