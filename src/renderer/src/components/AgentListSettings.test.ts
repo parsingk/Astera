@@ -253,6 +253,7 @@ const openName = async (tree: unknown, name: string): Promise<unknown> => {
 /** The tabs and the toolbar above the table. */
 const headOf = (tree: unknown): El => elements(tree).find((e) => e.props.className === 'agent-list-top')!
 const isPair = (e: El): boolean => String(e.props.className ?? '').startsWith('agent-list-pair')
+const kindOf = (line: El): El => elements(line.props.children).find((k) => String(k.props.className).includes('agent-list-kind'))!
 
 beforeEach(() => {
   hooks.reset()
@@ -344,7 +345,7 @@ describe('Settings › 에이전트 목록 rows', () => {
     expect([tile('Antigravity').type, tile('Antigravity').props]).toEqual([AgentBadge, { kind: 'antigravity', agentId: 'google-antigravity' }])
     expect(tile('Mine').props).toEqual({ kind: 'custom', agentId: 'custom.ext_0000000e' })
     const kind = (name: string): string => textOf(elements(lineOf(tree, name).props.children).find((e) => e.props.className === 'plugin-row-desc agent-list-kind'))
-    expect(kind('Claude Code')).toBe('agentList.kind.native')
+    expect(kind('Claude Code')).toBe('agentList.kind.nativeAgent')
     expect(chipOf(lineOf(tree, 'Claude Code')).props.className).toBe('plugin-status is-ready')
     expect(chipOf(lineOf(tree, 'Codex')).props.className).toBe('plugin-status')
     hooks.reset()
@@ -444,11 +445,12 @@ describe('Settings › 에이전트 목록 [설치 방법]', () => {
     expect(elements(lineOf(tree, 'GitHub Copilot').props.children).some((e) => e.type === 'code')).toBe(false)
   })
 
-  it('says to use Antigravity under the older agent’s guide', async () => {
+  it('says to use Antigravity under the older agent\u2019s name, and not again in its guide', async () => {
     const gemini: AgentRow = { ...ROWS[5], state: 'not-installed', found: false, path: undefined, instances: [] }
     let tree = await shown([gemini])
+    expect(textOf(kindOf(lineOf(tree, 'Gemini')))).toBe('agentList.kind.legacy · agentList.legacyNotice')
     tree = await press(lineOf(tree, 'Gemini'), 'agentList.action.install-guide')
-    expect(textOf(lineOf(tree, 'Gemini'))).toContain('agentList.legacyNotice')
+    expect(textOf(lineOf(tree, 'Gemini')).split('agentList.legacyNotice')).toHaveLength(2)
   })
 })
 
@@ -594,15 +596,16 @@ describe('Settings › 에이전트 목록 details', () => {
     tree = await openName(tree, 'Antigravity')
     const lines = (name: string): string[] =>
       elements(lineOf(draw(), name).props.children).filter((e) => isPair(e)).map((e) => kids(e).map(textOf).join(' = '))
+    // The approved mockup: the short values two to a line first, then the long ones a line each
     expect(lines('Antigravity')).toEqual([
       'agentList.detail.os = Windows x64',
       'agentList.detail.runtime = agentList.detail.runtimeLocal',
-      `agentList.detail.path = ${AGY.command}`,
       'agentList.detail.mode = agentList.kind.acp',
-      'agentList.detail.source = agentList.detail.sourceBuiltin',
       'agentList.detail.trust = agentList.detail.trusted',
       // Final fix F9: one line for every catalog agent (design 4.1), not a publisher's name
       'agentList.detail.billing = agentList.detail.billingProvider',
+      `agentList.detail.path = ${AGY.command}`,
+      'agentList.detail.source = agentList.detail.sourceBuiltin',
       // Final fix F8: the state the Test left (the row says sign in needed), not error
       `agentList.detail.lastTest = agentList.state.sign-in · ${new Date(AT).getFullYear()}-${pad(new Date(AT).getMonth() + 1)}-${pad(new Date(AT).getDate())} ${hhmm(AT)} · Sign in with agy first`
     ])
@@ -611,10 +614,13 @@ describe('Settings › 에이전트 목록 details', () => {
     expect(lines('Mine')).toEqual([
       'agentList.detail.os = Windows x64',
       'agentList.detail.runtime = agentList.detail.runtimeLocal',
-      `agentList.detail.path = ${MINE.command}`,
       'agentList.detail.mode = agentList.kind.acp',
+      `agentList.detail.path = ${MINE.command}`,
       'agentList.detail.source = agentList.detail.sourceCustom'
     ])
+    // The line under each name, as the mockup says it
+    expect(textOf(kindOf(lineOf(draw(), 'Claude Code')))).toBe('agentList.kind.nativeAgent')
+    expect(textOf(kindOf(lineOf(draw(), 'DeepSeek Harness')))).toBe('agentList.kind.acp · agentList.kind.preview')
     // The version the last Test read, and the roles a native agent is supported in
     tree = await openName(tree, 'OpenCode (fast)')
     expect(lines('OpenCode (fast)')).toContain('agentList.detail.trust = agentList.state.untrusted')
@@ -772,7 +778,7 @@ describe('Settings › 에이전트 목록 a plugin\u2019s agents', () => {
     let tree = await shown([...ROWS, mock(), SAMPLE_ROW])
     tree = await press(headOf(tree), 'agentList.filter.plugin')
     expect(linesOf(tree).map((l) => textOf(nameOf(l)))).toEqual(['Mock Agent', 'Sample CLI'])
-    expect(textOf(elements(lineOf(tree, 'Mock Agent').props.children).find((k) => String(k.props.className).includes('agent-list-kind')))).toBe('agentList.kind.plugin')
+    expect(textOf(kindOf(lineOf(tree, 'Mock Agent')))).toBe('agentList.kind.pluginNamed {"plugin":"Mock Agents"}')
     await openName(tree, 'Mock Agent')
     expect(lines('Mock Agent')).toEqual([
       'agentList.detail.os = Windows x64',
@@ -782,6 +788,9 @@ describe('Settings › 에이전트 목록 a plugin\u2019s agents', () => {
       'agentList.detail.source = agentList.detail.sourcePlugin {"plugin":"Mock Agents","id":"@acme/mock-agents","publisher":"Acme"}',
       'agentList.detail.command = mock-agent acp · mock-agent'
     ])
+    // What it runs, in the face the app shows a program line in
+    const command = elements(lineOf(draw(), 'Mock Agent').props.children).filter(isPair).find((e) => textOf(kids(e)[0]) === 'agentList.detail.command')!
+    expect(elements(kids(command)[1].props.children).find((e) => e.type === 'code')?.props.className).toBe('agent-list-code')
   })
 
   it('[등록] registers it through main, reads the list again, and says why main refused', async () => {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentRow } from '../../../core/agents/view'
 import type { AgentState } from '../../../core/agents/agentStateNames'
 import { en } from '../../../core/i18n/messages/en'
-import { cannotStartActionsOf, cannotStartOf, declaredCommandLines, declaredModeOf, declaredSourceOf, kindLabelKey, rowActionsOf, screenNameOf, stateLabelKey, visibleRows } from './agentListView'
+import { cannotStartActionsOf, cannotStartOf, declaredCommandLines, declaredModeOf, declaredSourceOf, kindLineOf, rowActionsOf, screenNameOf, stateLabelKey, visibleRows } from './agentListView'
 import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 
 function row(agentId: string, o: Partial<AgentRow> = {}): AgentRow {
@@ -130,12 +130,13 @@ describe('rowActionsOf', () => {
 })
 
 describe('labels', () => {
-  it('maps kinds', () => {
-    expect(kindLabelKey(row('x', { source: 'custom' }))).toBe('agentList.kind.custom')
-    expect(kindLabelKey(row('claude', { kind: 'native' }))).toBe('agentList.kind.native')
-    expect(kindLabelKey(row('x', { stage: 'legacy' }))).toBe('agentList.kind.legacy')
-    expect(kindLabelKey(row('x', { stage: 'preview' }))).toBe('agentList.kind.preview')
-    expect(kindLabelKey(row('x'))).toBe('agentList.kind.acp')
+  // The approved mockup: the line under a name says the kind with what it needs said beside it
+  it('says a row\u2019s kind, ACP before a preview and the way to Antigravity beside the older agent', () => {
+    expect(kindLineOf(row('x', { source: 'custom' }))).toEqual([{ key: 'agentList.kind.custom' }])
+    expect(kindLineOf(row('claude', { kind: 'native' }))).toEqual([{ key: 'agentList.kind.nativeAgent' }])
+    expect(kindLineOf(row('x', { stage: 'legacy' }))).toEqual([{ key: 'agentList.kind.legacy' }, { key: 'agentList.legacyNotice' }])
+    expect(kindLineOf(row('x', { stage: 'preview' }))).toEqual([{ key: 'agentList.kind.acp' }, { key: 'agentList.kind.preview' }])
+    expect(kindLineOf(row('x'))).toEqual([{ key: 'agentList.kind.acp' }])
   })
   it('has a text for every state', () => {
     const all: AgentState[] = ['unsearched', 'not-installed', 'found', 'trust-unavailable', 'untrusted', 'secret-missing', 'too-old', 'sign-in', 'ready', 'error', 'untested', 'no-account', 'accounts']
@@ -163,7 +164,12 @@ describe('a plugin\u2019s rows', () => {
     expect(visibleRows(rows, 'plugin', '').map((r) => r.agentId)).toEqual([KEY])
     expect(visibleRows(rows, 'custom', '').map((r) => r.agentId)).toEqual(['custom.ext_1'])
     expect(visibleRows(rows, 'all', 'acme').map((r) => r.agentId)).toEqual([KEY])
-    expect(kindLabelKey(mine)).toBe('agentList.kind.plugin')
+    // Its plugin by name, then the version installed when the list says it; a plugin gone says only that it is a plugin's
+    expect(kindLineOf(mine)).toEqual([{ key: 'agentList.kind.pluginNamed', params: { plugin: 'Mock Agents' } }])
+    declare(plugin({ version: '0.3.0' }))
+    expect(kindLineOf(mine)).toEqual([{ key: 'agentList.kind.pluginVersion', params: { plugin: 'Mock Agents', version: '0.3.0' } }])
+    setDeclaredAgents({ agents: [], plugins: [], read: true })
+    expect(kindLineOf(mine)).toEqual([{ key: 'agentList.kind.plugin' }])
   })
 
   it('one nobody registered: added in Accounts when its plugin gives it accounts, registered when not', () => {

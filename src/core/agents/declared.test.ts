@@ -36,6 +36,13 @@ describe('DECLARED_AGENT_KEY', () => {
 })
 
 describe('declaredAgentsOf', () => {
+  it('keeps each plugin\u2019s version, which the agent list says beside its name', () => {
+    expect(declaredAgentsOf(listOf(row('a', [mock], { version: '0.3.0' }), row('b', [], { version: 3 }))).plugins).toEqual([
+      { id: 'a', displayName: 'a plugin', version: '0.3.0' },
+      { id: 'b', displayName: 'b plugin' }
+    ])
+  })
+
   it('lists each declared agent with its key and plugin, awake when its plugin is on, ready and granted', () => {
     const list = declaredAgentsOf(listOf(row('@acme/mock-agents', [mock, echo])))
     expect(list.read).toBe(true)

@@ -97,13 +97,27 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
   }
 }
 
-export function kindLabelKey(row: AgentRow): MessageKey {
-  if (row.source === 'plugin') return 'agentList.kind.plugin'
-  if (row.source === 'custom') return 'agentList.kind.custom'
-  if (row.kind === 'native') return 'agentList.kind.native'
-  if (row.stage === 'legacy') return 'agentList.kind.legacy'
-  return row.stage === 'preview' ? 'agentList.kind.preview' : 'agentList.kind.acp'
+/** The line under a row's name (the approved mockup): its kind, with what that kind needs said beside it: ACP before a
+ *  preview, the way to Antigravity beside the older agent, a plugin's agent its plugin by name and version. A plugin
+ *  gone says only that it is a plugin's. */
+export function kindLineOf(row: AgentRow): Message[] {
+  if (row.source === 'plugin') {
+    const plugin = declaredAgents().plugins.find((p) => p.id === pluginIdOf(row.agentId))
+    if (plugin === undefined) return [{ key: 'agentList.kind.plugin' }]
+    return [
+      plugin.version === undefined
+        ? { key: 'agentList.kind.pluginNamed', params: { plugin: plugin.displayName } }
+        : { key: 'agentList.kind.pluginVersion', params: { plugin: plugin.displayName, version: plugin.version } }
+    ]
+  }
+  if (row.source === 'custom') return [{ key: 'agentList.kind.custom' }]
+  if (row.kind === 'native') return [{ key: 'agentList.kind.nativeAgent' }]
+  if (row.stage === 'legacy') return [{ key: 'agentList.kind.legacy' }, { key: 'agentList.legacyNotice' }]
+  return row.stage === 'preview' ? [{ key: 'agentList.kind.acp' }, { key: 'agentList.kind.preview' }] : [{ key: 'agentList.kind.acp' }]
 }
+
+/** The plugin a declared agent's key names: what comes before its first colon. */
+const pluginIdOf = (agentId: string): string => agentId.slice(0, Math.max(0, agentId.indexOf(':')))
 
 export function stateLabelKey(state: AgentState): MessageKey {
   return `agentList.state.${state}` as MessageKey
@@ -128,7 +142,7 @@ export function cannotStartActionsOf(refusal: Message, line: { row: boolean; reg
 /** Where a plugin's row comes from: its plugin and publisher; the plugin alone once it no longer declares the agent; its
  *  id alone once it is gone. */
 export function declaredSourceOf(row: Pick<AgentRow, 'agentId'>): Message {
-  const pluginId = row.agentId.slice(0, Math.max(0, row.agentId.indexOf(':')))
+  const pluginId = pluginIdOf(row.agentId)
   const a = declaredAgentOf(row.agentId)
   if (a !== undefined) return { key: 'agentList.detail.sourcePlugin', params: { plugin: a.plugin.displayName, id: a.plugin.id, publisher: a.publisher } }
   const plugin = declaredAgents().plugins.find((p) => p.id === pluginId)

@@ -14,7 +14,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { useAgentRegistrations } from '../hooks/useAgentRegistrations'
 import { useCliInstall } from '../hooks/useCliInstall'
 import {
-  cannotStartActionsOf, cannotStartOf, declaredCommandLines, declaredModeOf, declaredSourceOf, kindLabelKey, rowActionsOf, screenNameOf, stateLabelKey, visibleRows,
+  cannotStartActionsOf, cannotStartOf, declaredCommandLines, declaredModeOf, declaredSourceOf, kindLineOf, rowActionsOf, screenNameOf, stateLabelKey, visibleRows,
   type AgentFilter, type RowAction
 } from '../lib/agentListView'
 import { agentInUseText } from '../lib/agentAccounts'
@@ -198,7 +198,9 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
       ['agentList.detail.billing', row.source === 'builtin' ? t('agentList.detail.billingProvider') : undefined],
       ['agentList.detail.lastTest', check === undefined ? undefined : lastTestText(check)]
     ]
-    return lines.flatMap(([label, value]) => (value === undefined || value === '' ? [] : [[label, value] as [MessageKey, string]]))
+    const known = lines.flatMap(([label, value]) => (value === undefined || value === '' ? [] : [[label, value] as [MessageKey, string]]))
+    // The approved mockup: the short values two to a line first, then the long ones a line each
+    return [...known.filter(([label]) => !WIDE_DETAILS.has(label)), ...known.filter(([label]) => WIDE_DETAILS.has(label))]
   }
 
   const buttonOf = (a: RowAction, row: AgentRow, inst: External | undefined): React.JSX.Element | null => {
@@ -336,7 +338,6 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
             <button onClick={() => void window.api.system.openExternal(g.docs)}>{t('agentList.docs')}</button>
           </div>
         )}
-        {row.stage === 'legacy' && <span className="settings-hint">{t('agentList.legacyNotice')}</span>}
       </div>
     )
   }
@@ -426,7 +427,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
             >
               {name}
             </span>
-            {!o.sub && <span className="plugin-row-desc agent-list-kind">{t(kindLabelKey(row))}</span>}
+            {!o.sub && <span className="plugin-row-desc agent-list-kind">{kindLineOf(row).map((m) => t(m.key, m.params)).join(' · ')}</span>}
           </div>
           <span className="plugin-row-status">
             <span className={`plugin-status${tone}`}>{refusal !== null ? t('agentList.state.cannotStart') : stateText(state, o.check, accountCountOf(row))}</span>
@@ -466,7 +467,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
                 {aboutOf(row, inst, o.shared === true).map(([label, value]) => (
                   <div key={label} className={`agent-list-pair${WIDE_DETAILS.has(label) ? ' full' : ''}`}>
                     <dt>{t(label)}</dt>
-                    <dd>{value}</dd>
+                    <dd>{label === 'agentList.detail.command' ? <code className="agent-list-code">{value}</code> : value}</dd>
                   </div>
                 ))}
               </dl>

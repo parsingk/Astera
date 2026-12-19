@@ -1472,6 +1472,9 @@ input.settings-reviewer-line { color: var(--text); }
 .agent-list-pair dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text); }
 .agent-list-pair.full dt { grid-column: 1; }
 .agent-list-pair.full dd { grid-column: 2 / -1; }
+.agent-list-code { font-family: var(--mono); font-size: 12px; }
+/* The line under a name wraps rather than cut what it says (the older agent's way to Antigravity) */
+.agent-list-main .agent-list-kind { white-space: normal; }
 /* 시작할 수 없는 플러그인 에이전트(플러그인이 지워졌거나 잠듦): 로고와 이름·종류만 흐리게, 상태·단추와 이유 줄은 그대로 읽힌다 */
 .agent-list-dormant .agent-list-tile,
 .agent-list-dormant .plugin-row-text { opacity: 0.55; }

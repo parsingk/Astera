@@ -23,8 +23,9 @@ export interface DeclaredAgent extends AgentDeclaration {
 
 export interface DeclaredAgentList {
   agents: readonly DeclaredAgent[]
-  /** Every installed plugin, so a registration can tell a plugin removed from one that no longer declares its agent. */
-  plugins: readonly { id: string; displayName: string }[]
+  /** Every installed plugin, so a registration can tell a plugin removed from one that no longer declares its agent, with
+   *  its version when the list says it (the agent list says it beside the plugin's name). */
+  plugins: readonly { id: string; displayName: string; version?: string }[]
   /** False until a list was read: nothing is known yet, which is not the same as no plugin declaring anything. */
   read: boolean
 }
@@ -39,12 +40,12 @@ export function declaredAgentsOf(body: unknown): DeclaredAgentList {
   const rows = isRecord(body) && Array.isArray(body.plugins) ? body.plugins.filter(isRecord) : null
   if (rows === null) return { agents: [], plugins: [], read: false }
   const safeMode = isRecord(body) && body.safeMode === true
-  const plugins: { id: string; displayName: string }[] = []
+  const plugins: { id: string; displayName: string; version?: string }[] = []
   const agents: DeclaredAgent[] = []
   for (const o of rows) {
     if (typeof o.id !== 'string' || typeof o.dir !== 'string') continue
     const displayName = typeof o.displayName === 'string' ? o.displayName : o.id
-    plugins.push({ id: o.id, displayName })
+    plugins.push({ id: o.id, displayName, ...(typeof o.version === 'string' ? { version: o.version } : {}) })
     const declared = isRecord(o.contributes) ? agentDeclarationsOf(o.contributes.agents, [], { keepBuiltIn: true }) : []
     const plugin = { id: o.id, displayName, folder: pluginFolderName(o.id), dir: o.dir, installedAt: typeof o.installedAt === 'number' ? o.installedAt : 0 }
     const asleep = ((): DeclaredAgent['dormant'] => {
