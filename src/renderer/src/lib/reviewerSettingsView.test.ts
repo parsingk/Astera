@@ -6,6 +6,7 @@ import {
   lineOfArgs,
   probeText,
   addedReviewerOf,
+  reviewerChoicesOf,
   reviewerChipName,
   showsOpencodeHint,
   externalNameOf,
@@ -30,6 +31,23 @@ const rv = (n: number, over: Partial<ExternalReviewer> = {}): ExternalReviewer =
 const empty: ReviewerSettings = { reviewers: [], reviewBy: null }
 const narrowed = (s: ReviewerSettings): ReviewerSettings =>
   reviewerSettingsOf({ externalReviewers: s.reviewers, reviewBy: s.reviewBy })
+
+// Hermes (spec 2026-12-19, the person's decision): it is no reviewer, so Settings' 검토자 select does not offer it, while
+// its row stays in the list below for work
+describe('reviewerChoicesOf', () => {
+  it('offers every registration but Hermes, in their order', () => {
+    const s = reviewerSettingsOf({
+      externalReviewers: [
+        { id: 'ext_0000000a', name: 'Hermes Agent', command: 'hermes', args: ['acp'], preset: 'hermes' },
+        { id: 'ext_0000000b', name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
+        { id: 'ext_0000000c', name: 'My Agent', command: '/opt/a', args: [] }
+      ],
+      reviewBy: null
+    })
+    expect(reviewerChoicesOf(s).map((r) => r.id)).toEqual(['ext_0000000b', 'ext_0000000c'])
+    expect(reviewerChoicesOf(null)).toEqual([])
+  })
+})
 
 describe('withReviewerAdded', () => {
   it('adds with a fresh id, trimmed, and the result survives the store narrowing unchanged', () => {

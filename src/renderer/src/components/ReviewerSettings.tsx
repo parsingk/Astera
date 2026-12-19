@@ -16,6 +16,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import {
   fieldsOfLine,
   lineOfReviewer,
+  reviewerChoicesOf,
   showsOpencodeHint,
   withRequireDifferentModel,
   withReviewByModel,
@@ -136,7 +137,7 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
 
   const items = [
     { value: '', label: t('settings.reviewer.auto') },
-    ...(settings?.reviewers ?? []).map((r) => ({ value: r.id, label: r.name }))
+    ...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name }))
   ]
 
   return (

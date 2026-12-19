@@ -7,6 +7,7 @@ import type { LaunchRefusalCode } from '../../../core/agents/trustView'
 import {
   MAX_EXTERNAL_REVIEWERS,
   REVIEWER_PRESETS,
+  canReview,
   isRelativeCommandPath,
   newExternalReviewerId,
   presetOf,
@@ -67,6 +68,9 @@ function revivedHidden(s: ReviewerSettings, c: Fields): ReviewerSettings | null 
   const back: ExternalReviewer = { id: x.id, name: c.name, ...line, ...(preset ? { preset } : {}), ...(source ? { source } : {}), ...envOf(x.env) }
   return { ...s, reviewers: s.reviewers.map((r) => (r.id === x.id ? back : r)) }
 }
+
+/** The registrations Settings' 검토자 select offers: all but those that may not review (Hermes, canReview). */
+export const reviewerChoicesOf = (s: ReviewerSettings | null): ExternalReviewer[] => (s?.reviewers ?? []).filter(canReview)
 
 export function withReviewerAdded(s: ReviewerSettings, r: Fields): ReviewerSettings | { error: 'limit' | 'name' | 'command' } {
   const c = cleaned(r)

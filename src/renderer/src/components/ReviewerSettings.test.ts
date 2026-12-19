@@ -40,11 +40,13 @@ describe('ReviewerSettings', () => {
   })
 
   // R8 (2026-12-12): an Antigravity or OpenCode reviewer is chosen where every reviewer is, in this list's 검토자 select
-  it('offers every registered reviewer in the 검토자 select, an Antigravity or OpenCode registration included', () => {
+  // Hermes is no reviewer (spec 2026-12-19, the person's decision): the select offers what reviewerChoicesOf keeps, which
+  // is every registration but Hermes, an Antigravity or OpenCode one included (reviewerSettingsView.test)
+  it('offers every registration that may review in the 검토자 select, an Antigravity or OpenCode registration included', () => {
     const from = source.indexOf('const items = [')
     const items = source.slice(from, source.indexOf('\n  ]\n', from))
     expect(items).toContain("{ value: '', label: t('settings.reviewer.auto') }")
-    expect(items).toContain('...(settings?.reviewers ?? []).map((r) => ({ value: r.id, label: r.name }))')
+    expect(items).toContain('...reviewerChoicesOf(settings).map((r) => ({ value: r.id, label: r.name }))')
     expect(items).not.toContain('filter')
     expect(source).toContain("onChange={(v) => settings && save({ ...settings, reviewBy: v === '' ? null : v })}")
   })

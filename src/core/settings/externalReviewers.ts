@@ -131,6 +131,10 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...color, ...(env.length > 0 ? { env } : {}), ...terminal }
 }
 
+/** Whether a registration may review. Hermes asks before no ordinary shell command, so a review cannot be held to reading
+ *  (spec 2026-12-19, the person's decision; catalog.ts NO_REVIEWER_AGENTS says the same for the role). */
+export const canReview = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): boolean => presetOf(r) !== 'hermes'
+
 /** Narrowing over the parsed app-settings.json object (fields `externalReviewers`, `reviewBy`). Never
  *  throws: a hand-edited file that does not fit reads as fewer reviewers, down to none (automatic).
  *  `reviewByModelProfile` is read only beside a chosen reviewer that is OpenCode (presetOf). */
@@ -149,7 +153,8 @@ export function reviewerSettingsOf(obj: Record<string, unknown> | null): Reviewe
     }
   }
   const by = obj.reviewBy
-  const chosen = typeof by === 'string' ? reviewers.find((r) => r.id === by) : undefined
+  // A registration that may not review is no choice: one made before it was ruled out reads as none
+  const chosen = typeof by === 'string' ? reviewers.find((r) => r.id === by && canReview(r)) : undefined
   const reviewBy = chosen?.id ?? null
   const model = obj.reviewByModelProfile
   // Only an OpenCode reviewer reviews on a model profile (final review M6): beside any other, Settings hides the field, so a
@@ -182,5 +187,5 @@ export function newExternalReviewerId(): string {
 }
 
 export function chosenReviewer(s: ReviewerSettings): ExternalReviewer | null {
-  return s.reviewBy === null ? null : (s.reviewers.find((r) => r.id === s.reviewBy) ?? null)
+  return s.reviewBy === null ? null : (s.reviewers.find((r) => r.id === s.reviewBy && canReview(r)) ?? null)
 }

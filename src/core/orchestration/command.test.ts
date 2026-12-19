@@ -13386,10 +13386,11 @@ describe('task-create --reviewer (universal agents Task 18)', () => {
     jobs: [{ id: 'jT', objective: 'o', cwd: 'D:/p', createdAt: NOW, autoDispatch: true, ...job }],
     runs: withRun ? [{ id: 'rT', jobId: 'jT', ordinal: 1, createdAt: NOW }] : []
   })
+  const HERMES: ExternalReviewer = { id: 'ext_0e0e0e0e', name: 'Hermes Agent', command: 'C:/h/bin/hermes.exe', args: ['acp'], preset: 'hermes' }
   const setup = (initial: OrchState) => {
     const agents = createHostAgents({
       checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
-      registrations: async () => [EXT],
+      registrations: async () => [EXT, HERMES],
       platform: 'win32',
       env: () => ({}),
       spawn: () => {
@@ -13446,6 +13447,16 @@ describe('task-create --reviewer (universal agents Task 18)', () => {
       body: { error: `${EXT.id} cannot be the reviewer here: this Job runs in a sandbox, and an external agent cannot be sandboxed` }
     })
     expect(x.tasks()).toEqual([])
+  })
+
+  // Hermes (spec 2026-12-19, the person's decision): it is no reviewer, whoever names it, and it still works a Task
+  it('Hermes is refused as a reviewer with its reason, and may still be the worker', async () => {
+    const x = setup(planned())
+    const r = await x.as(person, { runId: 'rT', spec: 's', account: 'x1', reviewer: HERMES.id })
+    expect(r).toEqual({ status: 400, body: { error: `${HERMES.id} cannot be the reviewer here: Hermes asks before no ordinary shell command, so a review cannot be held to reading` } })
+    expect(x.tasks()).toEqual([])
+    const worked = await x.as(person, { runId: 'rT', spec: 's', externalAgent: HERMES.id, reviewer: 'c1' })
+    expect(worked.status, JSON.stringify(worked.body)).toBe(200)
   })
 
   it('an id nothing has is 404, and one that is not one account or one ext_ id is 400, as tasks review answers', async () => {

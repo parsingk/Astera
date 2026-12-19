@@ -7,6 +7,7 @@ import {
   MAX_EXTERNAL_REVIEWERS,
   COPILOT_MIN_VERSION, DEEPSEEK_MIN_VERSION, GROK_MIN_VERSION, HERMES_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
   REVIEWER_PRESETS,
+  canReview,
   chosenReviewer,
   narrowedReviewerSettings,
   newExternalReviewerId,
@@ -209,6 +210,20 @@ describe('helpers', () => {
       expect(s.reviewBy).toBe(pick.id)
       expect(chosenReviewer(s)).toMatchObject({ id: pick.id, preset: pick.preset })
     }
+  })
+  // Hermes (spec 2026-12-19, the person's decision): it asks before no ordinary shell command, so a review cannot be held to
+  // reading; it is no reviewer, and a choice of it from before reads as none
+  it('Hermes reviews nothing: a choice of it reads as none, and no other registration is touched', () => {
+    const hermes = { id: 'ext_0000000a', name: 'Hermes Agent', command: 'C:\\h\\bin\\hermes.exe', args: ['acp'], preset: 'hermes', source: 'detected' }
+    const gemini = entry()
+    expect(canReview(hermes)).toBe(false)
+    expect(canReview({ command: 'hermes', args: ['acp'] })).toBe(false)
+    expect(canReview(gemini as never)).toBe(true)
+    const s = reviewerSettingsOf({ externalReviewers: [hermes, gemini], reviewBy: hermes.id })
+    expect(s.reviewers.map((r) => r.id)).toEqual([hermes.id, gemini.id])
+    expect(s.reviewBy).toBeNull()
+    expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: hermes.id })).toBeNull()
+    expect(chosenReviewer({ reviewers: s.reviewers, reviewBy: gemini.id as string })?.id).toBe(gemini.id)
   })
   it('presets are exact', () => {
     expect(REVIEWER_PRESETS).toEqual([
