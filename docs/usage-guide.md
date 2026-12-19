@@ -206,7 +206,8 @@ not copied, so the sign-in does not come along.
 - When Astera asks before running, a Hermes chat asks before file edits and dangerous commands (`rm -rf` and the
   like) only, and runs any other shell command without asking. Its terminal asks before dangerous commands only;
   open a chat when you want edits asked too. A profile whose `approvals.mode` is `off` asks nothing, so Astera
-  does not open it in a chat that asks.
+  does not open it in a chat that asks. An approval left unanswered for 5 minutes (the profile's
+  `approvals.timeout`) is declined by Hermes itself, which then ends the turn.
 - Hermes shares its sign-ins between its profiles by design: a provider you sign in to in one account can be
   used by the others, and the provider key variables of your system (such as `OPENROUTER_API_KEY`) reach every
   profile. Its accounts keep apart the provider and model each one is set to, its settings and its
@@ -223,7 +224,8 @@ not copied, so the sign-in does not come along.
   which nothing was said yet is not listed.
 
 Astera has been tried with Hermes Agent 1.0.7 on Windows, without an account, on a model running on this
-computer: chats, approvals, the terminal, reopening a past conversation and History. Signing in with
+computer: chats, approvals, stopping a turn, the Astera tools in a chat, a worker, the terminal, reopening a past
+conversation in a chat and in a terminal, and History. Signing in with
 `hermes model`, a real provider's usage limit, macOS and Linux, and a Hermes you already run yourself have not
 been checked.
 
