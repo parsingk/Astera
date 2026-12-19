@@ -1572,9 +1572,15 @@ export function createHostOrch(a: {
   }
 
   /** Who asks a remote session read or change, as the agent rules read it (S5 Task 9): the role, a controller's principal,
-   *  the session (dropped for a controller and a plugin above), and whether that session runs in the sandbox. */
+   *  the session (dropped for a controller and a plugin above), an agent shell's mark, and whether that session runs in
+   *  the sandbox. */
   const remoteCallerOf = async (sessionId: string, from: OrchCaller | undefined): Promise<RemoteSessionCaller> => ({
-    rule: { sessionId, ...(from?.role !== undefined ? { role: from.role } : {}), ...(from?.role === 'controller' && from.principal ? { principal: from.principal } : {}) },
+    rule: {
+      sessionId,
+      ...(from?.role !== undefined ? { role: from.role } : {}),
+      ...(from?.role === 'controller' && from.principal ? { principal: from.principal } : {}),
+      ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {})
+    },
     boxed: await sandboxedCaller({ sessionSandboxed: a.sessionSandboxed }, { sessionId })
   })
 
@@ -2557,7 +2563,7 @@ export function createHostOrch(a: {
         // P5: judged on the state the call found, so a worker's report that closes its own Dispatch is
         // still the agent's.
         const actor = actorOf({ sessionId, role: from?.role, client: from?.client, remote: from?.remote, principal: from?.principal, plugin: from?.plugin, state: store.get() })
-        const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}) }, cmd, runArgs)
+        const r = await handleCommand(depsFor(marks, actor, useOf(from, sessionId), from?.principal?.kind), { sessionId, role: from?.role, principal: from?.principal, ...(from?.byToken === true ? { byToken: true as const } : {}), ...(from?.role === 'cli' && from.agentShell === true ? { agentShell: true as const } : {}) }, cmd, runArgs)
         const answered = answerOf(r, marks)
         // **Who drives, on `status`, from the Host and not from `handleCommand`** (R6): the two fields
         // exist only on a Host that drives, and their absence tells a script this one does not.

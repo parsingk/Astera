@@ -1032,6 +1032,20 @@ describe('an agent shell with no session', () => {
     expect(seen[0].agentRefusal).toMatch(/not an agent session/)
     expect((await orch.call({ cmd: 'extensions-list', args: {}, sessionId: '', from: shell })).status).toBe(200)
   })
+  it('is refused what the command layer keeps for a person, as a session shell is', async () => {
+    const orch = orchOver()
+    for (const cmd of ['chats-answer', 'tasks-dismiss']) {
+      const args = { id: 'p1', allow: true, task: 'tsk_1', finding: 'f', note: 'n' }
+      expect((await orch.call({ cmd, args, sessionId: '', from: shell })).status, cmd).toBe(403)
+      expect((await orch.call({ cmd, args, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status, cmd).not.toBe(403)
+    }
+  })
+  it('is an agent to a remote session read', async () => {
+    const callers: unknown[] = []
+    const remoteSessions = { read: async (_c: string, _a: unknown, caller: { rule: unknown }) => (callers.push(caller.rule), { status: 200, body: {} }), change: async () => ({ status: 200, body: {} }) }
+    await orchOver({ remoteSessions } as unknown as Partial<Parameters<typeof createHostOrch>[0]>).call({ cmd: 'sessions-facts', args: { id: 'acp_1' }, sessionId: '', from: shell })
+    expect(callers).toEqual([{ sessionId: '', role: 'cli', agentShell: true }])
+  })
   it('is only a mark of a CLI: an app that carried it is the app', async () => {
     const r = await orchOver({ controllers: createControllerRegistry() }).call({ cmd: 'pair-create', args: { permission: 'read-only' }, sessionId: '', from: { role: 'app', agentShell: true, toOthers: () => {} } })
     expect(r.status).toBe(200)

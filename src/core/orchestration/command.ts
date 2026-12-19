@@ -1735,17 +1735,19 @@ const profileRefused = (reason: 'agent-profile-unavailable' | 'agent-profile-no-
 
 /** Who asks, as the agent rules read it: the Host connection's role, and on a remote controller the principal the Host
  *  bound it to (OrchCaller.principal). */
-export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal; byToken?: true }
+/** `agentShell`: the CLI runs in the shell of an agent Astera hands no session, and says so (Hermes, spec 2026-12-19
+ *  decision 7; host/orch.ts agentShell). Read with role `cli` only: it is a session's shell to every rule here. */
+export type RuleCaller = { sessionId: string; role?: string; principal?: ControllerPrincipal; byToken?: true; agentShell?: true }
 
-/** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id), an MCP client
- *  or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
+/** A caller that is an agent rather than a person: an agent session's shell (the CLI with a session id, or with the
+ *  agent-shell mark), an MCP client or a plugin. The app and a person's own shell (the CLI with none) are a person's. A remote controller is a person's
  *  only when its client said it is (remote governance design §7.3): an MCP client, a CLI inside an agent session, and
  *  one that did not say (`unsaid`, or no kind) meet every rule an agent here meets. The Runtime's own MCP settings are
  *  not asked of a remote call: MCP authority over a link is decided on the controller's computer (design X1-07). */
 export const agentCaller = (caller: RuleCaller): boolean =>
   caller.role === 'mcp' ||
   caller.role === 'plugin' ||
-  (caller.role === 'cli' && caller.sessionId !== '') ||
+  (caller.role === 'cli' && (caller.sessionId !== '' || caller.agentShell === true)) ||
   (caller.role === 'controller' && caller.principal?.kind !== 'person')
 
 /** Who an ACP agent session belongs to, as its record's `createdBy` names it (S5 Task 9, ADR-UA-11): the agent session
@@ -2080,7 +2082,8 @@ function conversationStartRefusal(e: unknown): Reply | null {
 function sendFromAgent(caller: RuleCaller): boolean {
   const fromMcp = caller.role === 'mcp'
   const fromController = caller.role === 'controller' && agentCaller(caller)
-  return (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController
+  const fromAgentShell = caller.role === 'cli' && caller.agentShell === true
+  return (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || fromMcp || fromController || fromAgentShell
 }
 /** A person's send (a shell, the app) is a person's prompt, written marked down to the pty or process: it ends what a
  *  finished Run's or an ended attempt's session still holds, and an agent's or the Host's does not (observe deferred fix
@@ -2252,6 +2255,8 @@ export function answerRefusal(caller: RuleCaller): Reply | null {
   // An MCP client calls with an empty session id, so it passed the check above. The MCP gate does
   // not list chats-answer; this refusal keeps the gate from being the only barrier (MCP P1 §2).
   if (caller.role === 'mcp') return denied('chats answer is for a person: run it from a shell, not from an MCP client')
+  // An agent's shell with no session says so (Hermes)
+  if (caller.role === 'cli' && caller.agentShell === true) return denied("chats answer is for a person: run it from your own shell, not from an agent's shell")
   // A controller has no session either (orch.ts drops it)
   if (caller.role === 'controller' && agentCaller(caller))
     return denied(withUnsaidNote(caller, `chats answer is for a person: answer it from your own Astera or shell, not from ${REMOTE_AGENT}`))
@@ -3222,8 +3227,9 @@ export async function handleCommand(
   deps: OrchServerDeps,
   /** `role` is the Host connection's (OrchCaller.role); absent where no Host connection exists. Only
    *  `'mcp'` changes an answer: an MCP client calls with an empty session id, as a shell does. `principal` is a remote
-   *  controller's (OrchCaller.principal): its kind decides whether the agent rules apply (agentCaller). */
-  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal; byToken?: true },
+   *  controller's (OrchCaller.principal): its kind decides whether the agent rules apply (agentCaller). `agentShell` is
+   *  RuleCaller's. */
+  caller: { sessionId: string; role?: 'app' | 'cli' | 'mcp' | 'controller' | 'plugin'; principal?: ControllerPrincipal; byToken?: true; agentShell?: true },
   cmd: string,
   args: Record<string, unknown>
 ): Promise<Reply> {
@@ -3390,9 +3396,7 @@ export async function handleCommand(
   // `chats answer` is: taken from the app (APP_CALLER), the Host (HOST_CALLER) and a shell (no session).
   if (
     (cmd === 'run-start-marks-clear' || (cmd === 'run-coordinator-stop' && args.gone !== undefined)) &&
-    caller.sessionId !== '' &&
-    caller.sessionId !== APP_CALLER &&
-    caller.sessionId !== HOST_CALLER
+    ((caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) || (caller.role === 'cli' && caller.agentShell === true))
   )
     return denied(`${cmd === 'run-start-marks-clear' ? cmd : 'run-coordinator-stop --gone'} is sent by the app or the Host, not from inside an agent session`)
   // isRunCoordinator: this session is coordinating a Run that is **still running**. Kept separate
