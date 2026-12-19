@@ -202,6 +202,9 @@ describe('gate 1: a plugin outside src/ adds an agent, with no change to Astera'
     // The turn's end is written a word's wait after its last word
     await until(() => expect(stopReasons(id)).toEqual(['end_turn']))
     expect(await lastAnswer(m, id)).toMatchObject({ role: 'assistant', text: 'hello there' })
+    // The journal says the turn ended a step before the session is ready again (finishTurn, then settled): a send in
+    // between is refused BUSY, which a slow runner hit (CI 50550493606, macOS)
+    await until(() => expect(m.record(id)?.lifecycle).toBe('ready'))
 
     await m.send(id, 'word '.repeat(400))
     await until(async () => expect(await lastAnswer(m, id)).toMatchObject({ role: 'assistant', text: expect.stringMatching(/^word/) }))
