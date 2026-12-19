@@ -2,7 +2,8 @@
 // before an update, a turn off or a removal, and the sessions Safe Mode and a revocation end at once. A declared agent's
 // sessions are found by their catalog id, which is the agent's key `<plugin id>:<agent id>` (catalogIdOf), so a session
 // of an agent its plugin no longer declares is still found by the plugin's id.
-import type { DeclaredAgentList, DormantCode } from '../../core/agents/declared'
+import { declaredAgentsOf, setDeclaredAgents, type DeclaredAgentList, type DormantCode } from '../../core/agents/declared'
+import type { PluginAuditRecord } from '../../core/plugins/pluginAudit'
 import type { HostSession } from '../../core/orchestration/command'
 import { defaultSessionTitle } from '../../core/sessions/title'
 import type { OrchState } from '../../core/orchestration/state'
@@ -47,4 +48,34 @@ export function sessionsToEnd(
     const hit = s.alive && s.agent !== undefined ? asleep.get(s.agent.id) : undefined
     return hit ? [{ id: s.id, title: nameOf(s), plugin: hit.a.plugin.id, agent: hit.a.name, code: hit.code }] : []
   })
+}
+
+/** The Host's reading of the declared agents (§5, §8), called once at its start and after each change of the plugins: each
+ *  read sets this process's list, and only the newest one is taken, so one that answers late never puts back a list since
+ *  changed. The sessions of an agent Safe Mode or a revocation put to sleep end at once, each recorded; a revocation is
+ *  told to the person by revokedWatch. Settles once those sessions were asked to end. Never throws. */
+export function createDeclaredReader(d: {
+  list(): Promise<{ status: number; body: unknown }>
+  sessions(): readonly SessionRow[]
+  record(e: PluginAuditRecord): void
+  end(ids: readonly string[]): Promise<void>
+  log(m: string): void
+}): () => Promise<void> {
+  let reads = 0
+  return async () => {
+    const ticket = ++reads
+    let r: { status: number; body: unknown }
+    try {
+      r = await d.list()
+    } catch (e) {
+      return d.log(`plugins: the declared agents could not be read: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (ticket !== reads || r.status !== 200) return
+    const list = declaredAgentsOf(r.body)
+    setDeclaredAgents(list)
+    const ending = sessionsToEnd(list, d.sessions())
+    for (const s of ending)
+      d.record({ plugin: s.plugin, event: 'stopped', by: 'host', detail: `ended the session ${s.title} of its agent ${s.agent}: ${s.code === 'revoked' ? 'the plugin was revoked' : 'Safe Mode is on'}` })
+    if (ending.length > 0) await d.end(ending.map((s) => s.id))
+  }
 }

@@ -7,8 +7,7 @@ import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
 import dns from 'node:dns'
 import { createPluginManager } from './plugins/manager'
-import { agentsInUseOf, sessionsToEnd } from './plugins/agentsInUse'
-import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
+import { agentsInUseOf, createDeclaredReader } from './plugins/agentsInUse'
 import { createPanelBroker } from './plugins/panelBroker'
 import { createPanelNet } from './plugins/panelNet'
 import { pluginsRoot } from './plugins/registry'
@@ -1235,25 +1234,17 @@ async function main(): Promise<void> {
       )
     )
   }
-  // The Host's list of declared agents: read now and after each change; only the newest read is taken, so one that
-  // answers late never puts back a list since changed
-  let declaredReads = 0
+  // The Host's list of declared agents, read now and after each change (createDeclaredReader); the Task work of an agent
+  // put to sleep ends by its own driver's poll (externalWork, externalReview: declaredStopOf)
+  const declaredReader = createDeclaredReader({
+    list: () => plugins.listNow(),
+    sessions: () => [...(acpSessions?.rows() ?? []), ...agentTerminals.list()],
+    record: (e) => pluginAudit.record(e),
+    end: (ids) => endAgentSessions(ids),
+    log: (m) => log.write(m)
+  })
   function readDeclaredAgents(): void {
-    const ticket = ++declaredReads
-    void plugins.listNow().then(
-      (r) => {
-        if (ticket !== declaredReads || r.status !== 200) return
-        const list = declaredAgentsOf(r.body)
-        setDeclaredAgents(list)
-        // §8: Safe Mode and a revocation end the sessions of the agents they put to sleep at once, each recorded; a
-        // revocation is told to the person by revokedWatch
-        const ending = sessionsToEnd(list, [...(acpSessions?.rows() ?? []), ...agentTerminals.list()])
-        for (const s of ending)
-          pluginAudit.record({ plugin: s.plugin, event: 'stopped', by: 'host', detail: `ended the session ${s.title} of its agent ${s.agent}: ${s.code === 'revoked' ? 'the plugin was revoked' : 'Safe Mode is on'}` })
-        if (ending.length > 0) void endAgentSessions(ending.map((s) => s.id))
-      },
-      (e: unknown) => log.write(`plugins: the declared agents could not be read: ${e instanceof Error ? e.message : String(e)}`)
-    )
+    void declaredReader()
   }
   readDeclaredAgents()
   // A plugin panel's network requests, panel secrets, lasting state and messages to its Host code, asked by the app once

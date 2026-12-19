@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPluginManager, type PluginManager } from './plugins/manager'
-import { agentsInUseOf, sessionsToEnd } from './plugins/agentsInUse'
+import { agentsInUseOf, createDeclaredReader } from './plugins/agentsInUse'
 import { copyPluginFolder } from './plugins/copyFolder'
 import { packFolder } from './plugins/pack'
 import { generateCatalogKey, signIndex } from './plugins/catalogVerify'
@@ -77,18 +77,23 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
-/** The manager as index.ts builds it for this: the sessions of a plugin's agents are the chats' rows, and a person's
- *  "end them first" stops each. */
+/** The manager as index.ts builds it for this: the sessions of a plugin's agents are the chats' rows, a person's "end
+ *  them first" stops each, and each change of the list is read again by the Host's own reader, which ends the chats of an
+ *  agent Safe Mode or a revocation put to sleep. */
 function managerOf(): PluginManager {
-  return createPluginManager({
+  const stop = async (ids: readonly string[]): Promise<void> => {
+    for (const m of chats) for (const id of ids) if (m.has(id)) await m.stop(id)
+  }
+  const reader = createDeclaredReader({ list: () => made.listNow(), sessions: () => chats.flatMap((m) => m.rows()), record: () => {}, end: stop, log: () => {} })
+  const made: PluginManager = createPluginManager({
     profileDir: profile,
     hostVersion: '1.5.12',
     now: () => clock,
+    onListChanged: () => void reader(),
     agentsInUse: async (pluginId) => agentsInUseOf(pluginId, { sessions: chats.flatMap((m) => m.rows()), inFlight: new Set(), state: null, regs }),
-    endAgentSessions: async (ids) => {
-      for (const m of chats) for (const id of ids) if (m.has(id)) await m.stop(id)
-    }
+    endAgentSessions: stop
   })
+  return made
 }
 
 /** The Host's declared list, read again from the manager as after every change of the plugins. */
@@ -378,11 +383,9 @@ describe('gate 5: a failing or hostile plugin', () => {
     const { id } = await m.create({ agentId: REG.id, cwd }, { callerBoxed: false })
     expect((await manager.safeMode({ on: true })).status).toBe(200)
     const list = await refresh()
-    expect(declaredAgentOf(KEY)?.dormant?.code).toBe('safe-mode')
-    // What the Host does with the list it read (index.ts): each chat of an agent it put to sleep ends
-    const ending = sessionsToEnd(list, m.rows())
-    expect(ending).toEqual([expect.objectContaining({ id, code: 'safe-mode' })])
-    for (const s of ending) await m.stop(s.id)
+    expect(list.agents.find((a) => a.key === KEY)?.dormant?.code).toBe('safe-mode')
+    // The Host's reader, told by the manager, ends each chat of an agent it put to sleep
+    await until(() => expect(m.rows().find((r) => r.id === id)?.alive).not.toBe(true))
     await until(() => expect(alive(spawns[0].proc.pid)).toBe(false))
     const refused = await errorOf(m.create({ agentId: REG.id, cwd }, { callerBoxed: false }))
     expect(refused.code).toBe('PLUGIN_AGENT_UNAVAILABLE')
@@ -442,10 +445,9 @@ describe('gate 5: a failing or hostile plugin', () => {
       publish(2, [entry('0.1.0', p)], { revoked: [{ id: ID, version: '0.1.0', reason: 'leaks a token' }] })
       await manager.catalog({ refresh: true })
       const list = await refresh()
-      expect(declaredAgentOf(KEY)?.dormant).toMatchObject({ code: 'revoked', reason: expect.stringContaining('leaks a token') })
-      const ending = sessionsToEnd(list, m.rows())
-      expect(ending).toEqual([expect.objectContaining({ id, code: 'revoked' })])
-      for (const s of ending) await m.stop(s.id)
+      expect(list.agents.find((a) => a.key === KEY)?.dormant).toMatchObject({ code: 'revoked', reason: expect.stringContaining('leaks a token') })
+      // The Host's reader, told by the manager, ends the chat at once
+      await until(() => expect(m.rows().find((r) => r.id === id)?.alive).not.toBe(true))
       await until(() => expect(alive(spawns[0].proc.pid)).toBe(false))
       expect((await errorOf(m.create({ agentId: REG.id, cwd }, { callerBoxed: false }))).code).toBe('PLUGIN_AGENT_UNAVAILABLE')
     }, 60_000)

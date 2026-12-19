@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
-import { declaredAgentsOf } from '../../core/agents/declared'
+import { declaredAgents, declaredAgentsOf, setDeclaredAgents } from '../../core/agents/declared'
 import type { OrchState } from '../../core/orchestration/state'
-import { agentsInUseOf, sessionsToEnd } from './agentsInUse'
+import { agentsInUseOf, createDeclaredReader, sessionsToEnd } from './agentsInUse'
 
 // Provider plugin SDK §8: what keeps a plugin from being updated, turned off or removed, and what Safe Mode and a
 // revocation end at once
@@ -102,5 +102,62 @@ describe('sessionsToEnd', () => {
     expect(sessionsToEnd(list({ revoked: true }), sessions)).toEqual([{ id: 'acp_1', title: 'acp_1 title', plugin: '@acme/mock-agents', agent: 'Mock Agent', code: 'revoked' }])
     // A person's turn off waits for them instead (the manager's gate)
     expect(sessionsToEnd(list({}), sessions)).toEqual([])
+  })
+})
+
+// The Host's reading of the declared list (index.ts): set after each change, the newest read only, and the sessions Safe
+// Mode or a revocation put to sleep ended at once, each recorded
+describe('createDeclaredReader', () => {
+  const plugin = (o: Record<string, unknown> = {}) => ({ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }] }, ...o })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('sets the list it read, and ends and records the sessions of an agent a revocation put to sleep', async () => {
+    const ended: string[][] = []
+    const records: unknown[] = []
+    const read = createDeclaredReader({
+      list: async () => ({ status: 200, body: { plugins: [plugin({ revoked: 'leaks a token' })] } }),
+      sessions: () => [row('c1', 'chat', '@acme/mock-agents:mock'), row('c2', 'chat', 'claude')],
+      record: (e) => void records.push(e),
+      end: async (ids) => void ended.push([...ids]),
+      log: () => {}
+    })
+    await read()
+    expect(declaredAgents().agents[0].dormant?.code).toBe('revoked')
+    expect(ended).toEqual([['c1']])
+    expect(records).toEqual([{ plugin: '@acme/mock-agents', event: 'stopped', by: 'host', detail: 'ended the session c1 title of its agent Mock Agent: the plugin was revoked' }])
+  })
+
+  it('ends nothing for a turn off, which waits for the person', async () => {
+    const ended: string[][] = []
+    const read = createDeclaredReader({
+      list: async () => ({ status: 200, body: { plugins: [plugin({ enabled: false })] } }),
+      sessions: () => [row('c1', 'chat', '@acme/mock-agents:mock')],
+      record: () => {},
+      end: async (ids) => void ended.push([...ids]),
+      log: () => {}
+    })
+    await read()
+    expect(declaredAgents().agents[0].dormant?.code).toBe('off')
+    expect(ended).toEqual([])
+  })
+
+  it('takes only the newest read: one that answers late does not put back a list since changed', async () => {
+    let first: (v: { status: number; body: unknown }) => void = () => {}
+    const answers = [new Promise<{ status: number; body: unknown }>((f) => (first = f)), Promise.resolve({ status: 200, body: { plugins: [plugin({ enabled: false })] } })]
+    let n = 0
+    const read = createDeclaredReader({ list: () => answers[n++], sessions: () => [], record: () => {}, end: async () => {}, log: () => {} })
+    const late = read()
+    await read()
+    first({ status: 200, body: { plugins: [plugin()] } })
+    await late
+    expect(declaredAgents().agents[0].dormant?.code).toBe('off')
+  })
+
+  it('logs a read that fails and keeps the list it had', async () => {
+    const logs: string[] = []
+    const read = createDeclaredReader({ list: async () => Promise.reject(new Error('the Host is busy')), sessions: () => [], record: () => {}, end: async () => {}, log: (m) => void logs.push(m) })
+    await read()
+    expect(declaredAgents().read).toBe(false)
+    expect(logs).toEqual(['plugins: the declared agents could not be read: the Host is busy'])
   })
 })
