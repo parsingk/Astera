@@ -19,7 +19,7 @@ import type { SecretStore } from '../core/secrets/secretStore'
 import {
   EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, newExternalReviewerId, presetOf, type ExternalReviewer, type ReviewerSettings
 } from '../core/settings/externalReviewers'
-import { DECLARED_AGENT_KEY, declaredAgentOf, declaredAgents, type DeclaredAgent } from '../core/agents/declared'
+import { declaredAgentOf, declaredRefusal, type DeclaredAgent } from '../core/agents/declared'
 import type { Message } from '../core/i18n'
 
 export type AgentUse = Omit<CredentialUse, 'id' | 'at' | 'requestId'>
@@ -54,17 +54,6 @@ export interface AgentRegistrations {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/** Why the declared agent `key` cannot be registered now, in the words Settings › Agents shows; null when it can. */
-export function declaredRefusal(key: string): Message | null {
-  const list = declaredAgents()
-  if (!list.read) return { key: 'agentList.declared.notRead' }
-  const pluginId = key.includes(':') ? key.slice(0, key.indexOf(':')) : key
-  const plugin = DECLARED_AGENT_KEY.test(key) ? list.plugins.find((p) => p.id === pluginId) : undefined
-  if (plugin === undefined) return { key: 'agentList.orphan.not-installed', params: { plugin: pluginId } }
-  const agent = declaredAgentOf(key)
-  if (agent === undefined) return { key: 'agentList.orphan.dropped', params: { plugin: plugin.displayName } }
-  return agent.dormant === null ? null : { key: `agentList.dormant.${agent.dormant.code}`, params: { plugin: plugin.displayName } }
-}
 const sameArgs = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
 export function createAgentRegistrations(d: {

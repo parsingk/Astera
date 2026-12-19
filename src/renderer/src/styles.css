@@ -1394,6 +1394,10 @@ input.settings-reviewer-line { color: var(--text); }
 .agent-list-sub { padding-left: 16px; }
 .agent-list-sub .agent-list-name { flex-basis: 224px; max-width: 224px; }
 .agent-list-more { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; padding-left: 16px; }
+/* 시작할 수 없는 플러그인 에이전트(플러그인이 지워졌거나 잠듦): 이름·종류·상태만 흐리게, 단추와 이유 줄은 그대로 읽힌다 */
+.agent-list-dormant > .agent-list-name,
+.agent-list-dormant > .agent-list-kind,
+.agent-list-dormant > .settings-reviewer-line { opacity: 0.55; }
 /* 머리 줄: 필터 단추는 줄지 않고 글자도 꺾이지 않는다. 검색 칸이 남는 너비를 받고, 모자라면 다음 줄로 내려간다 */
 .agent-list-filters { flex: 0 0 auto; }
 .agent-list-filters .segmented { flex: 0 0 auto; white-space: nowrap; }

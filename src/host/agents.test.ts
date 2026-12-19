@@ -82,6 +82,22 @@ describe('createHostAgents, a declared agent', () => {
     expect(looked).toContain('mock-agent')
   })
 
+  it('the list looks for the program of a declared agent nobody registered, and not for an asleep one', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [
+      { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } },
+      { id: '@acme/off', displayName: 'Off', enabled: false, status: 'ready', dir: '/p/o', permissions: ['agents.register'], contributes: { agents: [{ ...mock, command: 'off-agent' }] } }
+    ] }))
+    const looked: string[] = []
+    const b = createHostAgents({
+      checks: { read: async () => ({}), record: async () => {}, clear: async () => {} }, search: async () => null, stored: async () => ({}),
+      registrations: async () => [], platform: process.platform, env: () => ({}), spawn, clientVersion: 'test', launch: OPEN_GATE,
+      trusted: async () => new Set<string>(), locate: async (x) => (looked.push(x.command), x.command === 'mock-agent')
+    })
+    const rows = (await b.command({ cmd: 'agents-list', args: {}, withState: true, accounts: async () => [] })).body as { agentId: string; state?: string }[]
+    expect(rows.find((r) => r.agentId === '@acme/mock-agents:mock')?.state).toBe('found')
+    expect(looked).toEqual(['mock-agent'])
+  })
+
   it('doctor looks for and asks the program the plugin declares, and says why one cannot start', async () => {
     setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], contributes: { agents: [mock] } }] }))
     const looked: string[] = []

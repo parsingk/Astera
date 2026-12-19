@@ -82,4 +82,11 @@ describe('ReviewerSettings', () => {
     expect(body).toContain('toast.error(agentInUseText(out.titles, t))')
     expect(body).toContain('reload()')
   })
+
+  // Provider plugin SDK: a plugin's agent is taken out by main as an account is (in-use check, its PC login remembered)
+  it('takes a plugin\u2019s agent out through main too', () => {
+    const start = source.indexOf('const remove = async (')
+    const body = source.slice(start, source.indexOf('\n  }\n', start))
+    expect(body).toContain('if (!isAccountPreset(presetOf(r)) && r.plugin === undefined) {')
+  })
 })

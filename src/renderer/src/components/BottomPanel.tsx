@@ -19,6 +19,7 @@ import { shellTabShowsContainer, type KubeShellTab } from '../lib/kubeShellTabs'
 import { ChevronDown, Delete, Plus, Search, X } from 'lucide-react'
 import { AgentBadge } from './ProviderBadge'
 import { isTerminalPreset } from '../../../core/agents/detect'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
 
 /**
  * Bottom panel. The Run tab and the project terminals share this one panel through tabs.
@@ -372,10 +373,15 @@ export function BottomPanel({
             >
               {/* The number in the label is the display order in the current list — creation order is not remembered. A
                   labelled one is a DeepSeek or Hermes account's sign-in tab (agentAccounts.signInTerminal, the only one that
-                  names a terminal), named after the account, with the logo of the agent it is badged with */}
+                  names a terminal), named after the account, with the logo of the agent it is badged with: a preset's, or a
+                  declared agent's by its key */}
               {term.label !== undefined ? (
                 <>
-                  {isTerminalPreset(term.badge) && <AgentBadge kind={term.badge} />}
+                  {isTerminalPreset(term.badge) ? (
+                    <AgentBadge kind={term.badge} />
+                  ) : (
+                    term.badge !== undefined && DECLARED_AGENT_KEY.test(term.badge) && <AgentBadge kind="plugin" agentId={term.badge} />
+                  )}
                   {t('terminal.signInTab', { account: term.label })}
                 </>
               ) : (

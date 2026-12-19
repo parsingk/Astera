@@ -117,10 +117,10 @@ export function ReviewerSettings({ focusAdd }: { focusAdd?: number } = {}): Reac
     void save(next, asks ? { confirm: [id], secrets: [] } : undefined, ended)
   }
 
-  // An agent with accounts of its own is an account Settings > 계정 lists too: main takes it out, and refuses while a session runs
-  // on it
+  // An agent with accounts of its own is an account Settings > 계정 lists too, and so is a plugin's agent: main takes it out,
+  // and refuses while a session runs on it
   const remove = async (r: ExternalReviewer): Promise<void> => {
-    if (!isAccountPreset(presetOf(r))) {
+    if (!isAccountPreset(presetOf(r)) && r.plugin === undefined) {
       if (settings) void save(withReviewerRemoved(settings, r.id))
       return
     }

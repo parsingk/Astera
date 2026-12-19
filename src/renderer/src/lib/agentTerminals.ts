@@ -19,6 +19,7 @@ import type { AgentLimitChoice } from '../../../core/agentTerminals/limitChoice'
 import { terminalPresetOf } from '../../../core/agents/catalog'
 import type { TerminalPresetKey } from '../../../core/agents/detect'
 import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
+import type { AgentBadgeKind } from './agentStatusBar'
 
 /** The presets that open as a terminal session (core/agentTerminals/ids.ts TERMINAL_PRESETS). */
 export type AgentTerminalPreset = TerminalPresetKey
@@ -248,12 +249,13 @@ export function openAgentTab(prev: readonly AgentTerminalTab[], tab: AgentTermin
   return sameTab(open, next) ? (prev as AgentTerminalTab[]) : prev.map((a) => (a.sessionId === tab.sessionId ? next : a))
 }
 
-/** What the tab bar draws for an agent terminal: its name, its agent's logo (none for a declared agent's here), a spinner
+/** What the tab bar draws for an agent terminal: its name, its agent's logo (a declared agent's by its key), a spinner
  *  while it works, a mark while it waits on a permission or a question, struck through once it ended. */
-export function agentTabDraw(tab: AgentTerminalTab): { title: string; logo: AgentTerminalPreset | undefined; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
+export function agentTabDraw(tab: AgentTerminalTab): { title: string; logo: AgentBadgeKind; logoAgentId?: string; busy: boolean; exited: boolean; needsYou: AgentTerminalPrompt } {
   return {
     title: agentTabTitle(tab),
-    logo: tab.preset === 'plugin' ? undefined : tab.preset,
+    logo: tab.preset,
+    ...(tab.plugin !== undefined ? { logoAgentId: tab.plugin } : {}),
     busy: tab.alive && tab.state === 'working',
     exited: !tab.alive,
     needsYou: tab.alive && tab.state === 'waiting' ? tab.prompt : null

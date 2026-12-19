@@ -26,11 +26,10 @@ import {
   MAX_EXTERNAL_REVIEWERS, MAX_REVIEWER_NAME, newExternalReviewerId, presetOf, REVIEWER_PRESETS, type ExternalReviewer, type ReviewerSettings
 } from '../core/settings/externalReviewers'
 import type { AgentAccountInput, AgentCandidate, AgentSignIn } from '../core/types'
-import { declaredAgentOf, declaredAgents, declaredStartOf, type DeclaredAgent } from '../core/agents/declared'
+import { declaredAgentOf, declaredAgents, declaredRefusal, declaredStartOf, type DeclaredAgent } from '../core/agents/declared'
 import { declaredAccountFields, declaredAccountRoot, declaredSignedIn } from '../core/agents/declaredAccount'
 import { declaredCommandOf } from '../core/agents/declaredStart'
 import { DECLARED_AGENT_KEY } from '../core/agents/declaredKey'
-import { declaredRefusal } from './agentRegistrations'
 
 /** A declared agent's key (`<plugin id>:<agent id>`), by which its PC login is remembered as taken out. */
 type DeclaredKey = string

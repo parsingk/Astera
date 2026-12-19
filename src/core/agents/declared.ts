@@ -5,6 +5,8 @@
 import { agentDeclarationsOf, type AgentDeclaration } from '../plugins/agentDeclarations'
 import { pluginFolderName } from '../plugins/manifest'
 import { BUILTIN_IDENTITIES, declarationIdentities } from './programIdentity'
+import type { Message } from '../i18n'
+import { DECLARED_AGENT_KEY } from './declaredKey'
 
 export { DECLARED_AGENT_KEY } from './declaredKey'
 
@@ -132,4 +134,16 @@ export function declaredStartOf(
   const account = declaredAccountRefusal(r, agent)
   if (account !== null) return no(account)
   return { ok: true, agent }
+}
+
+/** Why the declared agent `key` cannot be registered now, in the words Settings › Agents shows; null when it can. */
+export function declaredRefusal(key: string): Message | null {
+  const list = declaredAgents()
+  if (!list.read) return { key: 'agentList.declared.notRead' }
+  const pluginId = key.includes(':') ? key.slice(0, key.indexOf(':')) : key
+  const plugin = DECLARED_AGENT_KEY.test(key) ? list.plugins.find((p) => p.id === pluginId) : undefined
+  if (plugin === undefined) return { key: 'agentList.orphan.not-installed', params: { plugin: pluginId } }
+  const agent = declaredAgentOf(key)
+  if (agent === undefined) return { key: 'agentList.orphan.dropped', params: { plugin: plugin.displayName } }
+  return agent.dormant === null ? null : { key: `agentList.dormant.${agent.dormant.code}`, params: { plugin: plugin.displayName } }
 }

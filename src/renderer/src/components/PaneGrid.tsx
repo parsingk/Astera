@@ -926,6 +926,7 @@ export function PaneGrid({
                   sessionId: a.id,
                   title: agentTabTitle(a),
                   logo: agentBadgeKindOf(a.agentId),
+                  ...(agentBadgeKindOf(a.agentId) === 'plugin' ? { logoAgentId: a.agentId as string } : {}),
                   color: agentColorOf(agentRegistrations, a.registration) ?? REMOTE_TAB_COLOR,
                   busy: acpStatus[a.id] === 'working',
                   // Struck through only once ended: a starting session has no live agent yet

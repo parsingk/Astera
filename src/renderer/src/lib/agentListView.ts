@@ -1,10 +1,11 @@
 // What Settings › 에이전트 목록 shows of the Host's agent rows: which rows, in what order, under which names, with which
 // buttons. Pure, so the screen and the empty-screen guide read the same rules. The state names come from agentStateNames.ts
 // only (controller ruling R1): agentState.ts reaches node:crypto, which the renderer must not pull.
-import type { MessageKey } from '../../../core/i18n'
+import type { Message, MessageKey } from '../../../core/i18n'
 import { signsInByTerminal, signsInInSession } from '../../../core/agents/agentAccount'
 import type { AgentState } from '../../../core/agents/agentStateNames'
-import { catalogEntry } from '../../../core/agents/catalog'
+import { agentEntry } from '../../../core/agents/catalog'
+import { declaredAgentOf, declaredAgents, declaredRefusal, type DeclaredAgent } from '../../../core/agents/declared'
 import { isTerminalPreset } from '../../../core/agents/detect'
 import type { AgentRow } from '../../../core/agents/view'
 
@@ -20,7 +21,7 @@ export function screenNameOf(row: Pick<AgentRow, 'agentId' | 'name'>): string {
   return SCREEN_NAMES[row.agentId] ?? row.name
 }
 
-export type AgentFilter = 'all' | 'installed' | 'available' | 'custom'
+export type AgentFilter = 'all' | 'installed' | 'available' | 'plugin' | 'custom'
 
 const stateOf = (row: AgentRow): AgentState => row.state ?? 'unsearched'
 
@@ -30,9 +31,11 @@ export function visibleRows(rows: readonly AgentRow[], filter: AgentFilter, quer
     const state = stateOf(row)
     if (filter === 'installed' && (state === 'not-installed' || state === 'unsearched')) return false
     if (filter === 'available' && !(row.source === 'builtin' && state === 'not-installed')) return false
+    if (filter === 'plugin' && row.source !== 'plugin') return false
     if (filter === 'custom' && row.source !== 'custom') return false
     if (q) {
-      const publisher = catalogEntry(row.agentId)?.publisher ?? ''
+      // A declared agent's publisher is its declaration's (agentEntry reads the plugins' list)
+      const publisher = agentEntry(row.agentId)?.publisher ?? ''
       if (!screenNameOf(row).toLowerCase().includes(q) && !publisher.toLowerCase().includes(q)) return false
     }
     return true
@@ -62,6 +65,7 @@ function listGroupOf(state: AgentState): number {
 
 export type RowAction =
   | 'install-guide' | 'install-native' | 'register' | 'confirm' | 'details' | 'test' | 'open-terminal' | 'accounts' | 'search'
+  | 'find-plugin' | 'remove'
 
 /** `state` is a registration's own state, or the row's for a row nobody registered; `preset` is that registration's. */
 export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string): RowAction[] {
@@ -69,6 +73,11 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
   if (row.kind === 'native') {
     if (state === 'not-installed') return ['install-native']
     return state === 'no-account' || state === 'accounts' ? ['accounts'] : []
+  }
+  // A declared agent whose plugin gives it accounts is an account, added in Accounts as an Antigravity one is
+  if (row.source === 'plugin' && (state === 'found' || state === 'sign-in')) {
+    const accounts = declaredAgentOf(row.agentId)?.account !== undefined
+    return state === 'found' ? [accounts ? 'accounts' : 'register'] : [accounts ? 'accounts' : 'test', 'details']
   }
   switch (state) {
     case 'not-installed': return ['install-guide']
@@ -89,6 +98,7 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
 }
 
 export function kindLabelKey(row: AgentRow): MessageKey {
+  if (row.source === 'plugin') return 'agentList.kind.plugin'
   if (row.source === 'custom') return 'agentList.kind.custom'
   if (row.kind === 'native') return 'agentList.kind.native'
   if (row.stage === 'legacy') return 'agentList.kind.legacy'
@@ -97,4 +107,41 @@ export function kindLabelKey(row: AgentRow): MessageKey {
 
 export function stateLabelKey(state: AgentState): MessageKey {
   return `agentList.state.${state}` as MessageKey
+}
+
+/** Why a plugin's row cannot start now (its plugin gone, asleep, or no longer declaring it), in the words the row's hint
+ *  says it; null for a row that can, and for any row not of a plugin. Reads this window's list of declared agents. */
+export function cannotStartOf(row: Pick<AgentRow, 'agentId' | 'source'>): Message | null {
+  return row.source === 'plugin' ? declaredRefusal(row.agentId) : null
+}
+
+/** Nothing to find in Settings › 플러그인 when Astera builds the agent in now, Safe Mode runs no plugin, or the list is
+ *  not read yet. */
+const NOTHING_TO_FIND: ReadonlySet<MessageKey> = new Set<MessageKey>(['agentList.dormant.built-in', 'agentList.dormant.safe-mode', 'agentList.declared.notRead'])
+
+/** The buttons of a plugin's line that cannot start: its plugin on the agent's row, taking it out on a registration's
+ *  line. Never a Test or a start: the start would only be refused. */
+export function cannotStartActionsOf(refusal: Message, line: { row: boolean; registration: boolean }): RowAction[] {
+  return [...(line.row && !NOTHING_TO_FIND.has(refusal.key) ? (['find-plugin'] as const) : []), ...(line.registration ? (['remove'] as const) : [])]
+}
+
+/** Where a plugin's row comes from: its plugin and publisher; the plugin alone once it no longer declares the agent; its
+ *  id alone once it is gone. */
+export function declaredSourceOf(row: Pick<AgentRow, 'agentId'>): Message {
+  const pluginId = row.agentId.slice(0, Math.max(0, row.agentId.indexOf(':')))
+  const a = declaredAgentOf(row.agentId)
+  if (a !== undefined) return { key: 'agentList.detail.sourcePlugin', params: { plugin: a.plugin.displayName, id: a.plugin.id, publisher: a.publisher } }
+  const plugin = declaredAgents().plugins.find((p) => p.id === pluginId)
+  return plugin !== undefined ? { key: 'agentList.detail.sourcePluginOnly', params: { plugin: plugin.displayName, id: plugin.id } } : { key: 'agentList.detail.sourcePluginGone', params: { id: pluginId } }
+}
+
+/** The sides a declared agent runs on. */
+export function declaredModeOf(a: DeclaredAgent): { acp: boolean; terminal: boolean } {
+  return { acp: a.acp !== undefined, terminal: a.terminal !== undefined }
+}
+
+/** The lines a declared agent runs, chat side then terminal side, as its plugin declares them (a script by its file). */
+export function declaredCommandLines(a: DeclaredAgent): string[] {
+  const program = a.command ?? a.script ?? ''
+  return [a.acp, a.terminal].flatMap((side) => (side === undefined ? [] : [[program, ...side.args].join(' ')]))
 }

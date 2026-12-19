@@ -37,6 +37,8 @@ describe('Settings › 에이전트 목록 in App', () => {
     expect(block).toContain("onOpenAccounts={() => setSettingsTab('accounts')}")
     expect(block).toMatch(/onAddCustom=\{\(\) => \{\s*setSettingsTab\('agent'\)\s*setReviewerAddFocus\(\(n\) => n \+ 1\)\s*\}\}/)
     expect(block).toContain('onOpenTerminal={openAgentTerminalDialog}')
+    // A plugin's agent that cannot start finds its plugin in Settings › 플러그인
+    expect(block).toContain("onOpenPlugins={() => setSettingsTab('plugins')}")
   })
 
   it('hands the 검토자 group its add form nonce, and drops it once the agent tab is left, so a later visit asks nothing', () => {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ProviderBadge, AgentBadge } from './ProviderBadge'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 
 describe('ProviderBadge and AgentBadge', () => {
   it('Claude and Codex badges draw as before', () => {
@@ -31,6 +32,23 @@ describe('ProviderBadge and AgentBadge', () => {
   })
   it('an agent of another program draws a bot', () => {
     expect(renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'custom' }))).toContain('class="provider-badge custom"')
+  })
+  // Provider plugin SDK §11: the icon a plugin declares, drawn as the built-in marks are; a bot for one without; a puzzle
+  // once the list no longer holds the agent (its plugin gone), as the logo was in the plugin
+  it('a declared agent draws its plugin\u2019s icon, a bot without one, and a puzzle once the plugin is gone', () => {
+    const agent = (id: string, name: string, more: Record<string, unknown> = {}) => ({ id, name, publisher: 'Acme', command: `${id}-agent`, roles: ['interactive'], acp: { args: ['acp'] }, ...more })
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'],
+      contributes: { agents: [agent('mock', 'Mock Agent', { icon: { viewBox: '0 0 24 24', d: 'M2 2h20v20H2z' } }), agent('echo', 'Echo Adapter')] } }] }))
+    try {
+      const icon = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'plugin', agentId: '@acme/mock-agents:mock' }))
+      for (const s of ['class="provider-badge plugin"', 'title="Mock Agent"', 'viewBox="0 0 24 24"', 'd="M2 2h20v20H2z"', 'fill="currentColor"']) expect(icon).toContain(s)
+      const bot = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'plugin', agentId: '@acme/mock-agents:echo' }))
+      for (const s of ['class="provider-badge plugin"', 'title="Echo Adapter"', 'lucide-bot']) expect(bot).toContain(s)
+      const gone = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'plugin', agentId: '@acme/gone:mock' }))
+      for (const s of ['class="provider-badge plugin"', 'lucide-puzzle']) expect(gone).toContain(s)
+    } finally {
+      setDeclaredAgents({ agents: [], plugins: [], read: false })
+    }
   })
   it('OpenCode draws its logo-mark, the outer O evenodd and the inner shade', () => {
     const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'opencode' }))

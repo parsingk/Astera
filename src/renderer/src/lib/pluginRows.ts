@@ -34,7 +34,8 @@ export function usePluginRows(): readonly PluginRow[] | null {
   return rows
 }
 
-/** The agents the plugins declare, as this window last read them: draws again each time the list is set. */
+/** The agents the plugins declare, as this window last read them: draws again each time the list is set. The same list
+ *  for a draw outside the window (a test's renderToStaticMarkup). */
 export function useDeclaredAgentList(): DeclaredAgentList {
-  return useSyncExternalStore(subscribeDeclaredAgents, declaredAgents)
+  return useSyncExternalStore(subscribeDeclaredAgents, declaredAgents, declaredAgents)
 }

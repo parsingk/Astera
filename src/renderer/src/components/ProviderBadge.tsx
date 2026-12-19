@@ -1,7 +1,8 @@
-import { Bot } from 'lucide-react'
+import { Bot, Puzzle } from 'lucide-react'
 import type { Provider } from '../../../core/types'
 import type { AgentBadgeKind } from '../lib/agentStatusBar'
 import { PICK_KIND_LABEL } from '../lib/sessionPick'
+import { useDeclaredAgentList } from '../lib/pluginRows'
 
 // OpenAI mark (24x24 viewBox). It uses the vendor logo of the Codex CLI as-is — swapped in after feedback
 // that a substitute symbol such as a terminal glyph made it impossible to tell which CLI it was.
@@ -13,7 +14,7 @@ const OPENAI_MARK =
  *  the ACP registry has no DeepSeek Harness), Hermes's Nous Research mark from the same package's icons/nousresearch.svg
  *  (MIT; its three paths drawn as one), and the others' from the ACP
  *  registry's icons. All in currentColor. */
-const MARKS: Record<Exclude<AgentBadgeKind, 'opencode' | 'custom'>, { viewBox: string; d: string }> = {
+const MARKS: Record<Exclude<AgentBadgeKind, 'opencode' | 'custom' | 'plugin'>, { viewBox: string; d: string }> = {
   antigravity: {
     viewBox: '0 0 180 180',
     d: 'M144.248 149.062c7.5 5.626 18.75 1.876 8.437-8.437-30.937-30-24.375-112.5-62.812-112.5-38.438 0-31.875 82.5-62.813 112.5-11.25 11.25.938 14.063 8.438 8.437 29.062-19.687 27.187-54.375 54.375-54.375 27.187 0 25.312 34.688 54.375 54.375Z'
@@ -69,8 +70,10 @@ export function ProviderBadge({ provider }: { provider?: Provider }): React.JSX.
   )
 }
 
-/** The badge of a registered agent: the ones Astera knows draw their own marks in currentColor, any other agent a bot. */
-export function AgentBadge({ kind }: { kind: AgentBadgeKind }): React.JSX.Element {
+/** The badge of a registered agent: the ones Astera knows draw their own marks in currentColor, a declared agent its
+ *  plugin's (`agentId`: its key), any other agent a bot. */
+export function AgentBadge({ kind, agentId }: { kind: AgentBadgeKind; agentId?: string }): React.JSX.Element {
+  if (kind === 'plugin') return <DeclaredBadge agentId={agentId} />
   if (kind === 'opencode') {
     return (
       <span className="provider-badge opencode" title="OpenCode">
@@ -94,6 +97,31 @@ export function AgentBadge({ kind }: { kind: AgentBadgeKind }): React.JSX.Elemen
       <svg width="12" height="12" viewBox={viewBox} fill="none" aria-hidden="true">
         <path d={d} fill="currentColor" fillRule="evenodd" />
       </svg>
+    </span>
+  )
+}
+
+/** A declared agent's badge (provider plugin SDK §11): the one path its plugin declares, in currentColor as the built-in
+ *  marks are; a bot when it declares none; a puzzle once the list no longer holds it, as its logo was in the plugin. Its
+ *  own component, so the list is read on every draw whichever kind the caller passes. */
+function DeclaredBadge({ agentId }: { agentId?: string }): React.JSX.Element {
+  const a = useDeclaredAgentList().agents.find((x) => x.key === agentId)
+  if (a === undefined) {
+    return (
+      <span className="provider-badge plugin">
+        <Puzzle size={12} aria-hidden="true" />
+      </span>
+    )
+  }
+  return (
+    <span className="provider-badge plugin" title={a.name}>
+      {a.icon !== undefined ? (
+        <svg width="12" height="12" viewBox={a.icon.viewBox} fill="none" aria-hidden="true">
+          <path d={a.icon.d} fill="currentColor" fillRule="evenodd" />
+        </svg>
+      ) : (
+        <Bot size={12} aria-hidden="true" />
+      )}
     </span>
   )
 }

@@ -2,7 +2,7 @@
 // next step. The registration actions are useAgentRegistrations's (mocked here, as the hook has its own suite through
 // ReviewerSettings), the native install is useCliInstall's. This suite has no DOM, so the tab is called as a function with
 // a stand-in for React's hooks, as ReviewerSettings.trust.test.ts does.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type React from 'react'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,6 +13,7 @@ import type { AgentRow } from '../../../core/agents/view'
 import type { AgentCheck } from '../../../core/agents/agentChecks'
 import { MAX_EXTERNAL_REVIEWERS, type ExternalReviewer, type ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AgentSecretWrite, AgentStates } from '../../../core/agents/trustView'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 
 const hooks = vi.hoisted(() => {
   let slots: unknown[] = []
@@ -82,6 +83,11 @@ vi.mock('../hooks/useCliInstall', () => ({
   }
 }))
 vi.mock('../lib/toast', () => ({ toast: { error: mocks.toastError, info: mocks.toastInfo } }))
+// The list of declared agents as this window holds it, read on each draw (useSyncExternalStore needs React's renderer)
+vi.mock('../lib/pluginRows', async () => {
+  const d = await import('../../../core/agents/declared')
+  return { useDeclaredAgentList: () => d.declaredAgents() }
+})
 
 const { AgentListSettings } = await import('./AgentListSettings')
 const { AgentDetailsDialog } = await import('./AgentDetailsDialog')
@@ -167,7 +173,11 @@ const api = {
   },
   agentAccounts: {
     refresh: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT })),
-    state: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT }))
+    state: vi.fn(async () => ({ presets: {}, commandExists: {}, searchedAt: AT })),
+    remove: vi.fn(async (_id: string, _logout: boolean): Promise<{ ok: boolean; titles: string[] }> => ({ ok: true, titles: [] }))
+  },
+  settings: {
+    registerDeclaredAgent: vi.fn(async (_key: string): Promise<{ ok: true; id: string } | { ok: false; message: { key: string; params?: Record<string, string> } }> => ({ ok: true, id: 'ext_000000aa' }))
   },
   system: { openExternal: vi.fn(async (_url: string) => {}), relaunch: vi.fn(async () => {}) },
   clipboard: { writeText: vi.fn((_text: string) => {}) },
@@ -194,7 +204,7 @@ const cli = {
   logRef: { current: null },
   install: vi.fn((_cli: string) => {})
 }
-const props = { onOpenAccounts: vi.fn(), onAddCustom: vi.fn(), onOpenTerminal: vi.fn((_id: string) => {}) }
+const props = { onOpenAccounts: vi.fn(), onAddCustom: vi.fn(), onOpenTerminal: vi.fn((_id: string) => {}), onOpenPlugins: vi.fn() }
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
@@ -249,7 +259,7 @@ beforeEach(() => {
   cli.phase = { state: 'idle' }
   mocks.toastError.mockReset()
   mocks.toastInfo.mockReset()
-  for (const f of [...Object.values(api.agentList), ...Object.values(api.agentAccounts), ...Object.values(api.system), api.clipboard.writeText, writeText, regs.confirmRow, regs.saveDetails, regs.test, regs.register, regs.reload, cli.install, ...Object.values(props)])
+  for (const f of [...Object.values(api.agentList), ...Object.values(api.agentAccounts), ...Object.values(api.settings), ...Object.values(api.system), api.clipboard.writeText, writeText, regs.confirmRow, regs.saveDetails, regs.test, regs.register, regs.reload, cli.install, ...Object.values(props)])
     f.mockClear()
   regs.register.mockImplementation(async () => 'saved')
   api.arch = 'x64'
@@ -292,7 +302,7 @@ describe('Settings › 에이전트 목록 rows', () => {
     let tree = await shown()
     const names = (t: unknown): string[] => linesOf(t).filter((l) => !isSub(l)).map((l) => textOf(nameOf(l)))
     const head = headOf(tree)
-    expect(buttonsOf(head).map(textOf)).toEqual(['agentList.filter.all', 'agentList.filter.installed', 'agentList.filter.available', 'agentList.filter.custom', 'agentList.searchAgain'])
+    expect(buttonsOf(head).map(textOf)).toEqual(['agentList.filter.all', 'agentList.filter.installed', 'agentList.filter.available', 'agentList.filter.plugin', 'agentList.filter.custom', 'agentList.searchAgain'])
     // One filter at a time, the existing toggle look; all first
     expect(buttonsOf(head)[0].props.className).toBe('segmented active')
     tree = await press(head, 'agentList.filter.installed')
@@ -687,5 +697,86 @@ describe('Settings › 에이전트 목록 texts', () => {
       expect(text, lang).toContain(translate(lang, 'agentList.add'))
       expect(text, lang).not.toMatch(/CLI/)
     }
+  })
+})
+
+// Provider plugin SDK §11 and the approved mockup: a plugin's agents after the built-in ones, under the 플러그인 filter too,
+// with where they come from and what they run; one whose plugin is gone stays, dimmed, saying why, with its way back
+describe('Settings › 에이전트 목록 a plugin\u2019s agents', () => {
+  const KEY = '@acme/mock-agents:mock'
+  const SAMPLE: ExternalReviewer = { id: 'ext_00000010', name: 'Sample CLI', command: '', args: [], plugin: '@acme/gone:sample' }
+  const mock = (over: Partial<AgentRow> = {}): AgentRow => ({
+    agentId: KEY, name: 'Mock Agent', kind: 'plugin' as AgentRow['kind'], stage: 'preview', source: 'plugin', roles: unverified(), state: 'found', found: true, instances: [], ...over
+  })
+  const SAMPLE_ROW: AgentRow = {
+    agentId: SAMPLE.plugin as string, name: 'Sample CLI', kind: 'plugin' as AgentRow['kind'], stage: 'preview', source: 'plugin', roles: unverified(), notice: 'the plugin that adds it is not installed',
+    // As the Host answers it: the plugin's program cannot be looked for, so not there
+    state: 'not-installed', found: false, instances: [ext(SAMPLE, { trusted: true, state: 'not-installed', found: false })]
+  }
+  beforeEach(() => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, terminal: { args: [], prompt: { args: ['{prompt}'] }, status: 'none' } }] } }] }))
+  })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const lines = (name: string): string[] =>
+    elements(lineOf(draw(), name).props.children).filter((e) => e.props.className === 'settings-row').map((e) => kids(e).map(textOf).join(' = '))
+
+  it('lists one under 플러그인, its kind 플러그인; its details say where it comes from, how it runs, what it runs, 미검증', async () => {
+    let tree = await shown([...ROWS, mock(), SAMPLE_ROW])
+    tree = await press(headOf(tree), 'agentList.filter.plugin')
+    expect(linesOf(tree).map((l) => textOf(nameOf(l)))).toEqual(['Mock Agent', 'Sample CLI'])
+    expect(textOf(kids(lineOf(tree, 'Mock Agent')).find((k) => String(k.props.className).includes('agent-list-kind')))).toBe('agentList.kind.plugin')
+    await openName(tree, 'Mock Agent')
+    expect(lines('Mock Agent')).toEqual([
+      'agentList.detail.os = Windows x64',
+      'agentList.detail.runtime = agentList.detail.runtimeLocal',
+      'agentList.detail.mode = agentList.kind.acp · agentList.detail.modeTerminal',
+      'agentList.detail.support = session.pick.unverified',
+      'agentList.detail.source = agentList.detail.sourcePlugin {"plugin":"Mock Agents","id":"@acme/mock-agents","publisher":"Acme"}',
+      'agentList.detail.command = mock-agent acp · mock-agent'
+    ])
+  })
+
+  it('[등록] registers it through main, reads the list again, and says why main refused', async () => {
+    let tree = await shown([mock()])
+    expect(actionsOf(lineOf(tree, 'Mock Agent'))).toEqual(['agentList.action.register'])
+    api.agentList.read.mockClear()
+    tree = await press(lineOf(tree, 'Mock Agent'), 'agentList.action.register')
+    expect(api.settings.registerDeclaredAgent).toHaveBeenCalledWith(KEY)
+    expect(regs.reload).toHaveBeenCalled()
+    expect(api.agentList.read).toHaveBeenCalled()
+    api.settings.registerDeclaredAgent.mockResolvedValueOnce({ ok: false, message: { key: 'agentList.dormant.off', params: { plugin: 'Mock Agents' } } })
+    await press(lineOf(tree, 'Mock Agent'), 'agentList.action.register')
+    expect(mocks.toastError).toHaveBeenCalledWith('agentList.dormant.off {"plugin":"Mock Agents"}')
+  })
+
+  it('one whose plugin is gone: dimmed, 시작할 수 없음, why below, [플러그인 찾기] and [지우기]', async () => {
+    let tree = await shown([SAMPLE_ROW])
+    const line = lineOf(tree, 'Sample CLI')
+    expect(line.props.className).toContain('agent-list-dormant')
+    expect(stateOf(line)).toBe('agentList.state.cannotStart')
+    expect(textOf(line)).toContain('agentList.orphan.not-installed {"plugin":"@acme/gone"}')
+    expect(actionsOf(line)).toEqual(['agentList.action.find-plugin', 'agentList.action.remove'])
+    tree = await press(line, 'agentList.action.find-plugin')
+    expect(props.onOpenPlugins).toHaveBeenCalled()
+    // A session on it keeps it, as Accounts does
+    api.agentAccounts.remove.mockResolvedValueOnce({ ok: false, titles: ['Fix the login'] })
+    tree = await press(lineOf(tree, 'Sample CLI'), 'agentList.action.remove')
+    expect(api.agentAccounts.remove).toHaveBeenCalledWith(SAMPLE.id, false)
+    expect(mocks.toastError).toHaveBeenCalledTimes(1)
+    api.agentList.read.mockClear()
+    await press(lineOf(tree, 'Sample CLI'), 'agentList.action.remove')
+    expect(regs.reload).toHaveBeenCalled()
+    expect(api.agentList.read).toHaveBeenCalled()
+    await openName(draw(), 'Sample CLI')
+    expect(lines('Sample CLI')).toContain('agentList.detail.source = agentList.detail.sourcePluginGone {"id":"@acme/gone"}')
+  })
+
+  it('an install guide with a command and no page draws no docs button', async () => {
+    const tree = await shown([mock({ state: 'not-installed', found: false, install: { docs: '', command: 'npm install -g mock-agent' } })])
+    const open = await press(lineOf(tree, 'Mock Agent'), 'agentList.action.install-guide')
+    const shownButtons = buttonsOf(lineOf(open, 'Mock Agent')).map(textOf)
+    expect(shownButtons).toContain('agentList.copy')
+    expect(shownButtons).not.toContain('agentList.docs')
   })
 })

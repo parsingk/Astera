@@ -27,7 +27,7 @@ import { probeReviewer } from '../core/acp/probe'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
 import { resolveAgentCommand } from '../core/acp/spawn'
-import { declaredAgentOf, declaredStartOf } from '../core/agents/declared'
+import { declaredAgentOf, declaredAgents, declaredStartOf } from '../core/agents/declared'
 import { declaredCommandOf } from '../core/agents/declaredStart'
 import type { LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
@@ -294,7 +294,11 @@ export function createHostAgents(d: HostAgentsDeps): AgentCommands {
         d.stored(regs).catch(() => null),
         Promise.all(regs.map((r) => lookedFor(r, locate).catch(() => false)))
       ])
-      const found = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
+      const found: Record<string, boolean> = Object.fromEntries(regs.map((r, i) => [r.id, foundList[i]]))
+      // A declared agent nobody registered: its plugin's program, looked for as a registration's is; an asleep one is not
+      const unregistered = declaredAgents().agents.filter((a) => a.dormant === null && !regs.some((r) => r.plugin === a.key))
+      const lookedList = await Promise.all(unregistered.map((a) => lookedFor({ id: '', name: a.name, command: '', args: [], plugin: a.key }, locate).catch(() => false)))
+      unregistered.forEach((a, i) => (found[a.key] = lookedList[i]))
       const rows = agentRows({
         accounts: await accounts(),
         registrations: regs,

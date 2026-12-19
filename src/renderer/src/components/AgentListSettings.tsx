@@ -1,23 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
-import type { MessageKey } from '../../../core/i18n'
+import type { Message, MessageKey } from '../../../core/i18n'
 import { testStateOf, type AgentState } from '../../../core/agents/agentStateNames'
 import type { AgentCheck } from '../../../core/agents/agentChecks'
 import type { AgentInstance } from '../../../core/agents/resolve'
 import type { AgentRow } from '../../../core/agents/view'
 import { catalogEntry } from '../../../core/agents/catalog'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import { ROLES } from '../../../core/agents/types'
 import { installCommandFor, type InstallableCli } from '../../../core/install/cliInstall'
 import { MAX_EXTERNAL_REVIEWERS, REVIEWER_PRESETS, type ExternalReviewer } from '../../../core/settings/externalReviewers'
 import { useI18n } from '../i18n/I18nProvider'
 import { useAgentRegistrations } from '../hooks/useAgentRegistrations'
 import { useCliInstall } from '../hooks/useCliInstall'
-import { kindLabelKey, rowActionsOf, screenNameOf, stateLabelKey, visibleRows, type AgentFilter, type RowAction } from '../lib/agentListView'
+import {
+  cannotStartActionsOf, cannotStartOf, declaredCommandLines, declaredModeOf, declaredSourceOf, kindLabelKey, rowActionsOf, screenNameOf, stateLabelKey, visibleRows,
+  type AgentFilter, type RowAction
+} from '../lib/agentListView'
+import { agentInUseText } from '../lib/agentAccounts'
+import { useDeclaredAgentList } from '../lib/pluginRows'
 import { toast } from '../lib/toast'
 import { AgentDetailsDialog } from './AgentDetailsDialog'
 
 type External = Extract<AgentInstance, { kind: 'external' }>
 
-const FILTERS: readonly AgentFilter[] = ['all', 'installed', 'available', 'custom']
+const FILTERS: readonly AgentFilter[] = ['all', 'installed', 'available', 'plugin', 'custom']
 const OS_NAMES: Readonly<Record<string, string>> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 const NATIVE_CLIS: ReadonlySet<string> = new Set<InstallableCli>(['claude', 'codex'])
 
@@ -41,9 +47,12 @@ const accountCountOf = (row: AgentRow): number => row.instances.reduce((n, i) =>
  *  to a registration is useAgentRegistrations's, on main's copy of it (the Host rows carry variable names only), so this tab
  *  asks and signs exactly as Settings › 에이전트 › 검토자 does. Opening the tab and reading the list run no agent program;
  *  only [다시 찾기] asks main to look where the programs are, and only [테스트] runs one, through the launch gate. */
-export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): void; onOpenTerminal(regId: string): void }): React.JSX.Element {
+export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): void; onOpenTerminal(regId: string): void; onOpenPlugins(): void }): React.JSX.Element {
   const { t } = useI18n()
   const regs = useAgentRegistrations()
+  // A plugin's rows read this window's list of declared agents (why one cannot start, where it comes from): drawn again
+  // each time it is set
+  useDeclaredAgentList()
   // null while the first read is under way
   const [list, setList] = useState<{ rows: AgentRow[] } | { error: string } | null>(null)
   const [filter, setFilter] = useState<AgentFilter>('all')
@@ -97,6 +106,26 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
       return rest
     })
 
+  /** A plugin's agent is registered by main from its declaration (the line was consented to at the install). */
+  const registerDeclared = async (key: string): Promise<void> => {
+    const r = await window.api.settings.registerDeclaredAgent(key).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+    if (!r.ok) toast.error('message' in r ? t(r.message.key, r.message.params) : r.error)
+    regs.reload()
+    await read()
+  }
+
+  /** A registration taken out, as Settings › 계정 takes out an account: main refuses while a session runs on it. */
+  const removeRegistration = async (id: string): Promise<void> => {
+    try {
+      const out = await window.api.agentAccounts.remove(id, false)
+      if (!out.ok) toast.error(agentInUseText(out.titles, t))
+    } catch {
+      toast.error(t('settings.reviewer.saveFailed'))
+    }
+    regs.reload()
+    await read()
+  }
+
   const registerRow = async (row: AgentRow, preset: (typeof REVIEWER_PRESETS)[number], command: string): Promise<void> => {
     const result = await regs.register({ name: screenNameOf(row), command, args: [...preset.args], preset: preset.key })
     if (result === 'limit') toast.error(t('settings.reviewer.limit', { max: MAX_EXTERNAL_REVIEWERS }))
@@ -126,6 +155,11 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
    *  for; a row with several registrations says only what they share, each registration's line the rest. */
   const aboutOf = (row: AgentRow, inst: External | undefined, shared: boolean): Array<[MessageKey, string]> => {
     const roles = ROLES.filter((r) => row.roles[r].status === 'supported').map((r) => t(`agentList.role.${r}` as MessageKey))
+    // A plugin's agent: the sides and lines its declaration names (none once the declaration is gone), never verified here
+    const plugin = row.source === 'plugin'
+    const declared = plugin ? declaredAgentOf(row.agentId) : undefined
+    const mode = declared === undefined ? undefined : declaredModeOf(declared)
+    const said = (m: Message): string => t(m.key, m.params)
     const check = inst?.lastCheck
     // 이 PC: the OS and the architecture, each only when known
     const os = OS_NAMES[window.api.platform] ?? window.api.platform
@@ -135,10 +169,16 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
       ['agentList.detail.runtime', t('agentList.detail.runtimeLocal')],
       ['agentList.detail.path', inst?.command ?? (shared ? undefined : row.path)],
       ['agentList.detail.version', check?.version],
-      ['agentList.detail.mode', t(row.kind === 'native' ? 'agentList.kind.native' : 'agentList.kind.acp')],
-      ['agentList.detail.support', roles.length > 0 ? roles.join(', ') : undefined],
+      [
+        'agentList.detail.mode',
+        plugin
+          ? mode && [mode.acp && t('agentList.kind.acp'), mode.terminal && t('agentList.detail.modeTerminal')].filter((x) => x).join(' · ')
+          : t(row.kind === 'native' ? 'agentList.kind.native' : 'agentList.kind.acp')
+      ],
+      ['agentList.detail.support', plugin ? t('session.pick.unverified') : roles.length > 0 ? roles.join(', ') : undefined],
       ['agentList.detail.chatCoordinator', row.chatCoordinator === undefined ? undefined : row.chatCoordinator.status === 'supported' ? t('agentList.detail.chatCoordinatorSupported') : t('session.pick.unverified')],
-      ['agentList.detail.source', t(row.source === 'custom' ? 'agentList.detail.sourceCustom' : 'agentList.detail.sourceBuiltin')],
+      ['agentList.detail.source', plugin ? said(declaredSourceOf(row)) : t(row.source === 'custom' ? 'agentList.detail.sourceCustom' : 'agentList.detail.sourceBuiltin')],
+      ['agentList.detail.command', declared === undefined ? undefined : declaredCommandLines(declared).join(' · ')],
       ['agentList.detail.trust', inst?.trusted === undefined ? undefined : t(inst.trusted ? 'agentList.detail.trusted' : 'agentList.state.untrusted')],
       // Design 4.1: one line for every catalog agent; a custom registration's billing is not known, so its line is hidden
       ['agentList.detail.billing', row.source === 'builtin' ? t('agentList.detail.billingProvider') : undefined],
@@ -175,6 +215,13 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
         )
       }
       case 'register': {
+        if (row.source === 'plugin') {
+          return (
+            <button key={a} onClick={() => void registerDeclared(row.agentId)}>
+              {t('agentList.action.register')}
+            </button>
+          )
+        }
         // Ruling R5: the preset's arguments, as the Host row carries none; no preset, no [등록]
         const preset = REVIEWER_PRESETS.find((x) => x.key === catalogEntry(row.agentId)?.presetKey)
         const command = row.path
@@ -227,6 +274,18 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
             {t('agentList.action.accounts')}
           </button>
         )
+      case 'find-plugin':
+        return (
+          <button key={a} onClick={p.onOpenPlugins}>
+            {t('agentList.action.find-plugin')}
+          </button>
+        )
+      case 'remove':
+        return inst === undefined ? null : (
+          <button key={a} onClick={() => void removeRegistration(inst.id)}>
+            {t('agentList.action.remove')}
+          </button>
+        )
       default:
         return null
     }
@@ -248,9 +307,12 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
             <button onClick={() => window.api.clipboard.writeText(command)}>{t('agentList.copy')}</button>
           </div>
         )}
-        <div className="settings-reviewer-row">
-          <button onClick={() => void window.api.system.openExternal(g.docs)}>{t('agentList.docs')}</button>
-        </div>
+        {/* A plugin may declare a command and no page */}
+        {g.docs !== '' && (
+          <div className="settings-reviewer-row">
+            <button onClick={() => void window.api.system.openExternal(g.docs)}>{t('agentList.docs')}</button>
+          </div>
+        )}
         {row.stage === 'legacy' && <span className="settings-hint">{t('agentList.legacyNotice')}</span>}
       </div>
     )
@@ -300,11 +362,14 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
   ): React.JSX.Element => {
     const { key, name, state, inst } = o
     const about = `about:${key}`
+    // A plugin's agent that cannot start: its plugin on the row, taking out on each registration's line, never a start
+    const refusal = cannotStartOf(row)
     // A row with several registrations shows only its state: each registration's line has the buttons
-    const actions = o.shared ? [] : rowActionsOf(row, state, inst?.preset)
+    const actions =
+      refusal !== null ? cannotStartActionsOf(refusal, { row: !o.sub, registration: inst !== undefined }) : o.shared ? [] : rowActionsOf(row, state, inst?.preset)
     const id = inst?.id
     return (
-      <div key={key} className={`settings-reviewer-row${o.sub ? ' agent-list-sub' : ''}`}>
+      <div key={key} className={`settings-reviewer-row${o.sub ? ' agent-list-sub' : ''}${refusal !== null ? ' agent-list-dormant' : ''}`}>
         <span
           className="settings-reviewer-name agent-list-name"
           role="button"
@@ -321,7 +386,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
           {name}
         </span>
         {!o.sub && <span className="settings-hint agent-list-kind">{t(kindLabelKey(row))}</span>}
-        <span className="settings-reviewer-line">{stateText(state, o.check, accountCountOf(row))}</span>
+        <span className="settings-reviewer-line">{refusal !== null ? t('agentList.state.cannotStart') : stateText(state, o.check, accountCountOf(row))}</span>
         <span className="settings-reviewer-actions">{actions.map((a) => buttonOf(a, row, inst))}</span>
         {id !== undefined && regs.testing[id] === true && (
           <span className="settings-hint settings-reviewer-result">
@@ -331,6 +396,7 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
         {id !== undefined && regs.testing[id] !== true && regs.results[id] && (
           <span className={`settings-hint settings-reviewer-result${regs.results[id].ok ? '' : ' is-warning'}`}>{regs.results[id].text}</span>
         )}
+        {!o.sub && refusal !== null && <span className="settings-hint agent-list-more">{t(refusal.key, refusal.params)}</span>}
         {!o.sub && guideOf(row)}
         {!o.sub && row.kind === 'native' && installProgressOf(row)}
         {open[about] && (

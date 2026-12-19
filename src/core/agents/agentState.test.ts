@@ -53,6 +53,14 @@ describe('unregisteredStateOf and nativeStateOf', () => {
     expect(unregisteredStateOf('opencode', input())).toEqual({ state: 'found', found: true, path: '/bin/opencode' })
     expect(unregisteredStateOf('gemini-cli', input())).toEqual({ state: 'not-installed', found: false })
   })
+  it('a declared agent nobody registered: the Host looked for its plugin\u2019s program, as main\u2019s search does not', () => {
+    const key = '@acme/mock-agents:mock'
+    expect(unregisteredStateOf(key, input({ found: { [key]: true } }))).toEqual({ state: 'found', found: true })
+    expect(unregisteredStateOf(key, input({ found: { [key]: false } }))).toEqual({ state: 'not-installed', found: false })
+    // Not looked for (asleep, or the list not read): never a guess that it is not installed
+    expect(unregisteredStateOf(key, input())).toEqual({ state: 'unsearched' })
+    expect(unregisteredStateOf(key, input({ search: null, found: { [key]: true } }))).toEqual({ state: 'found', found: true })
+  })
   it('native: unsearched, not-installed, no-account, accounts', () => {
     expect(nativeStateOf('claude', 1, input({ search: null }))).toEqual({ state: 'unsearched' })
     expect(nativeStateOf('codex', 1, input())).toEqual({ state: 'not-installed', found: false })

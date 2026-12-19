@@ -166,6 +166,16 @@ describe('what the bar shows of an agent tab', () => {
     expect(agentBadgeKindOf('')).toBeNull()
   })
 
+  // Provider plugin SDK §11: a declared agent's badge is its plugin's, which the badge reads by the agent's key
+  it('a declared agent\u2019s badge is the plugin one, and the bar names the agent it is of', () => {
+    expect(agentBadgeKindOf('@acme/mock-agents:mock')).toBe('plugin')
+    expect(agentBadgeKindOf('mock-agents:mock')).toBe('plugin')
+    expect(agentBarOf({ terminal: { ...term, preset: 'plugin', plugin: '@acme/mock-agents:mock' } }, ko)).toMatchObject({ badge: 'plugin', agentId: '@acme/mock-agents:mock' })
+    expect(agentBarOf({ chat: { ...chat, agentId: '@acme/mock-agents:mock' } }, ko)).toMatchObject({ badge: 'plugin', agentId: '@acme/mock-agents:mock' })
+    // A built-in agent's bar carries no agent id: its kind is its badge
+    expect(agentBarOf({ chat }, ko)).not.toHaveProperty('agentId')
+  })
+
   it('a chat tab takes its agent from its row, and a row naming another agent is a change the tab takes', () => {
     const row = { id: 'acp_0123456789ab', kind: 'chat', title: null, cwd: 'D:/p', alive: true, state: 'unknown', agent: { id: 'opencode', instanceId: 'ext_0000abcd', name: 'OpenCode', adapter: 'acp' } }
     const [r] = acpRowsOf([row])
@@ -253,7 +263,7 @@ describe('App.tsx’s status bar', () => {
   it('shows an agent tab with the Claude bar’s items, its colour and then its badge, and no 5-hour chip', () => {
     const agent = between(') : agentBar ? (', ') : (', bar)
     expect(agent).toContain(
-      '<span className="status-account">\n              <span className="status-dot" style={{ background: agentColorOf(agentRegs, agentBar.registration) ?? \'#888\' }} />\n              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}\n              {agentBar.account}\n            </span>'
+      '<span className="status-account">\n              <span className="status-dot" style={{ background: agentColorOf(agentRegs, agentBar.registration) ?? \'#888\' }} />\n              {agentBar.badge && <AgentBadge kind={agentBar.badge} agentId={agentBar.agentId} />}\n              {agentBar.account}\n            </span>'
     )
     expect(agent).toContain('<span className="status-item status-path">{agentBar.cwd}</span>')
     expect(agent).toContain('{agentChipsShown(agentBarFacts) && (')

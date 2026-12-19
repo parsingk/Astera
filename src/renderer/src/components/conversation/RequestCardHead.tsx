@@ -45,7 +45,7 @@ export function RequestAsker({ name, provider, agent, agentId }: { name: string;
   const kind = agentBadgeKindOf(agentId);
   return (
     <span className="req-card-who">
-      {agent ? kind && <AgentBadge kind={kind} /> : <ProviderBadge provider={provider} />}
+      {agent ? kind && <AgentBadge kind={kind} agentId={agentId} /> : <ProviderBadge provider={provider} />}
       <span>{name}</span>
     </span>
   );

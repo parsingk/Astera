@@ -7,6 +7,7 @@
 // the one OpenCode reports when the two differ, and its tokens, from the Host's facts, except a session whose usage is all
 // local billing (the person's decision, 2026-12-13): it says the model alone. Node-free.
 import { terminalPresetOf } from '../../../core/agents/catalog'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
 import type { TerminalPresetKey } from '../../../core/agents/detect'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { SessionUsage } from '../../../core/types'
@@ -55,12 +56,14 @@ export function sessionFactsOf(r: { status: number; body: unknown }): SessionFac
   return r.status === 200 && isRecord(r.body) && isRecord(r.body.sources) ? (r.body as unknown as SessionFacts) : null
 }
 
-export type AgentBadgeKind = TerminalPresetKey | 'custom'
+/** 'plugin': a declared agent's, which the badge reads by the agent's key (its plugin's icon). */
+export type AgentBadgeKind = TerminalPresetKey | 'custom' | 'plugin'
 
-/** The badge of the agent a row names by its catalog id (`agent.id`): its own mark, or the bot for any other agent. Null
- *  while the agent is not known. */
+/** The badge of the agent a row names by its catalog id (`agent.id`): its own mark, its plugin's for a declared agent, or
+ *  the bot for any other agent. Null while the agent is not known. */
 export function agentBadgeKindOf(catalogId: string | null | undefined): AgentBadgeKind | null {
   if (!catalogId) return null
+  if (DECLARED_AGENT_KEY.test(catalogId)) return 'plugin'
   return terminalPresetOf(catalogId) ?? 'custom'
 }
 
@@ -74,6 +77,8 @@ export interface AgentBar {
   registration?: string
   /** Drawn after the dot. Null while a chat tab's agent is not yet known. */
   badge: AgentBadgeKind | null
+  /** The declared agent a 'plugin' badge is of, by its key. Absent for any other badge. */
+  agentId?: string
   /** Its registration's label, as New Session's account list names it. */
   account: string
   /** The session's name, as its tab shows it (agentTabTitle). */
@@ -127,8 +132,8 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
     return {
       id: term.sessionId,
       route: term.route,
-      // A declared agent has no built-in badge
-      badge: term.preset === 'plugin' ? null : term.preset,
+      badge: term.preset,
+      ...(term.plugin !== undefined ? { agentId: term.plugin } : {}),
       account: term.name,
       title: agentTabTitle(term),
       cwd: term.cwd,
@@ -143,6 +148,7 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
       id: chat.id,
       route: chat.route,
       badge: agentBadgeKindOf(chat.agentId),
+      ...(agentBadgeKindOf(chat.agentId) === 'plugin' ? { agentId: chat.agentId as string } : {}),
       account: chat.agentName ?? '',
       title: agentTabTitle(chat),
       cwd: chat.cwd,

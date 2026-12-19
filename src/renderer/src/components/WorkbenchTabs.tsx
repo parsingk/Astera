@@ -129,6 +129,8 @@ export type WorkbenchTab =
       /** Its agent's logo, drawn after the dot in `color`: an Antigravity, OpenCode or registered agent's session. Absent for
        *  a Claude or Codex one, null while the agent is not known. */
       logo?: AgentBadgeKind | null
+      /** The declared agent a 'plugin' logo is of, by its key. Absent for any other logo. */
+      logoAgentId?: string
       /** The session waits on the person for a permission or an answer (an agent terminal session, S5b Task 9): a mark
        *  in the dot's place, titled for what it waits on. Absent or null otherwise. */
       needsYou?: 'permission' | 'question' | null
@@ -493,7 +495,7 @@ ${tab.profileTooltip}`
           ) : (
             <span className="tab-dot" style={{ background: tab.color }} />
           )}
-          {tab.kind === 'session' && tab.logo && <AgentBadge kind={tab.logo} />}
+          {tab.kind === 'session' && tab.logo && <AgentBadge kind={tab.logo} agentId={tab.logoAgentId} />}
           {renamingTabId === tab.tabId ? (
             <input
               className="tab-title-edit"

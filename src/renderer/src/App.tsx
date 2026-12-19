@@ -7958,7 +7958,7 @@ export default function App(): React.JSX.Element {
           <>
             <span className="status-account">
               <span className="status-dot" style={{ background: agentColorOf(agentRegs, agentBar.registration) ?? '#888' }} />
-              {agentBar.badge && <AgentBadge kind={agentBar.badge} />}
+              {agentBar.badge && <AgentBadge kind={agentBar.badge} agentId={agentBar.agentId} />}
               {agentBar.account}
             </span>
             <span className="status-item">{agentBar.title}</span>
@@ -8338,6 +8338,7 @@ export default function App(): React.JSX.Element {
                       setReviewerAddFocus((n) => n + 1)
                     }}
                     onOpenTerminal={openAgentTerminalDialog}
+                    onOpenPlugins={() => setSettingsTab('plugins')}
                   />
                 )}
                 {settingsTab === 'agent' && (
