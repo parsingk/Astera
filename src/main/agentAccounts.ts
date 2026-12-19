@@ -284,7 +284,10 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
     }
     const fresh = input.dir === undefined
     if (fresh) {
-      dir = await uniqueDir(rootOf(preset), preset === 'hermes' ? hermesProfileName(name) : slugify(name))
+      const root = rootOf(preset)
+      // A name `hermes profile delete` keeps for good (profiles/.deleted/<name>): Hermes refuses a profile of it after
+      const retired = preset === 'hermes' ? (n: string) => existsSync(path.join(root, '.deleted', n)) : undefined
+      dir = await uniqueDir(root, preset === 'hermes' ? hermesProfileName(name) : slugify(name), retired)
       await fs.mkdir(dir, { recursive: true })
     }
 

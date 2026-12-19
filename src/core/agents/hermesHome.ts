@@ -29,12 +29,31 @@ function nativeHome(env: Env, homedir: string, platform: NodeJS.Platform): strin
   return p.join(homedir, `.hermes${suffix}`)
 }
 
+/** HERMES_HOME as Hermes reads it, `expanduser(expandvars(value))` (hermes_constants._expand_hermes_home): `$name` and
+ *  `${name}`, and on Windows `%name%` too, from the environment, a name it does not hold left as it is; then `~` at the start
+ *  as the home folder. Empty when unset. */
+function namedHome(env: Env, homedir: string, platform: NodeJS.Platform): string {
+  const named = (env.HERMES_HOME ?? '').trim()
+  if (named === '') return ''
+  const win = platform === 'win32'
+  const valueOf = (name: string): string | undefined =>
+    win ? Object.entries(env).find(([k]) => k.toUpperCase() === name.toUpperCase())?.[1] : env[name]
+  const vars = win ? /%%|%([^%]+)%|\$\{([^}]+)\}|\$([\w-]+)/g : /\$\{([^}]*)\}|\$(\w+)/g
+  const expanded = named.replace(vars, (whole: string, ...names: (string | undefined)[]) => {
+    if (whole === '%%') return '%'
+    const name = names.slice(0, win ? 3 : 2).find((n) => n !== undefined)
+    return name === undefined ? whole : (valueOf(name) ?? whole)
+  })
+  const tilde = win ? /^~(?:$|[\\/])/ : /^~(?:$|\/)/
+  return tilde.test(expanded) ? homedir + expanded.slice(1) : expanded
+}
+
 /** The root that holds every profile of the Hermes the environment runs: its own folder when HERMES_HOME is unset or under
  *  it, the folder above `profiles/<name>` when HERMES_HOME is a profile elsewhere, else HERMES_HOME itself. */
 export function hermesRootOf(env: Env, homedir: string, platform: NodeJS.Platform): string {
   const p = pathOf(platform)
   const native = nativeHome(env, homedir, platform)
-  const named = (env.HERMES_HOME ?? '').trim()
+  const named = namedHome(env, homedir, platform)
   if (named === '') return native
   const home = p.resolve(named)
   const rel = p.relative(platform === 'win32' ? native.toLowerCase() : native, platform === 'win32' ? home.toLowerCase() : home)
@@ -53,11 +72,11 @@ const readText = (file: string): string | null => {
 /** The folder the PC's own Hermes runs on: HERMES_HOME when set, else the profile its root's `active_profile` names (a bare
  *  `hermes` follows it), else the root. */
 export function hermesPcHomeOf(env: Env, homedir: string, platform: NodeJS.Platform, read: (file: string) => string | null = readText): string {
-  const named = (env.HERMES_HOME ?? '').trim()
+  const named = namedHome(env, homedir, platform)
   if (named !== '') return named
   const p = pathOf(platform)
   const root = hermesRootOf(env, homedir, platform)
-  const active = (read(p.join(root, 'active_profile')) ?? '').replace(/^﻿/, '').trim()
+  const active = (read(p.join(root, 'active_profile')) ?? '').trim()
   return active !== 'default' && PROFILE_ID.test(active) ? p.join(root, 'profiles', active) : root
 }
 
@@ -65,7 +84,7 @@ export function hermesPcHomeOf(env: Env, homedir: string, platform: NodeJS.Platf
 export function hermesProfileName(label: string): string {
   const letters = label
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/-+/g, '-')

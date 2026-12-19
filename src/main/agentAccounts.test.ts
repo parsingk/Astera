@@ -580,6 +580,14 @@ describe('Hermes accounts', () => {
     expect(accountDirOf(current.reviewers[0])).toBe(profile('astera-x-2'))
   })
 
+  // `hermes profile delete` keeps the name for good (profiles/.deleted/<name>), and Hermes refuses a profile of it after
+  it('never take a name Hermes keeps as deleted: the nickname gets a number', async () => {
+    await put(path.join(hroot(), 'profiles', '.deleted', 'astera-x'), 'deleted\n')
+    const p = store()
+    await p.add({ preset: 'hermes', label: 'x' })
+    expect(accountDirOf(current.reviewers[0])).toBe(profile('astera-x-2'))
+  })
+
   it('name a nickname of no letters a profile takes astera-account, and a second one astera-account-2', async () => {
     const p = store()
     await p.add({ preset: 'hermes', label: '개인' })

@@ -33,6 +33,19 @@ describe('hermesRootOf', () => {
     expect(hermesRootOf({ HERMES_HOME: '/srv/h/profiles/a' }, '/home/me', 'linux')).toBe('/srv/h')
     expect(hermesRootOf({ HERMES_HOME: '/home/me/.hermes/profiles/a' }, '/home/me', 'linux')).toBe('/home/me/.hermes')
   })
+
+  // Hermes reads HERMES_HOME through expanduser(expandvars(...)) (hermes_constants._expand_hermes_home)
+  it('reads HERMES_HOME as Hermes expands it', () => {
+    expect(win({ HERMES_HOME: '~\\h\\profiles\\w' })).toBe('C:\\Users\\me\\h')
+    expect(win({ HERMES_HOME: '%HROOT%\\profiles\\w', HROOT: 'D:\\h' })).toBe('D:\\h')
+    expect(win({ HERMES_HOME: '%hroot%\\profiles\\w', HROOT: 'D:\\h' })).toBe('D:\\h')
+    expect(win({ HERMES_HOME: '${HROOT}\\profiles\\w', HROOT: 'D:\\h' })).toBe('D:\\h')
+    expect(hermesRootOf({ HERMES_HOME: '~/h/profiles/w' }, '/home/me', 'linux')).toBe('/home/me/h')
+    expect(hermesRootOf({ HERMES_HOME: '$HROOT/profiles/w', HROOT: '/srv/h' }, '/home/me', 'linux')).toBe('/srv/h')
+    // A name the environment does not hold stays as it is, as Python's expandvars leaves it
+    expect(hermesRootOf({ HERMES_HOME: '/srv/$NOPE/profiles/w' }, '/home/me', 'linux')).toBe('/srv/$NOPE')
+    expect(win({ HERMES_HOME: 'D:\\%NOPE%' })).toBe('D:\\%NOPE%')
+  })
 })
 
 describe('hermesPcHomeOf', () => {
@@ -41,6 +54,7 @@ describe('hermesPcHomeOf', () => {
 
   it('is HERMES_HOME when the environment names one', () => {
     expect(hermesPcHomeOf({ HERMES_HOME: 'D:\\h\\profiles\\work' }, 'C:\\Users\\me', 'win32', reading('other'))).toBe('D:\\h\\profiles\\work')
+    expect(hermesPcHomeOf({ HERMES_HOME: '~\\h' }, 'C:\\Users\\me', 'win32', reading('other'))).toBe('C:\\Users\\me\\h')
   })
 
   it('is the profile the root says is in use, else the root', () => {

@@ -22,10 +22,12 @@ export function slugify(label: string): string {
   return s || 'account'
 }
 
-/** `<root>/<slug>`, or the first `<root>/<slug>-<n>` that is not there yet. */
-export async function uniqueDir(root: string, slug: string): Promise<string> {
+/** `<root>/<slug>`, or the first `<root>/<slug>-<n>` that is not there yet and whose name is not `retired`. */
+export async function uniqueDir(root: string, slug: string, retired: (name: string) => boolean = () => false): Promise<string> {
   for (let n = 0; ; n++) {
-    const dir = path.join(root, n === 0 ? slug : `${slug}-${n + 1}`)
+    const name = n === 0 ? slug : `${slug}-${n + 1}`
+    if (retired(name)) continue
+    const dir = path.join(root, name)
     try {
       await fs.access(dir)
     } catch {
