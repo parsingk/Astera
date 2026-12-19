@@ -1444,23 +1444,37 @@ input.settings-reviewer-line { color: var(--text); }
 .settings-reviewer-actions { display: inline-flex; align-items: center; gap: 6px; }
 .settings-reviewer-result { flex-basis: 100%; }
 .settings-reviewer-result .loading-spinner { display: inline-block; vertical-align: middle; }
-/* 에이전트 목록(AgentListSettings): 검토자 행 모양 그대로, 이름과 종류 칸 너비만 정해 상태가 한 줄로 맞는다. 새 색은 없다.
-   한 프리셋을 둘 등록한 행 밑의 등록 줄은 들여 쓰고(들여쓰기 + 이름 칸 = 행의 이름 + 틈 + 종류 칸, 그래서 상태가 같은 자리에
-   선다. .settings-reviewer-name 의 max-width 를 그 너비로 푼다), 행이 펼치는 설치 방법과 자세히는 행 밑 한 줄을 다 쓴다 */
-.agent-list-name { flex: 0 0 160px; cursor: pointer; }
-.agent-list-name:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
-.agent-list-kind { flex: 0 0 72px; }
-.agent-list-sub { padding-left: 16px; }
-.agent-list-sub .agent-list-name { flex-basis: 224px; max-width: 224px; }
-.agent-list-more { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; padding-left: 16px; }
-/* 시작할 수 없는 플러그인 에이전트(플러그인이 지워졌거나 잠듦): 이름·종류·상태만 흐리게, 단추와 이유 줄은 그대로 읽힌다 */
-.agent-list-dormant > .agent-list-name,
-.agent-list-dormant > .agent-list-kind,
-.agent-list-dormant > .settings-reviewer-line { opacity: 0.55; }
-/* 머리 줄: 필터 단추는 줄지 않고 글자도 꺾이지 않는다. 검색 칸이 남는 너비를 받고, 모자라면 다음 줄로 내려간다 */
-.agent-list-filters { flex: 0 0 auto; }
-.agent-list-filters .segmented { flex: 0 0 auto; white-space: nowrap; }
-.agent-list-search { flex: 1 1 200px; }
+/* 에이전트 목록(AgentListSettings, 승인된 시안 12-20): 플러그인 탭의 탭, 도구줄, 표를 그대로 쓴다. 줄마다 머리와 같은 칸
+   (로고, 이름과 종류, 상태, 단추). 한 프리셋을 둘 등록한 행 밑의 등록 줄은 로고 자리를 비워 같은 칸에 선다. 단추가 칸을
+   넘으면 다음 줄로 내려간다. 줄 밑에는 사람이 읽을 것(이유, 테스트 결과, 설치 방법, 자세히)이 이름 아래에 선다 */
+.agent-list-top { display: flex; flex-direction: column; gap: 12px; }
+.agent-list-table { border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.agent-list-head, .agent-list-main { display: grid; grid-template-columns: 36px minmax(0, 1fr) 132px 200px; gap: 12px; align-items: center; padding: 10px 14px; }
+.agent-list-head { padding-block: 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px; color: var(--text-faint); }
+.agent-list-entry + .agent-list-entry { border-top: 1px solid var(--line-soft); }
+.agent-list-sub .agent-list-main { padding-block: 6px; }
+.agent-list-tile { color: var(--text); }
+.agent-list-tile .provider-badge svg { width: 18px; height: 18px; }
+.agent-list-tile .provider-badge.claude { font-size: 19px; }
+.agent-list-name { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.agent-list-name:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); border-radius: var(--radius-sm); }
+.agent-list-sub .agent-list-name { font-size: 13px; font-weight: 500; }
+.agent-list-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+.agent-list-actions > button:not(.plugin-icon-btn) { height: 28px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
+.agent-list-notes { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 12px 62px; }
+.agent-list-notes .settings-reviewer-result { display: flex; align-items: center; gap: 6px; }
+.agent-list-notes .settings-reviewer-result.is-ok { color: var(--ok); }
+.agent-list-more { display: flex; flex-direction: column; gap: 4px; }
+/* 자세히: 두 쌍씩 한 줄, 긴 값(경로, 출처, 실행 명령, 마지막 테스트)은 한 줄을 다 쓴다 */
+.agent-list-about { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); column-gap: 16px; row-gap: 5px; margin: 0; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius); font-size: 12.5px; }
+.agent-list-pair { display: contents; }
+.agent-list-pair dt { color: var(--text-dim); }
+.agent-list-pair dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text); }
+.agent-list-pair.full dt { grid-column: 1; }
+.agent-list-pair.full dd { grid-column: 2 / -1; }
+/* 시작할 수 없는 플러그인 에이전트(플러그인이 지워졌거나 잠듦): 로고와 이름·종류만 흐리게, 상태·단추와 이유 줄은 그대로 읽힌다 */
+.agent-list-dormant .agent-list-tile,
+.agent-list-dormant .plugin-row-text { opacity: 0.55; }
 .settings-gen-refresh { align-self: flex-start; padding: 5px 10px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; }
 .settings-gen-refresh:disabled { opacity: 0.5; cursor: default; }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, CircleCheck, Plus, RefreshCw, Search, Settings } from 'lucide-react'
 import type { Message, MessageKey } from '../../../core/i18n'
 import { testStateOf, type AgentState } from '../../../core/agents/agentStateNames'
 import type { AgentCheck } from '../../../core/agents/agentChecks'
@@ -17,15 +18,28 @@ import {
   type AgentFilter, type RowAction
 } from '../lib/agentListView'
 import { agentInUseText } from '../lib/agentAccounts'
+import { agentBadgeKindOf } from '../lib/agentStatusBar'
+import { arrowStep } from '../lib/arrowStep'
 import { useDeclaredAgentList } from '../lib/pluginRows'
 import { toast } from '../lib/toast'
 import { AgentDetailsDialog } from './AgentDetailsDialog'
+import { AgentBadge, ProviderBadge } from './ProviderBadge'
 
 type External = Extract<AgentInstance, { kind: 'external' }>
 
 const FILTERS: readonly AgentFilter[] = ['all', 'installed', 'available', 'plugin', 'custom']
 const OS_NAMES: Readonly<Record<string, string>> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 const NATIVE_CLIS: ReadonlySet<string> = new Set<InstallableCli>(['claude', 'codex'])
+/** The details whose value runs long: a path, where it comes from, what it runs, the last Test with its line. Each takes a
+ *  whole line of the details, the others two to a line (the approved mockup). */
+const WIDE_DETAILS: ReadonlySet<MessageKey> = new Set<MessageKey>(['agentList.detail.path', 'agentList.detail.source', 'agentList.detail.command', 'agentList.detail.lastTest'])
+
+/** The agent's logo in its line's tile: Claude's and Codex's as their accounts show them, every other one's own mark, a
+ *  plugin's from its plugin, a bot for one Astera has no mark for. */
+function markOf(row: AgentRow): React.JSX.Element {
+  if (row.kind === 'native') return <ProviderBadge provider={row.agentId === 'codex' ? 'codex' : 'claude'} />
+  return <AgentBadge kind={agentBadgeKindOf(row.agentId) ?? 'custom'} agentId={row.agentId} />
+}
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 /** Local HH:mm of an ISO time; '' when it does not parse. */
@@ -245,9 +259,18 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
           </button>
         )
       case 'details':
+        // The approved mockup: the gear after the words, as the Plugins tab's Configure
         return (
-          <button key={a} disabled={reg === undefined} onClick={() => setDetails(reg?.id ?? null)}>
-            {t('agents.details.open')}
+          <button
+            key={a}
+            type="button"
+            className="plugin-icon-btn"
+            aria-label={t('agents.details.open')}
+            title={t('agents.details.open')}
+            disabled={reg === undefined}
+            onClick={() => setDetails(reg?.id ?? null)}
+          >
+            <Settings size={15} aria-hidden="true" />
           </button>
         )
       case 'test':
@@ -355,58 +378,99 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
   }
 
   /** One line: an agent's row, or (`inst` with `sub`) one registration of a row that has several. `check`: the Test the
-   *  state's time is from; `shared`: the row line of several registrations, which carries no button. */
+   *  state's time is from; `shared`: the row line of several registrations, which carries no button. Drawn as the approved
+   *  mockup (12-20): a line of the Plugins tab's table, then what needs the person under it. */
   const lineOf = (
     row: AgentRow,
     o: { key: string; name: string; state: AgentState; check?: AgentCheck; inst?: External; sub?: boolean; shared?: boolean }
   ): React.JSX.Element => {
     const { key, name, state, inst } = o
     const about = `about:${key}`
+    const expanded = open[about] === true
     // A plugin's agent that cannot start: its plugin on the row, taking out on each registration's line, never a start
     const refusal = cannotStartOf(row)
     // A row with several registrations shows only its state: each registration's line has the buttons
     const actions =
       refusal !== null ? cannotStartActionsOf(refusal, { row: !o.sub, registration: inst !== undefined }) : o.shared ? [] : rowActionsOf(row, state, inst?.preset)
     const id = inst?.id
+    // The chip's colour: usable, failing, or neither
+    const tone = refusal !== null || state === 'error' ? ' is-failed' : state === 'ready' || state === 'accounts' ? ' is-ready' : ''
+    const testing = id !== undefined && regs.testing[id] === true
+    const result = id !== undefined && !testing ? regs.results[id] : undefined
+    const guide = o.sub ? null : guideOf(row)
+    const progress = !o.sub && row.kind === 'native' ? installProgressOf(row) : null
+    const notes = testing || result !== undefined || (!o.sub && refusal !== null) || guide !== null || progress !== null || expanded
     return (
-      <div key={key} className={`settings-reviewer-row${o.sub ? ' agent-list-sub' : ''}${refusal !== null ? ' agent-list-dormant' : ''}`}>
-        <span
-          className="settings-reviewer-name agent-list-name"
-          role="button"
-          tabIndex={0}
-          aria-expanded={open[about] === true}
-          title={name}
-          onClick={() => toggle(about)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return
-            e.preventDefault()
-            toggle(about)
-          }}
-        >
-          {name}
-        </span>
-        {!o.sub && <span className="settings-hint agent-list-kind">{t(kindLabelKey(row))}</span>}
-        <span className="settings-reviewer-line">{refusal !== null ? t('agentList.state.cannotStart') : stateText(state, o.check, accountCountOf(row))}</span>
-        <span className="settings-reviewer-actions">{actions.map((a) => buttonOf(a, row, inst))}</span>
-        {id !== undefined && regs.testing[id] === true && (
-          <span className="settings-hint settings-reviewer-result">
-            <span className="loading-spinner" /> {t('settings.reviewer.testing')}
+      <div key={key} className={`agent-list-entry${o.sub ? ' agent-list-sub' : ''}${refusal !== null ? ' agent-list-dormant' : ''}`}>
+        <div className="agent-list-main">
+          {o.sub ? (
+            <span className="agent-list-indent" />
+          ) : (
+            <span className="plugin-tile agent-list-tile" aria-hidden="true">
+              {markOf(row)}
+            </span>
+          )}
+          <div className="plugin-row-text">
+            <span
+              className="plugin-name agent-list-name"
+              role="button"
+              tabIndex={0}
+              aria-expanded={expanded}
+              title={name}
+              onClick={() => toggle(about)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                toggle(about)
+              }}
+            >
+              {name}
+            </span>
+            {!o.sub && <span className="plugin-row-desc agent-list-kind">{t(kindLabelKey(row))}</span>}
+          </div>
+          <span className="plugin-row-status">
+            <span className={`plugin-status${tone}`}>{refusal !== null ? t('agentList.state.cannotStart') : stateText(state, o.check, accountCountOf(row))}</span>
           </span>
-        )}
-        {id !== undefined && regs.testing[id] !== true && regs.results[id] && (
-          <span className={`settings-hint settings-reviewer-result${regs.results[id].ok ? '' : ' is-warning'}`}>{regs.results[id].text}</span>
-        )}
-        {!o.sub && refusal !== null && <span className="settings-hint agent-list-more">{t(refusal.key, refusal.params)}</span>}
-        {!o.sub && guideOf(row)}
-        {!o.sub && row.kind === 'native' && installProgressOf(row)}
-        {open[about] && (
-          <div className="agent-list-more">
-            {aboutOf(row, inst, o.shared === true).map(([label, value]) => (
-              <div key={label} className="settings-row">
-                <span>{t(label)}</span>
-                <span>{value}</span>
-              </div>
-            ))}
+          <span className="agent-list-actions">
+            {[...actions.filter((a) => a !== 'details'), ...actions.filter((a) => a === 'details')].map((a) => buttonOf(a, row, inst))}
+            <button
+              type="button"
+              className="plugin-icon-btn agent-list-expand"
+              aria-expanded={expanded}
+              aria-label={t(expanded ? 'agentList.collapse' : 'agentList.expand')}
+              title={t(expanded ? 'agentList.collapse' : 'agentList.expand')}
+              onClick={() => toggle(about)}
+            >
+              {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+            </button>
+          </span>
+        </div>
+        {notes && (
+          <div className="agent-list-notes">
+            {!o.sub && refusal !== null && <span className="settings-hint is-warning">{t(refusal.key, refusal.params)}</span>}
+            {testing && (
+              <span className="settings-hint settings-reviewer-result">
+                <span className="loading-spinner" /> {t('settings.reviewer.testing')}
+              </span>
+            )}
+            {result !== undefined && (
+              <span className={`settings-hint settings-reviewer-result${result.ok ? ' is-ok' : ' is-warning'}`}>
+                {result.ok && <CircleCheck size={14} aria-hidden="true" />}
+                {result.text}
+              </span>
+            )}
+            {guide}
+            {progress}
+            {expanded && (
+              <dl className="agent-list-about">
+                {aboutOf(row, inst, o.shared === true).map(([label, value]) => (
+                  <div key={label} className={`agent-list-pair${WIDE_DETAILS.has(label) ? ' full' : ''}`}>
+                    <dt>{t(label)}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </div>
         )}
       </div>
@@ -430,26 +494,48 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
   const detailsOf = details === null ? undefined : regs.settings?.reviewers.find((r) => r.id === details)
 
   return (
-    <div className="settings-group">
-      <div className="settings-reviewer-row">
-        <div className="kind-segmented agent-list-filters" role="group" aria-label={t('settings.tab.agentList')}>
+    <div className="settings-group agent-list">
+      {/* The approved mockup (12-20): the Plugins tab's tabs (ARIA's tabs pattern, the arrows move between them) and its
+          toolbar */}
+      <div className="agent-list-top">
+        <div className="plugins-tabs" role="tablist" aria-label={t('settings.tab.agentList')}>
           {FILTERS.map((f) => (
-            <button key={f} type="button" className={`segmented${filter === f ? ' active' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+            <button
+              key={f}
+              id={`agent-list-tab-${f}`}
+              type="button"
+              role="tab"
+              aria-selected={filter === f}
+              aria-controls="agent-list-panel"
+              tabIndex={filter === f ? 0 : -1}
+              className={'plugins-tab' + (filter === f ? ' active' : '')}
+              onClick={() => setFilter(f)}
+              onKeyDown={(e) => {
+                const to = arrowStep(FILTERS, filter, e.key)
+                if (to === null) return
+                e.preventDefault()
+                setFilter(to)
+                document.getElementById(`agent-list-tab-${to}`)?.focus()
+              }}
+            >
               {t(`agentList.filter.${f}` as MessageKey)}
             </button>
           ))}
         </div>
-        <input
-          className="settings-gen-input agent-list-search"
-          type="search"
-          aria-label={t('agentList.search')}
-          placeholder={t('agentList.search')}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button disabled={searching} onClick={() => void searchAgain()}>
-          {t('agentList.searchAgain')}
-        </button>
+        <div className="plugins-toolbar">
+          <label className="plugins-search">
+            <Search size={14} aria-hidden="true" />
+            <input type="search" aria-label={t('agentList.search')} placeholder={t('agentList.search')} value={query} spellCheck={false} autoComplete="off" onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <button type="button" className="plugins-add" disabled={searching} onClick={() => void searchAgain()}>
+            <RefreshCw size={14} aria-hidden="true" />
+            {t('agentList.searchAgain')}
+          </button>
+          <button type="button" className="primary plugins-add" onClick={p.onAddCustom}>
+            <Plus size={14} aria-hidden="true" />
+            {t('agentList.add')}
+          </button>
+        </div>
       </div>
       {list === null && <span className="loading-spinner" aria-hidden="true" />}
       {list !== null && 'error' in list && (
@@ -465,10 +551,17 @@ export function AgentListSettings(p: { onOpenAccounts(): void; onAddCustom(): vo
           </button>
         </div>
       )}
-      {list !== null && 'rows' in list && <div className="settings-reviewer-list">{visibleRows(list.rows, filter, query).flatMap(linesOf)}</div>}
-      <div className="settings-reviewer-row">
-        <button onClick={p.onAddCustom}>{t('agentList.add')}</button>
-      </div>
+      {list !== null && 'rows' in list && (
+        <div id="agent-list-panel" className="agent-list-table" role="tabpanel" aria-labelledby={`agent-list-tab-${filter}`}>
+          <div className="agent-list-head" aria-hidden="true">
+            <span />
+            <span>{t('agentList.col.agent')}</span>
+            <span>{t('agentList.col.status')}</span>
+            <span />
+          </div>
+          <div className="agent-list-rows">{visibleRows(list.rows, filter, query).flatMap(linesOf)}</div>
+        </div>
+      )}
       {detailsOf !== undefined && (
         <AgentDetailsDialog
           registration={detailsOf}
