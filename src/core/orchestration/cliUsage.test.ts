@@ -286,6 +286,16 @@ describe('cliUsage — 전역 플래그는 사용법과 문서에도 있다', ()
   })
 })
 
+// Hermes Agent (spec 2026-12-19): it opens in a terminal too, asking there before dangerous commands only, and its
+// terminal is handed no Astera session, so it cannot coordinate a Run from there
+describe('cliUsage — sessions create --kind terminal and Hermes', () => {
+  it('names Hermes Agent among the agents that open in a terminal, and says what its terminal asks and cannot do', () => {
+    const d = USAGE['sessions-create'].detail ?? ''
+    expect(d).toContain('Pi, DeepSeek Harness, Hermes Agent and OpenCode open in a terminal')
+    expect(d).toContain('Hermes Agent opens in its own TUI, which asks before dangerous commands only')
+  })
+})
+
 // Model profiles (Task 5): `sessions create --model-profile <id|name>` starts an OpenCode agent session on a model profile
 describe('cliUsage — sessions create --model-profile', () => {
   it('takes a value, is not required, and the usage says what it refuses', () => {

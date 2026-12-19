@@ -67,4 +67,9 @@ describe('an agent account', () => {
   it('a DeepSeek account signs in with dsh web, in a terminal with that account in Astera', () => {
     expect(signInStep(agent({ command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' }))).toBe('Run `dsh web` in a terminal with that account in Astera and sign in there first.')
   })
+
+  // Hermes picks its provider and model with `hermes model`, in the account's sign-in tab (spec 2026-12-19)
+  it('a Hermes account signs in with hermes model, in a terminal with that account in Astera', () => {
+    expect(signInStep(agent({ command: 'hermes', args: ['acp'], preset: 'hermes' }))).toBe('Run `hermes model` in a terminal with that account in Astera and sign in there first.')
+  })
 })

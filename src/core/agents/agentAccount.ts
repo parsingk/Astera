@@ -42,6 +42,7 @@ const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-b
 export const signInStep = (r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): string => {
   const preset = presetOf(r)
   if (preset === 'deepseek-harness') return 'Run `dsh web` in a terminal with that account in Astera and sign in there first.'
+  if (preset === 'hermes') return 'Run `hermes model` in a terminal with that account in Astera and sign in there first.'
   return isAccountPreset(preset) ? 'Open a terminal session with it in Astera and sign in there first.' : "Sign in with that agent's own CLI in a terminal first."
 }
 

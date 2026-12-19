@@ -971,6 +971,7 @@ describe('the MCP server', () => {
     expect(tools.find((t) => t.name === 'list_agents')?.annotations?.readOnlyHint).toBe(true)
     // agents doctor starts a program: no tool sends it
     expect(tools.map((t) => t.name).filter((n) => n.includes('agent') && !n.includes('profile'))).toEqual(['list_agents', 'list_eligible_agents'])
+    expect(tools.find((t) => t.name === 'list_agents')?.description).toContain('DeepSeek Harness, Hermes Agent, OpenCode')
   })
 
   // Universal agents Task 9: who may take which role in a Run, read only

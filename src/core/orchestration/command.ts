@@ -1804,10 +1804,12 @@ export function acpStartRefusal(e: unknown): Reply {
     return {
       status: 424,
       body: {
-        // DeepSeek's account signs in with `dsh web` in its sign-in tab (agentAccount.ts signInStep)
+        // DeepSeek's account signs in with `dsh web` in its sign-in tab, Hermes's with `hermes model` (agentAccount.ts signInStep)
         error: agentId === 'deepseek-harness'
           ? `${agent} needs you to sign in. Run \`dsh web\` in a terminal with that account in Astera, sign in there, then try again.`
-          : `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`,
+          : agentId === 'hermes-agent'
+            ? `${agent} needs you to sign in. Run \`hermes model\` in a terminal with that account in Astera, sign in there, then try again.`
+            : `${agent} needs you to sign in. Open a terminal session with it in Astera, sign in there, then try again.`,
         code, agent, agentId
       }
     }
