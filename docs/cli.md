@@ -766,6 +766,12 @@ install's answer says `used the settings and panel data kept from the earlier in
 list` lists the kept data under `kept data of removed plugins:`, and `plugins remove --id <id>` for an id that is not
 installed deletes it.
 
+An update, a turn off or a removal of a plugin whose agents are in use waits for them: while a chat or terminal of one of
+its agents is open it is refused with exit 6, naming them (`error.details.sessions`), and `--end-sessions` ends them first
+and goes on (their conversation history stays). While one of its agents works on a Task it is refused even with
+`--end-sessions`, naming the Tasks (`error.details.busy`): work is never ended, so it waits until that work ends. Auto-update waits the same way, and `plugins list` says
+what uses them. Safe Mode and a revoked version end the sessions of its agents at once, and `plugins audit` records each.
+
 `plugins disable`, `plugins remove` and `plugins safe-mode` also work with no Host running, for when the Host is what does
 not start: they change the profile under a lock a starting Host waits for, answer with `(with no Host running; the Host
 reads it when it starts)`, and are recorded in `plugins audit`. A Host that starts between the command's first try and its
@@ -897,10 +903,10 @@ astera runtimes expect --id <runtimeId|name> [--add <ids>] [--remove <ids>]
 
 astera plugins list
 astera plugins get     --id <pluginId>
-astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
+astera plugins install [--path <folder>] [--npm <package>] [--file <package.tgz>] [--yes] [--grant <list>] [--restore-data] [--keep-data] [--end-sessions]
 astera plugins enable  --id <pluginId>
-astera plugins disable [--id <pluginId>] [--all]
-astera plugins remove  --id <pluginId> [--delete-data]
+astera plugins disable [--id <pluginId>] [--all] [--end-sessions]
+astera plugins remove  --id <pluginId> [--delete-data] [--end-sessions]
 astera plugins logs    --id <pluginId> [--lines <n>]
 astera plugins audit   [--id <pluginId>] [--lines <n>]
 astera plugins doctor  --id <pluginId>
@@ -917,8 +923,8 @@ astera plugins tools
 astera plugins call --plugin <pluginId> --tool <name> [--input <json>] [--project <project>] [--call-id <id>]
 astera plugins catalog [--refresh]
 astera plugins catalog-configure [--url <index>] [--key <id=publicKey>] [--clear] [--auto-check <on|off>]
-astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
-astera plugins rollback --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data]
+astera plugins catalog-install --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data] [--end-sessions]
+astera plugins rollback --id <pluginId> [--version <version>] [--yes] [--grant <list>] [--restore-data] [--keep-data] [--end-sessions]
 astera plugins auto-update --id <pluginId> [--on] [--off]
 astera plugins progress
 astera plugins cancel --id <pluginId>

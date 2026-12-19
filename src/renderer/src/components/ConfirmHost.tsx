@@ -90,6 +90,21 @@ export function ConfirmView({
         <h2>{pending.title}</h2>
         <p className="confirm-text confirm-body">{pending.body}</p>
         {pending.code !== undefined && <pre className="confirm-code">{pending.code}</pre>}
+        {pending.notice !== undefined && (
+          <div className="confirm-notice">
+            <strong className="confirm-notice-title">{pending.notice.title}</strong>
+            <ul>
+              {pending.notice.items.map((it, i) => (
+                <li key={i}>
+                  {it.icon}
+                  <span>{it.label}</span>
+                  {it.meta !== undefined && <span className="confirm-notice-meta">{it.meta}</span>}
+                </li>
+              ))}
+            </ul>
+            {pending.notice.note !== undefined && <p className="confirm-notice-note">{pending.notice.note}</p>}
+          </div>
+        )}
         {pending.input !== undefined && (
           <label className="field">
             <span>{pending.input.label}</span>

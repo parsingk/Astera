@@ -310,7 +310,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'yes', about: 'approve: on a first install everything it asks for; on an update only what was granted before, refused when it asks for anything new or changes its trust level or publisher' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
       { name: 'restore-data', about: 'going back to an older version: put back the data backed up from that version (recommended)' },
-      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" }
+      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-list': { summary: 'the plugins installed in this profile, with their status, what they were granted and what they offer' },
@@ -338,7 +339,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'With no Host running it turns them off in the profile, for when the Host is what does not start; a Host that starts meanwhile waits for it and reads it.',
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins list`)' },
-      { name: 'all', about: 'turn off every enabled plugin, one by one' }
+      { name: 'all', about: 'turn off every enabled plugin, one by one' },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-catalog': {
@@ -368,7 +370,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'yes', about: 'approve: on a first install everything it asks for; on an update only what was granted before, refused when it asks for anything new or changes its trust level or publisher' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
       { name: 'restore-data', about: 'going back to an older version: put back the data backed up from that version (recommended)' },
-      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" }
+      { name: 'keep-data', about: "going back to an older version: keep today's data, which the older version may not read" },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-rollback': {
@@ -381,7 +384,8 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'yes', about: 'approve what was granted before' },
       { name: 'grant', value: '<list>', about: 'approve exactly these permissions, comma separated (empty grants none)' },
       { name: 'restore-data', about: 'put back the data backed up from that version (recommended)' },
-      { name: 'keep-data', about: "keep today's data, which the older version may not read" }
+      { name: 'keep-data', about: "keep today's data, which the older version may not read" },
+      { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }
     ]
   },
   'plugins-auto-update': {
@@ -499,7 +503,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: 'uninstall a plugin and delete its copy in this profile',
     detail:
       'Its settings, panel data and backups are kept for an install from the same place; its secrets and what its panels were given are deleted, and a token you gave it may still work at its service. The answer says what was kept (kept) and which secrets were deleted (deletedSecrets). For an id no longer installed whose data was kept, it deletes that and says so (removed false, keptDataDeleted true). With no Host running it removes it from the profile, for when the Host is what does not start.',
-    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'delete-data', about: 'delete its settings, data and backups too' }]
+    flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'delete-data', about: 'delete its settings, data and backups too' }, { name: 'end-sessions', about: 'when a chat or terminal of its agents is open, end it first instead of being refused (work an agent does for a Task is never ended)' }]
   },
   'plugins-logs': {
     summary: "the last lines of a plugin's log: what it printed, and when it started, stopped or crashed",

@@ -6,6 +6,7 @@ import type { SettingField } from '../../../core/plugins/settings'
 import { compareVersions } from '../../../core/plugins/catalog'
 import { SAFE_MODE_REASON, SAFE_MODE_STILL_RUNNING } from '../../../core/plugins/safeModeReasons'
 import type { ConfirmRequest } from '../lib/confirm'
+import type { PluginAgentsInUse } from '../../../core/types'
 import { formatBytes } from './WorktreeCreateStatus'
 
 type T = (key: MessageKey, params?: MessageParams) => string
@@ -373,7 +374,9 @@ export function autoUpdateLines(plugin: Record<string, unknown>, t: T): { text: 
     settings: 'settings.plugins.autoUpdate.waits.settings',
     'check-off': 'settings.plugins.autoUpdate.waits.checkOff',
     'rolled-back': 'settings.plugins.autoUpdate.waits.rolledBack',
-    failed: 'settings.plugins.autoUpdate.waits.failed'
+    failed: 'settings.plugins.autoUpdate.waits.failed',
+    // Provider plugin SDK §8: its agents are in use, named in `detail`
+    'in-use': 'settings.plugins.autoUpdate.waits.inUse'
   }
   const waitKey = wait !== null && typeof wait.why === 'string' && Object.hasOwn(WAITS, wait.why) ? WAITS[wait.why] : null
   return [
@@ -551,11 +554,64 @@ export function reasonLine(reason: string, t: T): string {
   return keys !== null ? t('settings.plugins.needsSettings', { keys }) : reason
 }
 
+/** What a change waits on that would take a plugin from under its agents (provider plugin SDK §8). */
+export type InUseAction = 'remove' | 'disable' | 'update'
+const IN_USE_NOTE: Record<InUseAction, MessageKey> = {
+  remove: 'settings.plugins.inUse.note.remove',
+  disable: 'settings.plugins.inUse.note.disable',
+  update: 'settings.plugins.inUse.note.update'
+}
+const IN_USE_CONFIRM: Record<InUseAction, MessageKey> = {
+  remove: 'settings.plugins.inUse.confirm.remove',
+  disable: 'settings.plugins.inUse.confirm.disable',
+  update: 'settings.plugins.inUse.confirm.update'
+}
+
+/** The approved removal mockup: the chats and terminals a change would end, each with its kind and its agent's key (for its
+ *  badge), and the label of the button that ends them first; or, while an agent of the plugin works on a Task, which no one
+ *  ends, the sentence that says to wait. */
+export function inUseAsk(
+  use: PluginAgentsInUse,
+  action: InUseAction,
+  t: T
+): { wait: string } | { notice: { title: string; items: { label: string; meta: string; agent: string }[]; note: string }; confirmLabel: string } {
+  if (use.busy.length > 0) return { wait: t('settings.plugins.inUse.wait', { tasks: use.busy.join(', ') }) }
+  return {
+    notice: {
+      title: t('settings.plugins.inUse.title', { count: use.sessions.length }),
+      items: use.sessions.map((s) => ({ label: s.title, meta: t(s.kind === 'chat' ? 'settings.plugins.inUse.chat' : 'settings.plugins.inUse.terminal'), agent: s.agent })),
+      note: t(IN_USE_NOTE[action])
+    },
+    confirmLabel: t(IN_USE_CONFIRM[action])
+  }
+}
+
+/** What a plugin's own answer (`agentsInUse`) says uses its agents, read before its removal asks; null when nothing does. */
+export function inUseOf(v: unknown): PluginAgentsInUse | null {
+  if (typeof v !== 'object' || v === null) return null
+  const u = v as { sessions?: unknown; busy?: unknown }
+  if (!Array.isArray(u.sessions) || !Array.isArray(u.busy) || (u.sessions.length === 0 && u.busy.length === 0)) return null
+  return { sessions: u.sessions as PluginAgentsInUse['sessions'], busy: u.busy.filter((b): b is string => typeof b === 'string') }
+}
+
+/** The removal dialog's body: what is kept and deleted, and for a plugin that adds agents (`agents`: their names) that their
+ *  registrations and accounts stay, shown as gone until it is installed again (provider plugin SDK §8). */
+export function removeBody(agents: readonly string[], t: T): string {
+  const body = t('settings.plugins.remove.body')
+  return agents.length === 0 ? body : `${body}\n\n${t('settings.plugins.remove.agents', { agents: agents.join(', ') })}`
+}
+
 /** Why a call came back with nothing: in the app's words when no Host answered or it runs no plugins, else the Host's
  *  own sentence. A change that was not answered may have been made, and the list says whether; a read that was not
  *  answered says only that, since the list is what failed (2d final review I1). */
-export function failureLine(r: { ok: false; code: string; message: string; reason?: string }, t: T, o: { read?: boolean } = {}): string {
+export function failureLine(r: { ok: false; code: string; message: string; reason?: string; inUse?: PluginAgentsInUse }, t: T, o: { read?: boolean } = {}): string {
   switch (r.code) {
+    // Provider plugin SDK §8: what keeps its agents in use, the Tasks to wait for before the sessions to end
+    case 'PLUGIN_AGENT_IN_USE':
+      if (r.inUse === undefined) return r.message
+      return r.inUse.busy.length > 0
+        ? t('settings.plugins.inUse.wait', { tasks: r.inUse.busy.join(', ') })
+        : t('settings.plugins.inUse.sessions', { sessions: r.inUse.sessions.map((s) => s.title).join(', ') })
     case 'HOST_NOT_RUNNING':
       return t('settings.plugins.fail.noHost')
     case 'NOT_SUPPORTED':

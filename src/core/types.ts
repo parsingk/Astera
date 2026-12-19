@@ -2553,7 +2553,13 @@ export interface OrchApi {
  *  `code` is the Host's own when it sends one, else one for its status (INVALID_ARGUMENTS, FORBIDDEN, NOT_FOUND,
  *  CONFLICT, NOT_SUPPORTED, FAILED), or HOST_NOT_RUNNING (nothing was sent), TIMEOUT or HOST_LOST (it was, and the
  *  change may have been made). `cancelled` marks an install a person cancelled (PE-E part 1). */
-export type PluginsCallAnswer = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string; reason?: string; cancelled?: true }
+/** What uses the agents a plugin declares (provider plugin SDK §8): its chats and terminals (`agent`: the session's
+ *  catalog id), and the Tasks its agents work, which no one can end. */
+export type PluginAgentsInUse = { sessions: { id: string; title: string; kind: 'chat' | 'terminal'; agent: string }[]; busy: string[] }
+/** `inUse`: a change refused PLUGIN_AGENT_IN_USE, with what uses the plugin's agents. */
+export type PluginsCallAnswer =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; code: string; message: string; reason?: string; cancelled?: true; inUse?: PluginAgentsInUse }
 
 /** Where a plugin is installed from: a folder on this machine, or a package on npm (plugins 2e). */
 export type PluginSource = { path: string } | { npm: string }
@@ -2596,12 +2602,14 @@ export interface PluginsApi {
   /** `grant` is what the person left checked; `expect` is what they were shown, which the Host checks the copy against
    *  (and, from npm, the version it fetches). */
   /** `data: 'restore'`: going back, the data backed up from that version is put back (PE-D part 2b). */
-  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
-  setEnabled(id: string, enabled: boolean): Promise<PluginsCallAnswer>
+  /** `endSessions`: an update, a turn off or a removal ends the chats and terminals of the plugin's agents first (provider
+   *  plugin SDK §8); without it, while they are in use, it is refused PLUGIN_AGENT_IN_USE. */
+  install(a: PluginSource & { grant: string[]; expect: { name: string; version: string; trust?: string }; data?: 'restore'; endSessions?: true }): Promise<PluginsCallAnswer>
+  setEnabled(id: string, enabled: boolean, o?: { endSessions?: true }): Promise<PluginsCallAnswer>
   /** `deleteData`: its settings, panel data and backups go too; otherwise they are kept (PE-D part 3). */
   /** `deleteData`: its settings and data go too (PE-D part 3); `keptOnly`: only the kept data of an id no longer installed,
    *  refused for one installed again (Settings' Delete, final review m9). */
-  remove(id: string, o?: { deleteData?: boolean; keptOnly?: boolean }): Promise<PluginsCallAnswer>
+  remove(id: string, o?: { deleteData?: boolean; keptOnly?: boolean; endSessions?: true }): Promise<PluginsCallAnswer>
   logs(id: string, lines: number): Promise<PluginsCallAnswer>
   /** The Plugin Inspector (Phase 2 remaining): one plugin with its call counts, its checks, its recent records. */
   get(id: string): Promise<PluginsCallAnswer>
@@ -2612,7 +2620,7 @@ export interface PluginsApi {
   catalog(refresh: boolean): Promise<PluginsCallAnswer>
   catalogInspect(a: { id: string; version?: string }): Promise<PluginsCallAnswer>
   catalogConfigure(a: { url: string; keys: { id: string; publicKey: string }[] } | { clear: true } | { autoCheck: boolean }): Promise<PluginsCallAnswer>
-  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore' }): Promise<PluginsCallAnswer>
+  catalogInstall(a: { id: string; version: string; grant: string[]; expect: { name: string; version: string; sha256: string; trust?: string }; data?: 'restore'; endSessions?: true }): Promise<PluginsCallAnswer>
   /** PE-D part 2b: lets an install from the catalog that is set update by itself, or no longer. */
   autoUpdate(id: string, on: boolean): Promise<PluginsCallAnswer>
   /** PE-E part 1: what each install and catalog download is doing (`{ changes }`). */

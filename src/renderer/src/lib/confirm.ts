@@ -4,6 +4,8 @@
 
 /** 확인 창 안의 곁가지 선택 하나. 되돌릴 수 없는 동작에 딸린 결정을 그 자리에서 받는다 —
  *  "지울까?" 를 물으면서 "합칠까? 폴더도 지울까?" 를 따로 묻지 않게 한다. */
+import type { ReactNode } from 'react'
+
 export type ConfirmChoice = {
   id: string
   label: string
@@ -23,6 +25,9 @@ export type ConfirmRequest = {
   /** Drawn after the choices, before the buttons: what to read last, as the plugin install warning's trust sentence
    *  (spec §31). */
   footer?: string
+  /** Drawn after the body in a warning box: what stands in the way, item by item with its icon and a quieter word beside
+   *  it, then a closing note, as the sessions of a plugin's agents its removal would end (provider plugin SDK §8). */
+  notice?: { title: string; items: { label: string; meta?: string; icon?: ReactNode }[]; note?: string }
   confirmLabel?: string
   cancelLabel?: string
   choices?: ConfirmChoice[]

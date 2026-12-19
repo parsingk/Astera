@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import path from 'node:path'
 import { approvalMessage, approvalOf, configureArgs, configureStdinError, doctorEnd, installPlugin } from './plugins'
+import { USAGE } from '../core/orchestration/cliUsage'
 import { PLUGIN_DECLARATIVE_NOTICE, PLUGIN_RESTRICTED_UI_NOTICE, PLUGIN_TRUST_WARNING } from '../core/plugins/manifest'
 
 const INSPECTION = {
@@ -44,6 +45,19 @@ describe('installPlugin', () => {
       args: { path: path.join(CWD, 'jira'), grant: ['jobs.read', 'jobs.create'], expect: { name: '@acme/astera-jira', version: '1.0.0' } },
       request: 'req-1'
     })
+  })
+
+  // Provider plugin SDK §8: an update of a plugin whose agents are in use ends their sessions first only when asked
+  it('asks the Host to end the sessions of its agents first with --end-sessions, and only then', async () => {
+    const h = host()
+    await installPlugin({ args: { path: 'jira', yes: true, endSessions: true }, cwd: CWD, request: 'req-1', call: h.call })
+    expect(h.calls[1].args.endSessions).toBe(true)
+    const plain = host()
+    await installPlugin({ args: { path: 'jira', yes: true }, cwd: CWD, request: 'req-1', call: plain.call })
+    expect(plain.calls[1].args).not.toHaveProperty('endSessions')
+    // Each change that waits for them takes the flag
+    for (const cmd of ['plugins-install', 'plugins-catalog-install', 'plugins-rollback', 'plugins-disable', 'plugins-remove'] as const)
+      expect(USAGE[cmd].flags?.map((f) => f.name), cmd).toContain('end-sessions')
   })
 
   it('grants exactly the --grant list, trimmed, and it wins over --yes', async () => {

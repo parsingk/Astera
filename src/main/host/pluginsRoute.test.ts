@@ -117,6 +117,26 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
     ])
   })
 
+  // Provider plugin SDK §8: a turn off and a removal end the sessions of its agents first only when the person said so,
+  // and a refusal because they are in use carries what uses them, which the tab lists
+  it('asks to end the sessions of its agents only when told, and carries what uses them on a refusal', async () => {
+    const use = { sessions: [{ id: 'acp_1', title: 'Mock chat', kind: 'chat', agent: '@acme/mock:mock' }], busy: [] }
+    const { route, sent } = host(async (m) =>
+      m.args.endSessions === true ? { status: 200, body: {} } : { status: 409, body: { error: 'in use by Mock chat', code: 'PLUGIN_AGENT_IN_USE', ...use } }
+    )
+    expect(await route.setEnabled('a', false)).toEqual({ ok: false, code: 'PLUGIN_AGENT_IN_USE', message: 'in use by Mock chat', inUse: use })
+    await route.setEnabled('a', false, { endSessions: true })
+    await route.remove('b', { endSessions: true, deleteData: true })
+    expect(sent.map((m) => [m.cmd, m.args])).toEqual([
+      ['plugins-disable', { id: 'a' }],
+      ['plugins-disable', { id: 'a', endSessions: true }],
+      ['plugins-remove', { id: 'b', deleteData: true, endSessions: true }]
+    ])
+    // Another refusal carries nothing of the kind
+    const other = host(async () => ({ status: 409, body: { error: 'busy', code: 'PLUGIN_BUSY', sessions: [] } }))
+    expect(await other.route.remove('c')).toEqual({ ok: false, code: 'PLUGIN_BUSY', message: 'busy' })
+  })
+
   // PE-D part 2b: auto-update on or off is a change, on the change deadline
   it('sends auto-update on the change deadline', async () => {
     const { route, sent } = host()

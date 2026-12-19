@@ -47,7 +47,7 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toContain('path.isAbsolute(projectRoot) ? projectRoot : null, readPanelPlace(place))')
     expect(read('../preload/index.ts')).toContain("preparePanel: invoke('plugins.preparePanel'),")
     // Final review of plugins dev M4: a change the app makes holds the plugin's prepares until it is done
-    expect(ipc).toMatch(/panelGuests\.hold\(id, plugins\.setEnabled\(id as string, enabled === true\)\)/)
+    expect(ipc).toMatch(/panelGuests\.hold\(id, plugins\.setEnabled\(id as string, enabled === true, ends\)\)/)
     expect(ipc).toMatch(/panelGuests\.hold\(id, plugins\.remove\(/)
     // Arguments that are not ids are refused with a code the renderer words, as every other refusal
     expect(ipc).toContain("{ ok: false, code: 'invalid', reason: 'plugins.preparePanel needs a plugin id and a panel id' }")
@@ -114,7 +114,7 @@ describe('plugin panels: final review wiring', () => {
   // I2: turning a plugin off, removing or replacing it through this app forgets it first, and a watch catches the CLI
   it('forgets a plugin before the Host turns it off, removes or replaces it, and watches while anything is open', () => {
     const ipc = read('ipc.ts')
-    expect(ipc).toMatch(/ipcMain\.handle\('plugins\.setEnabled', \(_e, id: unknown, enabled: unknown\) => \{[\s\S]*?if \(enabled !== true\) panelGuests\.forget\(id\)/)
+    expect(ipc).toMatch(/ipcMain\.handle\('plugins\.setEnabled', \(_e, id: unknown, enabled: unknown, o: unknown\) => \{[\s\S]*?if \(enabled !== true\) panelGuests\.forget\(id\)/)
     // PE-D part 3: the removal carries whether to delete its data too; a Delete of kept data only touches no panel (final
     // review m9), before anything is forgotten
     expect(ipc).toMatch(/ipcMain\.handle\('plugins\.remove', async \(_e, id: unknown, o: unknown\) => \{[\s\S]*?panelGuests\.forget\(id\)\s*const answer = await afterChange\(panelGuests\.hold\(id, plugins\.remove\(id, opts\)\)\)/)

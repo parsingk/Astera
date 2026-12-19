@@ -245,6 +245,8 @@ export async function installPlugin<R extends PluginCall>(a: {
   const sha256 = 'file' in source && typeof shownSource.sha256 === 'string' ? { sha256: shownSource.sha256 } : {}
   const replaces = replacesShown(inspection)
   const dev = a.dev === true ? { dev: true } : {}
+  // Provider plugin SDK §8: an update ends the sessions of the plugin's agents first only when asked
+  const endSessions = a.args.endSessions === true ? { endSessions: true } : {}
   if (a.approved) {
     const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
     const same = (x: string[], y: string[]): boolean => x.length === y.length && [...x].sort().join('\n') === [...y].sort().join('\n')
@@ -257,9 +259,9 @@ export async function installPlugin<R extends PluginCall>(a: {
       !same(agents, a.approved.agents ?? [])
     )
       return { status: 409, body: { error: 'the folder changed to ask for something other than what was approved; dev asks about it in the next round' } }
-    return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, trust: a.approved.trust, ...sha256, ...replaces }, ...dev }, a.request)
+    return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, trust: a.approved.trust, ...sha256, ...replaces }, ...dev, ...endSessions }, a.request)
   }
-  return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, ...trust, ...sha256, ...replaces }, ...dev, ...data }, a.request)
+  return a.call('plugins-install', { ...source, grant, expect: { name: inspection.name, version: inspection.version, ...trust, ...sha256, ...replaces }, ...dev, ...data, ...endSessions }, a.request)
 }
 
 /** The installed source an inspect showed as changed (PE-D part 1), carried back so the Host knows it was seen. */

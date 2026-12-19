@@ -87,6 +87,19 @@ describe('rollbackPlugin and autoUpdateArgs', () => {
     expect(h.sent[2].args.data).toBeUndefined()
   })
 
+  // Provider plugin SDK §8
+  it('carries --end-sessions to the install of a catalog install, a rollback and a turn off of every plugin', async () => {
+    const h = host({ 'plugins-catalog-inspect': () => ({ status: 200, body: INSPECTION }), 'plugins-catalog-install': () => ({ status: 200, body: {} }) })
+    await catalogInstall({ args: { id: 'astera-hello-panel', yes: true, endSessions: true }, request: 'r1', call: h.call })
+    expect(h.sent[1].args.endSessions).toBe(true)
+    const b = host({ 'plugins-catalog-inspect': () => ({ status: 200, body: BACK }), 'plugins-catalog-install': () => ({ status: 200, body: {} }) })
+    await rollbackPlugin({ args: { id: 'astera-hello-panel', version: '0.1.0', yes: true, keepData: true, endSessions: true }, request: 'r1', call: b.call })
+    expect(b.sent[1].args.endSessions).toBe(true)
+    const all = host({ 'plugins-list': () => ({ status: 200, body: { plugins: [{ id: 'a', enabled: true }] } }), 'plugins-disable': () => ({ status: 200, body: {} }) })
+    await disableAll({ call: all.call, endSessions: true })
+    expect(all.sent[1].args).toEqual({ id: 'a', endSessions: true })
+  })
+
   it('rollback without --id is 400', async () => {
     const h = host({})
     expect(await rollbackPlugin({ args: {}, request: undefined, call: h.call })).toEqual({ status: 400, body: { error: 'plugins rollback needs --id <pluginId> (from plugins list)' } })

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
-import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, unusableLine, updateConfirm } from './pluginsText'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, inUseAsk, inUseOf, removeBody, changelogOf, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, installPrompt, keptLine, noticeLines, npmNotice, permissionLabel, progressLine, reasonLine, removeDoneLines, rolledBackLine, safeModeLine, splitChoices, statusLabel, trustLabel, unusableLine, updateConfirm } from './pluginsText'
 
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 const ko = (key: MessageKey, params?: MessageParams): string => translate('ko', key, params)
@@ -542,6 +542,70 @@ describe('reasonLine', () => {
       'activate threw: 401 for [redacted] (3 times in a row, each within 30 s of starting)'
     )
     expect(reasonLine('', en)).toBe('')
+  })
+})
+
+// Provider plugin SDK §8, the approved removal mockup: a change that would take a plugin from under its agents lists the
+// chats and terminals it would end and says the button ends them first; an agent working on a Task makes it wait
+describe('a plugin whose agents are in use', () => {
+  const USE = {
+    sessions: [
+      { id: 'acp_1', title: 'Mock Agent 대화', kind: 'chat' as const, agent: '@acme/mock:mock' },
+      { id: 'agt_1', title: 'Mock Agent 터미널', kind: 'terminal' as const, agent: '@acme/mock:mock' }
+    ],
+    busy: []
+  }
+
+  it('lists the sessions it would end, each with its kind, and names the button that ends them first', () => {
+    expect(inUseAsk(USE, 'remove', ko)).toEqual({
+      notice: {
+        title: '이 플러그인의 에이전트로 세션 2개가 돌고 있습니다',
+        items: [
+          { label: 'Mock Agent 대화', meta: '대화', agent: '@acme/mock:mock' },
+          { label: 'Mock Agent 터미널', meta: '터미널', agent: '@acme/mock:mock' }
+        ],
+        note: '제거하려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.'
+      },
+      confirmLabel: '세션 끝내고 제거'
+    })
+    const off = inUseAsk(USE, 'disable', ko)
+    expect('notice' in off && [off.notice.note, off.confirmLabel]).toEqual(['끄려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.', '세션 끝내고 끄기'])
+    const up = inUseAsk(USE, 'update', ko)
+    expect('notice' in up && [up.notice.note, up.confirmLabel]).toEqual(['업데이트하려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.', '세션 끝내고 업데이트'])
+    for (const t of [en, ja, es]) expect(inUseAsk(USE, 'remove', t)).toMatchObject({ notice: { items: [{ label: 'Mock Agent 대화' }, { label: 'Mock Agent 터미널' }] } })
+  })
+
+  // What a plugin's own answer says uses its agents, read before its removal asks; anything else is nothing
+  it('reads what uses its agents from a plugin’s answer, and nothing from what is not that', () => {
+    expect(inUseOf(USE)).toEqual(USE)
+    expect(inUseOf(undefined)).toBeNull()
+    expect(inUseOf({ sessions: 'x', busy: [] })).toBeNull()
+    expect(inUseOf({ sessions: [], busy: [] })).toBeNull()
+  })
+
+  it('asks nothing while an agent of it works on a Task: it says to wait, naming the Tasks', () => {
+    expect(inUseAsk({ ...USE, busy: ['Fix the login'] }, 'remove', ko)).toEqual({ wait: '이 플러그인의 에이전트가 작업을 하고 있습니다(Fix the login). 작업이 끝난 뒤에 다시 하세요.' })
+  })
+
+  it('says the refusal in the app’s words: the Tasks to wait for, or the sessions to end', () => {
+    const refused = (inUse: { sessions: typeof USE.sessions; busy: string[] }) => ({ ok: false as const, code: 'PLUGIN_AGENT_IN_USE', message: 'x', inUse })
+    expect(failureLine(refused({ ...USE, busy: ['Fix the login'] }), ko)).toBe('이 플러그인의 에이전트가 작업을 하고 있습니다(Fix the login). 작업이 끝난 뒤에 다시 하세요.')
+    expect(failureLine(refused(USE), ko)).toBe('이 플러그인의 에이전트로 도는 세션이 있습니다(Mock Agent 대화, Mock Agent 터미널). 세션을 끝낸 뒤에 다시 하세요.')
+    // A Host that sent no list is said as it said it
+    expect(failureLine({ ok: false, code: 'PLUGIN_AGENT_IN_USE', message: 'in use by Mock chat' }, ko)).toBe('in use by Mock chat')
+  })
+
+  it('says why auto-update waits while its agents are in use', () => {
+    expect(autoUpdateLines({ autoUpdate: true, autoUpdateWaits: { version: '0.2.0', why: 'in-use', detail: 'Mock chat' } }, ko)[0].text).toBe(
+      '0.2.0 업데이트 대기 중: 이 플러그인의 에이전트를 쓰는 중입니다(Mock chat).'
+    )
+  })
+
+  it('says, removing a plugin that adds agents, that their registrations and accounts stay', () => {
+    expect(removeBody(['Mock Agent', 'Echo Adapter'], ko)).toBe(
+      ko('settings.plugins.remove.body') + lf + lf + '이 플러그인이 더한 에이전트(Mock Agent, Echo Adapter)의 등록과 계정은 남고 "플러그인 없음"으로 보입니다. 다시 설치하면 그대로 씁니다.'
+    )
+    expect(removeBody([], ko)).toBe(ko('settings.plugins.remove.body'))
   })
 })
 

@@ -445,6 +445,88 @@ describe('onListChanged', () => {
   })
 })
 
+// Provider plugin SDK §8 and the plan's decision 7: a plugin whose agents are in use is not taken away under them; a
+// person may ask to end its chats and terminals first, never the work an agent is doing for a Task
+describe('a plugin whose agents are in use', () => {
+  type Use = { sessions: { id: string; title: string; kind: 'chat' | 'terminal'; agent: string }[]; busy: string[] }
+  const ID = '@acme/astera-jira'
+  const CHAT = { id: 'chat_1', title: 'Mock chat', kind: 'chat' as const, agent: `${ID}:mock` }
+  let use: Use
+  let ended: string[]
+  let asked: string[]
+  beforeEach(() => {
+    use = { sessions: [CHAT], busy: [] }
+    ended = []
+    asked = []
+    manager = createPluginManager({
+      profileDir: profile,
+      hostVersion: '1.5.0',
+      now: () => clock,
+      agentsInUse: async (id) => (asked.push(id), use),
+      endAgentSessions: async (ids) => {
+        ended.push(...ids)
+        use = { sessions: use.sessions.filter((s) => !ids.includes(s.id)), busy: use.busy }
+      }
+    })
+  })
+  const inUse = (sessions: Use['sessions'], busy: string[] = []) => ({ code: 'PLUGIN_AGENT_IN_USE', sessions, busy })
+
+  it('is not removed while a chat of its agents runs, saying which; asked to end it, ends it and removes the plugin', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    const r = await manager.remove(ID)
+    expect(r.status).toBe(409)
+    expect(body(r)).toMatchObject(inUse([CHAT]))
+    expect(String(body(r).error)).toBe(`${ID}'s agents are in use by Mock chat; end them, or run it again with --end-sessions to end them first`)
+    expect((await listed()).map((p) => p.id)).toEqual([ID])
+    expect(ended).toEqual([])
+    expect(body(await manager.remove(ID, { endSessions: true }))).toMatchObject({ id: ID, removed: true })
+    expect(ended).toEqual(['chat_1'])
+    expect(asked).toEqual([ID, ID])
+  })
+
+  it('is refused while an agent of it works on a Task, even asked to end its sessions, and ends nothing', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    use = { sessions: [CHAT], busy: ['Fix the login'] }
+    const r = await manager.remove(ID, { endSessions: true })
+    expect(r.status).toBe(409)
+    expect(body(r)).toMatchObject(inUse([CHAT], ['Fix the login']))
+    expect(String(body(r).error)).toBe(`${ID}'s agents are working on Fix the login; wait until that work ends`)
+    expect(ended).toEqual([])
+    expect((await listed()).map((p) => p.id)).toEqual([ID])
+  })
+
+  it('is not turned off or updated while in use, and is once asked to end its sessions', async () => {
+    const src = await plugin(FOLDER)
+    expect((await manager.install({ path: src, grant: [] })).status).toBe(200)
+    expect(body(await manager.setEnabled(ID, false))).toMatchObject(inUse([CHAT]))
+    expect((await listed())[0]).toMatchObject({ enabled: true })
+    expect(body(await manager.setEnabled(ID, false, { endSessions: true }))).toMatchObject({ enabled: false, changed: true })
+    expect(ended).toEqual(['chat_1'])
+    // Turning it on asks nothing
+    use = { sessions: [CHAT], busy: [] }
+    expect((await manager.setEnabled(ID, true)).status).toBe(200)
+    const update = await plugin(FOLDER, { version: '1.1.0' })
+    expect(body(await manager.install({ path: update, grant: [] }))).toMatchObject(inUse([CHAT]))
+    expect((await listed())[0]).toMatchObject({ version: '1.0.0' })
+    expect((await manager.install({ path: update, grant: [], endSessions: true })).status).toBe(200)
+    expect((await listed())[0]).toMatchObject({ version: '1.1.0' })
+    expect(ended).toEqual(['chat_1', 'chat_1'])
+  })
+
+  it('asks nothing of a plugin installed for the first time', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    expect(asked).toEqual([])
+  })
+
+  // Settings' removal shows what uses its agents in the dialog that asks (the approved mockup), read before it asks
+  it('says what uses its agents in its own answer, and nothing there when nothing does', async () => {
+    expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
+    expect(body(await manager.get(ID)).agentsInUse).toEqual({ sessions: [CHAT], busy: [] })
+    use = { sessions: [], busy: [] }
+    expect(body(await manager.get(ID))).not.toHaveProperty('agentsInUse')
+  })
+})
+
 describe('listNow', () => {
   it('answers what list answers while a change is under way', async () => {
     let release!: () => void

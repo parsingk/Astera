@@ -60,6 +60,8 @@ export async function catalogInstall<R extends PluginCall>(a: {
       version: inspection.version,
       grant: approval.grant,
       ...(approval.data !== undefined ? { data: approval.data } : {}),
+      // Provider plugin SDK §8: the sessions of its agents ended first only when asked
+      ...(a.args.endSessions === true ? { endSessions: true } : {}),
       expect: {
         name: inspection.id,
         version: inspection.version,
@@ -119,6 +121,8 @@ export async function setSafeModeOffline(profileDir: string, on: boolean): Promi
 /** `plugins disable --all`: every enabled plugin turned off, one call each, so each is recorded as its own change. */
 export async function disableAll<R extends PluginCall>(a: {
   call: (cmd: string, args: Record<string, unknown>, request: string | undefined) => Promise<R>
+  /** `--end-sessions`: the sessions of each plugin's agents are ended first (provider plugin SDK §8). */
+  endSessions?: boolean
 }): Promise<R | { status: number; body: { error?: string; disabled: string[]; failed: { id: string; error: string }[] } }> {
   const listed = await a.call('plugins-list', {}, undefined)
   if (!('status' in listed) || listed.status !== 200) return listed
@@ -127,7 +131,7 @@ export async function disableAll<R extends PluginCall>(a: {
   const failed: { id: string; error: string }[] = []
   for (const p of Array.isArray(plugins) ? (plugins as Record<string, unknown>[]) : []) {
     if (p.enabled !== true || typeof p.id !== 'string') continue
-    const r = await a.call('plugins-disable', { id: p.id }, undefined)
+    const r = await a.call('plugins-disable', { id: p.id, ...(a.endSessions === true ? { endSessions: true } : {}) }, undefined)
     if ('status' in r && r.status === 200) disabled.push(p.id)
     else failed.push({ id: p.id, error: 'status' in r ? String((r.body as { error?: unknown }).error ?? r.status) : 'unreachable' in r ? r.unreachable : r.stuck })
   }

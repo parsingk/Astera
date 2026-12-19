@@ -291,6 +291,26 @@ describe('pluginsCommand records changes in the audit log', () => {
     expect(audit.recs.at(-1)).toMatchObject({ event: 'removed', detail: 'deleted the kept data of a removed plugin' })
   })
 
+  // Provider plugin SDK §8: a person's ask to end the sessions of the plugin's agents first reaches each change that waits for them
+  it('passes endSessions to a removal, a turn off, an install and a catalog install', async () => {
+    const manager = fake()
+    manager.remove = vi.fn(answering({ id: 'p', version: '2.0.0', removed: true, deletedSecrets: [] }))
+    manager.setEnabled = vi.fn(answering({ id: 'p', enabled: false, changed: true }))
+    manager.install = vi.fn(answering({ id: 'p', version: '2.0.0' }))
+    manager.catalogInstall = vi.fn(answering({ id: 'p', version: '2.0.0' }))
+    const run = (cmd: string, args: Record<string, unknown>) => pluginsCommand({ manager, cmd, args, role: 'cli', marks: { effects: 0 }, audit: recorder() })
+    await run('plugins-remove', { id: 'p', endSessions: true })
+    expect(manager.remove).toHaveBeenCalledWith('p', { endSessions: true })
+    await run('plugins-disable', { id: 'p', endSessions: true })
+    expect(manager.setEnabled).toHaveBeenCalledWith('p', false, { endSessions: true })
+    await run('plugins-disable', { id: 'p' })
+    expect(manager.setEnabled).toHaveBeenLastCalledWith('p', false)
+    await run('plugins-install', { path: '/p', grant: [], endSessions: true })
+    expect(manager.install).toHaveBeenCalledWith(expect.objectContaining({ endSessions: true }))
+    await run('plugins-catalog-install', { id: 'p', version: '2.0.0', grant: [], expect: {}, endSessions: true })
+    expect(manager.catalogInstall).toHaveBeenCalledWith(expect.objectContaining({ endSessions: true }))
+  })
+
   it('records a removal, with what could not be deleted', async () => {
     const audit = recorder()
     const manager = fake()
@@ -389,8 +409,15 @@ describe('index.ts gives the Host a plugin manager', () => {
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.ts'), 'utf8')
     // PE-D part 2a: the Host checks the catalog by itself
     expect(src).toMatch(
-      /const plugins = createPluginManager\(\{\s*profileDir,\s*hostVersion,\s*runtime: pluginRuntime,\s*log: \(m\) => log\.write\(m\),\s*calls: pluginCalls,\s*audit: pluginAudit,\s*watchCatalog: \{\},[^}]*onTurnedOff: \(id\) => panelBroker\.cancelAll\(id\)\s*\}\)/
+      /const plugins = createPluginManager\(\{\s*profileDir,\s*hostVersion,\s*runtime: pluginRuntime,\s*log: \(m\) => log\.write\(m\),\s*calls: pluginCalls,\s*audit: pluginAudit,\s*watchCatalog: \{\},[^}]*onTurnedOff: \(id\) => panelBroker\.cancelAll\(id\),/
     )
+    // Provider plugin SDK: the declared agents read again after each change, and what uses them asked before a change takes
+    // them away (agentsInUse.test), Safe Mode and a revocation ending their sessions at once
+    expect(src).toContain('onListChanged: () => readDeclaredAgents(),')
+    expect(src).toContain('agentsInUse: async (pluginId) =>\n      agentsInUseOf(pluginId, {')
+    expect(src).toContain('inFlight: wiring?.checks.externalInFlight() ?? new Set(),')
+    expect(src).toContain('endAgentSessions: (ids) => endAgentSessions(ids)')
+    expect(src).toContain('const ending = sessionsToEnd(list, [...(acpSessions?.rows() ?? []), ...agentTerminals.list()])')
     // PE-D part 1: the runtime's word feeds the manager's health check
     expect(src).toMatch(/onState: \(id, state, reason\) => plugins\.runtimeChanged\(id, state, reason\)/)
     expect(src).toMatch(/createHostOrch\(\{[\s\S]*?\n    plugins,\n/)

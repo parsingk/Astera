@@ -274,6 +274,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         expect: args.expect,
         // PE-D part 2b: going back restores the data backed up from that version when asked
         ...(args.data !== undefined ? { data: args.data } : {}),
+        // Provider plugin SDK §8: the sessions of its agents ended first, when asked
+        ...(args.endSessions !== undefined ? { endSessions: args.endSessions } : {}),
         ...(a.requestId !== undefined ? { operationId: a.requestId } : {})
       })
       break
@@ -304,6 +306,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         ...(args.dev !== undefined ? { dev: args.dev } : {}),
         // PE-D part 2b: going back restores the data backed up from that version when asked
         ...(args.data !== undefined ? { data: args.data } : {}),
+        // Provider plugin SDK §8: the sessions of its agents ended first, when asked
+        ...(args.endSessions !== undefined ? { endSessions: args.endSessions } : {}),
         // The request id names the change (PE-D part 1 final review minor 8)
         ...(a.requestId !== undefined ? { operationId: a.requestId } : {})
       })
@@ -312,7 +316,7 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
       answer = await manager.setEnabled(args.id, true)
       break
     case 'plugins-disable':
-      answer = await manager.setEnabled(args.id, false)
+      answer = args.endSessions !== undefined ? await manager.setEnabled(args.id, false, { endSessions: args.endSessions }) : await manager.setEnabled(args.id, false)
       break
     case 'plugins-remove':
       answer = await manager.remove(args.id, {
@@ -320,7 +324,8 @@ async function answerOf(a: Omit<Parameters<typeof pluginsCommand>[0], 'audit' | 
         // PE-D part 3: its settings and data go too only when asked; Settings' Delete asks for kept data only (final
         // review m9)
         ...(args.deleteData !== undefined ? { deleteData: args.deleteData } : {}),
-        ...(args.keptOnly !== undefined ? { keptOnly: args.keptOnly } : {})
+        ...(args.keptOnly !== undefined ? { keptOnly: args.keptOnly } : {}),
+        ...(args.endSessions !== undefined ? { endSessions: args.endSessions } : {})
       })
       break
     case 'plugins-dev-hold':

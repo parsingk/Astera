@@ -208,7 +208,10 @@ function autoUpdateMarks(p: Record<string, unknown>): string[] {
           ? 'it failed its check before'
           : w.why === 'failed'
             ? `the last try failed: ${str(w.detail)}`
-            : str(w.detail)
+            : // Provider plugin SDK §8: what uses its agents
+              w.why === 'in-use'
+              ? `its agents are in use by ${str(w.detail)}`
+              : str(w.detail)
   return [
     ...(p.autoUpdate === true ? ['auto-update on'] : []),
     ...(wait !== null && typeof wait.why === 'string' ? [`auto-update waits${typeof wait.version === 'string' ? ` for ${wait.version}` : ''}: ${why(wait)}`] : []),

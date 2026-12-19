@@ -26,6 +26,29 @@ describe('ConfirmView', () => {
     expect(at('FOOTER-TEXT')).toBeLessThan(at('<button'))
   })
 
+  // Provider plugin SDK §8, the approved removal mockup: what stands in the way, in a warning box after the body and before
+  // the choices, each item with its icon and a quieter word beside it
+  it('draws a notice after the body and before the choices: its title, its items with their icon, then its note', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: {
+          title: 'T',
+          body: 'BODY-TEXT',
+          notice: { title: 'NOTICE-TITLE', items: [{ label: 'ITEM-ONE', meta: 'META-ONE', icon: React.createElement('i', { className: 'ICON-ONE' }) }, { label: 'ITEM-TWO' }], note: 'NOTE-TEXT' },
+          choices: [{ id: 'a', label: 'CHOICE-LABEL' }],
+          resolve: () => {}
+        },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    const at = (s: string): number => html.indexOf(s)
+    expect(html).toContain('class="confirm-notice"')
+    for (const [a, b] of [['BODY-TEXT', 'NOTICE-TITLE'], ['NOTICE-TITLE', 'ICON-ONE'], ['ICON-ONE', 'ITEM-ONE'], ['ITEM-ONE', 'META-ONE'], ['META-ONE', 'ITEM-TWO'], ['ITEM-TWO', 'NOTE-TEXT'], ['NOTE-TEXT', 'CHOICE-LABEL']])
+      expect(at(a), `${a} before ${b}`).toBeLessThan(at(b))
+    expect(at('ITEM-TWO')).toBeGreaterThan(-1)
+  })
+
   // A question whose confirm loses work (a hunk discard): Cancel holds the focus, so a stray Enter keeps the work
   it('gives Cancel the focus when asked to', () => {
     const html = renderToStaticMarkup(React.createElement(ConfirmView, { pending: { title: 'T', body: 'B', cancelFocus: true, resolve: () => {} }, checked: [], onChecked: () => {} }))

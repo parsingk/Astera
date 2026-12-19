@@ -4,6 +4,7 @@ import type { SettingField } from '../../../core/plugins/settings'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal, confirmModalWithChoices } from '../lib/confirm'
+import { declaredAgents } from '../../../core/agents/declared'
 import { ChevronDown, Ellipsis, FolderOpen, Info, KeyRound, Package, PackageSearch, Plus, RefreshCw, ScrollText, Search, Settings, Trash2 } from 'lucide-react'
 import { Select } from './Select'
 import { ContextMenu, type MenuItem } from './ContextMenu'
@@ -12,8 +13,8 @@ import { PluginInspector } from './PluginInspector'
 import { PluginAccess } from './PluginAccess'
 import { CatalogSource, InstallProgress, PluginCatalog } from './PluginCatalog'
 import { PluginRailSettings } from './PluginRailSettings'
-import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, checkingLabel, configureChanges, configureDoneLine, failureLine, installFailureLine, keptLine, noticeLines, npmNotice, progressLine, reasonLine, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel } from './pluginsText'
-import { approveInstall, installFromCatalog } from './installFlow'
+import { autoUpdateConfirm, autoUpdateLines, cancelRefusal, checkingLabel, configureChanges, configureDoneLine, failureLine, inUseAsk, inUseOf, installFailureLine, keptLine, noticeLines, npmNotice, progressLine, reasonLine, removeBody, removeDoneLines, replacesOf, rolledBackLine, safeModeLine, statusLabel } from './pluginsText'
+import { approveInstall, endingSessionsFirst, inUseNotice, installFromCatalog } from './installFlow'
 import { createPluginsPoller, filterInstalled, installBlocked, installHolds, keepOnly } from './pluginsList'
 import { createProgressPoller } from './pluginsProgress'
 import { useFocusBack } from '../lib/focusBack'
@@ -207,17 +208,22 @@ export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof Pl
       if (!approved) return false
       setInstalling('installing')
       // What was shown is what the Host checks the copy against (design P6), and from npm the version it fetches.
+      const name = str(seen.body.displayName) || id
       const r = await during(() =>
-        window.api.plugins
-          .install({
-            ...source,
-            grant: approved.grant,
-            ...(approved.data !== undefined ? { data: approved.data } : {}),
-            // The trust level shown too, so a folder that changed it in between is refused (final review M7)
-            // PE-D part 1: and the installed source it showed as changed
-            expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}), ...replacesOf(seen.body) }
-          })
-          .catch(failed)
+        // Provider plugin SDK §8: an update while its agents are in use asks to end their sessions first
+        endingSessionsFirst({ title: t('settings.plugins.inUse.updateTitle', { name }), body: t('settings.plugins.inUse.updateBody'), action: 'update' }, t, (ends) =>
+          window.api.plugins
+            .install({
+              ...source,
+              grant: approved.grant,
+              ...(approved.data !== undefined ? { data: approved.data } : {}),
+              // The trust level shown too, so a folder that changed it in between is refused (final review M7)
+              // PE-D part 1: and the installed source it showed as changed
+              expect: { name: str(seen.body.name), version: str(seen.body.version), ...(str(seen.body.trust) !== '' ? { trust: str(seen.body.trust) } : {}), ...replacesOf(seen.body) },
+              ...ends
+            })
+            .catch(failed)
+        )
       )
       if (!r.ok) {
         // PE-E part 1: a person cancelled it, which is no failure; the cancel's own answer said so
@@ -244,8 +250,10 @@ export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof Pl
     setBusy((s) => new Set(s).add(id))
     try {
       const r = await during(() => work().catch(failed))
-      if (!r.ok) toast.error(failureLine(r, t))
-      else done?.(r.body)
+      // A person who kept the sessions a change would have ended said no, which is no failure (provider plugin SDK §8)
+      if (!r.ok) {
+        if (r.cancelled !== true) toast.error(failureLine(r, t))
+      } else done?.(r.body)
     } finally {
       setBusy((s) => {
         const next = new Set(s)
@@ -297,21 +305,47 @@ export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof Pl
     void progressPoller.now()
   }
 
+  /** Provider plugin SDK §8: turning off a plugin whose agents are in use asks to end their sessions first. */
+  const toggle = (p: Plugin, enabled: boolean): Promise<void> => {
+    const id = str(p.id)
+    if (enabled) return change(id, () => window.api.plugins.setEnabled(id, true))
+    const dialog = { title: t('settings.plugins.inUse.disableTitle', { name: str(p.displayName) || id }), body: t('settings.plugins.inUse.disableBody'), action: 'disable' as const }
+    return change(id, () => endingSessionsFirst(dialog, t, (ends) => window.api.plugins.setEnabled(id, false, ends)))
+  }
+
   const remove = async (p: Plugin): Promise<void> => {
     const id = str(p.id)
     const name = str(p.displayName) || id
+    // Provider plugin SDK §8, the approved mockup: what uses its agents is listed in the dialog that asks, read first, and
+    // its agents' registrations and accounts are said to stay. An agent working on a Task makes it wait, asking nothing.
+    const got = await window.api.plugins.get(id).catch(failed)
+    const use = got.ok ? inUseOf(got.body.agentsInUse) : null
+    const ask = use !== null ? inUseAsk(use, 'remove', t) : null
+    if (ask !== null && 'wait' in ask) return void toast.error(ask.wait)
+    const body = removeBody(
+      declaredAgents()
+        .agents.filter((a) => a.plugin.id === id)
+        .map((a) => a.name),
+      t
+    )
     // PE-D part 3: its settings and panel data are kept unless the person checks the choice to delete them too
     const answer = await confirmModalWithChoices({
       title: t('settings.plugins.remove.title', { name }),
-      body: t('settings.plugins.remove.body'),
-      confirmLabel: t('settings.plugins.remove'),
+      body,
+      ...(ask !== null ? { notice: inUseNotice(ask.notice) } : {}),
+      confirmLabel: ask !== null ? ask.confirmLabel : t('settings.plugins.remove'),
       choices: [{ id: DELETE_DATA, label: t('settings.plugins.remove.deleteData'), hint: t('settings.plugins.remove.deleteDataHint'), defaultChecked: false }]
     })
     if (!answer.ok) return
     const deleteData = answer.checked.includes(DELETE_DATA)
+    // The sessions it listed end first; one opened since is asked about again
+    const opts = (ends?: { endSessions: true }) => {
+      const o = { ...(deleteData ? { deleteData: true } : {}), ...(ask !== null ? { endSessions: true as const } : {}), ...ends }
+      return Object.keys(o).length > 0 ? o : undefined
+    }
     await change(
       id,
-      () => window.api.plugins.remove(id, deleteData ? { deleteData: true } : undefined),
+      () => endingSessionsFirst({ title: t('settings.plugins.remove.title', { name }), body, action: 'remove' }, t, (ends) => window.api.plugins.remove(id, opts(ends))),
       (body) => {
         const lines = removeDoneLines(name, body, t).join('\n')
         if (typeof body.warning === 'string') toast.error(lines)
@@ -505,7 +539,7 @@ export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof Pl
                         // too (2d I1, 2e I4).
                         busy={busy.has(id) || installHolds(installing)}
                         onConfigure={() => toggleOpen(id, 'settings')}
-                        onToggle={(enabled) => void change(id, () => window.api.plugins.setEnabled(id, enabled))}
+                        onToggle={(enabled) => void toggle(p, enabled)}
                         onStartAgain={() => void change(id, () => window.api.plugins.setEnabled(id, true))}
                         onRemove={() => void remove(p)}
                         onLogs={() => toggleOpen(id, 'logs')}

@@ -679,6 +679,15 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
+/* Provider plugin SDK §8: what stands in the way of a confirm (the sessions of a plugin's agents its removal would end), in
+   the warning colours every theme gives; the items in the body's ink so they read as names, their meta quieter. */
+.confirm-notice { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; font-size: 12.5px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; }
+.confirm-notice-title { color: var(--warn-ink); font-weight: 600; }
+.confirm-notice ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.confirm-notice li { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); }
+.confirm-notice li > span:not(.provider-badge) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.confirm-notice-meta { color: var(--text-dim); }
+.confirm-notice-note { margin: 0; color: var(--text-dim); }
 /* 영역으로 나뉜 선택들(등록 창의 MCP 서버·스킬·플러그인). 영역 이름은 첫 줄 위에 한 번, 영역 사이의 선은 창 안의
    다른 구분선과 같은 색이다(.plugin-form) */
 .confirm-choices-group { font-size: 11px; color: var(--text-dim); }

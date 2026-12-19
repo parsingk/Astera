@@ -5662,17 +5662,22 @@ export function registerIpc(
     }
     return afterChange(plugins.install(a as Parameters<typeof plugins.install>[0]))
   })
-  ipcMain.handle('plugins.setEnabled', (_e, id: unknown, enabled: unknown) => {
+  ipcMain.handle('plugins.setEnabled', (_e, id: unknown, enabled: unknown, o: unknown) => {
+    // Provider plugin SDK §8: a turn off the person said may end the sessions of its agents first
+    const ends = typeof o === 'object' && o !== null && (o as { endSessions?: unknown }).endSessions === true ? { endSessions: true as const } : undefined
     if (typeof id !== 'string') return plugins.setEnabled(id as string, enabled === true)
     if (enabled !== true) panelGuests.forget(id)
-    return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true)))
+    return afterChange(panelGuests.hold(id, plugins.setEnabled(id as string, enabled === true, ends)))
   })
   ipcMain.handle('plugins.remove', async (_e, id: unknown, o: unknown) => {
     // PE-D part 3: deleteData asks for its settings and data to go too; keptOnly is Settings' Delete of a removed plugin's
     // kept data, which touches no panel: no plugin of that id is installed, and one installed since is refused (final
     // review m9)
-    const asked = typeof o === 'object' && o !== null ? (o as { deleteData?: unknown; keptOnly?: unknown }) : {}
-    const opts = asked.keptOnly === true ? { keptOnly: true } : asked.deleteData === true ? { deleteData: true } : undefined
+    const asked = typeof o === 'object' && o !== null ? (o as { deleteData?: unknown; keptOnly?: unknown; endSessions?: unknown }) : {}
+    // Provider plugin SDK §8: a removal the person said may end the sessions of its agents first
+    const ends = asked.endSessions === true ? { endSessions: true as const } : {}
+    const opts: { keptOnly?: true; deleteData?: true; endSessions?: true } | undefined =
+      asked.keptOnly === true ? { keptOnly: true } : asked.deleteData === true ? { deleteData: true, ...ends } : asked.endSessions === true ? ends : undefined
     if (typeof id !== 'string' || opts?.keptOnly === true) return plugins.remove(id as string, opts)
     panelGuests.forget(id)
     const answer = await afterChange(panelGuests.hold(id, plugins.remove(id, opts)))

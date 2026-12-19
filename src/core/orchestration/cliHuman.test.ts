@@ -1760,6 +1760,8 @@ describe('plugins list and the catalog', () => {
     // Final review M7: with the check off and no update offered, the wait names no version
     expect(humanFor('plugins-get', { ...plain, autoUpdate: true, autoUpdateWaits: { why: 'check-off' } })).toContain('auto-update waits: the automatic catalog check is off')
     expect(waits('rolled-back')).toContain('auto-update waits for 0.2.0: it failed its check before')
+    // Provider plugin SDK §8: while its agents are in use, naming what uses them
+    expect(waits('in-use', 'Mock chat, Fix the login')).toContain('auto-update waits for 0.2.0: its agents are in use by Mock chat, Fix the login')
     expect(waits('failed', 'boom')).toContain('auto-update waits for 0.2.0: the last try failed: boom')
     expect(humanFor('plugins-get', { ...plain, backups: [{ version: '0.1.0', at: new Date(2026, 11, 3, 1, 0).getTime() }, { version: '0.0.9', at: new Date(2026, 11, 1, 23, 30).getTime() }] })).toBe(
       `backups: 0.1.0 (2026-12-03), 0.0.9 (2026-12-01)\n${humanFor('projects-get', plain)}`

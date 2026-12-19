@@ -7,6 +7,7 @@ import { readGitHubLifecycleDefaults } from '../core/settings/githubLifecycle'
 import childProcess from 'node:child_process'
 import dns from 'node:dns'
 import { createPluginManager } from './plugins/manager'
+import { agentsInUseOf, sessionsToEnd } from './plugins/agentsInUse'
 import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 import { createPanelBroker } from './plugins/panelBroker'
 import { createPanelNet } from './plugins/panelNet'
@@ -1211,8 +1212,29 @@ async function main(): Promise<void> {
     // A plugin the catalog turned off has its panels' requests in flight ended, as a disable does (PE-D part 2a)
     onTurnedOff: (id) => panelBroker.cancelAll(id),
     // Provider plugin SDK design §5: the agents the plugins declare, read again after each change of the list
-    onListChanged: () => readDeclaredAgents()
+    onListChanged: () => readDeclaredAgents(),
+    // §8: an update, a turn off and a removal wait for the sessions and Task work of the plugin's agents, or end the
+    // sessions first when a person asks
+    agentsInUse: async (pluginId) =>
+      agentsInUseOf(pluginId, {
+        sessions: [...(acpSessions?.rows() ?? []), ...agentTerminals.list()],
+        inFlight: wiring?.checks.externalInFlight() ?? new Set(),
+        state: orch.loaded() ? orch.state() : null,
+        regs: (await readReviewerSettings(path.join(profileDir, 'app-settings.json'))).reviewers
+      }),
+    endAgentSessions: (ids) => endAgentSessions(ids)
   })
+  /** Ends agent sessions as a person's close does: a chat with session/close, a terminal killed. One that will not end is
+   *  logged and the rest still end. */
+  async function endAgentSessions(ids: readonly string[]): Promise<void> {
+    await Promise.all(
+      ids.map((id) =>
+        (acpSessions?.has(id) ? acpSessions.stop(id) : agentTerminals.stop(id)).catch((e: unknown) =>
+          log.write(`plugins: the agent session ${id} could not be ended: ${e instanceof Error ? e.message : String(e)}`)
+        )
+      )
+    )
+  }
   // The Host's list of declared agents: read now and after each change; only the newest read is taken, so one that
   // answers late never puts back a list since changed
   let declaredReads = 0
@@ -1220,7 +1242,15 @@ async function main(): Promise<void> {
     const ticket = ++declaredReads
     void plugins.listNow().then(
       (r) => {
-        if (ticket === declaredReads && r.status === 200) setDeclaredAgents(declaredAgentsOf(r.body))
+        if (ticket !== declaredReads || r.status !== 200) return
+        const list = declaredAgentsOf(r.body)
+        setDeclaredAgents(list)
+        // §8: Safe Mode and a revocation end the sessions of the agents they put to sleep at once, each recorded; a
+        // revocation is told to the person by revokedWatch
+        const ending = sessionsToEnd(list, [...(acpSessions?.rows() ?? []), ...agentTerminals.list()])
+        for (const s of ending)
+          pluginAudit.record({ plugin: s.plugin, event: 'stopped', by: 'host', detail: `ended the session ${s.title} of its agent ${s.agent}: ${s.code === 'revoked' ? 'the plugin was revoked' : 'Safe Mode is on'}` })
+        if (ending.length > 0) void endAgentSessions(ending.map((s) => s.id))
       },
       (e: unknown) => log.write(`plugins: the declared agents could not be read: ${e instanceof Error ? e.message : String(e)}`)
     )

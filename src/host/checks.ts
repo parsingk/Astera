@@ -98,6 +98,9 @@ export interface HostChecks {
    *  is not one of this Host's own in-flight reviews, and, with `startedBefore`, that began before it. Reads the state and
    *  commits with no await between. Called by the driver beside stopForeignValidations, before its resume sweep. */
   closeOrphanedExternalReviews(o?: { startedBefore?: number }): Promise<void>
+  /** The Dispatches this Host runs an external agent on now, reviews and work alike: not orphans, and what keeps a plugin
+   *  whose agent works one from being taken away (provider plugin SDK §8). */
+  externalInFlight(): ReadonlySet<string>
   /** Kills this Host's external reviews and records nothing: their Dispatches stay open for the next driver. Synchronous. */
   dispose(): void
   /** A lifecycle round handed over at github:ci, settled with CI's result (GitHub lifecycle G3b1): the watch's settle. */
@@ -522,7 +525,9 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     log
   })
 
+  const externalInFlight = (): ReadonlySet<string> => new Set([...reviewStarter.externalInFlight(), ...(externalWorks?.inFlight() ?? [])])
   return {
+    externalInFlight,
     _validator: validation.validator,
     startValidation: (a) => validation.startValidation(a),
     settleHandedOff: (a) => validation.settleHandedOff(a),
@@ -555,7 +560,7 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
       const deps = d.deps()
       // The read and the commit are one step: nothing awaited between them
       // What this Host runs now, reviews and external agents' work alike, is not an orphan
-      const owned = new Set([...reviewStarter.externalInFlight(), ...(externalWorks?.inFlight() ?? [])])
+      const owned = externalInFlight()
       const r = closeOrphans(deps.getState(), { owned, ...(o?.startedBefore !== undefined ? { startedBefore: o.startedBefore } : {}) }, d.now())
       if (r.closed.length === 0) return
       await deps.setState(r.state)

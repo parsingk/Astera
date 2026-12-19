@@ -47,7 +47,8 @@ export interface CliError {
  *  `reason` (a refusal that says why in a word: an agent profile's `agent-profile-bypass-refused`, `in-use`,
  *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
  *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10), and the `code`, `reason` and
- *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5). Undefined rather than an empty
+ *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5), and the `code`, `sessions` and `busy` of a plugin
+ *  change its agents' use refused (`PLUGIN_AGENT_IN_USE`, provider plugin SDK §8). Undefined rather than an empty
  *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
@@ -81,6 +82,14 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     out.code = code
     const details = (body as Record<string, unknown>).details
     if (details !== null && typeof details === 'object' && !Array.isArray(details)) out.details = details
+  }
+  // Provider plugin SDK §8: a plugin change its agents' use refused names the sessions --end-sessions ends and the Tasks it
+  // waits for
+  if (code === 'PLUGIN_AGENT_IN_USE') {
+    const { sessions, busy } = body as Record<string, unknown>
+    out.code = code
+    if (Array.isArray(sessions)) out.sessions = sessions
+    if (Array.isArray(busy)) out.busy = busy
   }
   // The launch gate's refusals name the registration and what is missing or wrong, beside `agent` and `code`
   if (isLaunchRefusalCode(code)) {

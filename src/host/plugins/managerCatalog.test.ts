@@ -1008,7 +1008,9 @@ describe('auto-update', () => {
   }
   /** What the manager `watching` made last logged: a check that did nothing says why there (checked). */
   let watchLogs: string[] = []
-  const watching = (o: { copy?: (src: string, dest: string) => Promise<void>; audit?: Parameters<typeof createPluginManager>[0]['audit']; hostVersion?: string } = {}) => {
+  const watching = (
+    o: { copy?: (src: string, dest: string) => Promise<void>; audit?: Parameters<typeof createPluginManager>[0]['audit']; hostVersion?: string; agentsInUse?: Parameters<typeof createPluginManager>[0]['agentsInUse'] } = {}
+  ) => {
     const ticks: (() => void)[] = []
     const logs: string[] = []
     watchLogs = logs
@@ -1021,7 +1023,8 @@ describe('auto-update', () => {
       audit: o.audit ?? { record: (e) => void audits.push(e) },
       log: (l) => void logs.push(l),
       watchCatalog: { timer: (tick) => (ticks.push(tick), () => {}) },
-      ...(o.copy ? { copy: o.copy } : {})
+      ...(o.copy ? { copy: o.copy } : {}),
+      ...(o.agentsInUse ? { agentsInUse: o.agentsInUse } : {})
     })
     return { m, tick: () => ticks.forEach((t) => t()), logs, audits }
   }
@@ -1132,6 +1135,22 @@ describe('auto-update', () => {
       })
     )
     expect((await recordOf())?.version).toBe('0.1.0')
+  })
+
+  // Provider plugin SDK §8: an update waits while a session of the plugin's agents runs, and is tried again later
+  it('it waits while the plugin\u2019s agents are in use, naming what uses them', async () => {
+    const p1 = await packAs('0.1.0')
+    await publishAs(1, [versionEntry('0.1.0', p1)])
+    await installedAt('0.1.0')
+    await publishAs(2, [versionEntry('0.1.0', p1), versionEntry('0.2.0', await packAs('0.2.0'))])
+    let use = { sessions: [{ id: 'chat_1', title: 'Mock chat', kind: 'chat' as const, agent: '@acme/mock:mock' }], busy: ['Fix the login'] }
+    const { m, tick } = watching({ agentsInUse: async () => use })
+    await m.startAll()
+    await eventually(async () => expect((await rowOf(m))?.autoUpdateWaits).toEqual({ version: '0.2.0', why: 'in-use', detail: 'Mock chat, Fix the login' }))
+    expect((await recordOf())?.version).toBe('0.1.0')
+    use = { sessions: [], busy: [] }
+    tick()
+    await eventually(async () => expect((await recordOf())?.version).toBe('0.2.0'))
   })
 
   it('it waits on a required setting with no default', async () => {

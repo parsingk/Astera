@@ -1915,6 +1915,7 @@ export async function main(): Promise<void> {
       if (args.id !== undefined) fail({ code: 'INVALID_ARGUMENTS', message: 'plugins disable takes --id or --all, not both' })
       const done = await keepaliveDuring(keepalive, () =>
         disableAll({
+          endSessions: args.endSessions === true,
           call: (cmd, callArgs, request) =>
             timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })

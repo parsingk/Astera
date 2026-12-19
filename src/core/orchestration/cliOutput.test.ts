@@ -713,6 +713,16 @@ describe('the remote runtime codes', () => {
   })
 })
 
+// Provider plugin SDK §8: a plugin change refused because its agents are in use names the sessions to end and the Tasks
+// to wait for, so a script decides on --end-sessions without reading the sentence
+describe('refusalDetailsOf: a plugin whose agents are in use', () => {
+  it('carries the code, the sessions and the Tasks', () => {
+    const sessions = [{ id: 'acp_1', title: 'Mock chat', kind: 'chat', agent: '@acme/mock:mock' }]
+    expect(refusalDetailsOf({ error: 'x', code: 'PLUGIN_AGENT_IN_USE', sessions, busy: ['Fix the login'] })).toEqual({ code: 'PLUGIN_AGENT_IN_USE', sessions, busy: ['Fix the login'] })
+    expect(refusalDetailsOf({ error: 'x', code: 'PLUGIN_BUSY', sessions })).toBeUndefined()
+  })
+})
+
 // Model profiles (Task 5): every MODEL_PROFILE_* refusal keeps its own code, its reason and its details, so a script
 // tells a missing model from an Ollama it could not reach without reading the sentence
 describe('refusalDetailsOf: a model profile refusal', () => {
