@@ -5556,6 +5556,12 @@ export function registerIpc(
     if (r.ok) setDeclaredAgents(declaredAgentsOf(r.body))
     return r
   })
+  // And a declared agent's Test or sign-in tab reads it again first, so a plugin turned off or revoked outside this app a
+  // moment ago runs nothing from a list read up to PANEL_WATCH_MS before; a Host that cannot answer leaves it as it was
+  core.declaredRead.use(async () => {
+    const r = await plugins.list().catch(() => null)
+    if (r?.ok) setDeclaredAgents(declaredAgentsOf(r.body))
+  })
   // Plugin panels (ADR-008): the panel guests read the Host's plugin list, the renderer prepares a panel before its tab
   // draws the guest, and a guest's bridge is answered through the guard's guest channel, by the guest it is
   const panelGuests =
@@ -7212,6 +7218,7 @@ export function registerIpc(
       baseEnv: process.env,
       platform: process.platform,
       onAnswer: core.agentCheckRecorder.record,
+      fresh: () => core.declaredRead.fresh(),
       probe: async (r, env) => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), PROBE_FOLDER_PREFIX.test))
         try {

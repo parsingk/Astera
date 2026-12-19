@@ -365,11 +365,15 @@ export async function testAgentRegistration(a: {
   /** Every probe answer (never a refusal), for the Host's Test record. Waited for, so the answer comes once the record is in
    *  (ruling R13). */
   onAnswer?: (r: ExternalReviewer, p: ReviewerProbe) => void | Promise<void>
+  /** Reads the Host's list of declared agents into this process's again, before a declared agent is tested from it: a
+   *  plugin turned off or revoked outside this app a moment ago runs nothing. */
+  fresh?: () => Promise<void>
 }): Promise<ReviewerProbe> {
   const id = a.input !== null && typeof a.input === 'object' ? (a.input as Record<string, unknown>).id : undefined
   if (typeof id !== 'string' || !EXTERNAL_AGENT_ID.test(id)) return { ok: false, kind: 'protocol', message: 'invalid reviewer' }
   const r = a.registrations().find((x) => x.id === id)
   if (r === undefined) return { ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED', message: `No saved agent has the id ${id}: save it in Settings › Agents › Reviewers first.` }
+  if (r.plugin !== undefined) await a.fresh?.()
   const check = await a.gate.check(r)
   if (!check.ok) {
     const { code, message, details } = check.refusal

@@ -90,6 +90,10 @@ export interface AgentAccountsDeps {
   /** The accounts changed: History has other folders to read. */
   onChanged(): void
   log(m: string): void
+  /** Reads the Host's list of declared agents into this process's again, before a declared agent's sign-in tab runs its
+   *  program, so a plugin turned off or revoked outside this app a moment ago runs nothing (it leaves the list as it was
+   *  when the Host cannot answer). Absent: the list main holds. */
+  freshDeclared?(): Promise<void>
 }
 
 /** What is an agent's own about its accounts. */
@@ -484,6 +488,7 @@ export function createAgentAccounts(d: AgentAccountsDeps): AgentAccountStore {
   /** A declared account's sign-in tab: the program its plugin declares and the words of its `signIn`, on its own folder
    *  without what the agent reads before it; refused unless the plugin signs it in from a terminal now. */
   const declaredSignInTerminal = async (r: ExternalReviewer): Promise<Awaited<ReturnType<AgentAccountStore['signInTerminal']>>> => {
+    await d.freshDeclared?.()
     const side = r.plugin !== undefined && declaredAgentOf(r.plugin)?.acp !== undefined ? 'acp' : 'terminal'
     const start = declaredStartOf(r, side)
     if (!start.ok) return raw(start.error)

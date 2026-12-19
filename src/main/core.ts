@@ -207,6 +207,9 @@ export interface Core {
   /** Registered agents (custom agents design): saving them with their secret values, a person's confirmation of each,
    *  signing what the agent search registers, and the launch gate every start in this process passes. */
   agentRegistrations: AgentRegistrations
+  /** Main's list of declared agents read again from the Host (provider plugin SDK §5): only registerIpc can ask the Host's
+   *  plugin list, so it attaches the read; until then the list main holds stands. */
+  declaredRead: { use(read: () => Promise<void>): void; fresh(): Promise<void> }
   /** Sends each Test answer to the Host's record and clears one (hostAgentCheckRecorder), over the same Host call. */
   agentCheckRecorder: ReturnType<typeof hostAgentCheckRecorder>
   /** The Host call the gate's credential uses go to (hostAgentUseRecorder): registerIpc attaches its orch-call once, as it
@@ -731,8 +734,10 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
     hostCannot: (preset, ownFolder, before) => hostCannotRun(preset, ownFolder, before),
     pcLoginDismissed: { get: (preset) => appSettings.getPcLoginDismissed(preset), set: (preset, v) => appSettings.setPcLoginDismissed(preset, v) },
     onChanged: () => void history.reload().catch((e) => sessionsLog(`agent accounts: history could not be read again (${String(e)})`)),
-    log: (m) => sessionsLog(m)
+    log: (m) => sessionsLog(m),
+    freshDeclared: () => readDeclared()
   })
+  let readDeclared: () => Promise<void> = async () => {}
   let agentAccountUsers: () => Promise<Array<{ agentId: string; title: string }> | 'unknown'> = async () => 'unknown'
   let hostCannotRun: (preset: AccountPreset | null, ownFolder: boolean, before: number) => boolean = () => false
   accounts.agentColors = () => appSettings.getReviewerSettings().reviewers.flatMap((r) => r.color ?? [])
@@ -790,6 +795,7 @@ export async function createCore(userDataDir: string, osLocale: string, paths?: 
         hostCannotRun = cannotRun
       }
     },
-    credentialUseCall: { use: (call) => { hostUseCall = call } }
+    credentialUseCall: { use: (call) => { hostUseCall = call } },
+    declaredRead: { use: (read) => { readDeclared = read }, fresh: () => readDeclared() }
   }
 }

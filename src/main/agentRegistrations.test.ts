@@ -627,6 +627,22 @@ describe('testAgentRegistration', () => {
       expect(probe).not.toHaveBeenCalled(); expect(gate.check).not.toHaveBeenCalled()
     }
   })
+  // A declared agent runs here from main's list: it is read again from the Host first, before the gate and the probe
+  it('reads the list of declared agents again before testing one, and only for one', async () => {
+    const order: string[] = []
+    const DECLARED = { ...NEW, command: '', plugin: '@acme/mock-agents:mock' }
+    const go = (r: ExternalReviewer) =>
+      testAgentRegistration({
+        input: { id: r.id }, registrations: () => [r], gate: { check: async () => (order.push('gate'), ok) }, baseEnv: {}, platform: 'win32',
+        probe: async () => (order.push('probe'), probeResult), fresh: async () => void order.push('fresh')
+      })
+    await go(DECLARED)
+    expect(order).toEqual(['fresh', 'gate', 'probe'])
+    order.length = 0
+    await go(NEW)
+    expect(order).toEqual(['gate', 'probe'])
+  })
+
   it('refuses an id that is not saved, without a probe', async () => {
     const { out, probe } = await run({ id: 'ext_0000000f' }, ok)
     expect(out).toMatchObject({ ok: false, kind: 'refused', code: 'AGENT_UNTRUSTED' })

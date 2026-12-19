@@ -735,4 +735,15 @@ describe('a declared agent\u2019s accounts', () => {
     declare(ACCOUNT, false)
     expect(await p.signInTerminal('ext_aaaa0001')).toMatchObject({ ok: false })
   })
+
+  // A plugin turned off or revoked outside this app a moment ago (the CLI, the catalog) runs nothing from a list main read
+  // before it: the Host's list is read again first
+  it('reads the list again before it opens a sign-in tab, and opens none for a plugin gone since', async () => {
+    declare()
+    let reads = 0
+    const p = makeAll({ command: async () => null, freshDeclared: async () => void (reads++, declare(ACCOUNT, false)) })
+    await p.add({ plugin: KEY, label: 'work' })
+    expect(await p.signInTerminal('ext_aaaa0001')).toEqual({ ok: false, message: expect.anything() })
+    expect(reads).toBe(1)
+  })
 })
