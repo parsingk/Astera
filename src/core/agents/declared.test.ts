@@ -67,6 +67,13 @@ describe('declaredAgentsOf', () => {
     expect(both.agents[0].dormant?.reason).toBe('first plugin adds an agent that runs mock-agent already')
   })
 
+  it('lets the later of two on one program run it while the first cannot: turned off, not granted, or incompatible', () => {
+    for (const over of [{ enabled: false, status: 'disabled' }, { permissions: [] }, { status: 'incompatible' }]) {
+      const both = declaredAgentsOf(listOf(row('later', [mock], { installedAt: 2_000 }), row('first', [{ ...mock, id: 'other' }], { installedAt: 1_000, ...over })))
+      expect(both.agents.find((a) => a.key === 'later:mock')?.dormant, JSON.stringify(over)).toBeNull()
+    }
+  })
+
   it('leaves out a declaration that does not hold to its rules, and reads nothing from an answer that is no list', () => {
     expect(declaredAgentsOf(listOf(row('a', [{ ...mock, command: 'a;b' }, echo]))).agents.map((a) => a.id)).toEqual(['echo'])
     expect(declaredAgentsOf({ error: 'Host gone' })).toEqual({ agents: [], plugins: [], read: false })

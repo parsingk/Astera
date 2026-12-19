@@ -61,14 +61,15 @@ export function declaredAgentsOf(body: unknown): DeclaredAgentList {
       agents.push({ ...d, key: `${o.id}:${d.id}`, plugin, dormant })
     }
   }
-  // Two plugins on one program (installed before Astera refused it): the one installed first runs it, the other sleeps
+  // Two plugins on one program (installed before Astera refused it): the one installed first runs it, the other sleeps.
+  // One that cannot run it now (turned off, not granted, incompatible, or asleep itself) leaves it to the other
   for (const a of agents) {
     if (a.dormant !== null) continue
     const mine = declarationIdentities(a)
     const first = agents.find(
       (b) =>
         b.plugin.id !== a.plugin.id &&
-        b.dormant?.code !== 'conflict' &&
+        b.dormant === null &&
         (b.plugin.installedAt < a.plugin.installedAt || (b.plugin.installedAt === a.plugin.installedAt && b.plugin.id < a.plugin.id)) &&
         declarationIdentities(b).some((x) => mine.includes(x))
     )
