@@ -18,6 +18,7 @@ import { logTabShowsContainer, type KubeLogTab } from '../lib/kubeLogTabs'
 import { shellTabShowsContainer, type KubeShellTab } from '../lib/kubeShellTabs'
 import { ChevronDown, Delete, Plus, Search, X } from 'lucide-react'
 import { AgentBadge } from './ProviderBadge'
+import { isTerminalPreset } from '../../../core/agents/detect'
 
 /**
  * Bottom panel. The Run tab and the project terminals share this one panel through tabs.
@@ -370,11 +371,11 @@ export function BottomPanel({
               onKeyDown={tabKeyDown(term.id)}
             >
               {/* The number in the label is the display order in the current list — creation order is not remembered. A
-                  labelled one is a DeepSeek account's sign-in tab (agentAccounts.signInTerminal, the only one that names a
-                  terminal), named after the account */}
+                  labelled one is a DeepSeek or Hermes account's sign-in tab (agentAccounts.signInTerminal, the only one that
+                  names a terminal), named after the account, with the logo of the agent it is badged with */}
               {term.label !== undefined ? (
                 <>
-                  <AgentBadge kind="deepseek-harness" />
+                  {isTerminalPreset(term.badge) && <AgentBadge kind={term.badge} />}
                   {t('terminal.signInTab', { account: term.label })}
                 </>
               ) : (

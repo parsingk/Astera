@@ -1140,7 +1140,8 @@ label.field > span:first-child { display: block; font-size: 12px; color: var(--t
 }
 .kind-segmented .segmented.active { color: var(--text); border-color: var(--accent); background: var(--elevated); }
 .kind-segmented .segmented:disabled { opacity: 0.5; cursor: not-allowed; }
-/* The kind of an account to add or import: one card a kind, its logo over its name, three a row (nine kinds, three rows). The radio inside is
+/* The kind of an account to add or import: one card a kind, its logo over its name, three a row (the add dialog's five a row
+   is below). The radio inside is
    there for the keyboard and a screen reader (.sr-only); the card shows it picked and focused. `label.account-kind` to win
    over `.field label`, which would draw it as a field's small caption. */
 .account-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1158,6 +1159,13 @@ label.account-kind:hover { color: var(--text); border-color: var(--text-faint); 
 label.account-kind:has(input:checked) { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
 .account-kind:has(input:checked) .provider-badge { opacity: 1; }
 label.account-kind:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--ring); }
+/* The add dialog alone is wider, its ten kinds five a row (two rows of cards as wide as three a row made them in 460px);
+   the import dialog keeps 460px and three a row. Under 800px it is three a row again, in a dialog the window bounds. */
+.modal.account-add { width: 740px; max-width: calc(100vw - 48px); }
+.account-add label.account-kind { flex-basis: calc(20% - 6.4px); }
+@media (max-width: 799px) {
+  .account-add label.account-kind { flex-basis: calc(33.333% - 6px); }
+}
 /* An agent terminal tab's head row (an ended session, a refused resume): its refusal in the danger colour */
 .agent-terminal-error { color: var(--danger); }
 /* The kind toggle's own hint and disabled-reason note. Scoped to its own class rather than written as

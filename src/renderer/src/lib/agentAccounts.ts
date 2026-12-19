@@ -12,6 +12,13 @@ import { presetOf, type ExternalReviewer, type ReviewerSettings } from '../../..
 import type { AccountUsage, AgentSignIn } from '../../../core/types'
 import type { AgentTerminalTab } from './agentTerminals'
 
+/** The words of the button that opens an account's sign-in tab (agentAccounts.signInTerminal), and of a chat of that
+ *  account that failed for a sign-in, by the agent that signs in there (agentAccount.ts signsInByTerminal). */
+export const SIGN_IN_TAB: Record<'deepseek-harness' | 'hermes', { button: MessageKey; chat: MessageKey }> = {
+  'deepseek-harness': { button: 'account.signIn.deepseek', chat: 'chat.signIn.deepseek' },
+  hermes: { button: 'account.signIn.hermes', chat: 'chat.signIn.hermes' }
+}
+
 export interface AgentAccountRowView {
   key: string
   preset: TerminalPresetKey

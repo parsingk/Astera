@@ -62,15 +62,15 @@ describe('the sidebar’s account list', () => {
   })
 
   // The person's words (2026-12-16): "계정 추가에 라디오 버튼이 좀 구리다. 테마에 맞게 이쁘게 해줘"
-  const KINDS = ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness'] as const
+  const KINDS = ['claude', 'codex', 'antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes'] as const
   it('picks the kind of a new account by a card with its logo and name, each a real radio', () => {
     const html = renderToStaticMarkup(React.createElement(AccountKindPicker, { name: 'k', kinds: KINDS, value: 'codex', onChange: () => {} }))
     const cards = html.split('<label class="account-kind">').slice(1)
-    expect(cards).toHaveLength(9)
+    expect(cards).toHaveLength(10)
     cards.forEach((c, i) => {
       expect(c).toMatch(/^<input type="radio" [^>]*name="k"/)
       expect(c).toContain(`provider-badge ${KINDS[i]}`)
-      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness'][i]}</span>`)
+      expect(c).toContain(`<span class="account-kind-name">${['Claude', 'Codex', 'Antigravity', 'Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness', 'Hermes Agent'][i]}</span>`)
       expect(c.includes('checked=""')).toBe(i === 1)
     })
   })
@@ -95,11 +95,40 @@ describe('the sidebar’s account list', () => {
     expect(src).toContain("addProvider === 'deepseek-harness' && !agentMissing && agents.det?.presets['deepseek-harness'].terminal !== undefined")
   })
 
-  // Nine kinds: three a row, three rows (the mockup), not four, four and one
+  // Hermes picks a provider and a model with `hermes model` in a tab of its own (as Orca does), and asks before edits and
+  // dangerous commands only: the dialog says both, in the approved mockup's words (spec 2026-12-19)
+  it('says that a Hermes account signs in with hermes model, and what Hermes asks before', () => {
+    expect(LOGIN_HINT.hermes).toBe('account.add.loginHintHermes')
+    expect(translate('ko', 'account.add.loginHintHermes')).toBe('로그인은 이 계정으로 연 터미널에서 hermes model 을 실행해, 공급자와 모델을 골라 진행합니다.')
+    expect(translate('ko', 'account.add.asksHermes')).toBe('Hermes 는 파일 고치기와 위험한 명령(rm -rf 등)만 묻고, 그 밖의 셸 명령은 묻지 않고 실행합니다. 터미널로 열면 위험한 명령만 묻습니다.')
+    for (const l of LANGS) {
+      expect(translate(l, 'account.add.loginHintHermes'), l).toContain('hermes model')
+      expect(translate(l, 'account.add.asksHermes'), l).toContain('rm -rf')
+    }
+    // Under the sign-in hint, only for Hermes, and not when its program was not found
+    const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
+    expect(src).toContain("{addProvider === 'hermes' && !agentMissing && <p className=\"modal-hint\">{t('account.add.asksHermes')}</p>}")
+  })
+
+  // Nine kinds: three a row, three rows (the mockup), not four, four and one. The import dialog keeps that
   it('lays the kind cards three a row', () => {
     const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
     const at = css.indexOf('label.account-kind {')
     expect(css.slice(at, css.indexOf('}', at))).toContain('flex: 1 1 calc(33.333% - 6px)')
+  })
+
+  // Ten kinds with Hermes: the add dialog alone widens to 740px and lays them five a row, two rows of cards as wide as
+  // before; under 800px it is three a row again (the person's words, 2026-12-19: "계정 추가 가로 크기를 좀 키우면 되지 않나?")
+  it('widens the add dialog alone, five cards a row, three again on a narrow window', () => {
+    const css = readFileSync(path.join(here, '../styles.css'), 'utf8')
+    expect(css).toContain('.modal.account-add { width: 740px; max-width: calc(100vw - 48px); }')
+    expect(css).toContain('.account-add label.account-kind { flex-basis: calc(20% - 6.4px); }')
+    expect(css).toContain('@media (max-width: 799px) {\n  .account-add label.account-kind { flex-basis: calc(33.333% - 6px); }\n}')
+    const src = readFileSync(path.join(here, 'AccountPanel.tsx'), 'utf8')
+    expect(src.split('className="modal account-add"')).toHaveLength(2)
+    // The import dialog is as it was
+    const from = src.indexOf("t('account.import.title')")
+    expect(src.lastIndexOf('<div className="modal" onClick', from)).toBeGreaterThan(src.indexOf('className="modal account-add"'))
   })
 
   it('adds an agent’s account under the nickname, with the sign-in said to be in its session, and lists it at once', () => {

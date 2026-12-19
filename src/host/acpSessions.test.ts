@@ -2697,8 +2697,8 @@ describe('a new chat session on a past conversation', () => {
   // Hermes (spec 2026-12-19 "묻고 실행하기"): a profile whose approvals are off runs a dangerous command without asking, so a
   // chat that asks is not opened on it
   describe('a Hermes chat on a profile that never asks', () => {
-    function hermesRegistered(config: string) {
-      const f = fakeAgent({ turns: [] }, fakes)
+    function hermesRegistered(config: string, turns: FakeScenario['turns'] = []) {
+      const f = fakeAgent({ turns }, fakes)
       const program = path.join(fakes, 'hermes.exe')
       fs.writeFileSync(program, '')
       const home = path.join(fakes, `hermes-home-${Math.random().toString(16).slice(2)}`)
@@ -2713,7 +2713,8 @@ describe('a new chat session on a past conversation', () => {
     it('is refused when the chat asks, by its own choice or Astera’s mode', async () => {
       const h = hermesRegistered('approvals:\n  mode: off\n')
       const asked = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch, permissionMode: async () => 'manual' })
-      await expect(asked.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER', agent: 'Hermes Agent' })
+      // With its catalog id, as every refusal of a start says whose it is (the app words it for that agent)
+      await expect(asked.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER', agent: 'Hermes Agent', agentId: 'hermes-agent' })
       const own = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch })
       await expect(own.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })).rejects.toMatchObject({ code: 'HERMES_ASKS_NEVER' })
       expect(asked.spawns.length + own.spawns.length).toBe(0)
@@ -2727,6 +2728,25 @@ describe('a new chat session on a past conversation', () => {
       const asking = managerOf([smart.reg], { checkVersion: async () => null, spawn: smart.spawn, launch: smart.launch, permissionMode: async () => 'manual' })
       const other = await asking.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
       await until(() => kinds(other.id).includes('session.ready'))
+    })
+    // Hermes with no provider says so in its turn's own words and then fails the turn (measured on 1.0.7, dialect.ts): the
+    // chat says it needs the account's sign-in tab, until the next turn starts
+    it('a turn Hermes fails for having no provider says so in the facts, until the next turn starts', async () => {
+      const h = hermesRegistered('approvals:\n  mode: smart\n', [
+        [{ update: text('⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to choose one.') }, { promptError: { code: -32603, message: 'Internal error' } }],
+        [{ update: text('fine') }, { stop: 'end_turn' }]
+      ])
+      const { m } = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      await m.send(row.id, 'hi')
+      await until(() => ofKind(row.id, 'error').length === 1)
+      expect(ofKind<{ code: string }>(row.id, 'error')[0].code).toBe('AUTH_REQUIRED')
+      await until(() => m.facts(row.id)?.lifecycle === 'ready')
+      expect(m.facts(row.id)).toMatchObject({ signInNeeded: true })
+      await m.send(row.id, 'again')
+      await until(() => ofKind(row.id, 'turn.finished').length === 2)
+      expect(m.facts(row.id)).not.toHaveProperty('signInNeeded')
     })
   })
 

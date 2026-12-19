@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { ExternalReviewer } from '../settings/externalReviewers'
 import { presetOf } from '../settings/externalReviewers'
-import { ACCOUNT_PRESETS, ACCOUNT_ROOT, accountDirOf, accountFields, isAccountPreset, isPcLogin, signInStep, signsInInSession, type AccountPreset } from './agentAccount'
+import { ACCOUNT_PRESETS, ACCOUNT_ROOT, accountDirOf, accountFields, isAccountPreset, isPcLogin, signInStep, signsInByTerminal, signsInInSession, terminalSignInOf, type AccountPreset } from './agentAccount'
 import { catalogIdOf } from './catalog'
 
 const agent = (o: Partial<ExternalReviewer>): ExternalReviewer => ({ id: 'ext_00000001', name: 'n', command: 'copilot', args: ['--acp'], preset: 'copilot', ...o })
@@ -66,6 +66,13 @@ describe('an agent account', () => {
   // DeepSeek signs in with `dsh web` (its terminal is only where dsh-tui is installed, and asks never on Windows)
   it('a DeepSeek account signs in with dsh web, in a terminal with that account in Astera', () => {
     expect(signInStep(agent({ command: 'dsh', args: ['--profile', 'acp'], preset: 'deepseek-harness' }))).toBe('Run `dsh web` in a terminal with that account in Astera and sign in there first.')
+  })
+
+  // DeepSeek and Hermes sign in from a tab of their own the app opens (agentAccounts.signInTerminal), not a session of their
+  // own: by their kind on an account's row, by their catalog id on a chat and a refusal
+  it('a DeepSeek or Hermes account signs in from a sign-in tab of its own, by its kind and by its catalog id', () => {
+    expect(['deepseek-harness', 'hermes', 'copilot', 'pi', 'opencode', 'claude', null].map(signsInByTerminal)).toEqual([true, true, false, false, false, false, false])
+    expect(['deepseek-harness', 'hermes-agent', 'hermes', 'github-copilot-cli', undefined, 7].map(terminalSignInOf)).toEqual(['deepseek-harness', 'hermes', null, null, null, null])
   })
 
   // Hermes picks its provider and model with `hermes model`, in the account's sign-in tab (spec 2026-12-19)

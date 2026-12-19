@@ -283,7 +283,7 @@ describe('the sign-in of a DeepSeek account', () => {
     expect(side).not.toContain('<button')
   })
   it('opens the tab for that account from Settings, Settings closing so the tab is seen', () => {
-    expect(src).toContain("onSignIn={onSignIn && row.preset === 'deepseek-harness' ? () => onSignIn(row.reg) : undefined}")
+    expect(src).toContain('onSignIn={onSignIn && signsInByTerminal(row.preset) ? () => onSignIn(row.reg) : undefined}')
     expect(settingsSrc).toContain('onSignIn={onSignIn && ((reg) => onSignIn(reg.id))}')
     const app = readFileSync(path.join(here, '../App.tsx'), 'utf8')
     expect(app).toContain('<AccountSettings accounts={accounts} onSignIn={(id) => {')
@@ -294,21 +294,46 @@ describe('the sign-in of a DeepSeek account', () => {
     expect(body).toContain('setRunPanelOpen(true)')
     expect(body).toContain("toast.error(tm(r.message) ?? '')")
   })
-  it('names the tab after the account, with the whale', () => {
+  it('names the tab after the account, with the logo of the agent it is badged with', () => {
     expect(translate('ko', 'terminal.signInTab', { account: '개인' })).toBe('개인 · 로그인')
     const bottom = readFileSync(path.join(here, 'BottomPanel.tsx'), 'utf8')
     expect(bottom).toContain("{term.label !== undefined ? (")
-    expect(bottom).toContain('<AgentBadge kind="deepseek-harness" />')
+    expect(bottom).toContain('{isTerminalPreset(term.badge) && <AgentBadge kind={term.badge} />}')
     expect(bottom).toContain("t('terminal.signInTab', { account: term.label })")
+    // The badge comes with the tab, opened now or listed again on coming back (main's terminalManager keeps it)
+    const app = readFileSync(path.join(here, '../App.tsx'), 'utf8')
+    expect(app).toContain("...(r.terminal.badge !== undefined ? { badge: r.terminal.badge } : {})")
   })
   it('is offered in a DeepSeek chat that failed for a sign-in, with the same button', () => {
     const pane = readFileSync(path.join(here, 'conversation/AcpConversationPane.tsx'), 'utf8')
-    expect(pane).toContain('acp.signInNeeded === true && onSignIn !== undefined')
-    expect(pane).toContain('{t("chat.signIn.deepseek")}')
-    expect(pane).toContain('{t("account.signIn.deepseek")}')
+    expect(pane).toContain('acp.signInNeeded === true && signInTab !== null && onSignIn !== undefined')
+    expect(pane).toContain('{t(SIGN_IN_TAB[signInTab].chat)}')
+    expect(pane).toContain('{t(SIGN_IN_TAB[signInTab].button)}')
+    expect(pane).toContain('const signInTab = terminalSignInOf(agentId)')
     const grid = readFileSync(path.join(here, 'PaneGrid.tsx'), 'utf8')
-    expect(grid).toContain("onSignIn={a.agentId === 'deepseek-harness' && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}")
+    expect(grid).toContain('onSignIn={terminalSignInOf(a.agentId) !== null && a.registration !== undefined && onSignInAccount ? () => onSignInAccount(a.registration!) : undefined}')
     expect(readFileSync(path.join(here, '../App.tsx'), 'utf8')).toContain('onSignInAccount={(id) => void signInAccount(id)}')
     expect(translate('ko', 'chat.signIn.deepseek')).toBe('DeepSeek 에 로그인해야 합니다. 이 계정의 로그인 탭에서 dsh web 으로 로그인한 뒤 다시 보내세요.')
+  })
+})
+
+// A Hermes account picks its provider and model with `hermes model` in a tab of its own (as Orca does): its row in
+// Settings › 계정 opens that tab as a DeepSeek one does, and a Hermes chat that failed for a sign-in offers it
+describe('the sign-in of a Hermes account', () => {
+  const HERMES = { id: 'ext_0000000e', name: '업무', command: 'C:\\hermes\\bin\\hermes.exe', args: ['acp'], preset: 'hermes' as const, source: 'manual' as const, env: [{ name: 'HERMES_HOME', secret: false, value: 'C:/Users/me/AppData/Local/hermes/profiles/astera-work' }] }
+  const HERMES_FOUND = { ...FOUND, presets: { ...FOUND.presets, hermes: { found: true, path: HERMES.command } } }
+  const SIGN_IN = '<button class="ghost" aria-label="hermes model 로 로그인" title="hermes model 로 로그인">'
+  it('has its sign-in button on its row in Settings, with the Nous mark, and none in the sidebar', () => {
+    const html = list({ settings: { reviewers: [HERMES], reviewBy: null }, det: HERMES_FOUND, onSync: () => {}, onSignIn: () => {} })
+    expect(html).toContain('<span class="account-label">업무</span>')
+    expect(html).toContain(`<span class="account-row-actions">${SIGN_IN}`)
+    expect(html).toContain('<span class="provider-badge hermes" title="Hermes Agent">')
+    const side = renderToStaticMarkup(React.createElement(AgentAccountRowList, { settings: { reviewers: [HERMES], reviewBy: null }, det: HERMES_FOUND, usage: {}, now: NOW, expandedId: null, onToggle: () => {} }))
+    expect(side).not.toContain('<button')
+  })
+  it('says what a Hermes chat that failed for a sign-in does about it, and what its settings import copies', () => {
+    expect(translate('ko', 'chat.signIn.hermes')).toBe('Hermes 에 로그인해야 합니다. 이 계정의 로그인 탭에서 hermes model 로 공급자와 모델을 고른 뒤 다시 보내세요.')
+    expect(translate('ko', 'account.hermes.mergeNote')).toBe('성격 파일(SOUL.md), 메모, 스킬만 복사합니다. 로그인이 따라가지 않도록 설정 파일과 키 파일은 복사하지 않습니다.')
+    expect(settingsSrc).toContain("hermes: 'account.hermes.mergeNote'")
   })
 })

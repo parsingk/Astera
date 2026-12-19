@@ -32,6 +32,14 @@ export function accountDirOf(r: Registered): string | null {
 /** Whether a registration is the sign-in its agent has on this PC, outside Astera too. */
 export const isPcLogin = (r: Registered): boolean => isAccountPreset(presetOf(r)) && accountDirOf(r) === null
 
+/** Whether an agent of that kind signs in from a sign-in tab of its own the app opens for an account
+ *  (agentAccounts.signInTerminal): DeepSeek's `dsh web`, Hermes's `hermes model`, as Orca does. */
+export const signsInByTerminal = (preset: string | null): preset is 'deepseek-harness' | 'hermes' => preset === 'deepseek-harness' || preset === 'hermes'
+
+/** The same of a catalog id (a chat's agent, a refusal's `agentId`): the kind whose sign-in tab it is, else null. */
+export const terminalSignInOf = (catalogId: unknown): 'deepseek-harness' | 'hermes' | null =>
+  catalogId === 'deepseek-harness' ? 'deepseek-harness' : catalogId === 'hermes-agent' ? 'hermes' : null
+
 /** Whether the agent of a catalog id is one whose account signs in from a session of its own. */
 export const signsInInSession = (catalogId: unknown): catalogId is string => (ACCOUNT_CATALOG_IDS as readonly unknown[]).includes(catalogId)
 const ACCOUNT_CATALOG_IDS = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness', 'hermes-agent']

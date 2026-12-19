@@ -2,7 +2,7 @@
 // buttons. Pure, so the screen and the empty-screen guide read the same rules. The state names come from agentStateNames.ts
 // only (controller ruling R1): agentState.ts reaches node:crypto, which the renderer must not pull.
 import type { MessageKey } from '../../../core/i18n'
-import { signsInInSession } from '../../../core/agents/agentAccount'
+import { signsInByTerminal, signsInInSession } from '../../../core/agents/agentAccount'
 import type { AgentState } from '../../../core/agents/agentStateNames'
 import { catalogEntry } from '../../../core/agents/catalog'
 import { isTerminalPreset } from '../../../core/agents/detect'
@@ -78,8 +78,9 @@ export function rowActionsOf(row: AgentRow, state: AgentState, preset?: string):
     case 'untrusted': return ['confirm', 'details']
     case 'secret-missing': return ['details']
     case 'too-old': return ['install-guide', 'details']
-    // An agent with a terminal session signs in there; DeepSeek with dsh web, from its account's row in Accounts
-    case 'sign-in': return [preset === 'deepseek-harness' ? 'accounts' : isTerminalPreset(preset) ? 'open-terminal' : 'test', 'details']
+    // An agent with a terminal session signs in there; DeepSeek with dsh web and Hermes with hermes model, from its account's
+    // row in Accounts
+    case 'sign-in': return [signsInByTerminal(preset ?? null) ? 'accounts' : isTerminalPreset(preset) ? 'open-terminal' : 'test', 'details']
     case 'ready':
     case 'error':
     case 'untested': return ['details', 'test']

@@ -2,9 +2,9 @@ import type { AgentUsageStore } from '../../../core/agentTerminals/usage'
 import type { AgentDetection } from '../../../core/agents/detect'
 import type { ExternalReviewer, ReviewerSettings } from '../../../core/settings/externalReviewers'
 import type { AccountUsage, AgentSignIn } from '../../../core/types'
-import { accountDirOf, isAccountPreset } from '../../../core/agents/agentAccount'
+import { accountDirOf, isAccountPreset, signsInByTerminal } from '../../../core/agents/agentAccount'
 import { useI18n } from '../i18n/I18nProvider'
-import { agentAccountUsage, foundAgentRows, type AgentAccountRowView } from '../lib/agentAccounts'
+import { agentAccountUsage, foundAgentRows, SIGN_IN_TAB, type AgentAccountRowView } from '../lib/agentAccounts'
 import { AccountUsageDetail, AccountUsageMeter, hasUsage } from './AccountUsageMeter'
 import { AgentBadge } from './ProviderBadge'
 import { LogIn } from 'lucide-react'
@@ -20,7 +20,8 @@ interface RowProps {
   /** Both absent in the sidebar, where no row has a button: an account is changed in Settings */
   onSync?: () => void
   onRemove?: () => void
-  /** A DeepSeek account's sign-in: the tab that runs `dsh web` for it (agentAccounts.signInTerminal). Settings only. */
+  /** A DeepSeek or Hermes account's sign-in: the tab that runs `dsh web` or `hermes model` for it
+   *  (agentAccounts.signInTerminal). Settings only. */
   onSignIn?: () => void
 }
 
@@ -67,7 +68,7 @@ export function AgentAccountRow({ row, usage: reading, expanded, onToggle, signI
       {onRemove && (
         <span className="account-row-actions" onClick={(e) => e.stopPropagation()}>
           {onSignIn && (
-            <button className="ghost" aria-label={t('account.signIn.deepseek')} title={t('account.signIn.deepseek')} onClick={onSignIn}>
+            <button className="ghost" aria-label={t(SIGN_IN_TAB[row.preset === 'hermes' ? 'hermes' : 'deepseek-harness'].button)} title={t(SIGN_IN_TAB[row.preset === 'hermes' ? 'hermes' : 'deepseek-harness'].button)} onClick={onSignIn}>
               <LogIn size={14} strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
@@ -110,7 +111,7 @@ interface ListProps {
   signIn?: Record<string, AgentSignIn>
   onSync?: (reg: ExternalReviewer) => void
   onRemove?: (reg: ExternalReviewer) => void
-  /** Offered on a DeepSeek account's row alone */
+  /** Offered on a DeepSeek or Hermes account's row alone */
   onSignIn?: (reg: ExternalReviewer) => void
 }
 
@@ -128,7 +129,7 @@ export function AgentAccountRowList({ settings, det, usage, now, expandedId, onT
           signIn={signIn?.[row.reg.id]}
           onSync={onSync && (() => onSync(row.reg))}
           onRemove={onRemove && (() => onRemove(row.reg))}
-          onSignIn={onSignIn && row.preset === 'deepseek-harness' ? () => onSignIn(row.reg) : undefined}
+          onSignIn={onSignIn && signsInByTerminal(row.preset) ? () => onSignIn(row.reg) : undefined}
         />
       ))}
     </>

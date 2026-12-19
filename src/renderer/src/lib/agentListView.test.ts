@@ -96,6 +96,8 @@ describe('rowActionsOf', () => {
     expect(rowActionsOf(acp, 'sign-in', 'opencode')).not.toContain('test')
     // DeepSeek signs in with dsh web, from its account's row in Accounts, not in dsh-tui
     expect(rowActionsOf(acp, 'sign-in', 'deepseek-harness')).toEqual(['accounts', 'details'])
+    // Hermes with hermes model, from its account's row too, not in its TUI
+    expect(rowActionsOf(acp, 'sign-in', 'hermes')).toEqual(['accounts', 'details'])
   })
   it('gives nothing for trust-unavailable', () => {
     expect(rowActionsOf(acp, 'trust-unavailable')).toEqual([])

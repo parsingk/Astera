@@ -33,7 +33,8 @@ export const LOGIN_HINT: Record<AccountKind, MessageKey> = {
   kimi: 'account.add.loginHintCommand',
   qwen: 'account.add.loginHintScreen',
   pi: 'account.add.loginHintPi',
-  'deepseek-harness': 'account.add.loginHintDeepSeek'
+  'deepseek-harness': 'account.add.loginHintDeepSeek',
+  hermes: 'account.add.loginHintHermes'
 }
 
 /** DeepSeek's dsh-tui the search found beside its dsh, which adding the account allows to run too (dshTui.ts). Exported for
@@ -326,7 +327,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
       </ul>
       {addOpen && (
         <div className="modal-backdrop" {...backdropProps(() => setAddOpen(false))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          {/* Wider than the other dialogs, its kind cards five a row (styles.css .modal.account-add) */}
+          <div className="modal account-add" onClick={(e) => e.stopPropagation()}>
             <h2>{t('account.add.title')}</h2>
             <form
               onSubmit={(e) => {
@@ -359,6 +361,8 @@ export function AccountPanel({ accounts, agents }: { accounts: Account[]; agents
               {addProvider === 'deepseek-harness' && !agentMissing && agents.det?.presets['deepseek-harness'].terminal !== undefined && (
                 <TerminalProgramNote path={agents.det.presets['deepseek-harness'].terminal} />
               )}
+              {/* What Hermes asks before, which is not what the other agents ask before (spec 2026-12-19) */}
+              {addProvider === 'hermes' && !agentMissing && <p className="modal-hint">{t('account.add.asksHermes')}</p>}
               <div className="row right">
                 <button type="button" onClick={() => setAddOpen(false)}>
                   {t('common.cancel')}

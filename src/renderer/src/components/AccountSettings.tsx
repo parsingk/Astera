@@ -23,7 +23,8 @@ const MERGE_NOTE: Record<AccountPreset, MessageKey> = {
   kimi: 'account.agent.mergeNote',
   qwen: 'account.agent.mergeNote',
   pi: 'account.agent.mergeNote',
-  'deepseek-harness': 'account.dsh.mergeNote'
+  'deepseek-harness': 'account.dsh.mergeNote',
+  hermes: 'account.hermes.mergeNote'
 }
 
 /** The 등록 해제 window a row's × opens, as c102087c drew it: a Claude/Codex or Antigravity account's with its log-out box

@@ -6749,8 +6749,9 @@ export default function App(): React.JSX.Element {
     await newTerminal()
   }
 
-  /** A DeepSeek account's sign-in (as Orca's): a terminal of the bottom panel with that account's variables, `dsh web` typed
-   *  in it (main's agentAccounts.signInTerminal). The person signs in in the browser it opens and closes the tab. */
+  /** A DeepSeek or Hermes account's sign-in (as Orca's): a terminal of the bottom panel with that account's variables, `dsh
+   *  web` or `hermes model` typed in it (main's agentAccounts.signInTerminal). The person signs in in the browser dsh web
+   *  opens, or picks a provider and a model in the tab, and closes the tab. */
   const signInAccount = async (id: string): Promise<void> => {
     const root = bottomRoot
     if (!root) return
@@ -6760,7 +6761,7 @@ export default function App(): React.JSX.Element {
         toast.error(tm(r.message) ?? '')
         return
       }
-      setTerminals((prev) => [...prev, { id: r.terminal.id, buffer: '', ...(r.terminal.label !== undefined ? { label: r.terminal.label } : {}) }])
+      setTerminals((prev) => [...prev, { id: r.terminal.id, buffer: '', ...(r.terminal.label !== undefined ? { label: r.terminal.label } : {}), ...(r.terminal.badge !== undefined ? { badge: r.terminal.badge } : {}) }])
       setBottomTab(r.terminal.id)
       setRunPanelOpen(true)
     } catch (err) {

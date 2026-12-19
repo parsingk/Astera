@@ -1,7 +1,7 @@
 // What a failed session start says. The session folder codes come from core/sessions (the app's own
 // spawn) and from the Host (host/spawner.ts, host/sessionCreate.ts); everything else a start can fail
 // with is a worktree's, and worktreeErrors.ts already reads those.
-import { signsInInSession } from '../../../core/agents/agentAccount'
+import { signsInInSession, terminalSignInOf } from '../../../core/agents/agentAccount'
 import type { Message } from '../../../core/i18n'
 import type { PluginsCallAnswer } from '../../../core/types'
 import { sandboxRefusalMessage, sandboxSetupAccountOf } from '../../../core/sandbox/unavailable'
@@ -147,8 +147,10 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
     // A Hermes profile that never asks, in a chat that asks (host/acpSessions.ts)
     if (code === 'HERMES_ASKS_NEVER') return { key: 'session.spawn.hermesAsksNever', params: { agent } }
     if (code !== 'AUTH_REQUIRED') return { key: 'session.spawn.agentFailed', params: { agent, code } }
-    // DeepSeek's account signs in with dsh web, in the tab its row in Settings › 계정 opens (agentAccounts.signInTerminal)
-    if (b.agentId === 'deepseek-harness') return { key: 'session.spawn.signInDeepSeek', params: { agent } }
+    // DeepSeek's account signs in with dsh web, Hermes's with hermes model, in the tab its row in Settings › 계정 opens
+    // (agentAccounts.signInTerminal)
+    const tab = terminalSignInOf(b.agentId)
+    if (tab !== null) return { key: tab === 'hermes' ? 'session.spawn.signInHermes' : 'session.spawn.signInDeepSeek', params: { agent } }
     return { key: signsInInSession(b.agentId) ? 'session.spawn.signInSession' : 'session.spawn.signIn', params: { agent } }
   }
   // These three carry the code's own text (`ENFORCE_UNAVAILABLE: acp-agent`, `CWD_MISSING: <path> …`), not a sentence

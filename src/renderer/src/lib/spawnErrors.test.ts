@@ -126,6 +126,9 @@ describe('spawnErrorMessage', () => {
     // A DeepSeek account signs in with dsh web, in the tab its row in Accounts opens
     expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '개인', agentId: 'deepseek-harness' } })).toEqual({ key: 'session.spawn.signInDeepSeek', params: { agent: '개인' } })
     expect(translate('ko', 'session.spawn.signInDeepSeek', { agent: '개인' })).toBe('개인에 로그인해야 합니다. 설정 › 계정에서 이 계정의 dsh web 으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
+    // A Hermes account picks its provider and model with hermes model, in the tab its row in Accounts opens
+    expect(acpStartRefusalMessage({ status: 424, body: { ...signIn, agent: '업무', agentId: 'hermes-agent' } })).toEqual({ key: 'session.spawn.signInHermes', params: { agent: '업무' } })
+    expect(translate('ko', 'session.spawn.signInHermes', { agent: '업무' })).toBe('업무에 로그인해야 합니다. 설정 › 계정에서 이 계정의 hermes model 로 로그인을 누르고, 열린 탭에서 공급자와 모델을 고른 뒤 다시 시도하세요.')
     // Another start failure keeps its code and the agent's name; the Host's own words are not shown
     expect(acpStartRefusalMessage({ status: 424, body: { error: 'spawn agy ENOENT', code: 'NOT_INSTALLED', agent: 'Google Antigravity' } })).toEqual({
       key: 'session.spawn.agentFailed',

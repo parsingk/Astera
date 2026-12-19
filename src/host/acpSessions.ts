@@ -1031,7 +1031,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (presetOf(registration) === 'hermes') {
       const asks = o.bypass === false || (o.bypass === undefined && (await appMode()) !== 'yolo')
       if (asks && (await hermesAsksNever(homeOf('hermes', env, osHomedir(), accountDirOf(registration), d.platform))))
-        throw coded(`${registration.name}'s profile never asks before a dangerous command (approvals.mode: off), so it does not open in a chat that asks`, 'HERMES_ASKS_NEVER', registration.name)
+        throw coded(`${registration.name}'s profile never asks before a dangerous command (approvals.mode: off), so it does not open in a chat that asks`, 'HERMES_ASKS_NEVER', registration.name, catalogIdOf(registration))
     }
     if (model === undefined) return { registration, file: resolved.file, args: resolved.args, env }
     // The model profile's Ollama, a request: after the folder, the version gate and the command
