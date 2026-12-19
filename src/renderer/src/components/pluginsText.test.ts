@@ -208,7 +208,7 @@ describe('installPrompt and the agents a plugin adds', () => {
     const p = installPrompt(AGENTS, 'C:\\work\\mock-agents', ko)
     expect(p.notice).toEqual({
       tone: 'plain',
-      title: '더하는 에이전트 2개',
+      title: '이 플러그인이 추가하는 에이전트 2개',
       hint: '세션을 열 때 아래 프로그램을 이 컴퓨터에서 사용자 권한으로 실행합니다. 업데이트로 명령이 바뀌면 다시 묻습니다.',
       items: [
         {
@@ -225,7 +225,7 @@ describe('installPrompt and the agents a plugin adds', () => {
       ]
     })
     expect(p.choices).toEqual([{ id: 'agents.register', label: '에이전트 추가', hint: 'agents.register', defaultChecked: true }])
-    expect(p.footer.split(lf)[0]).toBe('체크를 끈 권한은 주지 않습니다. 에이전트 추가를 끄면 위 에이전트를 더하지 않습니다.')
+    expect(p.footer.split(lf)[0]).toBe('체크를 끈 권한은 주지 않습니다. 에이전트 추가를 끄면 위 에이전트를 추가하지 않습니다.')
     for (const t of [en, ja, es]) expect(permissionLabel('agents.register', t)).not.toBe('agents.register')
     expect(installPrompt(INSPECTION, 'D:/work', ko).notice).toBeUndefined()
   })
@@ -253,7 +253,7 @@ describe('installPrompt and the agents a plugin adds', () => {
     const more = { ...update, installed: { ...update.installed, change: { ...change, agentChanges: { added: ['echo'], removed: ['old'], changed: [] } } } }
     expect(installPrompt(more, 'C:/work/mock-agents', ko).notice?.items).toEqual([
       { label: 'Echo Adapter', meta: 'Acme · 대화 · 새 에이전트', mark: null, rows: [{ label: '대화', value: 'dist/echo.mjs', code: true, note: '(Astera 의 Node 로 실행)' }] },
-      { label: 'old', meta: '더 이상 더하지 않음', mark: null, rows: [] }
+      { label: 'old', meta: '더 이상 추가하지 않음', mark: null, rows: [] }
     ])
     // An update that changes nothing an agent runs shows no box
     expect(installPrompt({ ...update, installed: { ...update.installed, change } }, 'C:/work/mock-agents', ko).notice).toBeUndefined()
