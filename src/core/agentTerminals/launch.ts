@@ -8,6 +8,8 @@ import { DSH_PERMISSION, GROK_APPROVES } from '../agents/homeAgents'
 import { guideSkillDirOf } from './guide'
 import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
 import { AGENT_SHELL_ENV } from '../sessions/cliEnvKeys'
+import { declaredStartOf } from '../agents/declared'
+import { declaredTerminalLaunchOf } from './declaredLaunch'
 
 export interface TerminalLaunch {
   args: string[]
@@ -29,7 +31,7 @@ export interface TerminalLaunch {
 }
 
 /** A launch refused: why, and for some a code the app says in its own words. */
-export type LaunchRefusal = { error: string; code?: 'DSH_TUI_MISSING' | 'DSH_TUI_ASKS_NEVER' }
+export type LaunchRefusal = { error: string; code?: 'DSH_TUI_MISSING' | 'DSH_TUI_ASKS_NEVER' | 'PLUGIN_AGENT_UNAVAILABLE' }
 
 /** What OpenCode asks about in ask mode. 1.x reads it as OPENCODE_PERMISSION, 2.x inside inline config, which
  *  mergeOpencodeContent writes over the person's own. */
@@ -370,6 +372,21 @@ function piLaunchOf(o: Options): TerminalLaunch | { error: string } {
 /** The pty launch of a registered agent's terminal session: its arguments, extra environment and the files to write first.
  *  The registration's own args are its ACP args; a terminal launch takes only an Antigravity account's folder from them. */
 export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalLaunch | LaunchRefusal {
+  // A declared agent's, from the declaration the list holds now (provider plugin SDK §7)
+  if (agent.plugin !== undefined) {
+    const start = declaredStartOf(agent, 'terminal')
+    if (!start.ok) return { error: start.error, code: start.code }
+    if (o.home === undefined) return { error: `No conversation id was made for ${agent.name}.` }
+    return declaredTerminalLaunchOf(start.agent, {
+      ask: o.ask,
+      ...(o.skipPermissions === true ? { skipPermissions: true } : {}),
+      ...(o.resume !== undefined ? { resume: o.resume } : {}),
+      ...(o.initialPrompt !== undefined ? { initialPrompt: o.initialPrompt } : {}),
+      sessionId: o.home.sessionId,
+      resumeToken: o.home.resumeToken,
+      platform: o.platform
+    })
+  }
   const preset = presetOf(agent)
   if (preset === null || !TERMINAL_PRESETS.has(preset)) return { error: 'This agent has no terminal session.' }
   const statusOut = path.join(o.sessionDir, 'status.json')

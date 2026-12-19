@@ -102,7 +102,7 @@ const NO_SOURCES: SessionSources = { status: 'none', prompt: 'none', usage: 'non
 export function sourcesOf(
   kind: HostSession['kind'],
   provider: 'claude' | 'codex' | undefined,
-  agent?: { preset: PresetKey; status: TerminalLaunch['status'] }
+  agent?: { preset: PresetKey | 'plugin'; status: TerminalLaunch['status'] }
 ): SessionSources {
   if (agent !== undefined) {
     const wired = agent.status !== 'none'
@@ -114,7 +114,7 @@ export function sourcesOf(
       return { status: wired ? source : 'none', prompt: wired ? source : 'none', usage: 'none', conversation: 'none' }
     }
     // Every other agent that opens in a terminal says its state there itself
-    return wired && TERMINAL_PRESETS.has(agent.preset) ? { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } : { ...NO_SOURCES }
+    return wired && (agent.preset === 'plugin' || TERMINAL_PRESETS.has(agent.preset)) ? { status: 'osc7501', prompt: 'osc7501', usage: 'none', conversation: 'none' } : { ...NO_SOURCES }
   }
   if (provider === undefined) return { ...NO_SOURCES }
   if (kind === 'chat') return { status: 'chat', prompt: 'chat', usage: provider === 'claude' ? 'chat' : 'none', conversation: 'chat' }

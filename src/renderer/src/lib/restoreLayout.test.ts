@@ -246,6 +246,16 @@ describe('agent terminal tabs in a saved layout', () => {
     })
   })
 
+  it('brings back a declared agent\u2019s terminal tab with its plugin key, and records it', () => {
+    const s = withAgents([])
+    const declared = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { name: 'Mock', preset: 'plugin', plugin: '@acme/mock-agents:mock' }) } } }
+    const tabs = restoredAgentTerminalTabs(declared, [`session:${A}`])
+    expect(tabs).toMatchObject([{ preset: 'plugin', plugin: '@acme/mock-agents:mock', name: 'Mock' }])
+    expect(savedAgentTerminalTabs(tabs)).toEqual({ [`session:${A}`]: info('D:/p', { name: 'Mock', preset: 'plugin', plugin: '@acme/mock-agents:mock' }) })
+    const keyless = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'plugin' }) } } }
+    expect(restoredAgentTerminalTabs(keyless, [`session:${A}`])).toEqual([])
+  })
+
   it('does not bring back a record whose preset is not one that opens a terminal', () => {
     const s = withAgents([])
     const bad = { ...s, tabs: { ...s.tabs, agentTerminals: { [`session:${A}`]: info('D:/p', { preset: 'gemini' }) } } }

@@ -96,6 +96,16 @@ describe('the rows of an agent terminal session', () => {
     'agt_0123456789ab'
   ]
 
+  // Provider plugin SDK §7: a declared agent's terminal is listed by its plugin key, and its tab draws no built-in logo
+  it('keeps a declared agent\u2019s terminal row, whose tab carries its plugin key', () => {
+    const declared = row({ id: 'agt_00000000000e', agent: { id: '@acme/mock-agents:mock', instanceId: 'ext_0000d0c1', name: 'Mock', adapter: 'pty' } })
+    expect(agentTerminalRowsOf([declared]).map((r) => r.id)).toEqual(['agt_00000000000e'])
+    const tab = agentTerminalTabOf(declared, 'agt_00000000000e', 'D:/work')
+    expect(tab).toMatchObject({ preset: 'plugin', plugin: '@acme/mock-agents:mock', name: 'Mock' })
+    expect(agentTabDraw(tab).logo).toBeUndefined()
+    expect(agentTabDraw(tabOf()).logo).toBe('antigravity')
+  })
+
   it('keeps the agt_ terminal rows of a known preset, and the ACP list keeps ignoring them', () => {
     expect(agentTerminalRowsOf(body).map((r) => r.id)).toEqual([AGT, 'agt_00000000000a', 'agt_00000000000b'])
     expect(agentTerminalRowsOf({ rows: body })).toEqual([])

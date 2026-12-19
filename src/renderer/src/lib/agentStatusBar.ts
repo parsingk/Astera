@@ -127,7 +127,8 @@ export function agentBarOf(o: { terminal?: AgentTerminalTab | null; chat?: AcpTa
     return {
       id: term.sessionId,
       route: term.route,
-      badge: term.preset,
+      // A declared agent has no built-in badge
+      badge: term.preset === 'plugin' ? null : term.preset,
       account: term.name,
       title: agentTabTitle(term),
       cwd: term.cwd,

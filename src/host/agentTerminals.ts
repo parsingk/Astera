@@ -56,6 +56,8 @@ import { noPiAsk, piAskFile, piAskPath, piBashDir } from '../core/acp/piAdapter'
 import { agentChildEnv, resolveAgentCommand } from '../core/acp/spawn'
 import { checkAgentVersion, findOnPosixPath, isExecutableFile, type VersionCheck } from '../core/acp/version'
 import { catalogIdOf } from '../core/agents/catalog'
+import { declaredAgentOf, declaredStartOf } from '../core/agents/declared'
+import { DECLARED_AGENT_KEY } from '../core/agents/declaredKey'
 import { launchRefusalError, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { accountDirOf } from '../core/agents/agentAccount'
@@ -470,7 +472,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     }
     // OpenCode 2.x and Copilot say their state in OSC 7501 and write no status file; one found there is not their own, and
     // must not change the conversation Astera named for them
-    if (s.rec.preset !== 'antigravity' && s.rec.status === 'osc7501') return
+    // A declared agent's terminal writes none (provider plugin SDK §7)
+    if (s.rec.preset === 'plugin' || (s.rec.preset !== 'antigravity' && s.rec.status === 'osc7501')) return
     s.reading = true
     const run = s.run
     try {
@@ -780,7 +783,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       alive: s.alive,
       state: s.state,
       ...(s.ptyId !== null ? { ptyId: s.ptyId } : {}),
-      agent: { id: catalogIdOf({ id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
+      agent: { id: catalogIdOf(r.preset === 'plugin' ? { id: r.agentId, command: r.command, args: [], plugin: r.plugin } : { id: r.agentId, command: r.command, args: [], preset: r.preset }), instanceId: r.agentId, name: r.name, adapter: 'pty' },
       sources: sourcesOf('terminal', undefined, { preset: r.preset, status: r.status }),
       ...(model !== undefined ? { model } : {}),
       ...(r.skipsChecks === true ? { skipsChecks: true as const } : {}),
@@ -894,8 +897,14 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A start whose agent could not be started: its pty could not be opened, or its program is not there. */
   const cannotStart = (reg: ExternalReviewer, error: string): CodedError => coded(`${reg.name} could not be started: ${error}`, agentErrorOf({ kind: 'exited' }).code, reg.name)
 
-  /** The registration's preset, when it is one that opens in a terminal. */
-  function terminalPresetOf(reg: ExternalReviewer): PresetKey {
+  /** The registration's preset, when it is one that opens in a terminal; `plugin` for a declared agent with a terminal side,
+   *  which is refused here with the reason when its plugin cannot run it now (provider plugin SDK §7). */
+  function terminalPresetOf(reg: ExternalReviewer): PresetKey | 'plugin' {
+    if (reg.plugin !== undefined) {
+      const start = declaredStartOf(reg, 'terminal')
+      if (!start.ok) throw coded(start.error, start.code, reg.name, { agentId: reg.plugin })
+      return 'plugin'
+    }
     const preset = presetOf(reg)
     if (preset === null || !TERMINAL_PRESETS.has(preset)) throw coded(`${reg.name} does not open in a terminal: only ${TERMINAL_NAMES} do`, 'UNSUPPORTED_AGENT')
     return preset
@@ -995,6 +1004,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
     if (isHermes && o.coordinator === true)
       throw coded(`${reg.name} is handed no Astera session in its terminal, so it cannot coordinate a Run there: its chat can`, 'UNSUPPORTED_AGENT', reg.name)
+    // A coordinator Astera cannot see working and waiting would hold its Run's slot unseen (provider plugin SDK §7)
+    const declared = reg.plugin !== undefined ? declaredAgentOf(reg.plugin) : undefined
+    if (declared !== undefined && o.coordinator === true && declared.terminal?.status !== 'osc7501')
+      throw coded(`${reg.name} says nothing of its state in its terminal, so it cannot coordinate a Run there`, 'UNSUPPORTED_AGENT', reg.name)
     // The store against the agent and its settled version (agentConversation.ts, as an agent chat's start on it checks it)
     if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null)
     let model = o.model
@@ -1022,14 +1035,17 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const preset = presetOf(reg)
     // Grok Build and Kimi Code read it from the folder they run on only (homeGuideOf), and the PC's is the person's own
     const guideHome = preset === 'grok' || preset === 'kimi' ? ownDir : undefined
-    const guide = bare || guideHome === null ? undefined : await readGuide()
+    // A declared terminal takes no folder of Astera's, so it is given no guide to find there
+    const guide = bare || guideHome === null || declared !== undefined ? undefined : await readGuide()
     const copilotDir = preset === 'copilot' ? homeOf('copilot', base, d.homedir?.() ?? osHomedir(), ownDir) : null
     const copilot =
       copilotDir === null
         ? undefined
         : { sessionId: randomUUID(), signedIn: await copilotSignedIn(reg), asksByDefault: await copilotAsksByDefault(copilotDir) }
     const home =
-      !isHomePreset(preset) || preset === 'copilot'
+      declared !== undefined
+        ? { sessionId: randomUUID(), resumeToken: randomUUID() }
+        : !isHomePreset(preset) || preset === 'copilot'
         ? undefined
         : {
             sessionId: randomUUID(),
@@ -1057,7 +1073,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const bash = preset === 'pi' ? await piBashDir(env, d.platform) : null
     if (bash !== null) prependToPath(env, bash)
     // dsh-tui runs the dsh it finds on PATH: the one the person confirmed, beside it
-    if (launch.command !== undefined) prependToPath(env, path.dirname(launch.command))
+    if (launch.command !== undefined && preset === 'deepseek-harness') prependToPath(env, path.dirname(launch.command))
     const orch = bare ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath
@@ -1086,7 +1102,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   }
 
   /** The session's files, each written whole through a temp file of its own, and agy's capture script or OpenCode's shared plugin beside them. */
-  async function writeFiles(preset: PresetKey, p: Prepared): Promise<void> {
+  async function writeFiles(preset: PresetKey | 'plugin', p: Prepared): Promise<void> {
     if (preset === 'antigravity') await ensureCaptureScript()
     // Not when a person's own OPENCODE_CONFIG_DIR is kept: that launch loads no plugin
     if (preset === 'opencode' && p.launch.status === 'plugin') await ensureOpencodePlugin()
@@ -1187,7 +1203,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   /** A create past the refusals of the request itself: a start's own refusals, then the files, the pty and the record.
    *  `model`: the model profile it starts on, as modelProfileStart answered it. `reopen`: the binding of the session its
    *  conversation was last open in, held to the profile as it is now. */
-  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey, id: string, model?: ModelProfileStart, reopen?: Reopen): Promise<HostSession> {
+  async function start(o: AgentTerminalCreate, reg: ExternalReviewer, preset: PresetKey | 'plugin', id: string, model?: ModelProfileStart, reopen?: Reopen): Promise<HostSession> {
     const p = await prepare(reg, id, o.cwd, {
       // A past conversation is the agent's resume input, on a new session
       ...(o.conversation !== undefined ? { resume: o.conversation.id, conversationStore: o.conversation.store } : {}),
@@ -1206,6 +1222,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       agentId: reg.id,
       name: reg.name,
       preset,
+      ...(reg.plugin !== undefined ? { plugin: reg.plugin } : {}),
       command: reg.command,
       cwd: o.cwd,
       title: o.title ?? null,
@@ -1321,7 +1338,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       throw coded(`${s.rec.name} (${s.rec.agentId}), which session ${id} was started with, is no longer registered, so the session cannot be resumed: start a new session`, 'NOT_FOUND', s.rec.name)
     const preset = terminalPresetOf(reg)
     // The conversation is the agent's own: another agent now under the same registration cannot open it
-    if (preset !== s.rec.preset)
+    if (preset !== s.rec.preset || reg.plugin !== s.rec.plugin)
       throw coded(`session ${id} holds a conversation of ${s.rec.name}, and ${reg.id} is now registered as ${reg.name}, which cannot open it: start a new session`, 'UNSUPPORTED_AGENT')
     // The last one reported: the end's last read may have brought a newer one meanwhile
     const conversation = s.rec.conversationId ?? checked
@@ -1424,6 +1441,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const usable = (r: AgentTerminalRecord): boolean =>
     isAgentTerminalId(r.id) &&
     [r.agentId, r.name, r.preset, r.command, r.cwd].every((v) => typeof v === 'string') &&
+    (r.preset !== 'plugin' || (typeof r.plugin === 'string' && DECLARED_AGENT_KEY.test(r.plugin))) &&
     (r.title === null || typeof r.title === 'string') &&
     (r.status === 'osc7501' || r.status === 'plugin' || r.status === 'none')
 

@@ -22,7 +22,9 @@ export interface AgentTerminalRecord {
   id: string
   agentId: string
   name: string
-  preset: PresetKey
+  /** `plugin` for a declared agent's (provider plugin SDK §7), whose key is `plugin`: an earlier Host reads it as a string. */
+  preset: PresetKey | 'plugin'
+  plugin?: string
   command: string
   cwd: string
   title: string | null

@@ -47,7 +47,7 @@ export type SavedTabs = {
    *  its title (`''` for none), its agent's registration name and preset. It comes back while the Host still lists the
    *  session, ended or not (an ended one is resumed from its tab). Optional: absent in a record written before, and when
    *  no such tab is open. `customTitle` as an ACP tab's. */
-  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string; customTitle?: string }>
+  agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string; plugin?: string; customTitle?: string }>
 }
 
 export type SavedLayout = {
@@ -185,7 +185,7 @@ function readTabs(v: unknown): SavedTabs | null {
   if (acp === null) return null
   // Absent in a record written before agent terminal sessions, or with none open
   const agentTerminals =
-    v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const, ['customTitle'] as const)
+    v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const, ['customTitle', 'plugin'] as const)
   if (agentTerminals === null) return null
   return files && records && browsers && plugins
     ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}) }

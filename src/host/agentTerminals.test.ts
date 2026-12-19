@@ -40,6 +40,7 @@ import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/a
 import { agentTrust } from '../core/agents/trust'
 import { agentSecrets } from '../core/agents/agentSecrets'
 import { agentSecretStore } from '../core/agents/agentStore'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 
 /** Hermes's store as the Host reads it, faked: what a test puts in `list`, and the folders it was read in. */
 const fakeHermes = vi.hoisted(() => ({ list: [] as AgentConversation[], homes: [] as string[] }))
@@ -4134,5 +4135,68 @@ describe('agent terminals: reopening a conversation whose model profile changed'
         ['qwen3:4b', MOVED.id, 'local', 1]
       ])
     })
+  })
+})
+
+// Provider plugin SDK §7: a declared agent's terminal side opens from the arguments its plugin declares, its record keeps
+// the plugin key, and its state comes from OSC 7501 when it declares so
+describe('agent terminals: a declared agent', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const REG: ExternalReviewer = { id: 'ext_0000d0c1', name: 'Mock', command: '', args: [], plugin: '@acme/mock-agents:mock' }
+  const declare = (terminal: Record<string, unknown>, row: Record<string, unknown> = {}) =>
+    setDeclaredAgents(
+      declaredAgentsOf({
+        plugins: [{ id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'], ...row, contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive', 'coordinator'], terminal }] } }]
+      })
+    )
+  const TERMINAL = { args: [], prompt: { args: ['--prompt', '{prompt}'] }, sessionId: { args: ['--session-id', '{id}'] }, resume: { args: ['--resume', '{id}'] }, ask: { args: [] }, skip: { args: ['--yes'] }, status: 'osc7501' }
+
+  it('opens with the declared slots, keeps the plugin key, and reads its state from OSC 7501', async () => {
+    declare(TERMINAL)
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [REG], { platform: 'linux' })
+    const row = await m.create({ agentId: REG.id, cwd, initialPrompt: 'hi' }, { callerBoxed: false })
+    const sid = asked[0].args[1]
+    expect(asked).toEqual([{ command: 'mock-agent', args: ['--session-id', sid, '--prompt', 'hi'] }])
+    expect(m.record(row.id)).toMatchObject({ preset: 'plugin', plugin: '@acme/mock-agents:mock', status: 'osc7501', conversationId: sid })
+    expect(ptys.opened[0].opts.env).toMatchObject({ ASTERA_SESSION: row.id, OSC7577_TOKEN: expect.any(String) })
+    expect(row).toMatchObject({ agent: { id: '@acme/mock-agents:mock', instanceId: REG.id, adapter: 'pty' }, sources: { status: 'osc7501', prompt: 'osc7501' } })
+    expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agySkill)).toBe(false)
+    ptys.data(ptys.opened[0].id, osc('state=working'))
+    expect(m.list()[0].state).toBe('working')
+    ptys.data(ptys.opened[0].id, osc('state=blocked:kind=permission'))
+    expect(m.list()[0].state).toBe('waiting')
+  })
+
+  it('goes back into its conversation by the resume slot', async () => {
+    declare(TERMINAL)
+    const { profileDir, cwd } = folders()
+    const { m, ptys, asked } = managerOf(profileDir, [REG], { platform: 'linux' })
+    const row = await m.create({ agentId: REG.id, cwd }, { callerBoxed: false })
+    const sid = asked[0].args[1]
+    ptys.exit(ptys.opened[0].id)
+    await m.resume(row.id, { callerBoxed: false })
+    expect(asked[1]).toEqual({ command: 'mock-agent', args: ['--resume', sid] })
+  })
+
+  it('a declaration with no status gives no sources, and does not coordinate a Run', async () => {
+    declare({ ...TERMINAL, status: 'none' })
+    const { profileDir, cwd } = folders()
+    const { m, ptys } = managerOf(profileDir, [REG], { platform: 'linux' })
+    expect(await errorOf(m.create({ agentId: REG.id, cwd, coordinator: true, initialPrompt: 'Run it' }, { callerBoxed: false }))).toMatchObject({ code: 'UNSUPPORTED_AGENT' })
+    expect(ptys.opened).toEqual([])
+    const row = await m.create({ agentId: REG.id, cwd }, { callerBoxed: false })
+    expect(row.sources).toMatchObject({ status: 'none', prompt: 'none' })
+  })
+
+  it('one asleep, gone or not read yet is refused PLUGIN_AGENT_UNAVAILABLE before anything starts', async () => {
+    const { profileDir, cwd } = folders()
+    const { m, ptys, versions } = managerOf(profileDir, [REG], { platform: 'linux' })
+    expect(await errorOf(m.create({ agentId: REG.id, cwd }, { callerBoxed: false }))).toMatchObject({ code: 'PLUGIN_AGENT_UNAVAILABLE' })
+    declare(TERMINAL, { enabled: false })
+    const off = await errorOf(m.create({ agentId: REG.id, cwd }, { callerBoxed: false }))
+    expect(off).toMatchObject({ code: 'PLUGIN_AGENT_UNAVAILABLE', message: expect.stringContaining('Mock Agents is turned off') })
+    expect(ptys.opened).toEqual([])
+    expect(versions).toEqual([])
   })
 })

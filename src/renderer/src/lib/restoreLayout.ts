@@ -13,6 +13,7 @@ import { parseKubeTab, parsePluginTab, parseTab, sessionTab } from '../../../cor
 import { panelInfo, pluginRowsOf, type PluginRow } from '../../../core/plugins/pluginRows'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
+import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
 import type { PresetKey } from '../../../core/settings/externalReviewers'
 import { acpRowsOf, localAcpCall, type AcpTabRef } from './acpSessions'
 import { agentTerminalRowsOf, type AgentTerminalPreset, type AgentTerminalTab } from './agentTerminals'
@@ -161,13 +162,16 @@ export function restoredAgentTerminalTabs(saved: SavedLayout | null, kept: reado
   for (const tabId of kept) {
     const ref = parseTab(tabId)
     const info = saved?.tabs.agentTerminals?.[tabId]
-    if (ref?.kind !== 'session' || !isAgentTerminalId(ref.id) || !info || !TERMINAL_PRESETS.has(info.preset as PresetKey)) continue
+    if (ref?.kind !== 'session' || !isAgentTerminalId(ref.id) || !info) continue
+    // A declared agent's (provider plugin SDK §7) comes back with the plugin key it was saved with, and not without one
+    const declared = info.preset === 'plugin' && info.plugin !== undefined && DECLARED_AGENT_KEY.test(info.plugin)
+    if (!declared && !TERMINAL_PRESETS.has(info.preset as PresetKey)) continue
     out.push({
       key: tabId,
       sessionId: ref.id,
       termId: ref.id,
       name: info.name,
-      preset: info.preset as AgentTerminalPreset,
+      ...(declared ? { preset: 'plugin' as const, plugin: info.plugin } : { preset: info.preset as AgentTerminalPreset }),
       cwd: info.cwd,
       title: info.title || null,
       alive: true,
@@ -186,7 +190,7 @@ export function savedAgentTerminalTabs(tabs: readonly AgentTerminalTab[]): NonNu
   return Object.fromEntries(
     tabs.map((a) => [
       a.key,
-      { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset, ...(a.customTitle ? { customTitle: a.customTitle } : {}) }
+      { route: a.route, cwd: a.cwd, title: a.title ?? '', name: a.name, preset: a.preset, ...(a.plugin !== undefined ? { plugin: a.plugin } : {}), ...(a.customTitle ? { customTitle: a.customTitle } : {}) }
     ])
   )
 }
