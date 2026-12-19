@@ -7194,6 +7194,7 @@ export function registerIpc(
   ipcMain.handle('settings.agentStates', () => core.agentRegistrations.states())
   ipcMain.handle('settings.saveAgentRegistrations', (_e, next: unknown, o: unknown) => core.agentRegistrations.save(next as ReviewerSettings, saveOptionsOf(o)))
   ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))
+  ipcMain.handle('settings.registerDeclaredAgent', (_e, key: unknown) => core.agentRegistrations.registerDeclared(typeof key === 'string' ? key : ''))
   // "Test this reviewer" (spec section 4): the saved registration `{ id }` names, through the launch gate first (nothing
   // runs, `--version` included, before a person confirmed it); then initialize and session/new in a temporary folder, with
   // a review's own resolution and environment and the registration's values. A malformed argument, an id not saved and a

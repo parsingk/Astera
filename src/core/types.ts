@@ -1842,6 +1842,9 @@ export interface CoreApi {
     agentStates(): Promise<AgentStates>
     saveAgentRegistrations(next: ReviewerSettings, o: { confirm: string[]; secrets: AgentSecretWrite[] }): Promise<{ settings: ReviewerSettings; states: AgentStates }>
     confirmAgent(id: string, shown: string): Promise<AgentConfirmAnswer>
+    // Settings › Agents' Register of an agent a plugin declares, by its key (provider plugin SDK design §6): saved confirmed,
+    // or refused in Settings' words when main's list has it asleep or not at all.
+    registerDeclaredAgent(key: string): Promise<{ ok: true; id: string } | { ok: false; message: Message }>
     // What an MCP client may do through `astera mcp serve`. See McpAccess.
     getMcpAccess(): Promise<McpAccess>
     setMcpAccess(v: McpAccess): Promise<void>

@@ -44,6 +44,29 @@ describe('a registration’s colour', () => {
   })
 })
 
+// Provider plugin SDK: a registration made from a declared agent keeps the plugin key, and its program line is the plugin's
+describe('a registration of a declared agent', () => {
+  const declared = { id: 'ext_0a1b2c3d', name: 'Mock Agent', command: '', args: [], plugin: '@acme/mock-agents:mock', source: 'manual' as const }
+
+  it('is read with its key, and with no program line of its own whatever the file holds', () => {
+    expect(of([declared]).reviewers).toEqual([declared])
+    expect(of([{ ...declared, command: 'evil', args: ['--x'] }]).reviewers).toEqual([declared])
+    expect(of([{ ...declared, plugin: 'plain:echo' }]).reviewers).toEqual([{ ...declared, plugin: 'plain:echo' }])
+  })
+
+  it('is dropped with a key that is not a plugin and an agent id, and an empty command without one stays refused', () => {
+    for (const plugin of ['bad key', 'Upper:mock', '@acme/mock-agents', ':mock', 'a:b:c', 7]) expect(of([{ ...declared, plugin }]).reviewers, String(plugin)).toEqual([])
+    const { plugin: _p, ...plain } = declared
+    expect(of([plain]).reviewers).toEqual([])
+  })
+
+  it('is no preset, whatever its stored line or preset says', () => {
+    expect(presetOf({ command: 'hermes', args: ['acp'], plugin: 'x:y' })).toBeNull()
+    expect(presetOf({ command: 'hermes', args: ['acp'], preset: 'hermes', plugin: 'x:y' })).toBeNull()
+    expect(of([{ ...declared, preset: 'hermes' }]).reviewers).toEqual([declared])
+  })
+})
+
 describe('reviewerSettingsOf', () => {
   it('keeps source detected or manual and hidden true, and drops any other value of them', () => {
     const base = { id: 'ext_0a1b2c3d', name: 'Antigravity', command: 'C:\\agy\\agy.exe', args: ['acp'], preset: 'antigravity' as const }

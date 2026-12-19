@@ -104,6 +104,8 @@ describe('built-in agent catalog', () => {
     expect(catalogIdOf(r('dsh', ['--profile', 'acp']))).toBe('deepseek-harness')
     expect(catalogIdOf(r('hermes', ['acp']))).toBe('hermes-agent')
     expect(catalogIdOf(r('my-agent', ['x']))).toBe('custom.ext_0123abcd')
+    // A declared agent's registration is its catalog row, whatever line it might hold
+    expect(catalogIdOf({ ...r('hermes', ['acp']), plugin: '@acme/mock-agents:mock' })).toBe('@acme/mock-agents:mock')
     for (const e of BUILTIN_CATALOG) if (e.presetKey) expect(catalogEntry(e.id)).toBeDefined()
   })
 })

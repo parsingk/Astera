@@ -27,10 +27,13 @@ export function launchRefusalNextSteps(code: LaunchRefusalCode, agent: string): 
 
 /** The content a confirmation covers: id, command, args in order, and each env item's name, kind and plain value (env by
  *  name, so reordering rows changes nothing), and the terminal program where there is one (a registration without one reads
- *  as it always did). Not the display name, preset, source, hidden flag or any secret value. */
-export function canonicalOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'env' | 'terminal'>): string {
+ *  as it always did). A declared agent's: its plugin key in place of the command and args. Not the display name, preset,
+ *  source, hidden flag or any secret value. */
+export function canonicalOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'env' | 'terminal' | 'plugin'>): string {
   return JSON.stringify({
-    v: 1, id: r.id, command: r.command, args: r.args,
+    // A declared agent's program line is the plugin's: its install and update consent covers it, so an update that changes
+    // it asks no account again (provider plugin SDK design §6). The key is what this registration adds
+    v: 1, id: r.id, ...(r.plugin !== undefined ? { plugin: r.plugin } : { command: r.command, args: r.args }),
     env: [...(r.env ?? [])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       .map((e) => (e.secret ? [e.name, 1] : [e.name, 0, e.value])),
     ...(r.terminal !== undefined ? { terminal: r.terminal } : {})

@@ -277,7 +277,9 @@ const CATALOG_ID_OF_PRESET: Readonly<Record<string, string>> = Object.fromEntrie
 )
 
 /** The catalog id of a registered agent: its preset's entry, else `custom.<ext id>`. */
-export function catalogIdOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'preset'>): string {
+export function catalogIdOf(r: Pick<ExternalReviewer, 'id' | 'command' | 'args' | 'preset' | 'plugin'>): string {
+  // A declared agent's row is its key (core/agents/declared.ts)
+  if (r.plugin !== undefined) return r.plugin
   const key = presetOf(r)
   return (key !== null ? CATALOG_ID_OF_PRESET[key] : undefined) ?? `custom.${r.id}`
 }

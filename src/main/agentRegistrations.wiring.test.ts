@@ -44,6 +44,10 @@ describe('registered agents wiring', () => {
     expect(ipc).toContain(
       "ipcMain.handle('settings.confirmAgent', (_e, id: unknown, shown: unknown) => core.agentRegistrations.confirm(agentIdOf(id), confirmShownOf(shown)))"
     )
+    // Provider plugin SDK: a declared agent is registered by its key, which main checks against its own list
+    expect(ipc).toContain(
+      "ipcMain.handle('settings.registerDeclaredAgent', (_e, key: unknown) => core.agentRegistrations.registerDeclared(typeof key === 'string' ? key : ''))"
+    )
   })
   it('the app\'s external reviews and works start through the one gate core built, and ipc builds none of its own', () => {
     expect(ipc).not.toContain('createLaunchGate(')
@@ -60,7 +64,7 @@ describe('registered agents wiring', () => {
   })
   it('preload exposes the new settings calls', () => {
     expect(preload).toMatch(
-      /testExternalReviewer: invoke\('settings\.testExternalReviewer'\),\s*agentStates: invoke\('settings\.agentStates'\),\s*saveAgentRegistrations: invoke\('settings\.saveAgentRegistrations'\),\s*confirmAgent: invoke\('settings\.confirmAgent'\)/
+      /testExternalReviewer: invoke\('settings\.testExternalReviewer'\),\s*agentStates: invoke\('settings\.agentStates'\),\s*saveAgentRegistrations: invoke\('settings\.saveAgentRegistrations'\),\s*confirmAgent: invoke\('settings\.confirmAgent'\),\s*registerDeclaredAgent: invoke\('settings\.registerDeclaredAgent'\)/
     )
   })
 })

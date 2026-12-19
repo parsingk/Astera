@@ -11,6 +11,7 @@ import { agentSecretStore } from '../core/agents/agentStore'
 import { SecretFileUnsafe, SecretStoreBusy, type SecretStore } from '../core/secrets/secretStore'
 import type { CredentialUse } from '../core/audit/types'
 import type { ReviewerProbe } from '../core/acp/probeTypes'
+import { declaredAgentsOf, setDeclaredAgents } from '../core/agents/declared'
 
 const OLD: ExternalReviewer = { id: 'ext_0000000a', name: 'Old', command: 'oldagent', args: ['acp'] }
 const NEW: ExternalReviewer = {
@@ -55,6 +56,48 @@ afterEach(async () => {
 })
 
 const storeOf = (): SecretStore => agentSecretStore(profileDir)
+
+// Provider plugin SDK: Settings › Agents registers a declared agent by its key, from the list main holds
+describe('registerDeclared', () => {
+  const mock = { id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] } }
+  const row = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', installedAt: 1,
+    permissions: ['agents.register'], contributes: { commands: [], panels: [], agents: [mock] }, ...over
+  })
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+
+  it('saves a registration of a live declared agent, confirmed, with its key and no program line', async () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [row()] }))
+    const out = await reg.registerDeclared('@acme/mock-agents:mock')
+    if (!out.ok) throw new Error(JSON.stringify(out))
+    expect(current.reviewers.map((r) => r.id)).toEqual([OLD.id, out.id])
+    expect(current.reviewers[1]).toMatchObject({ name: 'Mock Agent', command: '', args: [], plugin: '@acme/mock-agents:mock', source: 'manual' })
+    expect((await reg.states()).trusted).toContain(out.id)
+  })
+
+  it('refuses one it cannot start or does not know, saving nothing, each with its own words', async () => {
+    const cases: [unknown, string, unknown][] = [
+      [null, '@acme/mock-agents:mock', { key: 'agentList.declared.notRead' }],
+      [{ plugins: [] }, '@acme/mock-agents:mock', { key: 'agentList.orphan.not-installed', params: { plugin: '@acme/mock-agents' } }],
+      [{ plugins: [row({ contributes: { commands: [], panels: [] } })] }, '@acme/mock-agents:mock', { key: 'agentList.orphan.dropped', params: { plugin: 'Mock Agents' } }],
+      [{ plugins: [row({ enabled: false })] }, '@acme/mock-agents:mock', { key: 'agentList.dormant.off', params: { plugin: 'Mock Agents' } }],
+      [{ plugins: [row({ permissions: [] })] }, '@acme/mock-agents:mock', { key: 'agentList.dormant.not-granted', params: { plugin: 'Mock Agents' } }],
+      [{ plugins: [row()] }, 'not a key', { key: 'agentList.orphan.not-installed', params: { plugin: 'not a key' } }]
+    ]
+    for (const [body, key, message] of cases) {
+      setDeclaredAgents(declaredAgentsOf(body))
+      expect(await reg.registerDeclared(key), JSON.stringify(body)).toEqual({ ok: false, message })
+    }
+    expect(saved).toEqual([])
+  })
+
+  it('refuses at the limit of registrations', async () => {
+    current = { reviewers: Array.from({ length: MAX_EXTERNAL_REVIEWERS }, (_, i) => ({ ...OLD, id: `ext_${String(i).padStart(8, '0')}` })), reviewBy: null }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [row()] }))
+    expect(await reg.registerDeclared('@acme/mock-agents:mock')).toEqual({ ok: false, message: { key: 'settings.reviewer.limit', params: { max: MAX_EXTERNAL_REVIEWERS } } })
+    expect(saved).toEqual([])
+  })
+})
 
 describe('createAgentRegistrations', () => {
   it('saves an added registration confirmed, with its secret, and never answers the value', async () => {

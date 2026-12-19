@@ -5,6 +5,7 @@
 // externalReviewersFile.ts.
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 import { cleanEnv } from '../agents/registrationEnv'
+import { DECLARED_AGENT_KEY } from '../agents/declaredKey'
 
 export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness' | 'hermes' | 'grok' | 'kimi' | 'qwen' | 'pi'
 /** One environment variable of a registration: a plain one keeps its value in the settings file; a secret keeps none here
@@ -27,6 +28,10 @@ export interface ExternalReviewer {
   /** The program its terminal runs in place of `command`, by absolute path: DeepSeek Harness's dsh-tui, found beside its dsh
    *  (dshTui.ts). Part of what a person confirms (trustView.ts canonicalOf). Absent when there is none. */
   terminal?: string
+  /** The agent a plugin declares that this registration is of: `<plugin id>:<agent id>` (core/agents/declared.ts). Its
+   *  program line is the plugin's, read at each start, so `command` is '' and `args` [] (an older Astera, which refuses an
+   *  empty command, drops the registration rather than run a stale line). No preset. Absent for every other. */
+  plugin?: string
 }
 /** `reviewByModelProfile`: the model profile Settings' reviewer reviews on when it is OpenCode (model profiles design 3.7,
  *  Settings › Reviewer), its id. Kept only beside a `reviewBy` that is an OpenCode registration (final review M6), and
@@ -97,7 +102,9 @@ const programOf = (command: string): string =>
 
 /** The preset an agent is: the stored key while its command is still that preset's program, else the preset whose program
  *  and arguments its command line starts with (a record saved before the key was kept), else null. */
-export function presetOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset'>): PresetKey | null {
+export function presetOf(r: Pick<ExternalReviewer, 'command' | 'args' | 'preset' | 'plugin'>): PresetKey | null {
+  // A declared agent is the plugin's, whatever its line would match
+  if (r.plugin !== undefined) return null
   const program = programOf(r.command)
   const stored = REVIEWER_PRESETS.find((p) => p.key === r.preset)
   if (stored !== undefined && stored.command === program) return stored.key
@@ -118,17 +125,21 @@ function reviewerOf(raw: unknown): ExternalReviewer | null {
   if (typeof o.id !== 'string' || !EXTERNAL_AGENT_ID.test(o.id)) return null
   if (typeof o.name !== 'string' || typeof o.command !== 'string') return null
   const name = o.name.trim()
-  const command = o.command.trim()
   if (!name || name.length > MAX_REVIEWER_NAME || LINE_BREAK.test(name)) return null
-  if (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command)) return null
+  // A declared agent's: its key, and no line of its own (a line a hand put there is not read)
+  if (o.plugin !== undefined && (typeof o.plugin !== 'string' || !DECLARED_AGENT_KEY.test(o.plugin))) return null
+  const plugin = typeof o.plugin === 'string' ? o.plugin : undefined
+  const command = plugin !== undefined ? '' : o.command.trim()
+  if (plugin === undefined && (!command || LINE_BREAK.test(command) || isRelativeCommandPath(command))) return null
   if (!Array.isArray(o.args) || o.args.length > MAX_ARGS || !o.args.every((a) => typeof a === 'string')) return null
-  const preset = typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
+  const args = plugin !== undefined ? [] : [...(o.args as string[])]
+  const preset = plugin === undefined && typeof o.preset === 'string' && PRESET_KEYS.has(o.preset) ? { preset: o.preset as PresetKey } : {}
   const source = o.source === 'detected' || o.source === 'manual' ? { source: o.source as 'detected' | 'manual' } : {}
   const hidden = o.hidden === true ? { hidden: true } : {}
   const color = typeof o.color === 'string' && COLOR.test(o.color) ? { color: o.color } : {}
   const env = cleanEnv(o.env)
   const terminal = typeof o.terminal === 'string' && o.terminal !== '' && !LINE_BREAK.test(o.terminal) && /[\\/]/.test(o.terminal) && !isRelativeCommandPath(o.terminal) ? { terminal: o.terminal } : {}
-  return { id: o.id, name, command, args: [...(o.args as string[])], ...preset, ...source, ...hidden, ...color, ...(env.length > 0 ? { env } : {}), ...terminal }
+  return { id: o.id, name, command, args, ...preset, ...source, ...hidden, ...color, ...(env.length > 0 ? { env } : {}), ...terminal, ...(plugin !== undefined ? { plugin } : {}) }
 }
 
 /** Whether a registration may review. Hermes asks before no ordinary shell command, so a review cannot be held to reading

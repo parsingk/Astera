@@ -17,8 +17,10 @@ import type { CredentialUse } from '../core/audit/types'
 import { redactSecrets } from '../core/remote/redact'
 import type { SecretStore } from '../core/secrets/secretStore'
 import {
-  EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, presetOf, type ExternalReviewer, type ReviewerSettings
+  EXTERNAL_AGENT_ID, MAX_EXTERNAL_REVIEWERS, narrowedReviewerSettings, newExternalReviewerId, presetOf, type ExternalReviewer, type ReviewerSettings
 } from '../core/settings/externalReviewers'
+import { DECLARED_AGENT_KEY, declaredAgentOf, declaredAgents, type DeclaredAgent } from '../core/agents/declared'
+import type { Message } from '../core/i18n'
 
 export type AgentUse = Omit<CredentialUse, 'id' | 'at' | 'requestId'>
 /** A command to the Host, as registerIpc's orch-call sends it (the same one appPullRequests.ts is given). */
@@ -44,9 +46,25 @@ export interface AgentRegistrations {
   detected(fn: (s: ReviewerSettings) => ReviewerSettings): Promise<void>
   /** Gives a colour to each saved registration that has none, one an older version saved. Writes nothing when all do. */
   colour(): Promise<void>
+  /** Settings › Agents' Register of an agent a plugin declares (provider plugin SDK design §6): a registration of its key,
+   *  saved confirmed, as an account a person adds is (the program line was consented to at the plugin's install). Refused,
+   *  saving nothing, when main's list of declared agents has it asleep or does not have it. */
+  registerDeclared(key: string): Promise<{ ok: true; id: string } | { ok: false; message: Message }>
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** Why the declared agent `key` cannot be registered now, in the words Settings › Agents shows; null when it can. */
+function declaredRefusal(key: string): Message | null {
+  const list = declaredAgents()
+  if (!list.read) return { key: 'agentList.declared.notRead' }
+  const pluginId = key.includes(':') ? key.slice(0, key.indexOf(':')) : key
+  const plugin = DECLARED_AGENT_KEY.test(key) ? list.plugins.find((p) => p.id === pluginId) : undefined
+  if (plugin === undefined) return { key: 'agentList.orphan.not-installed', params: { plugin: pluginId } }
+  const agent = declaredAgentOf(key)
+  if (agent === undefined) return { key: 'agentList.orphan.dropped', params: { plugin: plugin.displayName } }
+  return agent.dormant === null ? null : { key: `agentList.dormant.${agent.dormant.code}`, params: { plugin: plugin.displayName } }
+}
 const sameArgs = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
 export function createAgentRegistrations(d: {
@@ -216,6 +234,19 @@ export function createAgentRegistrations(d: {
 
     colour: () => queued(async () => {
       if (saved().some((r) => r.color === undefined)) await write(d.appSettings.getReviewerSettings())
+    }),
+
+    registerDeclared: (key) => queued(async (): Promise<{ ok: true; id: string } | { ok: false; message: Message }> => {
+      const refused = declaredRefusal(key)
+      if (refused !== null) return { ok: false, message: refused }
+      const agent = declaredAgentOf(key) as DeclaredAgent
+      const s = d.appSettings.getReviewerSettings()
+      if (s.reviewers.length >= MAX_EXTERNAL_REVIEWERS) return { ok: false, message: { key: 'settings.reviewer.limit', params: { max: MAX_EXTERNAL_REVIEWERS } } }
+      let id = newExternalReviewerId()
+      while (s.reviewers.some((r) => r.id === id)) id = newExternalReviewerId()
+      const r: ExternalReviewer = { id, name: agent.name, command: '', args: [], plugin: key, source: 'manual' }
+      await save({ ...s, reviewers: [...s.reviewers, r] }, { confirm: [id], secrets: [] })
+      return { ok: true, id }
     })
   }
 }

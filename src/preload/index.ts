@@ -298,6 +298,7 @@ const api = {
     agentStates: invoke('settings.agentStates'),
     saveAgentRegistrations: invoke('settings.saveAgentRegistrations'),
     confirmAgent: invoke('settings.confirmAgent'),
+    registerDeclaredAgent: invoke('settings.registerDeclaredAgent'),
     getMcpAccess: invoke('settings.getMcpAccess'),
     setMcpAccess: invoke('settings.setMcpAccess'),
     getMcpSessions: invoke('settings.getMcpSessions'),
