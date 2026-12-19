@@ -1177,13 +1177,14 @@ export function createPluginManager(d: {
     for (const agent of m.contributes.agents ?? [])
       if (agent.script !== undefined && !(await isFile(agent.script))) throw new Refused(400, `the script ${agent.script} of agent ${agent.id} is not a file in the plugin`)
     const taken = await agentProgramTaken(m)
-    if (taken !== null) throw new Refused(400, taken)
+    if (taken !== null) throw new Refused(400, taken.error, 'PLUGIN_AGENT_TAKEN', undefined, { program: taken.program, plugin: taken.plugin })
     return { manifest: m, granted, origins }
   }
 
   /** Why one of `m`'s agents may not install: it runs a program an agent of another installed plugin runs (provider plugin
-   *  SDK design §6, "the same program"). The plugin's own installed copy is not compared: an update replaces it. */
-  async function agentProgramTaken(m: PluginManifest): Promise<string | null> {
+   *  SDK design §6, "the same program"), with the program and that plugin's name for a caller that words it itself. The
+   *  plugin's own installed copy is not compared: an update replaces it. */
+  async function agentProgramTaken(m: PluginManifest): Promise<{ error: string; program: string; plugin: string } | null> {
     const mine = (m.contributes.agents ?? []).map((a) => ({ id: a.id, programs: declarationIdentities(a) })).filter((a) => a.programs.length > 0)
     if (mine.length === 0) return null
     for (const r of await readRegistry(root)) {
@@ -1193,7 +1194,9 @@ export function createPluginManager(d: {
       const theirs = new Set((other.manifest.contributes.agents ?? []).flatMap((a) => declarationIdentities(a)))
       for (const a of mine) {
         const same = a.programs.find((p) => theirs.has(p))
-        if (same !== undefined) return `astera.contributes.agents: ${a.id} runs ${same.replace(/^\w+:/, '')}, which ${other.manifest.displayName} already adds`
+        if (same === undefined) continue
+        const program = same.replace(/^\w+:/, '')
+        return { error: `astera.contributes.agents: ${a.id} runs ${program}, which ${other.manifest.displayName} already adds`, program, plugin: other.manifest.displayName }
       }
     }
     return null

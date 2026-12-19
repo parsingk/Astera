@@ -734,8 +734,15 @@ export function removeBody(agents: readonly string[], t: T): string {
 /** Why a call came back with nothing: in the app's words when no Host answered or it runs no plugins, else the Host's
  *  own sentence. A change that was not answered may have been made, and the list says whether; a read that was not
  *  answered says only that, since the list is what failed (2d final review I1). */
-export function failureLine(r: { ok: false; code: string; message: string; reason?: string; inUse?: PluginAgentsInUse }, t: T, o: { read?: boolean } = {}): string {
+export function failureLine(
+  r: { ok: false; code: string; message: string; reason?: string; inUse?: PluginAgentsInUse; taken?: { program: string; plugin: string } },
+  t: T,
+  o: { read?: boolean } = {}
+): string {
   switch (r.code) {
+    // Provider plugin SDK §6: one agent to a program, across the installed plugins
+    case 'PLUGIN_AGENT_TAKEN':
+      return r.taken === undefined ? r.message : t('settings.plugins.fail.agentTaken', r.taken)
     // Provider plugin SDK §8: what keeps its agents in use, the Tasks to wait for before the sessions to end
     case 'PLUGIN_AGENT_IN_USE':
       if (r.inUse === undefined) return r.message
@@ -781,6 +788,6 @@ export const npmNotice = (r: { ok: false; code: string; message: string }): bool
 /** Why an install did not happen. Its one conflict is the folder changing between the warning and the install (the
  *  Host checks the copy against what was shown, design P6): said in the app's words, with that nothing was installed
  *  (2d final review M4). */
-export function installFailureLine(r: { ok: false; code: string; message: string }, t: T): string {
+export function installFailureLine(r: { ok: false; code: string; message: string; taken?: { program: string; plugin: string } }, t: T): string {
   return r.code === 'CONFLICT' ? t('settings.plugins.install.changed') : failureLine(r, t)
 }

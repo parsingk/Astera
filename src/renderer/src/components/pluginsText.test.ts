@@ -284,9 +284,13 @@ describe('installPrompt and the agents a plugin adds', () => {
   })
 
   // An install refused because another installed plugin already adds the same program says it as the Host does
-  it('says a refusal for a program another plugin already adds as the Host words it', () => {
+  it('says a refusal for a program another plugin already adds in the app\u2019s words, naming both', () => {
     const message = 'astera.contributes.agents: mock runs mock-agent, which Other Agents already adds'
-    expect(installFailureLine({ ok: false, code: 'INVALID_ARGUMENTS', message }, ko)).toBe(message)
+    expect(installFailureLine({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message, taken: { program: 'mock-agent', plugin: 'Other Agents' } }, ko)).toBe(
+      '이 플러그인의 에이전트가 쓰는 mock-agent 프로그램은 Other Agents 플러그인의 에이전트가 이미 씁니다. 한 프로그램에는 에이전트 하나만 둘 수 있습니다.'
+    )
+    for (const t of [en, ja, es]) expect(installFailureLine({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message, taken: { program: 'mock-agent', plugin: 'Other Agents' } }, t)).toContain('mock-agent')
+    expect(installFailureLine({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message }, ko)).toBe(message)
   })
 })
 

@@ -401,7 +401,7 @@ describe('a plugin that declares agents', () => {
     const second = await agents('other agents', '@other/agents', [{ ...mock, id: 'other', acp: { args: ['--acp'] } }])
     expect(await manager.install({ path: second, grant: ['agents.register'] })).toEqual({
       status: 400,
-      body: { error: 'astera.contributes.agents: other runs mock-agent, which Mock Agents already adds' }
+      body: { error: 'astera.contributes.agents: other runs mock-agent, which Mock Agents already adds', code: 'PLUGIN_AGENT_TAKEN', program: 'mock-agent', plugin: 'Mock Agents' }
     })
     // Its own update compares with nothing of its own
     const update = await agents('mock agents', '@acme/mock-agents', [{ ...mock, acp: { args: ['acp', '--x'] } }], 'Mock Agents')

@@ -2556,10 +2556,11 @@ export interface OrchApi {
 /** What uses the agents a plugin declares (provider plugin SDK §8): its chats and terminals (`agent`: the session's
  *  catalog id), and the Tasks its agents work, which no one can end. */
 export type PluginAgentsInUse = { sessions: { id: string; title: string; kind: 'chat' | 'terminal'; agent: string }[]; busy: string[] }
-/** `inUse`: a change refused PLUGIN_AGENT_IN_USE, with what uses the plugin's agents. */
+/** `inUse`: a change refused PLUGIN_AGENT_IN_USE, with what uses the plugin's agents. `taken`: an install refused
+ *  PLUGIN_AGENT_TAKEN, with the program an agent of it runs and the installed plugin whose agent runs it already. */
 export type PluginsCallAnswer =
   | { ok: true; body: Record<string, unknown> }
-  | { ok: false; code: string; message: string; reason?: string; cancelled?: true; inUse?: PluginAgentsInUse }
+  | { ok: false; code: string; message: string; reason?: string; cancelled?: true; inUse?: PluginAgentsInUse; taken?: { program: string; plugin: string } }
 
 /** Where a plugin is installed from: a folder on this machine, or a package on npm (plugins 2e). */
 export type PluginSource = { path: string } | { npm: string }

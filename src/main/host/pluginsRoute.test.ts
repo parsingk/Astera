@@ -125,6 +125,9 @@ describe('the plugins route (plugin runtime design P5, slice 2d)', () => {
       m.args.endSessions === true ? { status: 200, body: {} } : { status: 409, body: { error: 'in use by Mock chat', code: 'PLUGIN_AGENT_IN_USE', ...use } }
     )
     expect(await route.setEnabled('a', false)).toEqual({ ok: false, code: 'PLUGIN_AGENT_IN_USE', message: 'in use by Mock chat', inUse: use })
+    // An install refused for a program another plugin's agent runs carries the two names the tab words it with
+    const taken = host(async () => ({ status: 400, body: { error: 'x runs mock-agent, which Mock Agents already adds', code: 'PLUGIN_AGENT_TAKEN', program: 'mock-agent', plugin: 'Mock Agents' } }))
+    expect(await taken.route.install({ path: 'C:/p' }, [])).toEqual({ ok: false, code: 'PLUGIN_AGENT_TAKEN', message: 'x runs mock-agent, which Mock Agents already adds', taken: { program: 'mock-agent', plugin: 'Mock Agents' } })
     await route.setEnabled('a', false, { endSessions: true })
     await route.remove('b', { endSessions: true, deleteData: true })
     expect(sent.map((m) => [m.cmd, m.args])).toEqual([

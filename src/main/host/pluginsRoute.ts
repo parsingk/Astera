@@ -47,7 +47,9 @@ export function hostSender(
       // Provider plugin SDK §8: what uses the plugin's agents, which the tab lists in the dialog that asks to end them
       ...(body.code === 'PLUGIN_AGENT_IN_USE' && Array.isArray(body.sessions) && Array.isArray(body.busy)
         ? { inUse: { sessions: body.sessions as PluginAgentsInUse['sessions'], busy: body.busy as string[] } }
-        : {})
+        : {}),
+      // And the program another plugin's agent runs already, with that plugin's name, which the tab words itself
+      ...(body.code === 'PLUGIN_AGENT_TAKEN' && typeof body.program === 'string' && typeof body.plugin === 'string' ? { taken: { program: body.program, plugin: body.plugin } } : {})
     }
   }
 }
