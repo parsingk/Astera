@@ -695,7 +695,9 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .confirm-notice.plain .confirm-notice-title { color: var(--text); }
 .confirm-notice-rows { display: grid; grid-template-columns: minmax(64px, max-content) 1fr; column-gap: 20px; row-gap: 3px; margin: 0 0 2px 20px; }
 .confirm-notice-rows dt { color: var(--text-dim); }
-.confirm-notice-rows dd { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.confirm-notice-rows dd { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+/* 값 옆의 조용한 말(계정 변수 이름, "Astera 의 Node 로 실행")은 낱말 중간에서 끊지 않고, 자리가 모자라면 다음 줄로 간다 */
+.confirm-notice-rows dd > .confirm-notice-meta { white-space: nowrap; }
 .confirm-notice-rows code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
 .confirm-notice-rows dd.gone, .confirm-notice-rows dd.gone code { color: var(--text-dim); text-decoration: line-through; }
 /* 영역으로 나뉜 선택들(등록 창의 MCP 서버·스킬·플러그인). 영역 이름은 첫 줄 위에 한 번, 영역 사이의 선은 창 안의

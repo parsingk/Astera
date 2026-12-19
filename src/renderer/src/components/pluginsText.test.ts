@@ -270,8 +270,8 @@ describe('installPrompt and the agents a plugin adds', () => {
     const p = installPrompt({ ...AGENTS, contributes: { commands: [], panels: [], agents: [term] } }, 'C:/work/mock-agents', ko)
     expect(p.notice?.items[0].rows).toEqual([
       { label: '터미널', value: 'mock-agent', code: true },
-      { label: '권한 확인할 때', value: '--ask', code: true },
-      { label: '권한 확인 없이 실행할 때', value: '--yolo', code: true },
+      { label: '묻고 실행', value: '--ask', code: true },
+      { label: '권한 확인 없이 실행', value: '--yolo', code: true },
       { label: '계정', value: '계정마다 폴더를 따로 씀', note: '(MOCK_HOME)' },
       { label: '로그인', value: 'mock-agent login', code: true }
     ])
@@ -280,7 +280,7 @@ describe('installPrompt and the agents a plugin adds', () => {
     const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: lines('--yolo'), after: lines('--yolo-more') }] }
     const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
     const labels = installPrompt(update, 'C:/work/mock-agents', ko).notice!.items[0].rows.map((r) => r.label).filter((l) => l !== '')
-    expect(labels).toEqual(['프롬프트 넘기기', '세션 ID 넘기기', '이어 열기', '권한 확인할 때', '권한 확인 없이 실행할 때', '세션이 못 읽는 파일', '세션이 못 읽는 폴더', '로그인'])
+    expect(labels).toEqual(['프롬프트 넘기기', '세션 ID 넘기기', '이어 열기', '묻고 실행', '권한 확인 없이 실행', '세션이 못 읽는 파일', '세션이 못 읽는 폴더', '로그인'])
   })
 
   // An install refused because another installed plugin already adds the same program says it as the Host does
