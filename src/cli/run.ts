@@ -41,7 +41,7 @@ import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
 import { controllerRegistry, runRuntimesCommand } from './runtimes'
 import { localReportExtensions } from '../core/controlPlane/local'
 import { answerRemote, trailingRuntimeError } from './remote'
-import { askCallerSandboxed, inAgentSession } from './callerSandboxed'
+import { agentShellOf, askCallerSandboxed } from './callerSandboxed'
 import { clientTimeoutMs, followRun, type HostAnswer } from './follow'
 export { clientTimeoutMs, followRun, type FollowEnd, type HostAnswer } from './follow'
 import { remoteTarget } from '../core/remote/targets'
@@ -670,6 +670,9 @@ export function callHost(a: {
   /** The session's workload token, when this Host may be handed it (workloadTokenFor: the session's own Host only,
    *  final review I1). Absent, the call carries none. */
   token?: string
+  /** That this CLI runs in an agent's shell (agentShellOf), handed in as the token is. Said to the Host only for a call that
+   *  names no session: one that does is an agent's already. */
+  agentShell?: boolean
 }): Promise<HostAnswer | { unreachable: string } | { stuck: string }> {
   const token = a.token
   return new Promise((resolve) => {
@@ -711,7 +714,9 @@ export function callHost(a: {
       session: a.sessionId,
       ...(a.request === undefined ? {} : { request: a.request }),
       // The session's workload token, when it has one: the Host then reads the session from it, not from `session`.
-      ...(token === undefined ? {} : { token })
+      ...(token === undefined ? {} : { token }),
+      // An agent's shell with no session (Hermes): the Host refuses it what only a person may do (host/orch.ts agentShell)
+      ...(a.agentShell === true && a.sessionId === '' && token === undefined ? { agentShell: true } : {})
     })
   })
 }
@@ -799,7 +804,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
       try {
         // The session it runs in, so the Host sees an agent behind it too (security audit SEC-10).
         const token = workloadTokenFor({ env: a.env, platform: a.platform, home: a.home, profileDir, address })
-        const r = await callHost({ conn, cmd, args, sessionId: a.env.ASTERA_SESSION ?? '', timeoutMs: 30_000, ...(token === undefined ? {} : { token }) })
+        const r = await callHost({ conn, cmd, args, sessionId: a.env.ASTERA_SESSION ?? '', timeoutMs: 30_000, agentShell: agentShellOf(a.env), ...(token === undefined ? {} : { token }) })
         if ('unreachable' in r) return { down: true }
         if ('stuck' in r) return { error: { code: 'TIMEOUT', message: r.stuck } }
         return { status: r.status, body: r.body }
@@ -810,7 +815,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     privateAddress,
     hostname: () => os.hostname(),
-    agentSession: (a.env.ASTERA_SESSION ?? '') !== ''
+    agentSession: agentShellOf(a.env)
   }
 }
 
@@ -1250,6 +1255,8 @@ export async function main(): Promise<void> {
     home: homedir()
   })
   const sessionId = process.env.ASTERA_SESSION ?? ''
+  // What only a person may run is refused in an agent session and in an agent's shell with none (Hermes)
+  const agentShell = agentShellOf(process.env)
   verbose.say(`Host address ${address} (profile ${profileDir})`)
 
   // **stdin is read before connecting, not after.** A report's body arrives on stdin, and the
@@ -1458,7 +1465,7 @@ export async function main(): Promise<void> {
       version: CLI_VERSION,
       // What a paired Runtime is told about this CLI (remote governance design §7.1), and who may edit the expected list
       // (ruling RF-1): the same signal that makes a local call an agent's
-      agent: inAgentSession(process.env),
+      agent: agentShellOf(process.env),
       localExtensions: () => localReportExtensions(profileDir)
     })
     if (!done.ok) fail(done.error)
@@ -1576,10 +1583,10 @@ export async function main(): Promise<void> {
         code: 'INVALID_ARGUMENTS',
         message: `${spelledCommand(parsed.cmd)} watches and installs many times, so it cannot carry one request id`
       })
-    if (sessionId !== '')
+    if (agentShell)
       fail({
         code: 'PERMISSION_DENIED',
-        message: 'plugins dev installs into Astera, which is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)'
+        message: 'plugins dev installs into Astera, which is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)'
       })
     const call = async (cmd: string, callArgs: Record<string, unknown>, request: string | undefined): Promise<PluginCall> => {
       const conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
@@ -1587,7 +1594,7 @@ export async function main(): Promise<void> {
         return { unreachable: conn.error === 'impostor' ? impostorError(address, profileDir).message : `no Host is running for ${profileDir}; start it with astera host start` }
       try {
         const token = workloadTokenFor({ env: process.env, platform: process.platform, home: homedir(), profileDir, address })
-        return await callHost({ conn, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }), ...(token === undefined ? {} : { token }) })
+        return await callHost({ conn, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }), agentShell, ...(token === undefined ? {} : { token }) })
       } finally {
         conn.close()
       }
@@ -1599,7 +1606,7 @@ export async function main(): Promise<void> {
       if ('error' in conn) return null
       try {
         const token = workloadTokenFor({ env: process.env, platform: process.platform, home: homedir(), profileDir, address })
-        const held = await callHost({ conn, cmd: 'plugins-dev-hold', args: { id }, sessionId, request: undefined, timeoutMs: clientTimeoutMs({ cmd: 'plugins-dev-hold', args: { id } }), ...(token === undefined ? {} : { token }) })
+        const held = await callHost({ conn, cmd: 'plugins-dev-hold', args: { id }, sessionId, request: undefined, agentShell, timeoutMs: clientTimeoutMs({ cmd: 'plugins-dev-hold', args: { id } }), ...(token === undefined ? {} : { token }) })
         if (!('status' in held) || held.status !== 200) {
           conn.close()
           return null
@@ -1692,7 +1699,7 @@ export async function main(): Promise<void> {
       cmd: parsed.cmd,
       args,
       profileDir,
-      sessionId,
+      agentShell,
       sent: lost !== undefined,
       hostThere: async () => {
         const again = await connectHost({ address, profileDir, app: CLI_VERSION, log: () => {} })
@@ -1732,7 +1739,7 @@ export async function main(): Promise<void> {
         mode,
         write: out,
         version: CLI_VERSION,
-        agent: inAgentSession(process.env),
+        agent: agentShellOf(process.env),
         deps: { callerSandboxed: () => askCallerSandboxed({ env: process.env, platform: process.platform, home: homedir(), version: CLI_VERSION }) }
       })
       if ('error' in remote) fail(remote.error)
@@ -1759,7 +1766,8 @@ export async function main(): Promise<void> {
         callToken = loopback.token
       }
     }
-    const withToken = callToken === undefined ? {} : { token: callToken }
+    // Who calls, past its session: its workload token, else, in an agent's shell with none, that mark (callHost)
+    const withToken = callToken === undefined ? { agentShell } : { token: callToken }
     verbose.say(
       'error' in conn
         ? `connecting to ${address} failed after ${Date.now() - connectStarted}ms: ${conn.error}`
@@ -1847,8 +1855,8 @@ export async function main(): Promise<void> {
       // An agent's shell would be refused the install itself (5), so it is told so now rather than how to approve.
       if ('approve' in installed)
         fail({
-          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
-          message: approvalMessage(installed.approve, { agent: sessionId !== '' }),
+          code: agentShell ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: agentShell }),
           details: { plugin: installed.approve }
         })
       const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
@@ -1870,8 +1878,8 @@ export async function main(): Promise<void> {
       conn.close()
       if ('approve' in installed)
         fail({
-          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
-          message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins catalog-install'),
+          code: agentShell ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: agentShell }).replace('astera plugins install', 'astera plugins catalog-install'),
           details: { plugin: installed.approve }
         })
       const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
@@ -1893,8 +1901,8 @@ export async function main(): Promise<void> {
       conn.close()
       if ('approve' in installed)
         fail({
-          code: sessionId !== '' ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
-          message: approvalMessage(installed.approve, { agent: sessionId !== '' }).replace('astera plugins install', 'astera plugins rollback'),
+          code: agentShell ? 'PERMISSION_DENIED' : 'INVALID_ARGUMENTS',
+          message: approvalMessage(installed.approve, { agent: agentShell }).replace('astera plugins install', 'astera plugins rollback'),
           details: { plugin: installed.approve }
         })
       const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
@@ -1963,7 +1971,7 @@ export async function main(): Promise<void> {
           call: (cmd: string, callArgs: Record<string, unknown>, request: string | undefined) =>
             timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         }
-        return parsed.cmd.startsWith('audit-') ? auditCommand({ ...line, agentSession: sessionId !== '' }) : policiesCommand(line)
+        return parsed.cmd.startsWith('audit-') ? auditCommand({ ...line, agentSession: agentShell }) : policiesCommand(line)
       })
       conn.close()
       const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })

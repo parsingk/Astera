@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { MANAGED_ENV_KEYS, INHERITED_AGENT_ENV_KEYS } from '../sessions/cliEnv'
+import { AGENT_SHELL_ENV } from '../sessions/cliEnvKeys'
 import { HOST_ONLY_ENV } from '../host/spawn'
 import { fitsWindowsCommandLine, resolveWindowsExecutable, windowsSpawn } from '../sessions/windowsExecutable'
 import { ensureOnWindowsPath } from '../sessions/windowsPath'
@@ -77,10 +78,14 @@ export async function resolveAgentCommand(
   if (!/[\\/]/.test(r.command)) await (o.ensure ?? ensureFound)(r.command)
   const args = await copilotAcpArgs(r)
   // Its own settings can let a command run unasked where a sandbox of its own is on; DeepSeek reads whether it asks from
-  // the environment when it starts, a value of the person's withheld (agentChildEnv) and the registration's refused
+  // the environment when it starts, a value of the person's withheld (agentChildEnv) and the registration's refused. Hermes's
+  // shell carries no session of Astera's, only the mark that it is an agent's (spec 2026-12-19 decision 7)
   const preset = presetOf(r)
   const env: { env?: Record<string, string> } =
-    preset === 'grok' ? { env: { [GROK_APPROVES]: '0' } } : preset === 'deepseek-harness' ? { env: { [DSH_PERMISSION]: DSH_MODES[o.permission ?? 'ask'] } } : {}
+    preset === 'grok' ? { env: { [GROK_APPROVES]: '0' } }
+    : preset === 'deepseek-harness' ? { env: { [DSH_PERMISSION]: DSH_MODES[o.permission ?? 'ask'] } }
+    : preset === 'hermes' ? { env: { [AGENT_SHELL_ENV]: '1' } }
+    : {}
   if (platform !== 'win32') return isPiChat(r) ? piChatStart(r.command, piArgsOf(args), platform) : { ok: true, file: r.command, args, ...env }
   let command = r.command
   if (path.win32.isAbsolute(command) && !SHIM_EXTENSIONS.includes(path.win32.extname(command).toLowerCase())) {

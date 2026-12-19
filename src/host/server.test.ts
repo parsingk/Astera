@@ -1036,6 +1036,22 @@ describe('startHostServer', () => {
       expect(seen).toEqual([{ sessionId: 'sess-real', byToken: true }])
     })
 
+    // Hermes's shell (spec 2026-12-19 decision 7): the mark reaches the command layer for a CLI, and for nobody else
+    it('passes a CLI call’s agent-shell mark on, and no other caller’s', async () => {
+      const marks: Array<boolean | undefined> = []
+      const orch: HostServerDeps['orch'] = { call: async (a) => (marks.push(a.from?.agentShell), { status: 200, body: {} }) }
+      const h = await start({ orch, sessionOfToken })
+      const cli = await h.connect('cli')
+      cli.send({ t: 'orch-call', call: 'c1', cmd: 'status', args: {}, session: '', agentShell: true } as never)
+      await cli.next()
+      cli.send({ t: 'orch-call', call: 'c2', cmd: 'status', args: {}, session: '', agentShell: 'yes' } as never)
+      await cli.next()
+      const mcp = await h.connect('mcp')
+      mcp.send({ t: 'orch-call', call: 'c3', cmd: 'status', args: {}, session: '', agentShell: true } as never)
+      await mcp.next()
+      expect(marks).toEqual([true, undefined, undefined])
+    })
+
     it('tells who made a recognised token call, and never the token', async () => {
       const told: string[] = []
       const h = await start({ orch: recordingOrch([]), sessionOfToken, onTokenCall: (id: string) => void told.push(id) })

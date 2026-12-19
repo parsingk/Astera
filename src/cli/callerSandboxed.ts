@@ -7,6 +7,7 @@
 // cannot be reached already answers "sandboxed", which is the right answer there.
 import { connectHost } from '../core/host/connect'
 import { spelledCommand } from '../core/orchestration/cliUsage'
+import { AGENT_SHELL_ENV } from '../core/sessions/cliEnvKeys'
 import { cliHostTarget, workloadTokenFor } from './host'
 
 /** Why a change to a Runtime is not sent from a sandboxed session (§7.4, the person's decision P3). Here and not beside
@@ -25,6 +26,10 @@ export const mcpNoSessionRefusal = (cmd: string): string =>
 
 /** Whether the env names an Astera agent session: a session id or a session's workload token (§7.1). */
 export const inAgentSession = (env: NodeJS.ProcessEnv): boolean => (env.ASTERA_SESSION ?? '') !== '' || !!env.ASTERA_GATEWAY_TOKEN
+
+/** Whether what only a person may run is refused here: an agent session, or the shell of an agent Astera hands no session
+ *  (Hermes, spec 2026-12-19 decision 7, which has only ASTERA_AGENT_SHELL). Not a session: nothing else reads it as one. */
+export const agentShellOf = (env: NodeJS.ProcessEnv): boolean => inAgentSession(env) || env[AGENT_SHELL_ENV] === '1'
 
 /** The whole question, connection included: a Host that says nothing in this long counts as no answer. */
 const DEADLINE_MS = 10_000

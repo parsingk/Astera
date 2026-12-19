@@ -1168,7 +1168,7 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     // Inside an agent session the approval itself would be refused, so it is refused now, saying who can give it.
     const agent = await astera(['plugins', 'install', '--path', folder], { ...h.env, ASTERA_SESSION: 'sess_agent' })
     expect(agent.code, agent.stdout).toBe(5)
-    expect(agent.envelope.error?.message).toContain('not an agent session (ASTERA_SESSION is set)')
+    expect(agent.envelope.error?.message).toContain('not an agent session (an Astera agent session or agent shell)')
 
     const installed = okData(await astera(['plugins', 'install', '--path', folder, '--yes'], h.env), 'plugins install --yes')
     expect(installed).toMatchObject({ id: 'astera-hello', status: 'stopped', permissions: ['jobs.read'], dir: path.join(h.profileDir, 'plugins', 'installed', 'astera-hello') })

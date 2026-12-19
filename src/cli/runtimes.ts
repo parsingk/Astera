@@ -340,7 +340,7 @@ async function expectIds(args: Record<string, unknown>, d: RuntimesDeps): Promis
   // Ruling RF-1: an id taken off the list takes its finding with it, an ignore by another name, so an agent is refused
   // the edit as it is refused an ignore (host/orch.ts AGENT_REFUSAL). Absent means an agent, as at sign-in
   if ((add.length > 0 || remove.length > 0) && d.agent !== false)
-    return failure('PERMISSION_DENIED', 'runtimes expect --add/--remove is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)')
+    return failure('PERMISSION_DENIED', 'runtimes expect --add/--remove is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)')
   const reg = await d.registry()
   const p = await named('expect', args, reg)
   if (isResult(p)) return p

@@ -278,13 +278,13 @@ const isUnitShaped = (u: unknown): u is SessionWorkUnit => {
 }
 
 /** The app's calls into the Host's session work units (E2 §5), answered above the receipt line. */
-/** A CLI run inside an agent session Astera started (security audit SEC-10): `ASTERA_SESSION` is set. Opening this
- *  machine to the network and handing out a pairing are for a person at their own shell or in the app, so an agent
- *  talked into it is refused. A speed bump, not a wall: an agent that clears the variable reads as a shell, as with every
- *  role check in this CLI. */
-const agentShell = (from: OrchCaller | undefined, sessionId: string): boolean => from?.role === 'cli' && sessionId !== ''
+/** A CLI run inside an agent session Astera started (security audit SEC-10): `ASTERA_SESSION` is set; or in the shell of an
+ *  agent Astera hands no session, which says so (`agentShell`, Hermes). Opening this machine to the network and handing out
+ *  a pairing are for a person at their own shell or in the app, so an agent talked into it is refused. A speed bump, not a
+ *  wall: an agent that clears the variable reads as a shell, as with every role check in this CLI. */
+const agentShell = (from: OrchCaller | undefined, sessionId: string): boolean => from?.role === 'cli' && (sessionId !== '' || from.agentShell === true)
 const AGENT_REFUSAL = (cmd: string): string =>
-  `${cmd} is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)`
+  `${cmd} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)`
 
 /** Why a controller that is not a person is refused the Runtime report (remote governance design §5.1). */
 const REPORT_AGENT_REFUSAL =

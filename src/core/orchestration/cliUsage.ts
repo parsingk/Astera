@@ -227,7 +227,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtime-start': {
     summary: 'turn Remote Runtime on: other machines may pair with this one',
     detail:
-      'Writes remote-runtime.json, makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. It listens on 127.0.0.1 until --listen names an address; use a private network, a VPN or Tailscale, never a port forwarded to the internet. 0 when listening, 1 when the Gateway failed (the code says why), 7 when it was not listening within 10 seconds. Refused with 5 inside an agent session (ASTERA_SESSION is set): opening this machine to the network is for a person.',
+      'Writes remote-runtime.json, makes this machine’s identity the first time, starts a Host if none runs, and waits until the Gateway listens. It listens on 127.0.0.1 until --listen names an address; use a private network, a VPN or Tailscale, never a port forwarded to the internet. 0 when listening, 1 when the Gateway failed (the code says why), 7 when it was not listening within 10 seconds. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set): opening this machine to the network is for a person.',
     flags: [
       { name: 'listen', value: '<addr>', about: 'the address to listen on (default 127.0.0.1)' },
       { name: 'port', value: '<n>', about: 'the TCP port (default 47831)' }
@@ -246,7 +246,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtime-pair': {
     summary: 'a one-time pairing string for another machine (valid 10 minutes)',
     detail:
-      'Prints astera-pair:v1:<address>:<port>:<code>:<fingerprint> and its parts. It carries a secret code: give it to the other machine directly and do not paste it anywhere else. Five wrong codes burn it. The pairing is read-only unless --full-control is given. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Prints astera-pair:v1:<address>:<port>:<code>:<fingerprint> and its parts. It carries a secret code: give it to the other machine directly and do not paste it anywhere else. Five wrong codes burn it. The pairing is read-only unless --full-control is given. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'full-control', about: 'the controller may also change things: run Jobs, start sessions, type into them' },
       { name: 'read-only', about: 'the controller may read but not change anything (the default)' },
@@ -292,7 +292,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runtimes-expect': {
     summary: "which of this computer's extensions should be on a paired Runtime too",
     detail:
-      'With neither flag it lists them. The ids are this computer\'s, from `astera ext list`: `--add` refuses an id that is not here, and `--remove` also takes an id that is still in the stored list. `runtimes get` then says of each whether it is there, the same, different, off, or missing a secret. Nothing is installed there: install it in that computer\'s own Settings or CLI. --add and --remove are refused with 5 inside an agent session (ASTERA_SESSION is set); listing is not.',
+      'With neither flag it lists them. The ids are this computer\'s, from `astera ext list`: `--add` refuses an id that is not here, and `--remove` also takes an id that is still in the stored list. `runtimes get` then says of each whether it is there, the same, different, off, or missing a secret. Nothing is installed there: install it in that computer\'s own Settings or CLI. --add and --remove are refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set); listing is not.',
     flags: [
       ID('<runtimeId|name>', 'the Runtime (from `runtimes list`)'),
       { name: 'add', value: '<ids>', about: 'extension ids to expect there, comma separated' },
@@ -302,7 +302,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-install': {
     summary: 'install a plugin from a folder, from npm or from a package file, after you approve what it asks for',
     detail:
-      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again, and installing it from another place than the installed copy\'s says where that came from, which --yes approves too. An update says what it newly asks for, what it no longer asks for, and a trust level or publisher it changes; it backs up the plugin\'s settings and panel data first, and going back to an older version needs --restore-data or --keep-data. A plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no crash, and until then plugins list says it is being checked; an update that fails its check puts the last copy that passed back by itself, and plugins list says it rolled back, from what and why. One change to a plugin runs at a time: an install while another runs is refused with 6. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows the plugin, its version and the permissions it asks for, and installs nothing until you approve: --yes grants what it asks for, --grant names exactly what to grant (--grant "" grants none). Exits 2 until you approve. A plugin with a host entry runs trusted code on this machine: it can do anything you can, and its permissions limit only what it asks Astera for; a restricted UI plugin (Plugin API 2, only a ui page) starts no program; a themes only plugin runs no code and shows no page. The folder is copied into this profile; installing the same plugin again replaces it and asks again, and installing it from another place than the installed copy\'s says where that came from, which --yes approves too. An update says what it newly asks for, what it no longer asks for, and a trust level or publisher it changes; it backs up the plugin\'s settings and panel data first, and going back to an older version needs --restore-data or --keep-data. A plugin with a host entry is checked: the new copy passes once it has run for 30 seconds with no crash, and until then plugins list says it is being checked; an update that fails its check puts the last copy that passed back by itself, and plugins list says it rolled back, from what and why. One change to a plugin runs at a time: an install while another runs is refused with 6. From npm, your npm fetches the package, or on a computer without Node.js an npm Astera fetches once from registry.npmjs.org; no install script runs, and the version installed is the one shown. From a package file (`plugins pack`), the file is read once and installed as it was shown, by its sha256. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json' },
       { name: 'npm', value: '<package>', about: 'a plugin published on npm: its name, with @version, @tag or a ^ or ~ range if you like' },
@@ -350,7 +350,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-catalog-configure': {
     summary: 'use a catalog of your own instead of the official one: the address of its index and the keys it must be signed with, or go back',
     detail:
-      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with the official catalog, its address and root keys built in; a catalog set here replaces it until --clear. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'The address is an https URL or the absolute path of an index.json on this computer, its signature beside it as index.json.sig. Each key is an Ed25519 public key (base64), named by the id the signature gives; two let a registry rotate its key. Astera ships with the official catalog, its address and root keys built in; a catalog set here replaces it until --clear. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'url', value: '<index>', about: 'the index: an https address, or the absolute path of an index.json' },
       { name: 'key', value: '<id=publicKey>', about: 'the keys the index may be signed with, comma separated' },
@@ -361,7 +361,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-catalog-install': {
     summary: 'install or update a plugin from the catalog: one exact version, the bytes its signed index names, after you approve what it asks for',
     detail:
-      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index (read first when the catalog has none yet, as one just set) and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Downloads the version (the newest this Astera runs, or --version) to this profile, checks its size and sha256 against the verified index (read first when the catalog has none yet, as one just set) and that its package is the one listed (the same id, version and trust level, asking for no more than the index lists), then shows it and installs nothing until you approve: --yes or --grant, or exit 2. A failed download or install keeps the installed version. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'id', value: '<pluginId>', about: 'the plugin (from `plugins catalog`)', required: true },
       { name: 'version', value: '<version>', about: 'an exact version (default: the newest this Astera runs)' },
@@ -374,7 +374,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-rollback': {
     summary: 'go back to an older version of a plugin installed from the catalog, after you approve it and say what happens to its data',
     detail:
-      "Installs the newest older version the catalog offers that this Astera runs and that is not revoked, or --version, the way catalog-install does: shown first, installed only with --yes or --grant, and with --restore-data (put back the data backed up from that version, recommended) or --keep-data (keep today's data, which the older version may not read). Secrets stay as they are, and today's data is backed up first. With auto-update on, the version left is skipped until a newer one. A plugin installed from npm, a folder or a package file goes back with plugins install naming the older version. Exits 2 until you approve. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
+      "Installs the newest older version the catalog offers that this Astera runs and that is not revoked, or --version, the way catalog-install does: shown first, installed only with --yes or --grant, and with --restore-data (put back the data backed up from that version, recommended) or --keep-data (keep today's data, which the older version may not read). Secrets stay as they are, and today's data is backed up first. With auto-update on, the version left is skipped until a newer one. A plugin installed from npm, a folder or a package file goes back with plugins install naming the older version. Exits 2 until you approve. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).",
     flags: [
       ID('<pluginId>', 'the plugin (from `plugins list`)'),
       { name: 'version', value: '<version>', about: 'an exact older version (default: the newest older one)' },
@@ -387,7 +387,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-auto-update': {
     summary: 'let a plugin installed from the catalog update by itself when an update asks for nothing new, or no longer',
     detail:
-      "After each of the Host's own catalog checks, a plugin with auto-update on is updated to the newest compatible version that is not revoked, when it keeps its publisher and trust level and asks for no new permission or network address; otherwise it waits and plugins list says why. Only for a plugin installed from the catalog that is set. Refused with 5 inside an agent session (ASTERA_SESSION is set).",
+      "After each of the Host's own catalog checks, a plugin with auto-update on is updated to the newest compatible version that is not revoked, when it keeps its publisher and trust level and asks for no new permission or network address; otherwise it waits and plugins list says why. Only for a plugin installed from the catalog that is set. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).",
     flags: [ID('<pluginId>', 'the plugin (from `plugins list`)'), { name: 'on', about: 'let it update by itself' }, { name: 'off', about: 'no longer' }]
   },
   'plugins-progress': {
@@ -398,13 +398,13 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-cancel': {
     summary: 'cancel the install or catalog download of a plugin before it is placed',
     detail:
-      'Nothing is installed and the plugin stays as it was. Refused once it is placing the copy. A cancelled auto-update does not install that version again by itself. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Nothing is installed and the plugin stays as it was. Refused once it is placing the copy. A cancelled auto-update does not install that version again by itself. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [ID('<pluginId>', 'the plugin being installed (from `plugins progress`)')]
   },
   'plugins-safe-mode': {
     summary: 'Safe Mode: stop every plugin and start none, or let them run again',
     detail:
-      'On stops every plugin and keeps them all from starting or drawing anything in the app until it is off; off starts the enabled ones again. It is kept in this profile, so a Host that starts with it on starts none. With no Host running it is set in the profile directly, for when the app does not start. Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'On stops every plugin and keeps them all from starting or drawing anything in the app until it is off; off starts the enabled ones again. It is kept in this profile, so a Host that starts with it on starts none. With no Host running it is set in the profile directly, for when the app does not start. Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'on', about: 'turn Safe Mode on' },
       { name: 'off', about: 'turn Safe Mode off' }
@@ -558,7 +558,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-dev': {
     summary: 'install a plugin folder, then install it again each time it changes, with the permissions you approved',
     detail:
-      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed. One that asks for a new permission, capability or trust level is asked about in the console dev runs in (what changed, then Install with these? [y/N]; in --json output the needsApproval event is the question): y installs with the new permissions granted, which become the approval, and anything else leaves it not installed while dev keeps watching; with no console, or --quiet, it waits for you to run dev again. It refuses with 6 to start over an install of the id it did not make, naming where that came from, and takes over a folder install from the folder it watches. One line per event on standard output. However it ends, its install goes and the settings and secrets stay for the next dev of the id: Ctrl+C removes it (waiting at most 10 s for the Host, then saying the install is still there), and the Host removes it when the connection dev holds it by goes for any other reason (Ctrl+C on Windows, a closed terminal, a killed process). Refused with 5 inside an agent session (ASTERA_SESSION is set).',
+      'Shows what the plugin asks for and installs nothing until you approve, as install does: --yes or --grant, or exit 2. Then it watches the folder (not .git or node_modules) and, once a change has settled, checks it as validate does and installs it again with the same grant; an open panel of it takes the new page by itself. A folder with problems is not installed. One that asks for a new permission, capability or trust level is asked about in the console dev runs in (what changed, then Install with these? [y/N]; in --json output the needsApproval event is the question): y installs with the new permissions granted, which become the approval, and anything else leaves it not installed while dev keeps watching; with no console, or --quiet, it waits for you to run dev again. It refuses with 6 to start over an install of the id it did not make, naming where that came from, and takes over a folder install from the folder it watches. One line per event on standard output. However it ends, its install goes and the settings and secrets stay for the next dev of the id: Ctrl+C removes it (waiting at most 10 s for the Host, then saying the install is still there), and the Host removes it when the connection dev holds it by goes for any other reason (Ctrl+C on Windows, a closed terminal, a killed process). Refused with 5 inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set).',
     flags: [
       { name: 'path', value: '<folder>', about: 'the plugin folder, the one with its package.json', required: true },
       { name: 'yes', about: 'approve the permissions the plugin asks for; over an existing install, only what it was granted, refused when it asks for anything new or changes its trust level' },
@@ -584,7 +584,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'plugins-grants': {
     summary: "what a plugin's panels were allowed: the addresses they may reach, the secrets entered for them, and their stored state",
     detail:
-      'Names and addresses only, never a secret value. --revoke-origin takes one address back (the next request to it asks again); --delete-secret deletes one secret entered for the panels. Either is refused inside an agent session (ASTERA_SESSION is set). Removing the plugin takes all of it.',
+      'Names and addresses only, never a secret value. --revoke-origin takes one address back (the next request to it asks again); --delete-secret deletes one secret entered for the panels. Either is refused inside an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set). Removing the plugin takes all of it.',
     flags: [
       ID('<pluginId>', 'the plugin (from `plugins list`)'),
       { name: 'revoke-origin', value: '<origin>', about: 'take back an address its panels may reach' },
@@ -627,7 +627,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'projects-add': {
     summary: 'register a folder of this machine as a project',
     detail:
-      'For the person at this machine, or a script on it: a remote controller cannot, nor an agent session (ASTERA_SESSION is set; refused with 5). The path must be an absolute path to an existing folder that is not a worktree. Adding a folder already registered answers that project.',
+      'For the person at this machine, or a script on it: a remote controller cannot, nor an agent session (ASTERA_SESSION or ASTERA_AGENT_SHELL is set; refused with 5). The path must be an absolute path to an existing folder that is not a worktree. Adding a folder already registered answers that project.',
     flags: [{ name: 'path', value: '<path>', required: true, about: 'the folder to register' }]
   },
   'projects-get': {
@@ -1304,7 +1304,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'chats-answer': {
     summary: 'allow or deny one permission prompt a chat session is waiting on',
     detail:
-      'The session that holds the prompt answers it, whether Astera or the Host writes to it, and the turn goes on. Exactly one of --allow and --deny. A question is not a permission prompt and is refused with 6: answer it in Astera. A prompt that is no longer open is refused with 6 and nothing is answered. A prompt id is per session, so an id open in two sessions needs --session (2 otherwise). It is for a person: run from inside an agent session (where ASTERA_SESSION is set) it is refused with 5. With --request-id a retry is not answered twice.',
+      'The session that holds the prompt answers it, whether Astera or the Host writes to it, and the turn goes on. Exactly one of --allow and --deny. A question is not a permission prompt and is refused with 6: answer it in Astera. A prompt that is no longer open is refused with 6 and nothing is answered. A prompt id is per session, so an id open in two sessions needs --session (2 otherwise). It is for a person: run from inside an agent session (where ASTERA_SESSION or ASTERA_AGENT_SHELL is set) it is refused with 5. With --request-id a retry is not answered twice.',
     flags: [
       ID('<promptId>', 'the prompt to answer (from `chats pending`)'),
       { name: 'allow', about: 'let the tool run' },

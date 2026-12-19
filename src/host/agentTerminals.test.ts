@@ -780,7 +780,7 @@ describe('agent terminals: refusals', () => {
     const gemini = await errorOf(m.create({ agentId: GEMINI.id, cwd }, { callerBoxed: false }))
     expect(gemini.code).toBe('UNSUPPORTED_AGENT')
     expect(gemini.message).toContain('Gemini CLI')
-    expect(gemini.message).toContain('only Copilot CLI, OpenCode, Google Antigravity, DeepSeek Harness, Grok Build, Kimi Code, Qwen Code and Pi do')
+    expect(gemini.message).toContain('only Copilot CLI, OpenCode, Google Antigravity, DeepSeek Harness, Hermes Agent, Grok Build, Kimi Code, Qwen Code and Pi do')
     // A registration whose command is no longer the preset's program is a custom agent, which keeps the chat
     expect((await errorOf(m.create({ agentId: 'ext_0000f00d', cwd }, { callerBoxed: false }))).code).toBe('UNSUPPORTED_AGENT')
     const missing = path.join(cwd, 'gone')

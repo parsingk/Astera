@@ -35,7 +35,7 @@ const agentRefusal = (cmd: string): HostCommandResult => ({
   ok: false,
   error: {
     code: 'PERMISSION_DENIED',
-    message: `astera ${cmd.replace('-', ' ')} is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set)`
+    message: `astera ${cmd.replace('-', ' ')} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)`
   }
 })
 

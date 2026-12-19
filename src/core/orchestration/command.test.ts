@@ -11764,7 +11764,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
       expect(r.status).toBe(200)
       const rows = r.body as Array<{ agentId: string; instances: unknown[] }>
       expect(rows.map((x) => x.agentId)).toEqual([
-        'claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'custom.ext_00c0ffee'
+        'claude', 'codex', 'google-antigravity', 'deepseek-harness', 'hermes-agent', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'custom.ext_00c0ffee'
       ])
       // makeDeps' one account is a Codex account
       expect(rows[1].instances).toEqual([{ kind: 'account', provider: 'codex', accountIds: ['acc1'] }])
@@ -12012,7 +12012,7 @@ describe('agents-list, agents-inspect and agents-doctor (universal agents Task 6
         expect(r.status).toBe(200)
         const m = r.body as Matrix
         // Every row of agents-list is a coordinator and a worker, none left out
-        expect(m.pairs).toHaveLength(12 * 12)
+        expect(m.pairs).toHaveLength(13 * 13)
         // makeDeps' one account is a Codex account: claude has none, and its pairs say so
         expect(pair(m, 'claude', 'codex')).toMatchObject({ status: 'blocked', reason: expect.stringMatching(/^coordinator: AUTH_REQUIRED/) })
         // Antigravity coordinates from its terminal session: its pair follows the worker side, and release step 3's real

@@ -1417,6 +1417,21 @@ describe('callHost — 명령 하나를 Host 에 묻는다', () => {
     }
   })
 
+  // Hermes's shell (spec 2026-12-19 decision 7): a call from it names no session, so it says it comes from an agent's shell,
+  // and the Host refuses it what only a person may do; a call that names a session needs no mark
+  it('says a call comes from an agent shell only when it is handed that and names no session', () => {
+    const sentWith = (o: { sessionId: string; agentShell?: boolean; token?: string }): ClientMessage => {
+      const f = fakeConn()
+      void callHost({ conn: f.conn, cmd: 'projects-add', args: {}, timeoutMs: 1000, ...o })
+      return f.sent[0]
+    }
+    expect(sentWith({ sessionId: '', agentShell: true })).toMatchObject({ agentShell: true })
+    expect('agentShell' in sentWith({ sessionId: 's', agentShell: true })).toBe(false)
+    expect('agentShell' in sentWith({ sessionId: '', agentShell: true, token: 'T'.repeat(43) })).toBe(false)
+    expect('agentShell' in sentWith({ sessionId: '' })).toBe(false)
+    expect('agentShell' in sentWith({ sessionId: '', agentShell: false })).toBe(false)
+  })
+
   // 답은 자기 call 을 이름으로 부른다 — 남의 것을 자기 답으로 읽으면 안 된다.
   it('다른 call 의 답은 자기 답이 아니다', async () => {
     const f = fakeConn()
@@ -1835,10 +1850,11 @@ describe('run.ts — host commands hear --no-keepalive (stage 4 T6)', () => {
 // Final review F6: what a paired Runtime is told about this CLI and whether `runtimes expect` edits are refused read one
 // signal, so the CLI takes callerSandboxed.ts's `inAgentSession` rather than a copy that could drift from it.
 describe('run.ts — one inAgentSession', () => {
-  it('imports inAgentSession from callerSandboxed.ts and keeps no copy of its own', () => {
+  // agentShellOf is inAgentSession and the mark of an agent's shell with no session (Hermes, spec 2026-12-19 decision 7)
+  it('imports agentShellOf from callerSandboxed.ts and keeps no copy of its own', () => {
     const src = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'run.ts'), 'utf8')
-    expect(src).toMatch(/import \{[^}]*\binAgentSession\b[^}]*\} from '\.\/callerSandboxed'/)
-    expect(src).not.toMatch(/const inAgentSession\s*=/)
-    expect(src).toMatch(/agent: inAgentSession\(process\.env\)/)
+    expect(src).toMatch(/import \{[^}]*\bagentShellOf\b[^}]*\} from '\.\/callerSandboxed'/)
+    expect(src).not.toMatch(/const (inAgentSession|agentShellOf)\s*=/)
+    expect(src).toMatch(/agent: agentShellOf\(process\.env\)/)
   })
 })

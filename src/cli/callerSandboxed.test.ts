@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
-import { askCallerSandboxed, hostSaysSandboxed } from './callerSandboxed'
+import { agentShellOf, askCallerSandboxed, hostSaysSandboxed, inAgentSession } from './callerSandboxed'
 import type { connectHost } from '../core/host/connect'
 import type { HostMessage } from '../core/host/protocol'
 
@@ -73,5 +73,19 @@ describe('askCallerSandboxed (remote governance design §7.4)', () => {
     expect(await hostSaysSandboxed({ env, platform: process.platform, home: os.homedir(), version: '1.4.8', connect: h.connect })).toBeNull()
     expect(await ask(env, h.connect)).toBe(true)
     expect(h.sent).toEqual([])
+  })
+})
+
+// Hermes's shell carries no session of Astera's, only ASTERA_AGENT_SHELL (spec 2026-12-19 decision 7): what only a person may
+// run is refused there as in a session, and nothing else reads it as a session
+describe('agentShellOf', () => {
+  it('is an agent session or an agent shell', () => {
+    expect(agentShellOf({ ASTERA_SESSION: 'ses_1' })).toBe(true)
+    expect(agentShellOf({ ASTERA_GATEWAY_TOKEN: 't' })).toBe(true)
+    expect(agentShellOf({ ASTERA_AGENT_SHELL: '1' })).toBe(true)
+    expect(agentShellOf({ ASTERA_AGENT_SHELL: '0' })).toBe(false)
+    expect(agentShellOf({ ASTERA_AGENT_SHELL: '' })).toBe(false)
+    expect(agentShellOf({})).toBe(false)
+    expect(inAgentSession({ ASTERA_AGENT_SHELL: '1' })).toBe(false)
   })
 })

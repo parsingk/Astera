@@ -1016,6 +1016,28 @@ describe('state for a controller (remote runtime design §3.6)', () => {
   })
 })
 
+// Hermes's shell (spec 2026-12-19 decision 7): its CLI names no session, and says it is an agent's shell; the Host refuses it
+// what it refuses a session's shell, and answers it the rest
+describe('an agent shell with no session', () => {
+  const shell = { role: 'cli' as const, agentShell: true as const, toOthers: () => {} }
+  it('is refused pairing, adding a project and changing the shared extensions, and answered what it may read', async () => {
+    const seen: { agentRefusal?: string }[] = []
+    const extensions = { command: async (a: { agentRefusal?: string }) => (seen.push(a), { status: 200, body: { ok: true } }) }
+    const orch = orchOver({ controllers: createControllerRegistry(), extensions })
+    for (const cmd of ['pair-create', 'projects-add']) {
+      const r = await orch.call({ cmd, args: { permission: 'read-only', path: dir }, sessionId: '', from: shell })
+      expect(r, cmd).toEqual({ status: 403, body: { error: `${cmd} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)` } })
+    }
+    await orch.call({ cmd: 'extensions-sync', args: {}, sessionId: '', from: shell })
+    expect(seen[0].agentRefusal).toMatch(/not an agent session/)
+    expect((await orch.call({ cmd: 'extensions-list', args: {}, sessionId: '', from: shell })).status).toBe(200)
+  })
+  it('is only a mark of a CLI: an app that carried it is the app', async () => {
+    const r = await orchOver({ controllers: createControllerRegistry() }).call({ cmd: 'pair-create', args: { permission: 'read-only' }, sessionId: '', from: { role: 'app', agentShell: true, toOthers: () => {} } })
+    expect(r.status).toBe(200)
+  })
+})
+
 describe('projects-add (remote runtime N5)', () => {
   const cli = { role: 'cli' as const, toOthers: () => {} }
   it('registers an existing folder once, and answers the same project the second time', async () => {
@@ -1078,6 +1100,16 @@ describe('plugins (plugin runtime design P5)', () => {
     const r = await withPlugins().call({ cmd: 'plugins-install', args: { path: await pluginFolder(), grant: [] }, sessionId: 'sess_1', from: cli })
     expect(r.status).toBe(403)
     expect((r.body as { error: string }).error).toMatch(/not an agent session/)
+  })
+
+  // Hermes's shell (spec 2026-12-19 decision 7): no session, only the mark
+  it('refuses an install to an agent’s shell that says so with no session, and lists to it', async () => {
+    const shell = { ...cli, agentShell: true as const }
+    const orch = withPlugins()
+    const r = await orch.call({ cmd: 'plugins-install', args: { path: await pluginFolder(), grant: [] }, sessionId: '', from: shell })
+    expect(r.status).toBe(403)
+    expect((r.body as { error: string }).error).toMatch(/not an agent session \(an Astera agent session or agent shell\)/)
+    expect((await orch.call({ cmd: 'plugins-list', args: {}, sessionId: '', from: shell })).status).toBe(200)
   })
 
   it('answers 501 on a Host with no plugin manager', async () => {

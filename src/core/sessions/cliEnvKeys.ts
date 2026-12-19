@@ -36,8 +36,14 @@ export const MANAGED_ENV_KEYS = [
   // Where, on Windows, an agy session's statusLine finds its capture script and the node that runs it (S5b Task 11 fix B):
   // Astera's own as the status file is, so no session inherits them
   'ASTERA_AGY_CAPTURE',
-  'ASTERA_AGY_NODE_DIR'
+  'ASTERA_AGY_NODE_DIR',
+  // That a shell is an agent's to which Astera hands no session (Hermes, spec 2026-12-19 decision 7): the CLI and the Host
+  // refuse what only a person may run, as they do in a session's
+  'ASTERA_AGENT_SHELL'
 ] as const
+
+/** The mark of an agent's shell that carries no Astera session (MANAGED_ENV_KEYS above). */
+export const AGENT_SHELL_ENV = 'ASTERA_AGENT_SHELL'
 
 /**
  * What a Claude Code session sets to describe *itself*, cleared for the same reason as the list above

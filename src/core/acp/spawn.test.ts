@@ -19,6 +19,12 @@ describe('agentChildEnv', () => {
     expect(env).toEqual({ PATH: 'C:/bin', NoDefaultCurrentDirectoryInExePath: '1', NO_BROWSER: 'true' })
     expect(agentChildEnv({ PATH: '/bin' }, 'darwin')).not.toHaveProperty('NoDefaultCurrentDirectoryInExePath')
   })
+  // Hermes's shell gets this mark from Astera alone (spec 2026-12-19 decision 7): one inherited is never passed on
+  it('leaves out an agent-shell mark it inherits, and the session it would carry', () => {
+    expect(agentChildEnv({ PATH: '/bin', ASTERA_AGENT_SHELL: '1' }, 'linux')).toEqual({ PATH: '/bin', NO_BROWSER: 'true' })
+    expect(agentChildEnv({ PATH: '/bin', ASTERA_AGENT_SHELL: '0', ASTERA_SESSION: 's', ASTERA_GATEWAY_TOKEN: 't' }, 'linux')).toEqual({ PATH: '/bin', NO_BROWSER: 'true' })
+    expect(MANAGED_ENV_KEYS).toContain('ASTERA_AGENT_SHELL')
+  })
   it('leaves out what has Copilot approve by itself', () => {
     expect(agentChildEnv({ PATH: '/bin', COPILOT_ALLOW_ALL: 'true', COPILOT_ASSISTED_APPROVAL: 'true', COPILOT_HOME: '/c' }, 'linux')).toEqual({ PATH: '/bin', COPILOT_HOME: '/c', NO_BROWSER: 'true' })
   })
@@ -54,6 +60,13 @@ describe('resolveAgentCommand', () => {
       exists: (p) => p === 'C:/Users/x/AppData/Roaming/npm/gemini.cmd'
     })
     expect(r).toEqual({ ok: true, file: 'cmd.exe', args: ['/d', '/c', 'call', 'C:/Users/x/AppData/Roaming/npm/gemini.cmd'] })
+  })
+  // Hermes's shell commands run with what Hermes has (spec 2026-12-19 decisions 4 and 7): no session of Astera's, only the mark
+  it('starts Hermes with the agent-shell mark, on Windows and elsewhere', async () => {
+    const reg = { command: 'hermes', preset: 'hermes' as const, ...accountFields('hermes', '/h/.hermes/profiles/astera-w') }
+    expect(await resolveAgentCommand(reg, 'linux', noEnsure)).toEqual({ ok: true, file: 'hermes', args: ['acp'], env: { ASTERA_AGENT_SHELL: '1' } })
+    expect(await resolveAgentCommand(reg, 'win32', { ...noEnsure, resolve: () => 'C:/h/bin/hermes.exe' })).toEqual({ ok: true, file: 'C:/h/bin/hermes.exe', args: ['acp'], env: { ASTERA_AGENT_SHELL: '1' } })
+    expect(await resolveAgentCommand({ command: 'gemini', args: ['--acp'] }, 'linux', noEnsure)).not.toHaveProperty('env')
   })
   it('starts a Copilot account nobody signed in to so that it says so', async () => {
     const reg = { command: 'copilot', preset: 'copilot' as const, ...accountFields('copilot', '/no/such/copilot-home') }

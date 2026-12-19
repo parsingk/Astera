@@ -267,7 +267,7 @@ describe('approvalMessage', () => {
   // Final review m6: inside an agent session the approval is refused, so the message says who can give it.
   it('tells an agent session that a person installs it', () => {
     expect(approvalMessage(INSPECTION, { agent: true })).toBe(
-      `Jira 1.0.0 (@acme/astera-jira) asks for: jobs.read, jobs.create. ${PLUGIN_TRUST_WARNING} Installing it is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set): ask them to run astera plugins install with --yes.`
+      `Jira 1.0.0 (@acme/astera-jira) asks for: jobs.read, jobs.create. ${PLUGIN_TRUST_WARNING} Installing it is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell): ask them to run astera plugins install with --yes.`
     )
   })
 

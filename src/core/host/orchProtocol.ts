@@ -121,6 +121,10 @@ export interface OrchCaller {
   /** The call carried a live workload token, so `sessionId` is the session that token was minted for and no claim of the
    *  caller's. Set by the Host's connection layer alone, never by anything the caller sent. */
   byToken?: true
+  /** Only on role `cli`: the call said it comes from an agent's shell that carries no Astera session (Hermes, spec 2026-12-19
+   *  decision 7), so what only a person may do is refused it as in a session's shell. A claim that can only cost its caller,
+   *  so the Host takes it as sent. */
+  agentShell?: true
   /** The HTTP caller's address an `mcp` socket's hello named, already cleaned (MCP HTTP design §5). Only
    *  on role `mcp`, and only over HTTP. */
   remote?: string

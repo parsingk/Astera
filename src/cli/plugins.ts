@@ -54,7 +54,7 @@ export function approvalMessage(inspection: Record<string, unknown>, o: { agent?
   const changed = change ? changeWords(change, inspection, installed?.version) : ''
   const deltas = change ? deltaReasons(change).length > 0 : false
   const how = o.agent
-    ? ' Installing it is for a person at their own shell or in the Astera app, not an agent session (ASTERA_SESSION is set): ask them to run astera plugins install with --yes.'
+    ? ' Installing it is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell): ask them to run astera plugins install with --yes.'
     : !change
       ? ' Approve with --yes, or name what to grant with --grant <list>.'
       : (deltas

@@ -781,7 +781,9 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           if (!greetedSockets.has(socket)) return
           const client = mcpClients.get(socket)
           const remote = mcpRemotes.get(socket)
-          const from = orchCaller({ role: outwardRole(socket), socket, socketNo, client, remote })
+          const caller = orchCaller({ role: outwardRole(socket), socket, socketNo, client, remote })
+          // A CLI in an agent's shell with no session says so (cli/run.ts callHost); nobody else's mark counts
+          const from = caller.role === 'cli' && (m as { agentShell?: unknown }).agentShell === true ? { ...caller, agentShell: true as const } : caller
           // A token names the session, not the `session` field, which any process on the pipe can write. A Host with no
           // token table cannot vouch for one, so it refuses it too.
           let sessionId = m.session ?? ''
