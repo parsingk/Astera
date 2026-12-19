@@ -81,7 +81,7 @@ import { PtyRegistry } from './registry'
 import { createConhostReaper, reapWindowsConsoleHosts } from './conhostReaper'
 import { createRemoteSessions, type RemoteSessions } from './remoteSessions'
 import { createChatTools } from './chatTools'
-import { asteraMcpServer } from '../core/acp/mcpServer'
+import { asteraMcpServer, asteraShuttleWarm } from '../core/acp/mcpServer'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -939,7 +939,20 @@ async function main(): Promise<void> {
         entry: (id, token) =>
           asteraMcpServer({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec, sessionId: id, token, profileDir }),
         register: (t, id, f) => mcpGateway.registerSession(t, id, f),
-        forget: (id) => mcpGateway.forgetSession(id)
+        forget: (id) => mcpGateway.forgetSession(id),
+        // Its help printed and nothing else; ended if it has not gone in 30 s
+        warm: () => {
+          const w = asteraShuttleWarm({ platform: process.platform, shuttlePath: spawner.orchEnvNow()?.cliPath ?? null, comSpec: process.env.ComSpec })
+          if (w === null) return
+          try {
+            const child = childProcess.spawn(w.command, w.args, { stdio: 'ignore', windowsHide: true })
+            child.on('error', () => {})
+            const timer = setTimeout(() => child.kill(), 30_000)
+            child.on('exit', () => clearTimeout(timer))
+          } catch (e) {
+            log.write(`chat tools: not warmed: ${String(e)}`)
+          }
+        }
       })
     : undefined
   acpSessions = createAcpSessionManager({

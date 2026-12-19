@@ -1065,6 +1065,8 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     if (disposed) throw new Error('the Host is shutting down')
     // A new token for this generation: the one before it was dropped with its process
     const servers = d.chatTools?.hand(s.id, s.rec.cwd) ?? []
+    // An agent that gives them only seconds to answer has them warmed as it starts (dialect mcpConnectMs)
+    if (servers.length > 0 && dialectOf(presetOf(p.registration))?.mcpConnectMs !== undefined) d.chatTools?.warm?.()
     let proc: ProcLike
     try {
       // Its end seen here too: after an open that failed there is no connection to ask

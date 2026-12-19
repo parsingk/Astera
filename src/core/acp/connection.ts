@@ -152,7 +152,7 @@ export interface AcpConnection {
   /** session/set_mode: a timeout (`timeouts.configMs`) or the agent's error rejects and leaves the connection open. */
   setMode(modeId: string): Promise<void>
   /** Sends session/cancel and answers every open permission request cancelled at once; 'confirmed' when the prompt's
-   *  response arrives within CANCEL_WAIT_MS, else 'unconfirmed'. Kills nothing. With no turn running it sends nothing,
+   *  response arrives within CANCEL_WAIT_MS (or the dialect's cancelMs), else 'unconfirmed'. Kills nothing. With no turn running it sends nothing,
    *  still answers the open permission requests, and is 'confirmed' at once. */
   cancel(): Promise<'confirmed' | 'unconfirmed'>
   setConfigOption(configId: string, value: string | boolean): Promise<AcpConfigOption[]>
@@ -693,7 +693,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         for (const answer of [...open]) answer({ outcome: 'cancelled' }, 'cancelled')
         if (running === null) return 'confirmed'
         let timer: ReturnType<typeof setTimeout> | undefined
-        const how = await Promise.race([running, new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), a.timeouts?.cancelMs ?? CANCEL_WAIT_MS)))])
+        const how = await Promise.race([running, new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), a.timeouts?.cancelMs ?? dialect?.cancelMs ?? CANCEL_WAIT_MS)))])
         clearTimeout(timer)
         return how === 'answered' ? 'confirmed' : 'unconfirmed'
       },

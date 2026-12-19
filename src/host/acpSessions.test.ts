@@ -2729,6 +2729,56 @@ describe('a new chat session on a past conversation', () => {
       const other = await asking.m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
       await until(() => kinds(other.id).includes('session.ready'))
     })
+    // Its gateway is in its tree and every Hermes window of the root shares it (measured 2026-12-19): a stop between turns
+    // closes its input and lets it end, as its dialect says, instead of ending the tree. The app check found the Host's
+    // own handle dropped the way to close the input, so every close ended the gateway
+    it('a stop between turns closes its input and lets it end, without ending its tree', async () => {
+      const h = hermesRegistered('approvals:\n  mode: smart\n')
+      const calls: string[] = []
+      const spawn: ProcFactory = (file, args, opts) => {
+        const p = h.spawn(file, args, opts)
+        return {
+          get pid() {
+            return p.pid
+          },
+          onLine: (cb) => p.onLine(cb),
+          onExit: (cb) => p.onExit(cb),
+          write: (line, by) => p.write(line, by),
+          kill: () => {
+            calls.push('kill')
+            p.kill()
+          },
+          endInput: () => {
+            calls.push('endInput')
+            p.endInput?.()
+          }
+        }
+      }
+      const { m } = managerOf([h.reg], { checkVersion: async () => null, spawn, launch: h.launch })
+      const row = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      await m.stop(row.id)
+      // Past the dialect's grace: a tree still there would be killed by now
+      await new Promise((r) => setTimeout(r, 2_500))
+      expect(calls).toEqual(['endInput'])
+    })
+    // It gives a chat's MCP servers 5 s to answer, and the Astera tools' first start took longer while it started on the same
+    // disk (measured 2026-12-19): they are warmed as it starts, and not for an agent that waits for them
+    it('warms the Astera tools as it starts, and another agent does not', async () => {
+      const ENTRY = { name: 'astera' as const, command: 'astera', args: ['mcp', 'serve'], env: [] }
+      const warmed: string[] = []
+      const tools = { hand: () => [ENTRY], drop: () => {}, warm: () => void warmed.push('warm') }
+      const h = hermesRegistered('approvals:\n  mode: smart\n')
+      const { m } = managerOf([h.reg], { checkVersion: async () => null, spawn: h.spawn, launch: h.launch, chatTools: tools })
+      const row = await m.create({ agentId: AGENT_ID, cwd, bypassPermissions: false }, { callerBoxed: false })
+      await until(() => kinds(row.id).includes('session.ready'))
+      expect(warmed).toEqual(['warm'])
+      const { reg } = registered({ turns: [] })
+      const other = managerOf([reg], { chatTools: tools })
+      const o = await other.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
+      await until(() => kinds(o.id).includes('session.ready'))
+      expect(warmed).toEqual(['warm'])
+    })
     // Hermes with no provider says so in its turn's own words and then fails the turn (measured on 1.0.7, dialect.ts): the
     // chat says it needs the account's sign-in tab, until the next turn starts
     it('a turn Hermes fails for having no provider says so in the facts, until the next turn starts', async () => {

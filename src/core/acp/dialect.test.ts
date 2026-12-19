@@ -232,4 +232,10 @@ describe('the Hermes Agent dialect', () => {
     expect(hermes.openMs).toBe(180_000)
     expect(hermes.closeGraceMs).toBeGreaterThan(0)
   })
+  it('waits for a cancel well past the 3 s it takes when idle', () => {
+    expect(hermes.cancelMs).toBe(15_000)
+  })
+  it('says it gives a chat its MCP servers 5 s to answer', () => {
+    expect(hermes.mcpConnectMs).toBe(5_000)
+  })
 })

@@ -36,3 +36,12 @@ export function asteraMcpServer(a: {
   if (!path.posix.isAbsolute(shuttlePath)) return null
   return { name: 'astera', command: shuttlePath, args: ['mcp', 'serve'], env }
 }
+
+/** The shuttle run once for its help, which reads no Host: for an agent that gives a chat's MCP servers only seconds to answer
+ *  (a dialect's mcpConnectMs), run as it starts so the shuttle's first answer is not a cold start (measured 2026-12-19: over
+ *  5 s while Hermes started on the same disk, 0.24 s once warm). Null where asteraMcpServer would refuse the shuttle. */
+export function asteraShuttleWarm(a: { platform: NodeJS.Platform; shuttlePath: string | null; comSpec: string | undefined }): { command: string; args: string[] } | null {
+  const entry = asteraMcpServer({ ...a, sessionId: '', token: '', profileDir: '' })
+  if (entry === null) return null
+  return { command: entry.command, args: [...entry.args.slice(0, -2), '--help'] }
+}

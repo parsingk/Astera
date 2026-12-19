@@ -43,6 +43,11 @@ export interface AcpDialect {
   /** How long a dispose with no turn running gives the agent to end by itself once its input is closed, before its tree is
    *  killed: for one whose tree holds what other windows of it share (Hermes's gateway). */
   closeGraceMs?: number
+  /** How long a cancel waits for the turn's answer, for an agent slower to answer one than CANCEL_WAIT_MS allows. */
+  cancelMs?: number
+  /** How long the agent gives a chat's MCP servers to answer before it goes on without them, for one that gives them only
+   *  seconds (Hermes, fixed in it): the Host warms the Astera tools as it starts (chatTools.ts warm). */
+  mcpConnectMs?: number
 }
 
 const COPILOT_MODE = 'https://agentclientprotocol.com/protocol/session-modes#'
@@ -213,7 +218,12 @@ const DIALECTS: Partial<Record<PresetKey, AcpDialect>> = {
     openMs: 180_000,
     // Its gateway is in its tree and every Hermes window of the root shares it; it ends in under half a second once its input
     // closes (measured), and the Host waits EXIT_WAIT_MS (5 s) for the end
-    closeGraceMs: 2_000
+    closeGraceMs: 2_000,
+    // It answers a cancel about 3 s after it when idle and past 5 s while busy (measured): a cancel not answered in time ends
+    // its tree, the gateway every Hermes window of the root shares with it
+    cancelMs: 15_000,
+    // Its chat MCP servers get connect_timeout=5 (gateway/session_local_mcp.py), and it goes on without one that misses it
+    mcpConnectMs: 5_000
   }
 }
 

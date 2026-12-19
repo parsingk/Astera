@@ -13,6 +13,8 @@ export interface ChatToolsPort {
   drop(sessionId: string): void
   /** Whether a chat can be handed the tools at all (a shuttle path exists): nothing is minted or registered to ask. */
   available?(): boolean
+  /** Runs the tools once so their first answer to the agent is not a cold start (a dialect's mcpConnectMs). Never throws. */
+  warm?(): void
 }
 
 export function createChatTools(d: {
@@ -20,6 +22,7 @@ export function createChatTools(d: {
   register(token: string, sessionId: string, folder: string): void
   forget(sessionId: string): void
   mint?: () => string
+  warm?: () => void
 }): ChatToolsPort {
   const mint = d.mint ?? (() => randomBytes(32).toString('base64url'))
   return {
@@ -34,6 +37,7 @@ export function createChatTools(d: {
       return [entry]
     },
     drop: (sessionId) => d.forget(sessionId),
-    available: () => d.entry('acp_000000000000', 'probe') !== null
+    available: () => d.entry('acp_000000000000', 'probe') !== null,
+    ...(d.warm ? { warm: d.warm } : {})
   }
 }

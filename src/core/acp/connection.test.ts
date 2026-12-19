@@ -375,6 +375,20 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(alive(proc.pid)).toBe(true)
   })
 
+  // Hermes answers a cancel about 3 s after it when idle and past 5 s when busy (measured 2026-12-19): its dialect says how
+  // long a cancel is waited for, as it says how long an open is
+  it("cancel waits as long as the agent's dialect says when no timeout is given", async () => {
+    const { c, updates } = await start(
+      { turns: [[{ update: text('working') }, { waitCancel: true, ignore: true }, { sleepMs: 1_500 }, { stop: 'end_turn' }]] },
+      { dialect: { held: [], withheldCommands: [], cancelMs: 200 } }
+    )
+    void c.prompt('go').catch(() => {})
+    await until(() => (updates.length > 0 ? true : undefined))
+    const at = Date.now()
+    expect(await bounded(c.cancel())).toBe('unconfirmed')
+    expect(Date.now() - at).toBeLessThan(1_000)
+  })
+
   it('the process exiting mid-turn rejects the turn as exited and calls onEnd once', async () => {
     const { c, ends, updates } = await start({ turns: [[{ update: text('partial') }, { exit: 3 }]] })
     const f = await failureOf(c.prompt('go'))

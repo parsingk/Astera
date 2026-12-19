@@ -46,7 +46,8 @@ export function killOnce(p: ProcLike): ProcLike {
  *  marked `endNotSeen` (a kill that could not be delivered, nodeProcFactory) is handed on to the listener but does not
  *  settle `exited`: the process may still be running. `hasExited` says the same at once, for a record made with no await
  *  before it (a driver closing its own Dispatch, fix round 2). The listener is registered on `p` at once, before anything
- *  else can take the only place a ProcLike has for it. An oversize report (S5) is passed through when `p` has one. */
+ *  else can take the only place a ProcLike has for it. An oversize report (S5) and the way to close its input (a dialect's
+ *  close grace) are passed through when `p` has them. */
 export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void>; hasExited: () => boolean } {
   let seen: () => void = () => {}
   const exited = new Promise<void>((r) => (seen = r))
@@ -72,7 +73,8 @@ export function watchExit(p: ProcLike): { proc: ProcLike; exited: Promise<void>;
       },
       write: (line, by) => p.write(line, by),
       kill: () => p.kill(),
-      ...(p.onOversize ? { onOversize: (cb: (chars: number) => void) => p.onOversize?.(cb) } : {})
+      ...(p.onOversize ? { onOversize: (cb: (chars: number) => void) => p.onOversize?.(cb) } : {}),
+      ...(p.endInput ? { endInput: () => p.endInput?.() } : {})
     }
   }
 }
