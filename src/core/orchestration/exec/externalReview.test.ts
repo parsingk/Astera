@@ -30,6 +30,7 @@ import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import type { ModelBinding, ModelProfile, ModelProfileStore, ModelProfilesPort } from '../../modelProfiles/types'
 import { DIFFERENT_MODEL_ADVICE, DIFFERENT_MODEL_REFUSAL } from '../reviewer'
 import { launchRefusalNextSteps } from '../../agents/trustView'
+import { declaredAgentsOf, setDeclaredAgents } from '../../agents/declared'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../acp/__fixtures__/fakeAgent.mjs')
@@ -654,6 +655,24 @@ describe('createReviewStarter with an external reviewer', () => {
     expect(h.gateText()).toContain('the external reviewer Fake Agent did not finish in ')
     expect(h.gateText()).toContain(' minutes.')
     await gone(h.pid())
+  })
+
+  // Provider plugin SDK §8: Safe Mode ends the work of a plugin's agent at once, a review included, and says why
+  it('a declared reviewer whose plugin Safe Mode stops mid-turn makes a Gate saying so, and the process is gone', async () => {
+    const plugin = { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['reviewer'], acp: { args: ['acp'] } }] } }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin] }))
+    try {
+      const h = rig({ mode: 'hang-prompt', reviewer: { plugin: '@acme/mock-agents:mock' } })
+      const running = h.run()
+      await until(() => h.prompts().length > 0, 'the prompt to arrive')
+      setDeclaredAgents(declaredAgentsOf({ plugins: [plugin], safeMode: true }))
+      await running
+      expect(h.task().status).toBe('blocked')
+      expect(h.gateText()).toContain('the external reviewer Fake Agent was stopped: Astera is in Safe Mode, which runs no plugin')
+      await gone(h.pid())
+    } finally {
+      setDeclaredAgents({ agents: [], plugins: [], read: false })
+    }
   })
 
   it('an agent that exits mid-turn makes a Gate with its exit code and stderr tail', async () => {

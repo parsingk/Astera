@@ -39,7 +39,7 @@ import { checkAgentVersion } from '../../acp/version'
 import { isSamePath } from '../../files/tree'
 import type { ProcLike } from '../../sessions/proc'
 import { canWork, presetOf } from '../../settings/externalReviewers'
-import { declaredAgentOf } from '../../agents/declared'
+import { declaredAgentOf, declaredStopOf } from '../../agents/declared'
 import type { AgentPermissionMode } from '../../types'
 import { endedUnproven, gateOrFail, workSandboxed, type OrchState } from '../state'
 import type { Dispatch } from '../types'
@@ -257,6 +257,8 @@ export function createExternalWorks(c: {
     let poll: ReturnType<typeof setInterval> | undefined
     let stopped = false
     let timedOut = false
+    /** Why its plugin ended the work under it (a revocation, Safe Mode: provider plugin SDK §8) */
+    let stoppedFor: string | undefined
     /** Ends a wait for the folder at once (folderFree) */
     let wake: (() => void) | undefined
 
@@ -346,6 +348,7 @@ export function createExternalWorks(c: {
     }
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external agent ${name} did not finish in ${Math.max(1, Math.round(budgetMs / 60_000))} minutes.`
+      if (stoppedFor !== undefined) return `the external agent ${name} was stopped: ${stoppedFor}`
       if (e instanceof AcpFailure) {
         return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
@@ -571,9 +574,14 @@ export function createExternalWorks(c: {
         return await fail(`the external agent ${name} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       }
       startClock()
-      // A Run stopped, a worker-stop or a reset closes the Dispatch: the work ends without a record
+      // A Run stopped, a worker-stop or a reset closes the Dispatch: the work ends without a record. A declared agent's
+      // plugin revoked or put to sleep by Safe Mode ends it at once, and the Gate says why (provider plugin SDK §8)
       poll = setInterval(() => {
-        if (!isOpenIn(c.getState(), d.id)) abort(d.id, true)
+        if (!isOpenIn(c.getState(), d.id)) return abort(d.id, true)
+        const why = declaredStopOf(agent.plugin)
+        if (why === null) return
+        stoppedFor = why
+        stop()
       }, ext.pollMs ?? EXTERNAL_OPEN_POLL_MS)
 
       session = await openAcpSession({

@@ -26,6 +26,7 @@ import { agentDialectOf } from '../../acp/dialect'
 import { JSONRPC_LINE_MAX_CHARS } from '../../acp/jsonRpc'
 import { redactAgentText } from '../../acp/shared'
 import { signInStep } from '../../agents/agentAccount'
+import { declaredStopOf } from '../../agents/declared'
 import { applyRegistrationEnv } from '../../agents/registrationEnv'
 import { agentChildEnv, resolveAgentCommand } from '../../acp/spawn'
 import { checkAgentVersion } from '../../acp/version'
@@ -203,6 +204,8 @@ export function createExternalReviews(c: {
     let poll: ReturnType<typeof setInterval> | undefined
     let stopped = false
     let timedOut = false
+    /** Why its plugin ended the review under it (a revocation, Safe Mode: provider plugin SDK §8) */
+    let stoppedFor: string | undefined
     /** Set by the poll when it ends the run because the Task left `reviewing` while this Dispatch was open. */
     let movedAway = false
 
@@ -282,6 +285,7 @@ export function createExternalReviews(c: {
     }
     const reasonOf = (e: unknown): string => {
       if (timedOut) return `the external reviewer ${name} did not finish in ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes.`
+      if (stoppedFor !== undefined) return `the external reviewer ${name} was stopped: ${stoppedFor}`
       if (e instanceof AcpFailure) {
         return acpReason(e) + codeSuffix(e.kind === 'exited' && proc !== undefined && proc.pid === 0 ? { kind: 'not-found' } : e)
       }
@@ -417,7 +421,13 @@ export function createExternalReviews(c: {
       // refused and then gate the Task they moved: that ends the review as silently as a closed Dispatch (final fix wave A4)
       poll = setInterval(() => {
         const s = c.getState()
-        if (live(s)) return
+        if (live(s)) {
+          // A declared reviewer's plugin revoked or put to sleep by Safe Mode ends the review at once (provider plugin SDK §8)
+          const why = declaredStopOf(reviewer.plugin)
+          if (why === null) return
+          stoppedFor = why
+          return stop()
+        }
         // Open but its Task moved: the end closes the Dispatch (follow-up R1). Closed: nothing is recorded.
         if (isOpenIn(s, d.id)) movedAway = true
         abort(d.id, false)

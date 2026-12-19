@@ -95,6 +95,13 @@ export const declaredAgents = (): DeclaredAgentList => held
 /** The declared agent with `key`, asleep or not. */
 export const declaredAgentOf = (key: string): DeclaredAgent | undefined => held.agents.find((a) => a.key === key)
 
+/** Why the running work of the declared agent `key` ends now (§8): its plugin was revoked, known bad, or Safe Mode is on.
+ *  Null for anything else, a turn off or a removal included, which waits for the work to end. */
+export function declaredStopOf(key: string | undefined): string | null {
+  const a = key === undefined ? undefined : declaredAgentOf(key)
+  return a?.dormant?.code === 'revoked' || a?.dormant?.code === 'safe-mode' ? a.dormant.reason : null
+}
+
 /** Calls `listener` each time the list is set; the returned function stops it. */
 export function subscribeDeclaredAgents(listener: () => void): () => void {
   listeners.add(listener)

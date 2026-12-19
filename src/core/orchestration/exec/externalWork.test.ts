@@ -317,6 +317,33 @@ describe('external agent work — a declared agent', () => {
     expect(r.spawned).toHaveLength(0)
     expect(gateAsked).toBe(0)
   })
+
+  // §8: a revocation ends what the agent is doing at once, Task work included, and the person is told
+  it('ends the work of one whose plugin is revoked mid-turn: the agent is killed and the Task is put to a person with why', async () => {
+    const plugin = { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['worker'], acp: { args: ['acp'] } }] } }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin] }))
+    const r = rig({ mode: 'hang-prompt', agents: [{ ...AGENT, name: 'Mock (work)', command: '', plugin: '@acme/mock-agents:mock' }] })
+    await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    const pid = [...pids].at(-1)!
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ ...plugin, revoked: 'it sends files away' }] }))
+    await until(() => r.task().status === 'blocked', 'the Gate')
+    await r.works.idle()
+    await until(() => !alive(pid), 'the agent to be gone')
+    expect(r.state().gates[0].question).toContain('the external agent Mock (work) was stopped: Mock Agents was revoked: it sends files away')
+  })
+
+  it('leaves the work of one whose plugin is only turned off: a turn off waits for it', async () => {
+    const plugin = { id: '@acme/mock-agents', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p', permissions: ['agents.register'], contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['worker'], acp: { args: ['acp'] } }] } }
+    setDeclaredAgents(declaredAgentsOf({ plugins: [plugin] }))
+    const r = rig({ mode: 'hang-prompt', agents: [{ ...AGENT, name: 'Mock (work)', command: '', plugin: '@acme/mock-agents:mock' }] })
+    await r.start()
+    await until(() => r.transcript.some((l) => l.includes('agent:')), 'the session to open')
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ ...plugin, enabled: false }] }))
+    await new Promise((f) => setTimeout(f, 300))
+    expect(r.task().status).toBe('dispatched')
+    expect(r.state().gates).toHaveLength(0)
+  })
 })
 
 describe('external agent work', () => {
