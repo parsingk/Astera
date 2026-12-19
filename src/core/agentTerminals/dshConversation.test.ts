@@ -19,6 +19,12 @@ describe('newDshConversation', () => {
     expect(newDshConversation(list, { cwd: 'F:\\work', openedAt: OPENED, taken: new Set() })).toBe('first')
     expect(newDshConversation(list, { cwd: 'F:\\work', openedAt: OPENED, taken: new Set(['first']) })).toBe('second')
   })
+  // Hermes keeps its chats and its terminals' conversations in one store, each saying which opened it (created_source)
+  it('is never one a chat opened, even nearer its opening in its folder', () => {
+    const list = [{ ...row('chat', at(2)), openedIn: 'chat' as const }, { ...row('tui', at(5)), openedIn: 'terminal' as const }]
+    expect(newDshConversation(list, { cwd: 'F:\\work', openedAt: OPENED, taken: new Set() })).toBe('tui')
+    expect(newDshConversation(list.slice(0, 1), { cwd: 'F:\\work', openedAt: OPENED, taken: new Set() })).toBeNull()
+  })
   it('reads the folder however it is spelled on Windows', () => {
     expect(newDshConversation([row('new', at(4), 'f:\\Work\\')], { cwd: 'F:/work', openedAt: OPENED, taken: new Set(), platform: 'win32' })).toBe('new')
     expect(newDshConversation([row('new', at(4), '/w/Work')], { cwd: '/w/work', openedAt: OPENED, taken: new Set(), platform: 'linux' })).toBeNull()

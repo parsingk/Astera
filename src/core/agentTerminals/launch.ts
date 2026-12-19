@@ -7,6 +7,7 @@ import { agyAccountDirOf, agyDirFlag } from '../agents/agyAccount'
 import { DSH_PERMISSION, GROK_APPROVES } from '../agents/homeAgents'
 import { guideSkillDirOf } from './guide'
 import { mergeOpencodeContent } from '../modelProfiles/opencodeConfig'
+import { AGENT_SHELL_ENV } from '../sessions/cliEnvKeys'
 
 export interface TerminalLaunch {
   args: string[]
@@ -329,6 +330,21 @@ function qwenLaunchOf(o: Options, skip: boolean): TerminalLaunch | { error: stri
   }
 }
 
+/** Hermes Agent's terminal (1.0.7, measured 2026-12-18; Orca's launch, github.com/stablyai/orca, MIT): its TUI, which says
+ *  its state with OSC 7501 itself. A first prompt is one --query= word, which a prompt that begins with -- cannot break. It
+ *  asks as its profile says (approvals.mode, before dangerous commands only), so a session that is to ask opens as it is,
+ *  the app saying so beside it; its shell is handed none of Astera's session, only the mark that it is an agent's. */
+function hermesLaunchOf(o: Options, skip: boolean): TerminalLaunch {
+  const prompt = o.resume === undefined ? o.initialPrompt : undefined
+  return {
+    args: ['chat', '--tui', ...(skip ? ['--yolo'] : []), ...(o.resume !== undefined ? ['--resume', o.resume] : []), ...(prompt !== undefined ? [`--query=${prompt}`] : [])],
+    env: { [AGENT_SHELL_ENV]: '1' },
+    files: [],
+    status: 'osc7501',
+    ...(o.resume !== undefined ? { conversationId: o.resume } : {})
+  }
+}
+
 /** Pi's launch. It asks nothing before a tool runs, so a session that is to ask loads the extension that does. */
 function piLaunchOf(o: Options): TerminalLaunch | { error: string } {
   if (o.home === undefined) return { error: 'No conversation id was made for this Pi.' }
@@ -388,6 +404,7 @@ export function terminalLaunchOf(agent: ExternalReviewer, o: Options): TerminalL
   if (preset === 'qwen') return qwenLaunchOf(o, skip)
   if (preset === 'pi') return piLaunchOf(o)
   if (preset === 'deepseek-harness') return dshLaunchOf(o, skip)
+  if (preset === 'hermes') return hermesLaunchOf(o, skip)
   const major = opencodeMajor(o.opencodeVersion)
   const v2 = major !== null && major >= 2
   const conversationId = o.resume ?? o.opencodeSessionId

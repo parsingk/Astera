@@ -15,8 +15,10 @@ export interface AgentConversation {
   folder: string
   /** ISO time of the conversation's last change. */
   updatedAt: string
-  /** ISO time it began, where the store says (DeepSeek Harness). */
+  /** ISO time it began, where the store says (DeepSeek Harness, Hermes Agent). */
   createdAt?: string
+  /** What opened it, where the store keeps both kinds (Hermes Agent: its TUI, or an ACP chat). */
+  openedIn?: 'terminal' | 'chat'
   steps?: number
 }
 

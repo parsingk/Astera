@@ -60,7 +60,7 @@ import { launchRefusalError, type LaunchGate } from '../core/agents/launchGate'
 import { applyRegistrationEnv } from '../core/agents/registrationEnv'
 import { accountDirOf } from '../core/agents/agentAccount'
 import { copilotAsksByDefault, copilotSignedIn, copilotTrusts } from '../core/agents/copilotSignIn'
-import { isHomePreset } from '../core/agents/homeAgents'
+import { isHomePreset, type HomePreset } from '../core/agents/homeAgents'
 import { homeOf } from '../core/agents/homeSignIn'
 import { HOME_STORES } from '../core/agentHistory/homeStores'
 import { newDshConversation, sameFolder } from '../core/agentTerminals/dshConversation'
@@ -233,6 +233,9 @@ const codeOf = (e: unknown): string => {
 
 type Prompt = 'permission' | 'question' | null
 
+/** Where a terminal's conversation is looked for when its launch names none: the account's folder of the agent's store. */
+type ConversationsIn = { preset: HomePreset; home: string }
+
 interface Live {
   rec: AgentTerminalRecord
   /** Its pty, the last one when it has ended; null for a session an earlier Host left, whose pty went with it. */
@@ -265,7 +268,7 @@ interface Live {
   /** Where the conversation a DeepSeek terminal opened is looked for once it starts working (dshConversation.ts): it takes
    *  no id for a new one. Null when it is known, or for any other agent. `order`: when it first went working, among the
    *  manager's terminals (absent before), which decides which of two on one account and folder takes the first one made. */
-  finding: { home: string; openedAt: number; timer: ReturnType<typeof setTimeout> | null; tries: number; order?: number } | null
+  finding: { home: string; preset: HomePreset; openedAt: number; timer: ReturnType<typeof setTimeout> | null; tries: number; order?: number } | null
   /** An OSC 7501 state record arrived: agy's status file no longer gives the state. */
   osc: boolean
   /** Copilot asks whether this run's folder can be trusted, after it said `idle` (measured, 1.0.128): until the person
@@ -790,13 +793,13 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const scannerOf = (r: AgentTerminalRecord): Live['scanner'] => (r.status === 'osc7501' ? createProgramStatusScanner() : null)
 
   /** What a run's launch leaves to do once its pty is open: what it was signed with, and a first prompt to type. */
-  function runOn(s: Live, launch: TerminalLaunch, conversationsIn?: string): void {
+  function runOn(s: Live, launch: TerminalLaunch, conversationsIn?: ConversationsIn): void {
     const token = launch.env.OSC7577_TOKEN
     s.resumes = token === undefined ? null : createProgramResumeScanner(token)
     s.typed = launch.typed === undefined ? null : { ...launch.typed, tail: '', shown: false }
     s.ready = launch.ready === undefined ? null : { after: launch.ready, tail: '', shown: false }
     stopFinding(s)
-    s.finding = conversationsIn !== undefined && launch.conversationId === undefined ? { home: conversationsIn, openedAt: now().getTime(), timer: null, tries: 0 } : null
+    s.finding = conversationsIn !== undefined && launch.conversationId === undefined ? { ...conversationsIn, openedAt: now().getTime(), timer: null, tries: 0 } : null
   }
 
   /** Whether another live terminal on `s`'s account and folder went working before it and is still looking. */
@@ -815,8 +818,9 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (s.finding !== null) s.finding.timer = null
   }
 
-  /** Reads the account's conversations for the one this DeepSeek terminal opened, every dshListPollMs, DSH_LIST_TRIES
-   *  times from its first `working` (its conversation is made once the first message is sent); never rejects. */
+  /** Reads the account's conversations for the one this DeepSeek or Hermes terminal opened, every dshListPollMs,
+   *  DSH_LIST_TRIES times from its first `working` (its conversation is made once the first message is sent); never
+   *  rejects. */
   function findConversation(s: Live): void {
     const f = s.finding
     if (f === null || f.timer !== null || f.tries >= DSH_LIST_TRIES) return
@@ -827,7 +831,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       // that went working first, still looking, takes the first one made, so this one waits for it, a read not counted
       if (lookingBefore(s, f)) return findConversation(s)
       f.tries++
-      void HOME_STORES['deepseek-harness']
+      void HOME_STORES[f.preset]
         .list(f.home, { platform: d.platform, log })
         .then((list) => {
           if (s.finding !== f || s.run !== run || !s.alive) return
@@ -907,7 +911,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     /** Copilot will ask whether the folder can be trusted (`Live.trust`). */
     asksTrust: boolean
     /** The account folder a DeepSeek terminal's new conversation is looked for in (`Live.finding`). */
-    conversationsIn?: string
+    conversationsIn?: ConversationsIn
     file: string
     args: string[]
     env: Record<string, string | undefined>
@@ -982,9 +986,15 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     // Still unreadable: it may be a 2.x, whose shared background service would carry this session's id and token to later
     // sessions, so it starts as a plain terminal that is given no way to run `astera`
     const unreadable = isOpencode && (version?.version ?? null) === null
+    // Hermes's shell is handed none of Astera's session (spec 2026-12-19, the person's decision), only the mark its launch
+    // gives, so it starts as plain as an unreadable OpenCode: no commands, no token, no guide
+    const isHermes = presetOf(reg) === 'hermes'
+    const bare = unreadable || isHermes
     // A coordinator with no way to run `astera` would hold its Run's slot and coordinate nothing (release step 2)
     if (unreadable && o.coordinator === true)
       throw coded(`${reg.name}'s version could not be read, so it cannot coordinate a Run: it would start without Astera's commands`, 'UNSUPPORTED_VERSION', reg.name)
+    if (isHermes && o.coordinator === true)
+      throw coded(`${reg.name} is handed no Astera session in its terminal, so it cannot coordinate a Run there: its chat can`, 'UNSUPPORTED_AGENT', reg.name)
     // The store against the agent and its settled version (agentConversation.ts, as an agent chat's start on it checks it)
     if (o.conversationStore !== undefined) checkConversationStore(reg, o.conversationStore, version?.version ?? null)
     let model = o.model
@@ -1012,7 +1022,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     const preset = presetOf(reg)
     // Grok Build and Kimi Code read it from the folder they run on only (homeGuideOf), and the PC's is the person's own
     const guideHome = preset === 'grok' || preset === 'kimi' ? ownDir : undefined
-    const guide = unreadable || guideHome === null ? undefined : await readGuide()
+    const guide = bare || guideHome === null ? undefined : await readGuide()
     const copilotDir = preset === 'copilot' ? homeOf('copilot', base, d.homedir?.() ?? osHomedir(), ownDir) : null
     const copilot =
       copilotDir === null
@@ -1048,7 +1058,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
     if (bash !== null) prependToPath(env, bash)
     // dsh-tui runs the dsh it finds on PATH: the one the person confirmed, beside it
     if (launch.command !== undefined) prependToPath(env, path.dirname(launch.command))
-    const orch = unreadable ? undefined : d.orchEnv()
+    const orch = bare ? undefined : d.orchEnv()
     if (orch !== undefined) {
       env.ASTERA_CLI = orch.cliPath
       env.ASTERA_PROFILE_DIR = d.profileDir
@@ -1056,13 +1066,13 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       env.ASTERA_SESSION = id
       prependToPath(env, path.dirname(orch.cliPath))
     }
-    Object.assign(env, unreadable ? {} : mintGateway(), launch.env)
+    Object.assign(env, bare ? {} : mintGateway(), launch.env)
     return {
       ask,
       skip,
       sessionDir,
       launch,
-      ...(preset === 'deepseek-harness' ? { conversationsIn: homeOf('deepseek-harness', base, d.homedir?.() ?? osHomedir(), ownDir) } : {}),
+      ...(preset === 'deepseek-harness' || preset === 'hermes' ? { conversationsIn: { preset, home: homeOf(preset, base, d.homedir?.() ?? osHomedir(), ownDir) } } : {}),
       asksTrust: copilotDir !== null && !(await copilotTrusts(copilotDir, cwd, d.platform)),
       file: resolved.file,
       args: resolved.args,

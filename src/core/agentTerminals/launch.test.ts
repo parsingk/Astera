@@ -555,6 +555,30 @@ describe('terminalLaunchOf', () => {
     })
   })
 
+  // Hermes Agent 1.0.7 (measured 2026-12-18): its TUI is `hermes chat --tui`, takes a first prompt only as --query=, says its
+  // state with OSC 7501 itself, and is handed none of Astera's session, only the mark of an agent's shell
+  describe('Hermes Agent', () => {
+    const of = (o: Partial<Parameters<typeof terminalLaunchOf>[1]> = {}) => terminalLaunchOf(reviewer('hermes'), { ...base, ...o })
+
+    it('opens its TUI asking as its profile says, even where the session is to ask', () => {
+      expect(ok(of({ ask: true }))).toEqual({ args: ['chat', '--tui'], env: { ASTERA_AGENT_SHELL: '1' }, files: [], status: 'osc7501' })
+      expect(ok(of({ platform: 'win32', ask: true })).args).toEqual(['chat', '--tui'])
+    })
+    it('takes a first prompt as one --query= word, quotes and spaces kept', () => {
+      expect(ok(of({ initialPrompt: 'fix "the" coupon --now' })).args).toEqual(['chat', '--tui', '--query=fix "the" coupon --now'])
+    })
+    it('runs without asking when the session says so', () => {
+      expect(ok(of({ skipPermissions: true, initialPrompt: 'go' })).args).toEqual(['chat', '--tui', '--yolo', '--query=go'])
+      expect(ok(of({ skipPermissions: true, ask: true })).args).toEqual(['chat', '--tui'])
+    })
+    it('goes back into a conversation by its id, without the first prompt', () => {
+      const back = ok(of({ resume: 'local-' + 'a'.repeat(64), initialPrompt: 'ignored', skipPermissions: true }))
+      expect(back.args).toEqual(['chat', '--tui', '--yolo', '--resume', 'local-' + 'a'.repeat(64)])
+      expect(back.conversationId).toBe('local-' + 'a'.repeat(64))
+      expect(ok(of()).conversationId).toBeUndefined()
+    })
+  })
+
   it('a copilot or custom registration is refused', () => {
     expect(terminalLaunchOf(reviewer('copilot'), base)).toHaveProperty('error')
     expect(terminalLaunchOf({ id: 'ext_00000002', name: 'x', command: 'mine', args: [] }, base)).toHaveProperty('error')

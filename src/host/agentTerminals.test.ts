@@ -2,7 +2,7 @@
 // a Host pty, their state, and their stop, resume and Host restart. Most tests hand it a fake pty registry; one spawns the fake TUI (agentTerminals/__fixtures__/fakeTui.mjs) in a
 // real pty through the real Host registry. No test runs agy or opencode: the version check and the command lookup are
 // stubbed, so a registration keeps the preset's own command and is never looked up on PATH.
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -35,10 +35,19 @@ import type { OllamaFailure } from '../core/modelProfiles/ollama'
 import { bindingOf } from '../core/modelProfiles/store'
 import { opencodeProfileConfig } from '../core/modelProfiles/opencodeConfig'
 import { readOpencodeUsage } from '../core/agentHistory/opencodeUsage'
+import type { AgentConversation } from '../core/agentHistory/types'
 import { createLaunchGate, type LaunchContext, type LaunchGate } from '../core/agents/launchGate'
 import { agentTrust } from '../core/agents/trust'
 import { agentSecrets } from '../core/agents/agentSecrets'
 import { agentSecretStore } from '../core/agents/agentStore'
+
+/** Hermes's store as the Host reads it, faked: what a test puts in `list`, and the folders it was read in. */
+const fakeHermes = vi.hoisted(() => ({ list: [] as AgentConversation[], homes: [] as string[] }))
+vi.mock('../core/agentHistory/homeStores', async (actual) => {
+  const m = await actual<typeof import('../core/agentHistory/homeStores')>()
+  const hermes = { list: async (home: string) => (fakeHermes.homes.push(home), [...fakeHermes.list]), messages: async () => [], watch: () => [] }
+  return { ...m, HOME_STORES: { ...m.HOME_STORES, hermes } }
+})
 
 const FAKE_TUI = fileURLToPath(new URL('../core/agentTerminals/__fixtures__/fakeTui.mjs', import.meta.url))
 const AT = new Date('2026-12-10T09:00:00.000Z')
@@ -1238,6 +1247,73 @@ describe('agent terminals: DeepSeek Harness', () => {
     putDsh(acc, '66666666-2222-4333-8444-555555555555', cwd, AT.getTime() + 4_000)
     ptys.data(pty, osc('state=working:app=dsh-tui'))
     expect(await until(() => m.record(row.id)?.conversationId, 3_000)).toBe('66666666-2222-4333-8444-555555555555')
+  })
+})
+
+// Hermes Agent 1.0.7 (measured 2026-12-18, a stand-in model, no account of any provider)
+describe('agent terminals: Hermes Agent', () => {
+  const V = { checkVersion: async () => ({ version: '1.0.7', min: null, refusal: null }) }
+  /** An account: the Hermes profile astera-work in a root of its own. */
+  function hermes(root: string): { reg: ExternalReviewer; profile: string } {
+    const profile = path.join(root, 'hermes', 'profiles', 'astera-work')
+    return { reg: { id: 'ext_00000e01', name: 'Hermes work', command: 'hermes', ...accountFields('hermes', profile), preset: 'hermes' }, profile }
+  }
+  /** A skills folder holding the orchestration stub, as the Host's shuttle has it. */
+  function withSkills(root: string) {
+    const skillsPath = path.join(root, 'skills')
+    fs.mkdirSync(skillsPath, { recursive: true })
+    fs.writeFileSync(path.join(skillsPath, 'orchestration-stub.md'), '---\nname: astera-orchestration\n---\nUse `astera`.\n')
+    return { orchEnv: () => ({ cliPath: path.join(root, 'orch', 'astera'), skillsPath }) }
+  }
+
+  // The person's decision (spec 2026-12-19): Hermes's shell commands see nothing of Astera's session, so the commands
+  // kept from an agent's session stay kept from it by the one mark
+  it('opens its TUI with only the mark of an agent\u2019s shell: no Astera session, token, commands or guide', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg } = hermes(root)
+    const inherited = { PATH: '/usr/bin', HOME: '/home/me', ASTERA_SESSION: 'the-parent-session', ASTERA_GATEWAY_TOKEN: 'the-parent-token', ASTERA_AGENT_SHELL: '0' }
+    const { m, ptys, asked } = managerOf(profileDir, [reg], { ...V, ...withSkills(root), platform: 'linux', env: () => ({ ...inherited }) })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    expect(asked).toEqual([{ command: 'hermes', args: ['chat', '--tui'] }])
+    const env = ptys.opened[0].opts.env
+    expect(env).toMatchObject({ ASTERA_AGENT_SHELL: '1', HOME: '/home/me', PATH: '/usr/bin' })
+    for (const k of ['ASTERA_CLI', 'ASTERA_PROFILE_DIR', 'ASTERA_SKILLS', 'ASTERA_SESSION', 'ASTERA_GATEWAY_TOKEN', 'ASTERA_GATEWAY_GRANT']) expect(env, k).not.toHaveProperty(k)
+    expect(fs.existsSync(guidePathsOf(terminalsDir(profileDir)).agySkill)).toBe(false)
+    expect(m.record(row.id)).toMatchObject({ preset: 'hermes', status: 'osc7501' })
+    // An agent beside it is given all of it as before
+    const agy = managerOf(profileDir, [AGY], { ...withSkills(root), platform: 'linux' })
+    const other = await agy.m.create({ agentId: AGY.id, cwd }, { callerBoxed: false })
+    expect(agy.ptys.opened[0].opts.env).toMatchObject({ ASTERA_SESSION: other.id, ASTERA_GATEWAY_TOKEN: 'workload-token' })
+  })
+
+  // A Job's coordinator registration edited to Hermes since: it would hold the Run's slot with no `astera` to run
+  it('is not started as a Run\u2019s coordinator', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg } = hermes(root)
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux' })
+    expect(await errorOf(m.create({ agentId: reg.id, cwd, coordinator: true, initialPrompt: 'Run it' }, { callerBoxed: false }))).toMatchObject({ code: 'UNSUPPORTED_AGENT' })
+    expect(ptys.opened).toEqual([])
+  })
+
+  it('learns the conversation its TUI opened from its profile\u2019s store, never one a chat opened', async () => {
+    const { profileDir, cwd, root } = folders()
+    const { reg, profile } = hermes(root)
+    fakeHermes.list = []
+    fakeHermes.homes = []
+    const { m, ptys } = managerOf(profileDir, [reg], { ...V, platform: 'linux', dshListPollMs: 20 })
+    const row = await m.create({ agentId: reg.id, cwd }, { callerBoxed: false })
+    const pty = ptys.opened[0].id
+    const made = (id: string, openedIn: 'terminal' | 'chat', s: number): AgentConversation => {
+      const at = new Date(AT.getTime() + s * 1000).toISOString()
+      return { kind: 'hermes', store: 'hermes', id, title: 't', folder: cwd, updatedAt: at, createdAt: at, openedIn }
+    }
+    ptys.data(pty, osc('state=working:app=hermes'))
+    fakeHermes.list.push(made('20261210_090002_aaaaaa', 'chat', 2), made('20261210_090004_bbbbbb', 'terminal', 4))
+    expect(await until(() => m.record(row.id)?.conversationId)).toBe('20261210_090004_bbbbbb')
+    expect(fakeHermes.homes[0]).toBe(profile)
+    ptys.exit(pty)
+    await m.resume(row.id, { callerBoxed: false })
+    expect(ptys.opened[1].args).toEqual(['chat', '--tui', '--resume', '20261210_090004_bbbbbb'])
   })
 })
 
