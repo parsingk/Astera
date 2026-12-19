@@ -36,7 +36,8 @@ const NOT_CODES: Record<string, string> = {
   HOST_NOT_RUNNING: 'said to the panel as HOST',
   HOST_LOST: 'said to the panel as HOST',
   PANEL_GONE: 'the page it would reach is gone',
-  ORIGIN_NOT_LISTED: 'Host code only: a panel names no origins to keep its request to'
+  ORIGIN_NOT_LISTED: 'Host code only: a panel names no origins to keep its request to',
+  PLUGIN_AGENT_IN_USE: 'a refusal of updating, turning off or removing a plugin, which Settings \u203a Plugins asks and no panel can'
 }
 
 describe('the plugin SDK’s panel entry, against the app’s bridge', () => {
