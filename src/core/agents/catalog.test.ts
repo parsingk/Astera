@@ -17,7 +17,7 @@ describe('built-in agent catalog', () => {
     const ids = BUILTIN_CATALOG.map(e => e.id)
     expect(new Set(ids).size).toBe(ids.length)
     for (const id of ids) expect(id).toMatch(/^[a-z][a-z0-9-]*$/)
-    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi']) {
+    for (const id of ['claude', 'codex', 'google-antigravity', 'deepseek-harness', 'hermes-agent', 'opencode', 'gemini-cli', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi']) {
       expect(catalogEntry(id)).toBeDefined()
     }
   })
@@ -64,6 +64,7 @@ describe('built-in agent catalog', () => {
   it('launch commands are argument arrays from the spec', () => {
     expect(catalogEntry('google-antigravity')!.launch).toMatchObject({ command: 'agy', args: ['acp'] })
     expect(catalogEntry('deepseek-harness')!.launch).toMatchObject({ command: 'dsh', args: ['--profile', 'acp'] })
+    expect(catalogEntry('hermes-agent')!.launch).toMatchObject({ command: 'hermes', args: ['acp'] })
     expect(catalogEntry('opencode')!.launch).toMatchObject({ command: 'opencode', args: ['acp'] })
     expect(catalogEntry('gemini-cli')!.launch).toMatchObject({ command: 'gemini', args: ['--acp'] })
     expect(catalogEntry('github-copilot-cli')!.launch).toMatchObject({ command: 'copilot', args: ['--acp'] })
@@ -89,6 +90,7 @@ describe('built-in agent catalog', () => {
     expect(catalogEntry('opencode')!.presetKey).toBe('opencode')
     expect(catalogEntry('google-antigravity')!.presetKey).toBe('antigravity')
     expect(catalogEntry('deepseek-harness')!.presetKey).toBe('deepseek-harness')
+    expect(catalogEntry('hermes-agent')!.presetKey).toBe('hermes')
     expect(HOME_FOUR.map((id) => catalogEntry(id)!.presetKey)).toEqual(['grok', 'kimi', 'qwen', 'pi'])
   })
 
@@ -100,8 +102,31 @@ describe('built-in agent catalog', () => {
     expect(catalogIdOf(r('opencode', ['acp'], 'opencode'))).toBe('opencode')
     expect(catalogIdOf(r('agy', ['acp']))).toBe('google-antigravity')
     expect(catalogIdOf(r('dsh', ['--profile', 'acp']))).toBe('deepseek-harness')
+    expect(catalogIdOf(r('hermes', ['acp']))).toBe('hermes-agent')
     expect(catalogIdOf(r('my-agent', ['x']))).toBe('custom.ext_0123abcd')
     for (const e of BUILTIN_CATALOG) if (e.presetKey) expect(catalogEntry(e.id)).toBeDefined()
+  })
+})
+
+// Hermes Agent (spec 2026-12-19): a terminal agent whose shell Astera hands no session, and never a reviewer
+describe('Hermes Agent in the catalog', () => {
+  const h = () => catalogEntry('hermes-agent')!.capabilities
+  it('comes after DeepSeek Harness and before OpenCode, installed as its README says', () => {
+    const ids = BUILTIN_CATALOG.map((e) => e.id)
+    expect(ids.indexOf('hermes-agent')).toBe(ids.indexOf('deepseek-harness') + 1)
+    expect(ids.indexOf('opencode')).toBe(ids.indexOf('hermes-agent') + 1)
+    expect(catalogEntry('hermes-agent')).toMatchObject({ name: 'Hermes Agent', publisher: 'Nous Research', stage: 'stable' })
+    expect(installGuideFor(catalogEntry('hermes-agent')!, 'win32')?.command).toBe('iex (irm https://hermes-agent.nousresearch.com/install.ps1)')
+    expect(installGuideFor(catalogEntry('hermes-agent')!, 'linux')?.command).toBe('curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash')
+  })
+  it('is no reviewer and no terminal coordinator, and says why; its chat coordinates and its terminal opens', () => {
+    expect(h().roles.reviewer).toMatchObject({ status: 'unsupported', reason: 'Hermes asks before no ordinary shell command, so a review cannot be held to reading' })
+    expect(h().roles.coordinator).toMatchObject({ status: 'unsupported', reason: "Astera hands Hermes's shell no session, so its terminal cannot coordinate; its chat can" })
+    expect(h().roles.worker.status).toBe('unverified')
+    expect(h().chatCoordinator.status).toBe('unverified')
+    expect(h().terminalSession.status).toBe('unverified')
+    expect(h().usage.value).toBe('reported')
+    expect(h().accountSelection.status).toBe('unverified')
   })
 })
 

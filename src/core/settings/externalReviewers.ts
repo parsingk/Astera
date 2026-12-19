@@ -6,7 +6,7 @@
 import { MODEL_PROFILE_ID } from '../modelProfiles/types'
 import { cleanEnv } from '../agents/registrationEnv'
 
-export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness' | 'grok' | 'kimi' | 'qwen' | 'pi'
+export type PresetKey = 'gemini' | 'copilot' | 'opencode' | 'antigravity' | 'deepseek-harness' | 'hermes' | 'grok' | 'kimi' | 'qwen' | 'pi'
 /** One environment variable of a registration: a plain one keeps its value in the settings file; a secret keeps none here
  *  (its value is in the secret store). */
 export type AgentEnvVar = { name: string; secret: false; value: string } | { name: string; secret: true }
@@ -67,6 +67,8 @@ export const PI_MIN_VERSION = '1.6.1'
 /** The oldest DeepSeek Harness measured was 0.3.0-rc.2 (2026-12-18). The version read keeps x.y.z only (parseCliVersion), so
  *  every 0.3.0 pre-release passes; rc.1 was not measured. */
 export const DEEPSEEK_MIN_VERSION = '0.3.0'
+/** The Hermes Agent measured, 2026-12-19: `hermes acp --version` prints the bare version. */
+export const HERMES_MIN_VERSION = '1.0.7'
 
 /** `version`: how to ask the agent's version, and the oldest Astera starts where one is known (acp/version.ts). */
 export interface ReviewerPreset { key: PresetKey; name: string; command: string; args: string[]; version?: { args: string[]; min?: string } }
@@ -78,6 +80,7 @@ export const REVIEWER_PRESETS: readonly ReviewerPreset[] = [
   // No minimum version for either: not measured yet (agy --version prints the bare version, 1.5.27 measured).
   { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
   { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'], min: DEEPSEEK_MIN_VERSION } },
+  { key: 'hermes', name: 'Hermes Agent', command: 'hermes', args: ['acp'], version: { args: ['acp', '--version'], min: HERMES_MIN_VERSION } },
   // The mode goes before the subcommand, and has it ask even when its settings say not to (measured, 1.0.112 and 2.0.21)
   { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
   { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },

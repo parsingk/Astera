@@ -5,7 +5,7 @@ import path from 'node:path'
 import {
   EMPTY_REVIEWER_SETTINGS,
   MAX_EXTERNAL_REVIEWERS,
-  COPILOT_MIN_VERSION, DEEPSEEK_MIN_VERSION, GROK_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
+  COPILOT_MIN_VERSION, DEEPSEEK_MIN_VERSION, GROK_MIN_VERSION, HERMES_MIN_VERSION, KIMI_MIN_VERSION, OPENCODE_MIN_VERSION, PI_MIN_VERSION, QWEN_MIN_VERSION,
   REVIEWER_PRESETS,
   chosenReviewer,
   narrowedReviewerSettings,
@@ -217,6 +217,7 @@ describe('helpers', () => {
       { key: 'opencode', name: 'OpenCode', command: 'opencode', args: ['acp'], version: { args: ['--version'], min: OPENCODE_MIN_VERSION } },
       { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'], version: { args: ['--version'] } },
       { key: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh', args: ['--profile', 'acp'], version: { args: ['--version'], min: DEEPSEEK_MIN_VERSION } },
+      { key: 'hermes', name: 'Hermes Agent', command: 'hermes', args: ['acp'], version: { args: ['acp', '--version'], min: HERMES_MIN_VERSION } },
       { key: 'grok', name: 'Grok Build', command: 'grok', args: ['--permission-mode', 'default', 'agent', 'stdio'], version: { args: ['--version'], min: GROK_MIN_VERSION } },
       { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'], version: { args: ['--version'], min: KIMI_MIN_VERSION } },
       { key: 'qwen', name: 'Qwen Code', command: 'qwen', args: ['--acp'], version: { args: ['--version'], min: QWEN_MIN_VERSION } },
@@ -231,6 +232,12 @@ describe('helpers', () => {
     expect(DEEPSEEK_MIN_VERSION).toBe('0.3.0')
     expect(belowMinimum(parseCliVersion('dsh 0.3.0-rc.2'), DEEPSEEK_MIN_VERSION)).toBe(false)
     expect(belowMinimum(parseCliVersion('0.2.2-rc.5'), DEEPSEEK_MIN_VERSION)).toBe(true)
+  })
+  // `hermes acp --version` prints the bare version (1.0.7 measured, 2026-12-19)
+  it('starts Hermes Agent from 1.0.7', () => {
+    expect(HERMES_MIN_VERSION).toBe('1.0.7')
+    expect(belowMinimum(parseCliVersion('1.0.7'), HERMES_MIN_VERSION)).toBe(false)
+    expect(belowMinimum(parseCliVersion('1.0.6'), HERMES_MIN_VERSION)).toBe(true)
   })
   it('keeps a terminal program that is an absolute path, and drops any other value of it', () => {
     const at = (terminal: unknown) => of([entry({ command: 'C:\\npm\\dsh.cmd', args: ['--profile', 'acp'], preset: 'deepseek-harness', terminal })]).reviewers[0]

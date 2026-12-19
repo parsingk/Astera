@@ -13,7 +13,7 @@ describe('agentRows', () => {
   it('lists every catalog entry in catalog order with no instances when nothing is added', () => {
     const r = rows()
     expect(r.map((x) => x.agentId)).toEqual(BUILTIN_CATALOG.map((e) => e.id))
-    expect(r).toHaveLength(11)
+    expect(r).toHaveLength(12)
     for (const row of r) expect(row.instances, row.agentId).toEqual([])
   })
 
@@ -69,8 +69,8 @@ describe('agentRows', () => {
 
   it('lists a registration that matches no preset as custom.<ext id> after the catalog, every role unverified but coordinator', () => {
     const r = rows([], [CUSTOM])
-    expect(r).toHaveLength(12)
-    const custom = r[11]
+    expect(r).toHaveLength(13)
+    const custom = r[12]
     expect(custom).toMatchObject({ agentId: 'custom.ext_00c0ffee', name: 'My agent', kind: 'acp', source: 'custom', stage: 'preview' })
     expect(custom.instances).toEqual([{ kind: 'external', id: 'ext_00c0ffee', name: 'My agent', command: '/opt/x', args: ['--acp'], trusted: false, env: [] }])
     expect(custom.roles.worker.status).toBe('unverified')
@@ -313,6 +313,46 @@ const TODAYS_ROWS = [
       }
     },
     "notice": "Developer preview (npm @deepseek-ai/dsh 0.3.0)."
+  },
+  {
+    "agentId": "hermes-agent",
+    "name": "Hermes Agent",
+    "kind": "acp",
+    "stage": "stable",
+    "source": "builtin",
+    "instances": [],
+    "roles": {
+      "interactive": {
+        "role": "interactive",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "coordinator": {
+        "role": "coordinator",
+        "eligible": false,
+        "status": "unsupported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "worker": {
+        "role": "worker",
+        "eligible": false,
+        "status": "unverified",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "eligible": false,
+        "status": "unsupported",
+        "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+      }
+    },
+    "chatCoordinator": {
+      "role": "coordinator",
+      "eligible": false,
+      "status": "unverified",
+      "reason": "NOT_REGISTERED: this agent is not registered in Astera; add it in Settings › Agents"
+    }
   },
   {
     "agentId": "opencode",

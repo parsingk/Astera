@@ -9,7 +9,7 @@ const R: ExternalReviewer = { id: 'ext_0000000a', name: 'Mine', command: '/opt/x
 const NO_SECRET: ExternalReviewer = { id: 'ext_0000000b', name: 'Plain', command: '/opt/y', args: [] }
 const SEARCH: AgentSearchRecord = {
   searchedAt: '2026-12-14T00:00:00.000Z',
-  programs: { claude: '/bin/claude', codex: null, agy: null, opencode: '/bin/opencode', gemini: null, copilot: null, dsh: null, grok: null, kimi: null, qwen: null, pi: null }
+  programs: { claude: '/bin/claude', codex: null, agy: null, opencode: '/bin/opencode', gemini: null, copilot: null, dsh: null, hermes: null, grok: null, kimi: null, qwen: null, pi: null }
 }
 const input = (over: Partial<AgentStateInput> = {}): AgentStateInput => ({
   search: SEARCH, checks: {}, stored: { [R.id]: ['MY_API_KEY'] }, trustUnavailable: false, found: {}, platform: 'win32', ...over

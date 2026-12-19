@@ -8,10 +8,10 @@ import {
 import { registrationsForPreset } from '../agentTerminals/ids'
 import type { SearchProgram } from './agentSearch'
 
-export type TerminalPresetKey = 'antigravity' | 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'deepseek-harness' | 'opencode'
-export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode']
+export type TerminalPresetKey = 'antigravity' | 'copilot' | 'grok' | 'kimi' | 'qwen' | 'pi' | 'deepseek-harness' | 'hermes' | 'opencode'
+export const TERMINAL_PRESET_ORDER: readonly TerminalPresetKey[] = ['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes', 'opencode']
 export const DETECTED_NAME: Record<TerminalPresetKey, string> = {
-  antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok Build', kimi: 'Kimi Code', qwen: 'Qwen Code', pi: 'Pi', 'deepseek-harness': 'DeepSeek Harness', opencode: 'OpenCode'
+  antigravity: 'Antigravity', copilot: 'Copilot', grok: 'Grok Build', kimi: 'Kimi Code', qwen: 'Qwen Code', pi: 'Pi', 'deepseek-harness': 'DeepSeek Harness', hermes: 'Hermes Agent', opencode: 'OpenCode'
 }
 export const isTerminalPreset = (key: string | null | undefined): key is TerminalPresetKey => (TERMINAL_PRESET_ORDER as readonly unknown[]).includes(key)
 
@@ -36,6 +36,8 @@ export function defaultPathOf(program: SearchProgram, platform: string, env: Rec
   if (program === 'agy') return win ? under(env.LOCALAPPDATA, 'agy', 'bin', exe) : null
   const home = win ? env.USERPROFILE : env.HOME
   if (program === 'grok') return under(home, '.grok', 'bin', exe)
+  // Hermes's installer puts it under its own folder on Windows and in ~/.local/bin elsewhere (install.ps1, install.sh 1.0.7)
+  if (program === 'hermes') return win ? under(env.LOCALAPPDATA, 'hermes', 'bin', exe) : under(home, '.local', 'bin', 'hermes')
   return program === 'kimi' ? under(home, '.kimi-code', 'bin', exe) : null
 }
 

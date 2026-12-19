@@ -1,0 +1,80 @@
+// Where Hermes Agent keeps its folders, as Hermes 1.0.7 reckons them (hermes_constants.py, hermes_cli/profiles.py). Its
+// accounts are not beside `.claude-accounts` as the others' are: an Astera account is a profile of the person's own Hermes,
+// `<root>/profiles/astera-<name>`, so the person's `hermes -p astera-<name>` opens the same one.
+import fs from 'node:fs'
+import path from 'node:path'
+
+type Env = Record<string, string | undefined>
+
+/** What a profile of Hermes may be called (hermes_constants.PROFILE_ID_RE). */
+const PROFILE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+/** What starts the name of each profile Astera makes, and of no other. */
+export const HERMES_PROFILE_PREFIX = 'astera-'
+
+/** The longest name made here, leaving room for the `-NN` uniqueDir adds within Hermes's 64 letters. */
+const NAME_MAX = 57
+
+const pathOf = (platform: NodeJS.Platform): typeof path.posix => (platform === 'win32' ? path.win32 : path.posix)
+
+/** The folder Hermes uses when nothing names another: `%LOCALAPPDATA%\hermes` on Windows, `~/.hermes` elsewhere. */
+function nativeHome(env: Env, homedir: string, platform: NodeJS.Platform): string {
+  const p = pathOf(platform)
+  const suffix = env.HERMES_DATA_DIR_SUFFIX ?? ''
+  if (platform === 'win32') {
+    const local = (env.LOCALAPPDATA ?? '').trim()
+    return p.join(local !== '' ? local : p.join(homedir, 'AppData', 'Local'), `hermes${suffix}`)
+  }
+  return p.join(homedir, `.hermes${suffix}`)
+}
+
+/** The root that holds every profile of the Hermes the environment runs: its own folder when HERMES_HOME is unset or under
+ *  it, the folder above `profiles/<name>` when HERMES_HOME is a profile elsewhere, else HERMES_HOME itself. */
+export function hermesRootOf(env: Env, homedir: string, platform: NodeJS.Platform): string {
+  const p = pathOf(platform)
+  const native = nativeHome(env, homedir, platform)
+  const named = (env.HERMES_HOME ?? '').trim()
+  if (named === '') return native
+  const home = p.resolve(named)
+  const rel = p.relative(platform === 'win32' ? native.toLowerCase() : native, platform === 'win32' ? home.toLowerCase() : home)
+  if (rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel))) return native
+  return p.basename(p.dirname(home)) === 'profiles' ? p.dirname(p.dirname(home)) : home
+}
+
+const readText = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** The folder the PC's own Hermes runs on: HERMES_HOME when set, else the profile its root's `active_profile` names (a bare
+ *  `hermes` follows it), else the root. */
+export function hermesPcHomeOf(env: Env, homedir: string, platform: NodeJS.Platform, read: (file: string) => string | null = readText): string {
+  const named = (env.HERMES_HOME ?? '').trim()
+  if (named !== '') return named
+  const p = pathOf(platform)
+  const root = hermesRootOf(env, homedir, platform)
+  const active = (read(p.join(root, 'active_profile')) ?? '').replace(/^﻿/, '').trim()
+  return active !== 'default' && PROFILE_ID.test(active) ? p.join(root, 'profiles', active) : root
+}
+
+/** The profile an account of this nickname is made as: `astera-` and the nickname in the letters a profile takes. */
+export function hermesProfileName(label: string): string {
+  const letters = label
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, NAME_MAX - HERMES_PROFILE_PREFIX.length)
+    .replace(/[-_]+$/, '')
+  return HERMES_PROFILE_PREFIX + (letters === '' ? 'account' : letters)
+}
+
+/** A profile of an Astera account; any other in the root is the person's own. */
+export function isAsteraProfile(name: string): boolean {
+  return name.startsWith(HERMES_PROFILE_PREFIX) && name.length > HERMES_PROFILE_PREFIX.length && PROFILE_ID.test(name)
+}

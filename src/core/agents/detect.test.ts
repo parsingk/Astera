@@ -15,9 +15,10 @@ const seq = (): (() => string) => {
 describe('agent detection', () => {
   // The person's decision (2026-12-16): Antigravity is an account, added as Claude's is (a nickname, then a sign-in), so the
   // search never registers it; OpenCode needs no account and is registered as before
-  it('orders and names the agents that open in a terminal, DeepSeek Harness among them', () => {
-    expect(TERMINAL_PRESET_ORDER).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode'])
+  it('orders and names the agents that open in a terminal, DeepSeek Harness and Hermes Agent among them', () => {
+    expect(TERMINAL_PRESET_ORDER).toEqual(['antigravity', 'copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes', 'opencode'])
     expect(DETECTED_NAME['deepseek-harness']).toBe('DeepSeek Harness')
+    expect(DETECTED_NAME.hermes).toBe('Hermes Agent')
   })
   it('registers OpenCode with its absolute path, the preset args and source detected, and never an agent that is an account', () => {
     expect(withDetectedRegistrations({ reviewers: [], reviewBy: null }, { antigravity: AGY, copilot: COPILOT, grok: '/g', kimi: '/k', qwen: '/q', pi: '/p', 'deepseek-harness': '/d', opencode: OC }, seq())).toEqual({ reviewBy: null, reviewers: [
@@ -56,6 +57,12 @@ describe('agent detection', () => {
     expect(defaultPathOf('kimi', 'linux', { HOME: '/home/me/' })).toBe('/home/me/.kimi-code/bin/kimi')
     expect(defaultPathOf('kimi', 'linux', {})).toBeNull()
     for (const p of ['qwen', 'pi', 'opencode', 'copilot'] as const) expect(defaultPathOf(p, 'win32', { ...win, LOCALAPPDATA: 'C:\\x' }), p).toBeNull()
+  })
+  it('Hermes Agent is where its installer puts it: under LOCALAPPDATA on Windows, ~/.local/bin elsewhere', () => {
+    expect(defaultPathOf('hermes', 'win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', USERPROFILE: 'C:\\Users\\me' })).toBe('C:\\Users\\me\\AppData\\Local\\hermes\\bin\\hermes.exe')
+    expect(defaultPathOf('hermes', 'win32', { USERPROFILE: 'C:\\Users\\me' })).toBeNull()
+    expect(defaultPathOf('hermes', 'linux', { HOME: '/home/me' })).toBe('/home/me/.local/bin/hermes')
+    expect(defaultPathOf('hermes', 'darwin', { HOME: '/Users/me/' })).toBe('/Users/me/.local/bin/hermes')
   })
   it('commandExistsOf: a path by the file, a preset program by its search, any other name as there', () => {
     const presets = { ...NONE_FOUND, opencode: { found: true, path: OC } }

@@ -25,10 +25,20 @@ const NO_TERMINAL_COORDINATOR = 'no terminal session: this agent coordinates fro
 /** What a terminal agent's coordinator status is short of: it coordinates from a terminal session only, on contract tests. OpenCode has since earned real-account records, so every other terminal agent's coordinator still carries it. */
 const TERMINAL_COORDINATOR = 'terminal sessions only; contract tests only'
 
-const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness', 'opencode']
+const TERMINAL_AGENTS: readonly string[] = ['google-antigravity', 'github-copilot-cli', 'grok-build', 'kimi-code', 'qwen-code', 'pi', 'deepseek-harness', 'hermes-agent', 'opencode']
+
+/** The terminal agents whose shell Astera hands no session of its own (Hermes, spec 2026-12-19 decision 4): its terminal
+ *  cannot run `astera run create`, so it does not take the coordinator role; its chat still coordinates (`chatCoordinator`). */
+const NO_SHELL_IDENTITY_AGENTS: readonly string[] = ['hermes-agent']
+const NO_SHELL_IDENTITY_REASON = "Astera hands Hermes's shell no session, so its terminal cannot coordinate; its chat can"
+
+/** The agents never offered as a reviewer: Hermes asks before no ordinary shell command, so a review cannot be held to
+ *  reading (spec 2026-12-19 decision 5). */
+const NO_REVIEWER_AGENTS: readonly string[] = ['hermes-agent']
+const NO_REVIEWER_REASON = 'Hermes asks before no ordinary shell command, so a review cannot be held to reading'
 
 /** The ACP agents that say what a turn used (evidence.ts). */
-const USAGE_AGENTS: readonly string[] = ['opencode', 'github-copilot-cli', 'grok-build', 'qwen-code', 'pi']
+const USAGE_AGENTS: readonly string[] = ['opencode', 'github-copilot-cli', 'grok-build', 'qwen-code', 'pi', 'hermes-agent']
 
 /** The agents whose chat takes no MCP server, so none of Astera's tools: pi-acp reads the list it is handed and passes Pi none of it. */
 const NO_MCP_AGENTS: readonly string[] = ['pi']
@@ -76,9 +86,11 @@ function acpCaps(id: string): AgentCapabilities {
       interactive: cap(id, 'role:interactive', true),
       // A terminal agent runs `astera run create` and `astera check --run` from its own shell and so coordinates; a chat
       // agent does not take this role: it coordinates through the Astera tools handed to its chat (`chatCoordinator`).
-      coordinator: cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_TERMINAL_COORDINATOR),
+      coordinator: NO_SHELL_IDENTITY_AGENTS.includes(id)
+        ? cap<boolean>(id, 'role:coordinator', false, undefined, NO_SHELL_IDENTITY_REASON)
+        : cap<boolean>(id, 'role:coordinator', TERMINAL_AGENTS.includes(id), undefined, TERMINAL_AGENTS.includes(id) ? TERMINAL_COORDINATOR : NO_TERMINAL_COORDINATOR),
       worker: cap(id, 'role:worker', true),
-      reviewer: cap(id, 'role:reviewer', true),
+      reviewer: cap<boolean>(id, 'role:reviewer', !NO_REVIEWER_AGENTS.includes(id), undefined, NO_REVIEWER_AGENTS.includes(id) ? NO_REVIEWER_REASON : undefined),
     },
     structuredChat: cap(id, 'structuredChat', true),
     // Only these report their status over an official terminal channel; the other ACP agents stay chat only.
@@ -158,6 +170,17 @@ export const BUILTIN_CATALOG: readonly CatalogEntry[] = [
     install: npmInstall('https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md', '@deepseek-ai/dsh'),
     upstream: { docs: 'https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md' },
     modelProviderHints: ['deepseek'],
+  }),
+  acp({
+    id: 'hermes-agent', name: 'Hermes Agent', publisher: 'Nous Research', stage: 'stable', presetKey: 'hermes',
+    launch: { command: 'hermes', args: ['acp'], transport: 'stdio' },
+    // As Hermes's own README gives them (1.0.7)
+    install: { docs: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation', commands: {
+      win32: 'iex (irm https://hermes-agent.nousresearch.com/install.ps1)',
+      darwin: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash',
+      linux: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' } },
+    upstream: { docs: 'https://hermes-agent.nousresearch.com/docs/' },
+    modelProviderHints: ['nousresearch'],
   }),
   acp({
     id: 'opencode', name: 'OpenCode', publisher: 'SST', stage: 'stable', presetKey: 'opencode',

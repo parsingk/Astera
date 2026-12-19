@@ -1,7 +1,7 @@
 // What main's startup search found for each agent program: paths only, never run. Pure (no node imports) so the
 // renderer may import it; the file's reading and writing live in agentSearchFile.ts.
 
-export const SEARCH_PROGRAMS = ['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh', 'grok', 'kimi', 'qwen', 'pi'] as const
+export const SEARCH_PROGRAMS = ['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh', 'hermes', 'grok', 'kimi', 'qwen', 'pi'] as const
 export type SearchProgram = (typeof SEARCH_PROGRAMS)[number]
 
 export interface AgentSearchRecord {
@@ -18,6 +18,7 @@ export const PROGRAM_OF_AGENT: Readonly<Record<string, SearchProgram>> = {
   'gemini-cli': 'gemini',
   'github-copilot-cli': 'copilot',
   'deepseek-harness': 'dsh',
+  'hermes-agent': 'hermes',
   'grok-build': 'grok',
   'kimi-code': 'kimi',
   'qwen-code': 'qwen',

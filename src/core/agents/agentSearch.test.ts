@@ -7,7 +7,7 @@ import { readAgentSearch, writeAgentSearch } from './agentSearchFile'
 
 const rec = (): AgentSearchRecord => ({
   searchedAt: '2026-12-14T00:00:00.000Z',
-  programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: '/usr/bin/agy', opencode: null, gemini: null, copilot: '\\\\srv\\x\\copilot.exe', dsh: null, grok: null, kimi: '/k/kimi', qwen: null, pi: null }
+  programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: '/usr/bin/agy', opencode: null, gemini: null, copilot: '\\\\srv\\x\\copilot.exe', dsh: null, hermes: null, grok: null, kimi: '/k/kimi', qwen: null, pi: null }
 })
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'agent-search-'))
 
@@ -35,5 +35,8 @@ describe('agent-search.json', () => {
     // One an app from before these four agents left says nothing of them, so it is no answer: the app searches as it starts
     const { grok: _grok, kimi: _kimi, qwen: _qwen, pi: _pi, ...before } = ok.programs
     expect(parseAgentSearch({ ...ok, programs: before })).toBeNull()
+    // Nor one from before Hermes (2026-12-19)
+    const { hermes: _hermes, ...beforeHermes } = ok.programs
+    expect(parseAgentSearch({ ...ok, programs: beforeHermes })).toBeNull()
   })
 })

@@ -33,7 +33,7 @@ describe('agentAccounts', () => {
   })
   it('every preset always has a row, a registered one per registration', () => {
     expect(agentAccountRows([AGY, AGY2, GEMINI], DET).map((r) => [r.key, r.status, r.source])).toEqual([
-      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ...['copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'opencode'].map((p) => [`preset:${p}`, 'missing', null])
+      ['ext_0000000a', 'found', 'detected'], ['ext_0000000b', 'found', 'manual'], ...['copilot', 'grok', 'kimi', 'qwen', 'pi', 'deepseek-harness', 'hermes', 'opencode'].map((p) => [`preset:${p}`, 'missing', null])
     ])
   })
   it('a registered command that is gone reads missing, and a hidden one is listed as hidden', () => {

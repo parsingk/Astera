@@ -151,13 +151,13 @@ describe('createAgentDetection', () => {
     const h = harness({ reverse: true, located: { gemini: GEM }, files: [AGY, OC, GEM], native: { claude: 'C:\\bin\\claude.exe' } })
     const p = h.port.refresh()
     await Promise.resolve()
-    expect(h.calls).toHaveLength(11)
-    expect(new Set(h.calls)).toEqual(new Set(['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh', 'grok', 'kimi', 'qwen', 'pi']))
+    expect(h.calls).toHaveLength(12)
+    expect(new Set(h.calls)).toEqual(new Set(['claude', 'codex', 'agy', 'opencode', 'gemini', 'copilot', 'dsh', 'hermes', 'grok', 'kimi', 'qwen', 'pi']))
     for (const done of [...h.pending].reverse()) done()
     await p
     expect(h.written).toEqual([{
       searchedAt: '2026-12-11T00:00:00.000Z',
-      programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: AGY, opencode: OC, gemini: GEM, copilot: null, dsh: null, grok: null, kimi: null, qwen: null, pi: null }
+      programs: { claude: 'C:\\bin\\claude.exe', codex: null, agy: AGY, opencode: OC, gemini: GEM, copilot: null, dsh: null, hermes: null, grok: null, kimi: null, qwen: null, pi: null }
     }])
   })
   it('Grok Build, Kimi Code, Qwen Code, Pi and DeepSeek Harness are found and said, and never registered: each is an account', async () => {
