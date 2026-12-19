@@ -709,6 +709,10 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
    버튼은 줄어들지 않으니 늘 보이고, 본문만으로 80% 를 넘는 극단에서는 창 전체가 스크롤한다 */
 .modal.confirm-modal { max-height: 80vh; overflow-y: auto; }
 .confirm-modal .confirm-choices { min-height: 0; overflow-y: auto; }
+/* 플러그인 설치 동의처럼 에이전트 칸(.confirm-notice.plain) 아래에 선택이 있는 창에서는 그 칸이 대신 줄어들고 스크롤한다.
+   목록만 줄어들 수 있으면 권한 하나짜리 목록이 체크 칸 반쪽 높이로 눌렸다. 안내 칸 뒤의 선택은 제 줄을 지킨다 */
+.confirm-modal .confirm-notice.plain { min-height: 0; overflow-y: auto; }
+.confirm-modal .confirm-notice ~ .confirm-choices { flex-shrink: 0; }
 /* 그 선택이 무엇을 잃게 하는지 — 라벨 아래 줄로 내려 붙는다(경고가 아니라 사실이라 톤은 흐리게) */
 .confirm-choice-hint { display: block; margin-top: 2px; font-size: 10.5px; color: var(--text-faint); white-space: pre-line; }
 .confirm-text { font-size: 13px; color: var(--text); line-height: 1.5; margin: 0 0 12px; }

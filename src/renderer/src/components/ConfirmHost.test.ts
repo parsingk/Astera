@@ -156,6 +156,23 @@ describe('ConfirmView', () => {
     expect(styles).toMatch(/\.confirm-modal \.confirm-choices\s*\{[^}]*overflow-y:\s*auto/)
   })
 
+  // A plugin's install consent, its box of agents above one permission: the window reached its height and the list, the
+  // one item allowed to shrink, was squeezed to half a checkbox. With a box of agents, the box scrolls instead and the
+  // choices after a notice keep their rows.
+  it('scrolls a box of agents, not the choices after it, when a consent runs out of height', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ConfirmView, {
+        pending: { title: 'T', body: 'B', notice: { tone: 'plain', title: 'AGENTS', items: [{ label: 'A' }] }, choices: [{ id: 'a', label: 'A' }], resolve: () => {} },
+        checked: [],
+        onChecked: () => {}
+      })
+    )
+    expect(html.indexOf('class="confirm-notice plain"')).toBeLessThan(html.indexOf('class="confirm-choices"'))
+    const styles = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles.css'), 'utf8')
+    expect(styles).toMatch(/\.confirm-modal \.confirm-notice\.plain\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/)
+    expect(styles).toMatch(/\.confirm-modal \.confirm-notice ~ \.confirm-choices\s*\{[^}]*flex-shrink:\s*0/)
+  })
+
   // A plugin's secret came in a white box with its name in the dialog's body type: the dialog's field is a label holding a
   // span and a password input, which neither `.field label` nor `.field input[type="text"]` reaches
   it('draws a secret’s field as the app’s forms draw theirs', () => {
