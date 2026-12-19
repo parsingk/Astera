@@ -235,7 +235,7 @@ describe('every store', () => {
   it('is empty with no folder, rejects one that cannot be read, and takes no id that is not one', async () => {
     for (const [kind, store] of Object.entries(HOME_STORES)) {
       expect(await store.list(path.join(home, 'none')), kind).toEqual([])
-      const root = { copilot: 'session-state', grok: 'sessions', kimi: 'sessions', qwen: 'projects', pi: 'sessions', 'deepseek-harness': 'sessions' }[kind]!
+      const root = { copilot: 'session-state', grok: 'sessions', kimi: 'sessions', qwen: 'projects', pi: 'sessions', 'deepseek-harness': 'sessions', hermes: 'state.db' }[kind]!
       const at = path.join(home, kind)
       fs.mkdirSync(at)
       fs.writeFileSync(path.join(at, root), 'a file')

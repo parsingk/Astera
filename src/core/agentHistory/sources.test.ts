@@ -46,6 +46,15 @@ describe('agentHistorySources', () => {
     expect(s[0].watch()[0].names.test('config.json')).toBe(false)
   })
 
+  // Hermes keeps a profile's conversations in its state.db: the PC's is the profile its root has in use (hermesHome.ts)
+  it('has a Hermes source for the PC and one for each account\u2019s profile, watched by its database', () => {
+    // Its root is reckoned for the platform asked about, whichever this runs on
+    const dir = '/h/me/.hermes/profiles/astera-work'
+    const s = agentHistorySources({ env: {}, homedir: '/h/me', platform: 'linux', accountDirs: { hermes: [dir] } }).filter((x) => x.kind === 'hermes')
+    expect(s.map((x) => [x.home, x.watch()[0].dir])).toEqual([[undefined, '/h/me/.hermes'], [dir, dir]])
+    expect(s[0].watch()[0].names.test('state.db-wal')).toBe(true)
+  })
+
   // Grok Build, Kimi Code, Qwen Code and Pi keep each conversation in a folder or a file of its own, some levels down
   it.each([
     ['grok', '.grok', 'sessions', ['F%3A%5Cwork/id/summary.json', 'F%3A%5Cwork/id/updates.jsonl'], ['F%3A%5Cwork/id/summary.json.lock', 'session_search.sqlite']],

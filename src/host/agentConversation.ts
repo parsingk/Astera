@@ -21,6 +21,7 @@ const AGENT_OF_STORE: Record<AgentHistoryStore, PresetKey> = {
   qwen: 'qwen',
   pi: 'pi',
   dsh: 'deepseek-harness',
+  hermes: 'hermes',
   'opencode-v1': 'opencode',
   'opencode-v2': 'opencode'
 }

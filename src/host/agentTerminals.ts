@@ -1072,7 +1072,7 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
       skip,
       sessionDir,
       launch,
-      ...(preset === 'deepseek-harness' || preset === 'hermes' ? { conversationsIn: { preset, home: homeOf(preset, base, d.homedir?.() ?? osHomedir(), ownDir) } } : {}),
+      ...(preset === 'deepseek-harness' || preset === 'hermes' ? { conversationsIn: { preset, home: homeOf(preset, base, d.homedir?.() ?? osHomedir(), ownDir, d.platform) } } : {}),
       asksTrust: copilotDir !== null && !(await copilotTrusts(copilotDir, cwd, d.platform)),
       file: resolved.file,
       args: resolved.args,

@@ -214,7 +214,7 @@ describe('helpers', () => {
   // Hermes (spec 2026-12-19, the person's decision): it asks before no ordinary shell command, so a review cannot be held to
   // reading; it is no reviewer, and a choice of it from before reads as none
   it('Hermes reviews nothing: a choice of it reads as none, and no other registration is touched', () => {
-    const hermes = { id: 'ext_0000000a', name: 'Hermes Agent', command: 'C:\\h\\bin\\hermes.exe', args: ['acp'], preset: 'hermes', source: 'detected' }
+    const hermes = { id: 'ext_0000000a', name: 'Hermes Agent', command: 'C:\\h\\bin\\hermes.exe', args: ['acp'], preset: 'hermes' as const, source: 'detected' }
     const gemini = entry()
     expect(canReview(hermes)).toBe(false)
     expect(canReview({ command: 'hermes', args: ['acp'] })).toBe(false)

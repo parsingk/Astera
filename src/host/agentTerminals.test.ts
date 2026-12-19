@@ -1315,6 +1315,17 @@ describe('agent terminals: Hermes Agent', () => {
     await m.resume(row.id, { callerBoxed: false })
     expect(ptys.opened[1].args).toEqual(['chat', '--tui', '--resume', '20261210_090004_bbbbbb'])
   })
+
+  it('looks in the profile its root has in use for the PC\u2019s own Hermes, on the Host\u2019s platform', async () => {
+    const { profileDir, cwd } = folders()
+    const pc: ExternalReviewer = { id: 'ext_00000e02', name: 'Hermes Agent', command: 'hermes', args: ['acp'], preset: 'hermes' }
+    fakeHermes.list = []
+    fakeHermes.homes = []
+    const { m, ptys } = managerOf(profileDir, [pc], { ...V, platform: 'linux', homedir: () => '/h/me', env: () => ({ PATH: '/usr/bin' }), dshListPollMs: 20 })
+    await m.create({ agentId: pc.id, cwd }, { callerBoxed: false })
+    ptys.data(ptys.opened[0].id, osc('state=working:app=hermes'))
+    expect(await until(() => fakeHermes.homes[0])).toBe('/h/me/.hermes')
+  })
 })
 
 describe('agent terminals: Copilot', () => {

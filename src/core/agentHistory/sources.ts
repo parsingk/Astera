@@ -78,7 +78,7 @@ export function agentHistorySources(o: {
     }
   }
   const homeSource = (kind: HomePreset, accountDir: string | null): AgentHistorySource => {
-    const home = homeOf(kind, o.env, o.homedir, accountDir)
+    const home = homeOf(kind, o.env, o.homedir, accountDir, o.platform)
     return {
       id: accountDir === null ? AGENT_SOURCE_IDS[kind] : `${AGENT_SOURCE_IDS[kind]}@${accountDir}`,
       kind,

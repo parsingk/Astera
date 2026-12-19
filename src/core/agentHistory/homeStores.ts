@@ -4,12 +4,13 @@ import type { AgentTranscript } from './types'
 import { copilotStore } from './copilotStore'
 import { dshStore } from './dshStore'
 import { grokStore } from './grokStore'
+import { hermesStore } from './hermesStore'
 import { kimiStore } from './kimiStore'
 import { piStore } from './piStore'
 import { qwenStore } from './qwenStore'
 import type { HomeStore, StoreOptions } from './storeFiles'
 
-export const HOME_STORES: Readonly<Record<HomePreset, HomeStore>> = { copilot: copilotStore, grok: grokStore, kimi: kimiStore, qwen: qwenStore, pi: piStore, 'deepseek-harness': dshStore }
+export const HOME_STORES: Readonly<Record<HomePreset, HomeStore>> = { copilot: copilotStore, grok: grokStore, kimi: kimiStore, qwen: qwenStore, pi: piStore, 'deepseek-harness': dshStore, hermes: hermesStore }
 
 /** The newest `maxMessages` of what was said in a conversation. */
 export async function readHomeTranscript(kind: HomePreset, home: string, id: string, maxMessages: number, o: StoreOptions = {}): Promise<AgentTranscript> {
