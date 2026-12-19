@@ -325,7 +325,10 @@ function agentRows(a: ConsentAgent, t: T): AgentNotice['items'][number]['rows'] 
   return [
     ...(a.chat !== undefined ? [{ label: t('settings.plugins.install.agents.chat'), value: a.chat, code: true as const, ...script }] : []),
     ...(a.terminal !== undefined ? [{ label: t('settings.plugins.install.agents.terminal'), value: a.terminal, code: true as const, ...script }] : []),
-    ...(a.homeEnv !== undefined ? [{ label: t('settings.plugins.install.agents.account'), value: t('settings.plugins.install.agents.accountFolder'), note: `(${a.homeEnv})` }] : [])
+    ...(a.ask !== undefined ? [{ label: t('settings.plugins.install.agents.ask'), value: a.ask, code: true as const }] : []),
+    ...(a.skip !== undefined ? [{ label: t('settings.plugins.install.agents.skip'), value: a.skip, code: true as const }] : []),
+    ...(a.homeEnv !== undefined ? [{ label: t('settings.plugins.install.agents.account'), value: t('settings.plugins.install.agents.accountFolder'), note: `(${a.homeEnv})` }] : []),
+    ...(a.signIn !== undefined ? [{ label: t('settings.plugins.install.agents.signIn'), value: a.signIn, code: true as const, ...script }] : [])
   ]
 }
 /** Its publisher and the sides it has, as the mockup's quieter words beside the name. */
@@ -336,11 +339,19 @@ const agentMeta = (a: ConsentAgent, t: T): string =>
   ]
     .filter((x) => x !== '')
     .join(' · ')
-/** A run line's key in words: the two sides and the account's folder by name, any other key as it is written. */
+/** A run line's key in words (agentRunLines' keys); one Astera adds later reads as it is written until it is named here. */
 const RUN_KEYS: Record<string, MessageKey> = {
   acp: 'settings.plugins.install.agents.chat',
   terminal: 'settings.plugins.install.agents.terminal',
-  'account.homeEnv': 'settings.plugins.install.agents.account'
+  'terminal.prompt': 'settings.plugins.install.agents.prompt',
+  'terminal.sessionId': 'settings.plugins.install.agents.sessionId',
+  'terminal.resume': 'settings.plugins.install.agents.resume',
+  'terminal.ask': 'settings.plugins.install.agents.ask',
+  'terminal.skip': 'settings.plugins.install.agents.skip',
+  'account.homeEnv': 'settings.plugins.install.agents.account',
+  'account.secretFiles': 'settings.plugins.install.agents.secretFiles',
+  'account.secretDirs': 'settings.plugins.install.agents.secretDirs',
+  'account.signIn': 'settings.plugins.install.agents.signIn'
 }
 
 /** The box of agents an install or an update shows, or null when it adds none and changes nothing they run. */

@@ -91,7 +91,10 @@ function consentAgentWords(inspection: Record<string, unknown>): string {
       `${a.name}${a.publisher !== '' ? ` by ${a.publisher}` : ''}`,
       ...(a.chat !== undefined ? [`chat: ${a.chat}${a.script ? ' (run on Astera’s Node)' : ''}`] : []),
       ...(a.terminal !== undefined ? [`terminal: ${a.terminal}${a.script ? ' (run on Astera’s Node)' : ''}`] : []),
-      ...(a.homeEnv !== undefined ? [`each account in its own folder (${a.homeEnv})`] : [])
+      ...(a.ask !== undefined ? [`asking: ${a.ask}`] : []),
+      ...(a.skip !== undefined ? [`without permission checks: ${a.skip}`] : []),
+      ...(a.homeEnv !== undefined ? [`each account in its own folder (${a.homeEnv})`] : []),
+      ...(a.signIn !== undefined ? [`sign in: ${a.signIn}${a.script ? ' (run on Astera’s Node)' : ''}`] : [])
     ].join(', ')
   )
   return ` It adds ${agents.length} agent${one ? '' : 's'}, which run${one ? 's' : ''} on this computer as you when a session opens (an update that changes what they run asks again): ${each.join('; ')}.`

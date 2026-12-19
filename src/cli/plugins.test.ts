@@ -201,6 +201,11 @@ describe('approving a plugin that adds agents', () => {
         'Echo Adapter by Acme, chat: dist/echo.mjs (run on Astera’s Node).'
     )
     expect(approvalMessage({ ...AGENTS, contributes: { commands: [], panels: [], agents: [ECHO] } })).toContain(' It adds 1 agent, which runs on this computer as you')
+    // What an update asks again about, an install says first: each permission mode's arguments and a terminal sign in
+    const term = { ...MOCK, acp: undefined, terminal: { args: [], prompt: { args: ['{prompt}'] }, ask: { args: ['--ask'] }, skip: { args: ['--yolo'] } }, account: { ...MOCK.account, signIn: { in: 'terminal', args: ['login'] } } }
+    expect(approvalMessage({ ...AGENTS, contributes: { commands: [], panels: [], agents: [term] } })).toContain(
+      'Mock Agent by Acme, terminal: mock-agent, asking: --ask, without permission checks: --yolo, each account in its own folder (MOCK_HOME), sign in: mock-agent login.'
+    )
     expect(approvalMessage(INSPECTION)).not.toContain('agent')
   })
 

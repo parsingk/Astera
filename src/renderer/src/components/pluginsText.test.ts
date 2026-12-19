@@ -259,6 +259,30 @@ describe('installPrompt and the agents a plugin adds', () => {
     expect(installPrompt({ ...update, installed: { ...update.installed, change } }, 'C:/work/mock-agents', ko).notice).toBeUndefined()
   })
 
+  // What an update asks again about, an install shows first: the arguments each permission mode adds, and a terminal sign in
+  it('shows the arguments of each permission mode and a terminal sign in, and names every key an update changes', () => {
+    const term = {
+      ...MOCK,
+      acp: undefined,
+      terminal: { args: [], prompt: { args: ['{prompt}'] }, ask: { args: ['--ask'] }, skip: { args: ['--yolo'] }, status: 'none' },
+      account: { homeEnv: 'MOCK_HOME', secretFiles: [], secretDirs: [], signIn: { in: 'terminal', args: ['login'] } }
+    }
+    const p = installPrompt({ ...AGENTS, contributes: { commands: [], panels: [], agents: [term] } }, 'C:/work/mock-agents', ko)
+    expect(p.notice?.items[0].rows).toEqual([
+      { label: '터미널', value: 'mock-agent', code: true },
+      { label: '권한 확인할 때', value: '--ask', code: true },
+      { label: '권한 확인 없이 실행할 때', value: '--yolo', code: true },
+      { label: '계정', value: '계정마다 폴더를 따로 씀', note: '(MOCK_HOME)' },
+      { label: '로그인', value: 'mock-agent login', code: true }
+    ])
+    const change = { newPermissions: [], removedPermissions: [], newOrigins: [], removedOrigins: [], carried: ['agents.register'] }
+    const lines = (skip: string) => [`terminal.prompt: {prompt}`, `terminal.sessionId: --id {id}`, `terminal.resume: -r {id}`, `terminal.ask: --ask`, `terminal.skip: ${skip}`, 'account.secretFiles: a.json', 'account.secretDirs: keys', `account.signIn: mock-agent ${skip}`]
+    const agentChanges = { added: [], removed: [], changed: [{ id: 'mock', before: lines('--yolo'), after: lines('--yolo-more') }] }
+    const update = { ...AGENTS, version: '1.1.0', installed: { version: '1.0.0', enabled: true, source: { kind: 'folder', path: '/a' }, sourceChange: false, change: { ...change, agentChanges } } }
+    const labels = installPrompt(update, 'C:/work/mock-agents', ko).notice!.items[0].rows.map((r) => r.label).filter((l) => l !== '')
+    expect(labels).toEqual(['프롬프트 넘기기', '세션 ID 넘기기', '이어 열기', '권한 확인할 때', '권한 확인 없이 실행할 때', '세션이 못 읽는 파일', '세션이 못 읽는 폴더', '로그인'])
+  })
+
   // An install refused because another installed plugin already adds the same program says it as the Host does
   it('says a refusal for a program another plugin already adds as the Host words it', () => {
     const message = 'astera.contributes.agents: mock runs mock-agent, which Other Agents already adds'

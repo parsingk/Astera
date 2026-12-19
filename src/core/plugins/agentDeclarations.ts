@@ -443,8 +443,9 @@ export function agentRunLines(a: AgentDeclaration): string[] {
 }
 
 /** A declared agent as an install's consent shows it (provider plugin SDK design §6, the approved mockup): the line each side
- *  runs, written as agentRunLines writes it, whether its program is a script Astera's Node runs, and the variable each
- *  account's folder goes in. */
+ *  runs, written as agentRunLines writes it, whether its program is a script Astera's Node runs, the variable each
+ *  account's folder goes in, and what else runs that an update asks again about: the arguments a terminal adds for each
+ *  permission mode (`ask`, `skip`) and a sign in in a terminal (`signIn`, its whole line). */
 export type ConsentAgent = {
   id: string
   name: string
@@ -452,8 +453,11 @@ export type ConsentAgent = {
   icon?: { viewBox: string; d: string }
   chat?: string
   terminal?: string
+  ask?: string
+  skip?: string
   script: boolean
   homeEnv?: string
+  signIn?: string
 }
 
 /** The agents an inspection's `contributes` declares (it came as JSON from the Host, so anything else in the list is left
@@ -476,8 +480,17 @@ export function consentAgentsOf(contributes: unknown): ConsentAgent[] {
     const line = (side: string[] | undefined): string | undefined => (side === undefined ? undefined : [program, ...side.map(shownArg)].join(' '))
     const chat = line(args(a.acp))
     const terminal = line(args(a.terminal))
+    const slot = (key: 'ask' | 'skip'): string | undefined => {
+      const v = typeof a.terminal === 'object' && a.terminal !== null ? args((a.terminal as Record<string, unknown>)[key]) : undefined
+      return v === undefined ? undefined : v.map(shownArg).join(' ')
+    }
+    const ask = slot('ask')
+    const skip = slot('skip')
     const icon = a.icon as { viewBox?: unknown; d?: unknown } | undefined
-    const homeEnv = typeof a.account === 'object' && a.account !== null ? text((a.account as { homeEnv?: unknown }).homeEnv) : undefined
+    const account = typeof a.account === 'object' && a.account !== null ? (a.account as { homeEnv?: unknown; signIn?: unknown }) : undefined
+    const homeEnv = text(account?.homeEnv)
+    const signInOf = account?.signIn as { in?: unknown } | undefined
+    const signIn = signInOf?.in === 'terminal' ? line(args(signInOf)) : undefined
     return [
       {
         id,
@@ -486,8 +499,11 @@ export function consentAgentsOf(contributes: unknown): ConsentAgent[] {
         ...(icon && typeof icon.viewBox === 'string' && typeof icon.d === 'string' ? { icon: { viewBox: icon.viewBox, d: icon.d } } : {}),
         ...(chat !== undefined ? { chat } : {}),
         ...(terminal !== undefined ? { terminal } : {}),
+        ...(ask !== undefined ? { ask } : {}),
+        ...(skip !== undefined ? { skip } : {}),
         script: script !== undefined,
-        ...(homeEnv !== undefined ? { homeEnv } : {})
+        ...(homeEnv !== undefined ? { homeEnv } : {}),
+        ...(signIn !== undefined ? { signIn } : {})
       }
     ]
   })
