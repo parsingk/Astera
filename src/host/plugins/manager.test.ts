@@ -513,6 +513,17 @@ describe('a plugin whose agents are in use', () => {
     expect(ended).toEqual(['chat_1', 'chat_1'])
   })
 
+  // astera plugins dev reinstalls on every save: the developer's own chats of its agents end, as its removal ends them, and
+  // a Task one of them works on still holds it
+  it('ends the chats of its agents for a reinstall by astera plugins dev, and waits for its Task work', async () => {
+    const src = await plugin(FOLDER)
+    expect((await manager.install({ path: src, grant: [], dev: true })).status).toBe(200)
+    expect((await manager.install({ path: src, grant: [], dev: true })).status).toBe(200)
+    expect(ended).toEqual(['chat_1'])
+    use = { sessions: [], busy: ['Fix the login'] }
+    expect(body(await manager.install({ path: src, grant: [], dev: true }))).toMatchObject(inUse([], ['Fix the login']))
+  })
+
   it('asks nothing of a plugin installed for the first time', async () => {
     expect((await manager.install({ path: await plugin(FOLDER), grant: [] })).status).toBe(200)
     expect(asked).toEqual([])

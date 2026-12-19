@@ -1350,8 +1350,9 @@ export function createPluginManager(d: {
       if (previous && sourceChanged(previous.source, source) && replaces !== sourceKey(previous.source))
         throw new Refused(409, `the plugin it would replace came from ${describeSource(previous.source)}; run the install again to see it`)
       // An update replaces the copy its agents run from only once nothing uses them (provider plugin SDK §8), before
-      // anything stops or moves
-      if (previous) await inUseGate(m.id, o.endSessions === true)
+      // anything stops or moves. A reinstall by astera plugins dev ends the developer's own chats of them first, as its
+      // removal does, and still waits for a Task one works on
+      if (previous) await inUseGate(m.id, o.endSessions === true || dev)
       // A restore marker this plugin's last change could not delete belongs to a change that finished: it goes before this
       // one can be confused with it (final review I2)
       if ((await readRestoreMarker(d.profileDir, folder)) !== null) await removeRestoreMarker(d.profileDir, folder)
