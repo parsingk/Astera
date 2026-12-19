@@ -85,6 +85,35 @@ describe('probeReviewer', () => {
     expect(kills.length).toBe(1)
   }, 20_000)
 
+  // Hermes's dialect: a cold gateway's open limit, and the close grace that spares the gateway every Hermes window shares
+  // (spec 2026-12-19; final review M10). The close shows the dialect was handed: its input closed, nothing killed.
+  it('lets a Hermes agent end by itself after a success, killing nothing', async () => {
+    const calls = { kills: 0, inputEnded: 0, exited: false }
+    const spy: ProcFactory = (f, a, o): ProcLike => {
+      const p = nodeProcFactory(f, a, o)
+      return {
+        get pid() {
+          return p.pid
+        },
+        onLine: (cb) => p.onLine(cb),
+        write: (line, by) => p.write(line, by),
+        onExit: (cb) => p.onExit((e) => ((calls.exited = true), cb(e))),
+        kill: () => (calls.kills++, p.kill()),
+        ...(p.endInput ? { endInput: () => (calls.inputEnded++, p.endInput?.()) } : {})
+      }
+    }
+    const r = await probeReviewer({
+      ...base,
+      spawn: spy,
+      reviewer: { command: 'hermes', args: ['acp'], preset: 'hermes' },
+      resolve: async () => ({ ok: true, file: process.execPath, args: [fixture, 'approve'], env: {} }),
+      version: async () => null
+    })
+    expect(r.ok).toBe(true)
+    for (let i = 0; i < 100 && !calls.exited; i++) await new Promise((done) => setTimeout(done, 50))
+    expect(calls).toEqual({ kills: 0, inputEnded: 1, exited: true })
+  }, 20_000)
+
   it('refuses an agent older than its preset’s minimum with both versions, and starts nothing', async () => {
     const spawned: string[] = []
     const r = await probeReviewer({

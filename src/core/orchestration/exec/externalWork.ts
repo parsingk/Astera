@@ -265,8 +265,10 @@ export function createExternalWorks(c: {
       if (timer !== undefined) clearTimeout(timer)
       if (poll !== undefined) clearInterval(poll)
       timer = poll = undefined
+      // The session's close ends the tree, or lets an agent with nothing running end by itself (a dialect's close grace:
+      // Hermes's shared gateway); the process is killed here only when no session opened
       session?.close()
-      proc?.kill()
+      if (session === undefined) proc?.kill()
     }
     self.stop = stop
     let cancelling = false

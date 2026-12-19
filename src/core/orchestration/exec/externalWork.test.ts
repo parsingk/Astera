@@ -90,6 +90,8 @@ interface RigOpts {
   /** What each read of the folder's commit answers (ExternalWorkDeps.headOf), in turn, the last one again after that; by
    *  default no reader, as a process that cannot read it */
   heads?: (string | null)[]
+  /** Counts the kills and input closes the driver sends the agent's process, and marks its end */
+  procCalls?: { kills: number; inputEnded: number; exited?: true }
 }
 
 function rig(o: RigOpts = {}) {
@@ -149,6 +151,22 @@ function rig(o: RigOpts = {}) {
       const bound = state.dispatches.some((x) => !x.endedAt && x.taskId === taskId && x.modelBinding !== undefined)
       spawned.push({ args, cwd: opts.cwd, group: opts.group, env: opts.env as Record<string, string | undefined>, bound })
       if (proc.pid > 0) pids.add(proc.pid)
+      const calls = o.procCalls
+      if (calls !== undefined)
+        return {
+          get pid() {
+            return proc.pid
+          },
+          onLine: (cb) => proc.onLine(cb),
+          write: (line, by) => proc.write(line, by),
+          onExit: (cb) =>
+            proc.onExit((e) => {
+              calls.exited = true
+              cb(e)
+            }),
+          kill: () => (calls.kills++, proc.kill()),
+          ...(proc.endInput ? { endInput: () => (calls.inputEnded++, proc.endInput?.()) } : {})
+        }
       const late = o.exitReport
       if (late === undefined) return proc
       if (late === 'kill-error') {
@@ -627,6 +645,29 @@ describe('external agent work', () => {
 // Model profiles design 3.7: an OpenCode Task on a model profile reads it at each attempt's start, as it is then, checks its
 // Ollama after the version gate and before the spawn, records the binding on the Dispatch first, and spawns the agent with
 // the profile merged into the person's own OPENCODE_CONFIG_CONTENT. A refusal fails the attempt; nothing starts without it.
+// Hermes's gateway lives in the tree of the first `hermes acp` and every Hermes window shares it (spec 2026-12-19, measured
+// on 1.0.7): a worker that finished closes the agent's input and lets it end, as a chat's close does (final review I2)
+describe('external agent work — the end of a Hermes worker', () => {
+  it('closes the input of a finished Hermes worker and kills nothing', async () => {
+    const calls: { kills: number; inputEnded: number; exited?: true } = { kills: 0, inputEnded: 0 }
+    const r = rig({ agents: [{ ...AGENT, name: 'Hermes', command: 'hermes', args: ['acp'], preset: 'hermes' }], procCalls: calls })
+    await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    await until(() => calls.exited === true, 'the agent to end')
+    expect(calls).toEqual({ kills: 0, inputEnded: 1, exited: true })
+  })
+  it('ends another agent with its tree, as before', async () => {
+    const calls: { kills: number; inputEnded: number; exited?: true } = { kills: 0, inputEnded: 0 }
+    const r = rig({ procCalls: calls })
+    await r.start()
+    await until(() => r.task().status === 'completed', 'the Task to complete')
+    await r.works.idle()
+    await until(() => calls.exited === true, 'the agent to end')
+    expect([calls.kills, calls.inputEnded]).toEqual([1, 0])
+  })
+})
+
 describe('external agent work — a model profile', () => {
   const OPENCODE: ExternalReviewer = { ...AGENT, name: 'OpenCode', command: 'opencode', args: ['acp'], preset: 'opencode' }
   const MP = 'mp_0123456789ab'

@@ -1,13 +1,14 @@
 // "Test this reviewer" (design section 4, Settings): initialize and session/new in a folder the caller made, then close.
 // The same command resolution and environment as a review (spawn.ts), so a passing test means a review can start.
 import type { ProcFactory, ProcLike } from '../sessions/proc'
-import { killOnce, openAcpSession, type AcpFailureKind } from './client'
+import { killOnce, openAcpSession, type AcpFailureKind, type AcpSession } from './client'
+import { dialectOf } from './dialect'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { isPiChat } from './piAdapter'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
-import type { ExternalReviewer } from '../settings/externalReviewers'
+import { presetOf, type ExternalReviewer } from '../settings/externalReviewers'
 
 export type { ReviewerProbe } from './probeTypes'
 
@@ -29,6 +30,7 @@ export async function probeReviewer(a: {
   timeouts?: { initializeMs?: number; newSessionMs?: number }
 }): Promise<AgentProbe> {
   let proc: ProcLike | undefined
+  let session: AcpSession | undefined
   try {
     const resolved = await (a.resolve ?? resolveAgentCommand)(a.reviewer, a.platform)
     if (!resolved.ok) return { ok: false, kind: 'protocol', message: resolved.error }
@@ -39,7 +41,8 @@ export async function probeReviewer(a: {
     // Killed once, though a failing session and the cleanup below both kill it (follow-up R4)
     // With the protocol line cap, as a review's agent (S5 Task 12 follow-up)
     proc = killOnce(a.spawn(resolved.file, resolved.args, { cwd: a.cwd, env: { ...agentChildEnv(a.baseEnv, a.platform), ...resolved.env }, group: true, maxLineChars: JSONRPC_LINE_MAX_CHARS }))
-    const session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts })
+    // Its dialect's open limit, and its close (Hermes: a cold gateway, and the gateway its other windows share)
+    session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts, dialect: dialectOf(presetOf(a.reviewer)) })
     // What answers in a chat with Pi is the adapter, by its own name and version
     const agent = gate?.version && isPiChat(a.reviewer) ? { name: 'pi', title: 'Pi', version: gate.version } : session.agent
     return { ok: true, agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
@@ -52,7 +55,9 @@ export async function probeReviewer(a: {
     return { ok: false, kind: kind ?? 'protocol', message: messageOf(e) }
   } finally {
     try {
-      proc?.kill()
+      // The session's close ends the tree, or lets an agent with nothing running end by itself (a dialect's close grace)
+      if (session !== undefined) session.close()
+      else proc?.kill()
     } catch {
       // the process is already gone
     }

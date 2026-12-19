@@ -722,6 +722,8 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         return 'closed'
       },
       dispose() {
+        // Once: a second dispose after the grace below would kill the tree the grace spared (a worker's stop runs twice)
+        if (disposed) return
         disposed = true
         const grace = dialect?.closeGraceMs
         // With no turn running, an agent whose tree holds what other windows of it share is let end by itself (Hermes's
