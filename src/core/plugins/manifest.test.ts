@@ -312,7 +312,7 @@ describe('Plugin API 2', () => {
 
   it('speaks API 1 and 2, and keeps the UI permissions apart from the Host command ones', () => {
     expect([...PLUGIN_API_VERSIONS]).toEqual(['1', '2'])
-    expect([...PLUGIN_UI_PERMISSIONS]).toEqual(['commands.register', 'panels.register', 'workspace.read', 'themes.register', 'network.request', 'files.read', 'files.write'])
+    expect([...PLUGIN_UI_PERMISSIONS]).toEqual(['commands.register', 'panels.register', 'workspace.read', 'themes.register', 'network.request', 'files.read', 'files.write', 'agents.register'])
     for (const p of PLUGIN_UI_PERMISSIONS) expect((PLUGIN_PERMISSIONS as readonly string[]).includes(p)).toBe(false)
   })
 
@@ -332,7 +332,7 @@ describe('Plugin API 2', () => {
 
   it('needs an entry, a UI or both', () => {
     expect(problemsOf(v2({ ui: undefined, contributes: undefined, permissions: [] }))).toContain(
-      'astera needs an entry, a ui, themes or a mix: the Node file Astera starts, the page its panels show, the themes it adds'
+      'astera needs an entry, a ui, themes, agents or a mix: the Node file Astera starts, the page its panels show, the themes or agents it adds'
     )
   })
 
@@ -428,7 +428,7 @@ describe('Plugin API 2: final review fixes', () => {
   // I2: a restricted UI plugin asks for the UI permissions only
   it('refuses a Host command permission on a plugin with no host entry', () => {
     expect(problemsOf(v2({ permissions: ['jobs.run'] }))).toContain(
-      'astera.permissions: jobs.run needs astera.entry; a plugin with no host entry asks only for commands.register, panels.register, workspace.read, themes.register, network.request, files.read, files.write'
+      'astera.permissions: jobs.run needs astera.entry; a plugin with no host entry asks only for commands.register, panels.register, workspace.read, themes.register, network.request, files.read, files.write, agents.register'
     )
   })
 
@@ -586,7 +586,7 @@ describe('Plugin API 2: sidebar, status bar and themes', () => {
 
   it('still needs an entry, a page or a contribution: an empty API 2 plugin is refused', () => {
     expect(problemsOf({ name: 'empty', version: '1.0.0', astera: { apiVersion: '2', permissions: [] } })).toContain(
-      'astera needs an entry, a ui, themes or a mix: the Node file Astera starts, the page its panels show, the themes it adds'
+      'astera needs an entry, a ui, themes, agents or a mix: the Node file Astera starts, the page its panels show, the themes or agents it adds'
     )
   })
 

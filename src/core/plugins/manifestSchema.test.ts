@@ -17,6 +17,8 @@ import {
   parseManifest
 } from './manifest'
 import { BROKER_LIMITS } from './broker'
+import { AGENT_DECLARATION_LIMITS, HOME_ENV } from './agentDeclarations'
+import { ROLES } from '../agents/types'
 import { SIDEBAR_ICONS } from './sidebarIcons'
 import { SETTING_KEYWORDS, SETTING_LIMITS, SETTING_TYPES, SETTINGS_MAX } from './settings'
 import { DEFAULT_THEME_ID, THEMES, themeById } from '../theme/themes'
@@ -236,6 +238,31 @@ describe('packages/plugin-sdk/manifest.schema.json', () => {
     expect(at(s, '$defs', 'settingsSchema', 'properties', 'properties').maxProperties).toBe(SETTINGS_MAX)
   })
 
+  it("holds the limits of a declared agent that a schema can say", () => {
+    const s = schema()
+    const L = AGENT_DECLARATION_LIMITS
+    const agent = (...p: string[]): Record<string, unknown> => at(s, '$defs', 'agent', 'properties', ...p)
+    expect(contributes(s, 'agents').maxItems).toBe(L.agents)
+    expect(agent('name').maxLength).toBe(L.name)
+    expect(agent('publisher').maxLength).toBe(L.publisher)
+    expect(agent('icon', 'properties', 'd').maxLength).toBe(L.iconPath)
+    expect(at(s, '$defs', 'agentArgs').maxItems).toBe(L.args)
+    expect(at(s, '$defs', 'agentArgs', 'items').maxLength).toBe(L.arg)
+    expect(agent('version', 'properties', 'args').maxItems).toBe(L.versionArgs)
+    expect(agent('version', 'properties', 'min').pattern).toBe(MANIFEST_PATTERNS.version.source)
+    expect(agent('install', 'properties', 'command', 'properties', 'win32').maxLength).toBe(L.installCommand)
+    expect(agent('roles', 'items').enum).toEqual([...ROLES])
+    expect(agent('acp', 'properties', 'signIn').maxItems).toBe(L.signInPhrases)
+    expect(agent('acp', 'properties', 'signIn', 'items').maxLength).toBe(L.signInPhrase)
+    expect(at(s, '$defs', 'agentText').maxLength).toBe(L.hint)
+    expect(at(s, '$defs', 'agentEnv').pattern).toBe(HOME_ENV.source)
+    expect(agent('account', 'properties', 'secretFiles').maxItems).toBe(L.secretFiles)
+    expect(agent('account', 'properties', 'secretDirs').maxItems).toBe(L.secretDirs)
+    expect(agent('account', 'properties', 'clearEnv').maxItems).toBe(L.clearEnv)
+    expect(agent('account', 'properties', 'signIn', 'properties', 'args').maxItems).toBe(L.signInArgs)
+    expect(agent('account', 'properties', 'signedIn', 'properties', 'files').maxItems).toBe(L.signedInFiles)
+  })
+
   it("holds the parser's patterns", () => {
     const s = schema()
     expect(at(s, 'properties', 'name').pattern).toBe(MANIFEST_PATTERNS.name.source)
@@ -295,6 +322,41 @@ describe('packages/plugin-sdk/manifest.schema.json', () => {
     ]) {
       expect(parseManifest(m).ok).toBe(false)
       expect(check(s, m)).not.toEqual([])
+    }
+  })
+
+  it('takes a plugin that declares agents, and refuses what it can say of a bad declaration', () => {
+    const s = schema()
+    const agent = {
+      id: 'mock',
+      name: 'Mock Agent',
+      publisher: 'Acme',
+      icon: { viewBox: '0 0 24 24', d: 'M12 2a10 10 0 1 0 0 20Z' },
+      command: 'mock-agent',
+      version: { args: ['--version'], min: '1.2.0' },
+      install: { docs: 'https://example.com/mock', command: { win32: 'npm i -g mock-agent' } },
+      roles: ['interactive', 'worker', 'reviewer'],
+      acp: { args: ['acp'], openMs: 120000, cancelMs: 10000, closeGraceMs: 2000, signIn: ['not signed in', 'run mock login'] },
+      terminal: { args: [], prompt: { args: ['--prompt', '{prompt}'] }, resume: { args: ['--resume', '{id}'] }, skip: { args: ['--yes'] }, status: 'osc7501', ready: 'Type a message' },
+      account: { homeEnv: 'MOCK_HOME', pcDir: '.mock', secretFiles: ['auth.json'], secretDirs: [], clearEnv: ['MOCK_API_KEY'], signIn: { in: 'terminal', args: ['login'] }, signedIn: { files: ['auth.json'] } }
+    }
+    const pkg = (agents: unknown[]): Record<string, unknown> => ({
+      name: '@acme/mock-agents',
+      version: '1.0.0',
+      engines: { astera: '>=1.5.12' },
+      astera: { apiVersion: '2', permissions: ['agents.register'], contributes: { agents } }
+    })
+    expect(parseManifest(pkg([agent])).ok).toBe(true)
+    expect(check(s, pkg([agent]))).toEqual([])
+    for (const bad of [
+      [1, 2, 3, 4, 5].map((n) => ({ ...agent, id: `m${n}`, command: `mock-${n}` })),
+      [{ ...agent, roles: ['boss'] }],
+      [{ ...agent, terminal: { ...agent.terminal, status: 'plugin' } }],
+      [{ ...agent, account: { ...agent.account, homeEnv: 'mock_home' } }],
+      [{ ...agent, command: undefined, script: 'dist/echo.exe' }]
+    ]) {
+      expect(parseManifest(pkg(bad)).ok).toBe(false)
+      expect(check(s, JSON.parse(JSON.stringify(pkg(bad))))).not.toEqual([])
     }
   })
 })

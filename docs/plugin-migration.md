@@ -13,15 +13,15 @@ A UI permission in an API 1 manifest is refused by `astera plugins validate`, wh
 Plugin API 2 (`"apiVersion": "2"`) adds:
 
 - `ui`: the `.html` page the plugin's panels show, relative to its folder. `entry` becomes optional.
-- `contributes`: `commands` (each opens a panel), `panels` (with optional `fileTypes`), `sidebar`, `statusBar` and
-  `themes`.
-- The UI permissions: `commands.register`, `panels.register`, `workspace.read`, `themes.register`, and for the panel
-  broker `network.request`, `files.read` and `files.write`.
+- `contributes`: `commands` (each opens a panel), `panels` (with optional `fileTypes`), `sidebar`, `statusBar`,
+  `themes` and, from Astera 1.5.12, `agents`.
+- The UI permissions: `commands.register`, `panels.register`, `workspace.read`, `themes.register`, for the panel
+  broker `network.request`, `files.read` and `files.write`, and `agents.register` for declared agents.
 - `network.origins`, the addresses the plugin always needs, granted with the install; and `engines.astera` at the top of
   `package.json`, the range of Astera versions it runs on.
-- A trust level read from what the plugin has: with an `entry` it is trusted code, as every API 1 plugin is; with a `ui`
-  and no entry it is restricted UI (it starts no program and asks only for UI permissions); with neither, it is themes
-  only (it runs no code and shows no page).
+- A trust level read from what the plugin has: with an `entry` or declared agents it is trusted code, as every API 1
+  plugin is; with a `ui` and no entry it is restricted UI (it starts no program and asks only for UI permissions); with
+  neither, it is themes only (it runs no code and shows no page).
 
 To move a plugin:
 

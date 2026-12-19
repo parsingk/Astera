@@ -12,6 +12,10 @@ is the guide.
   that it was asked for again while open. The new refusal code is `NOT_A_TAB`.
 - `context()` says where the page is drawn (`view`: `sidebar` or `tab`) and, in a tab it opened, what for (`tab`), so one
   page can be a list in the sidebar and its result in a tab. An older Astera gives neither: draw everything there.
+- `manifest.schema.json` lists `contributes.agents`: up to four agents Astera starts itself, over ACP, in a terminal or
+  both, each with its program (`command` on PATH, or a `script` in the plugin that Astera's Node runs) and, if it keeps a
+  sign-in, its `account` folder. It needs the new `agents.register` permission and `engines.astera` of `>=1.5.12`; a
+  plugin that declares agents is trusted code (Astera 1.5.12).
 
 ## 0.4.1
 
