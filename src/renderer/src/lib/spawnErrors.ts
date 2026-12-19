@@ -2,7 +2,7 @@
 // spawn) and from the Host (host/spawner.ts, host/sessionCreate.ts); everything else a start can fail
 // with is a worktree's, and worktreeErrors.ts already reads those.
 import { declaredSignInCommandOf, signsInInSession, terminalSignInOf } from '../../../core/agents/agentAccount'
-import { declaredAgentOf } from '../../../core/agents/declared'
+import { declaredAgentOf, declaredRefusal } from '../../../core/agents/declared'
 import type { Message } from '../../../core/i18n'
 import type { PluginsCallAnswer } from '../../../core/types'
 import { sandboxRefusalMessage, sandboxSetupAccountOf } from '../../../core/sandbox/unavailable'
@@ -141,6 +141,13 @@ export function acpStartRefusalMessage(r: { status: number; body: unknown }): Me
   const b = (r.body ?? {}) as { code?: unknown; agent?: unknown; agentId?: unknown; error?: unknown }
   const code = typeof b.code === 'string' ? b.code : null
   if (code === null) return null
+  // A plugin's agent its plugin cannot run now, a chat's start or a terminal's (provider plugin SDK §7): why, in the words of
+  // its row in Settings › 에이전트 목록, or that it cannot start now where this window sees no reason (an account its plugin
+  // no longer gives accounts)
+  if (code === 'PLUGIN_AGENT_UNAVAILABLE') {
+    const why = typeof b.agentId === 'string' ? declaredRefusal(b.agentId) : null
+    return why ?? { key: 'session.spawn.pluginAgentUnavailable', params: { agent: typeof b.agent === 'string' ? b.agent : '' } }
+  }
   if (r.status === 424) {
     const agent = typeof b.agent === 'string' ? b.agent : ''
     const reason = code === 'UNKNOWN' && typeof b.error === 'string' ? oneLine(b.error) : ''

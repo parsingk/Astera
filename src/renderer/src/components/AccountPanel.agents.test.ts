@@ -214,6 +214,9 @@ describe('a plugin\u2019s agent in the add dialog', () => {
     const declare = (signIn: unknown): void => setDeclaredAgents(declaredAgentsOf({ plugins: [plugin('@acme/mock-agents', [agent('mock', 'Mock Agent', { account: { ...ACCOUNT, signIn } })])] }))
     declare({ in: 'terminal', args: ['login'] })
     expect(loginHintOf('@acme/mock-agents:mock')).toEqual({ key: 'account.add.loginHintPluginTerminal', params: { command: 'mock-agent login' } })
+    // A command ends in any sound, so the Korean names it as a command rather than putting a particle after it (app check:
+    // "mock-agent login 로")
+    expect(translate('ko', 'account.add.loginHintPluginTerminal', { command: 'mock-agent login' })).toBe('로그인은 계정 줄의 로그인 단추로 여는 터미널 탭에서 mock-agent login 명령으로 진행합니다.')
     declare({ in: 'session', hint: 'Type /login and follow the steps' })
     expect(loginHintOf('@acme/mock-agents:mock')).toEqual({ key: 'account.add.loginHintPlugin', params: { plugin: 'Mock Agents', hint: 'Type /login and follow the steps' } })
     declare({ in: 'session' })

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
+import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { PLUGIN_TRUST_WARNING } from '../../../core/plugins/manifest'
 import type { SettingField } from '../../../core/plugins/settings'
@@ -236,7 +237,7 @@ describe('installPrompt and the agents a plugin adds', () => {
     expect(installPrompt(update, 'C:/work/mock-agents', ko).notice).toEqual({
       tone: 'warn',
       title: '이 업데이트는 실행할 프로그램을 바꿉니다',
-      hint: '아래 명령은 다음 세션부터 씁니다. 동의하지 않으면 1.0.0을(를) 그대로 씁니다. 자동 업데이트는 이 동의를 기다립니다.',
+      hint: '아래 명령은 다음 세션부터 씁니다. 동의하지 않으면 1.0.0 버전을 그대로 씁니다. 자동 업데이트는 이 동의를 기다립니다.',
       items: [
         {
           label: 'Mock Agent',
@@ -628,31 +629,48 @@ describe('reasonLine', () => {
 // Provider plugin SDK §8, the approved removal mockup: a change that would take a plugin from under its agents lists the
 // chats and terminals it would end and says the button ends them first; an agent working on a Task makes it wait
 describe('a plugin whose agents are in use', () => {
+  // The Host names each session as its tab does (agentsInUse.ts): its title, else its folder's name
   const USE = {
     sessions: [
-      { id: 'acp_1', title: 'Mock Agent 대화', kind: 'chat' as const, agent: '@acme/mock:mock' },
-      { id: 'agt_1', title: 'Mock Agent 터미널', kind: 'terminal' as const, agent: '@acme/mock:mock' }
+      { id: 'acp_1', title: 'proj', kind: 'chat' as const, agent: '@acme/mock:mock' },
+      { id: 'agt_1', title: 'proj', kind: 'terminal' as const, agent: '@acme/mock:mock' }
     ],
     busy: []
   }
+  const declare = (): void =>
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: '@acme/mock', displayName: 'Mock Agents', enabled: true, status: 'ready', dir: '/p/m', permissions: ['agents.register'],
+      contributes: { agents: [{ id: 'mock', name: 'Mock Agent', publisher: 'Acme', command: 'mock-agent', roles: ['interactive'], acp: { args: ['acp'] }, icon: { viewBox: '0 0 24 24', d: 'M2 2h20v20H2z' } }] } }] }))
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
 
-  it('lists the sessions it would end, each with its kind, and names the button that ends them first', () => {
+  // The approved mockup: the agent and the kind of session, then its tab's name, quieter (the app check of Task 14 found
+  // the id where the agent's name was)
+  it('lists the sessions it would end, each by its agent and kind and its tab\u2019s name, and names the button that ends them first', () => {
+    declare()
     expect(inUseAsk(USE, 'remove', ko)).toEqual({
       notice: {
         title: '이 플러그인의 에이전트로 세션 2개가 돌고 있습니다',
         items: [
-          { label: 'Mock Agent 대화', meta: '대화', agent: '@acme/mock:mock' },
-          { label: 'Mock Agent 터미널', meta: '터미널', agent: '@acme/mock:mock' }
+          { label: 'Mock Agent 대화', meta: 'proj', agent: '@acme/mock:mock' },
+          { label: 'Mock Agent 터미널', meta: 'proj', agent: '@acme/mock:mock' }
         ],
         note: '제거하려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.'
       },
       confirmLabel: '세션 끝내고 제거'
     })
+    expect(inUseAsk(USE, 'remove', en)).toMatchObject({ notice: { items: [{ label: 'Mock Agent chat' }, { label: 'Mock Agent terminal' }] } })
+    expect(inUseAsk(USE, 'remove', es)).toMatchObject({ notice: { items: [{ label: 'Conversación de Mock Agent' }, { label: 'Terminal de Mock Agent' }] } })
+    expect(inUseAsk(USE, 'remove', ja)).toMatchObject({ notice: { items: [{ label: 'Mock Agent の会話' }, { label: 'Mock Agent のターミナル' }] } })
+  })
+
+  it('says only the kind of session where the window no longer knows the agent', () => {
+    expect(inUseAsk(USE, 'remove', ko)).toMatchObject({ notice: { items: [{ label: '대화', meta: 'proj' }, { label: '터미널', meta: 'proj' }] } })
+  })
+
+  it('names the button that ends the sessions first for each change', () => {
     const off = inUseAsk(USE, 'disable', ko)
     expect('notice' in off && [off.notice.note, off.confirmLabel]).toEqual(['끄려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.', '세션 끝내고 끄기'])
     const up = inUseAsk(USE, 'update', ko)
     expect('notice' in up && [up.notice.note, up.confirmLabel]).toEqual(['업데이트하려면 먼저 끝내야 합니다. 끝내면 대화 기록은 남습니다.', '세션 끝내고 업데이트'])
-    for (const t of [en, ja, es]) expect(inUseAsk(USE, 'remove', t)).toMatchObject({ notice: { items: [{ label: 'Mock Agent 대화' }, { label: 'Mock Agent 터미널' }] } })
   })
 
   // What a plugin's own answer says uses its agents, read before its removal asks; anything else is nothing
@@ -668,6 +686,7 @@ describe('a plugin whose agents are in use', () => {
   })
 
   it('says the refusal in the app’s words: the Tasks to wait for, or the sessions to end', () => {
+    declare()
     const refused = (inUse: { sessions: typeof USE.sessions; busy: string[] }) => ({ ok: false as const, code: 'PLUGIN_AGENT_IN_USE', message: 'x', inUse })
     expect(failureLine(refused({ ...USE, busy: ['Fix the login'] }), ko)).toBe('이 플러그인의 에이전트가 작업을 하고 있습니다(Fix the login). 작업이 끝난 뒤에 다시 하세요.')
     expect(failureLine(refused(USE), ko)).toBe('이 플러그인의 에이전트로 도는 세션이 있습니다(Mock Agent 대화, Mock Agent 터미널). 세션을 끝낸 뒤에 다시 하세요.')

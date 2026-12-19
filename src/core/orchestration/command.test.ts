@@ -14352,6 +14352,17 @@ describe('acpStartRefusal: launch refusals', () => {
   })
 })
 
+// The app check of the provider plugin SDK (Task 14): the app words a plugin's agent that cannot start by the agent's key,
+// which the 424 left out, so it could not say the plugin was gone
+describe('acpStartRefusal: a plugin\u2019s agent that cannot start', () => {
+  it('names the agent\u2019s key beside its name', () => {
+    const e = Object.assign(new Error('Echo comes from the plugin astera-echo-adapter, which is not installed'), { code: 'PLUGIN_AGENT_UNAVAILABLE', agent: 'Echo', agentId: 'astera-echo-adapter:echo' })
+    expect(acpStartRefusal(e)).toEqual({ status: 424, body: { error: e.message, code: 'PLUGIN_AGENT_UNAVAILABLE', agent: 'Echo', agentId: 'astera-echo-adapter:echo' } })
+    // One with no key says none
+    expect(acpStartRefusal(Object.assign(new Error('x'), { code: 'PROVIDER_CRASH', agent: 'Gemini' }))).toEqual({ status: 424, body: { error: 'x', code: 'PROVIDER_CRASH', agent: 'Gemini' } })
+  })
+})
+
 describe('chat coordinator tools', () => {
   const CHAT = 'acp_00000000000c'
   const OTHER = 'acp_00000000000d'

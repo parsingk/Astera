@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import os from 'node:os'
+import path from 'node:path'
 import { declaredAgentsOf } from '../../core/agents/declared'
 import type { OrchState } from '../../core/orchestration/state'
 import { agentsInUseOf, sessionsToEnd } from './agentsInUse'
@@ -47,6 +49,16 @@ describe('agentsInUseOf', () => {
       ],
       busy: ['Fix the login', 'Review it']
     })
+  })
+
+  // The app check of the provider plugin SDK (Task 14): a chat with no title of its own was listed by its id, where its tab
+  // shows its folder's name
+  it('names a session as its tab does: its title, else its folder\u2019s name, else its id', () => {
+    const at = (cwd: string | null, title: string | null) => ({ ...row('acp_9', 'chat', '@acme/mock-agents:mock', true, title), cwd })
+    const named = (cwd: string | null, title: string | null) => agentsInUseOf('@acme/mock-agents', { sessions: [at(cwd, title)], inFlight: new Set(), state: null, regs }).sessions[0].title
+    expect(named(path.join(os.tmpdir(), 'proj'), null)).toBe('proj')
+    expect(named(path.join(os.tmpdir(), 'proj'), '로그인 고치기')).toBe('로그인 고치기')
+    expect(named(null, null)).toBe('acp_9')
   })
 
   it('finds nothing with no state, nothing in flight and no session of its agents', () => {

@@ -1815,10 +1815,16 @@ export function acpStartRefusal(e: unknown): Reply {
         code, agent, agentId
       }
     }
+  // The agent's key beside its name, by which the app words a plugin's agent that cannot start (provider plugin SDK §7)
   if (typeof code === 'string' && typeof agent === 'string')
     return {
       status: 424,
-      body: { error: code === 'AUTH_REQUIRED' ? `${agent} needs you to sign in. Run its command in a terminal, sign in, then try again.` : message, code, agent }
+      body: {
+        error: code === 'AUTH_REQUIRED' ? `${agent} needs you to sign in. Run its command in a terminal, sign in, then try again.` : message,
+        code,
+        agent,
+        ...(typeof agentId === 'string' ? { agentId } : {})
+      }
     }
   // The Host is leaving: nothing was started
   if (code === 'CANCELED') return { status: 409, body: { error: message, code } }

@@ -261,6 +261,29 @@ describe('acpStartRefusalMessage for a plugin\u2019s agent that wants a sign-in'
     expect(acpStartRefusalMessage(signIn('@acme/mock-agents:mock'))).toEqual({ key: 'session.spawn.signInPlugin', params: { agent: 'Mock Agent', command: 'mock-agent login' } })
     expect(acpStartRefusalMessage(signIn('@acme/mock-agents:web'))).toEqual({ key: 'session.spawn.signInSession', params: { agent: 'Web Agent' } })
     expect(acpStartRefusalMessage(signIn('@acme/mock-agents:echo'))).toEqual({ key: 'session.spawn.signIn', params: { agent: 'Echo Adapter' } })
-    expect(translate('ko', 'session.spawn.signInPlugin', { agent: 'Mock Agent', command: 'mock-agent login' })).toBe('Mock Agent에 로그인해야 합니다. 설정 › 계정에서 이 계정의 mock-agent login 로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
+    expect(translate('ko', 'session.spawn.signInPlugin', { agent: 'Mock Agent', command: 'mock-agent login' })).toBe('Mock Agent에 로그인해야 합니다. 설정 › 계정에서 이 계정의 mock-agent login 명령으로 로그인을 누르고, 열린 탭에서 로그인한 뒤 다시 시도하세요.')
+  })
+})
+
+// The app check of the provider plugin SDK (Task 14): a chat of an agent whose plugin was removed, started again from its
+// history, said "Echo을(를) 시작하지 못했습니다(PLUGIN_AGENT_UNAVAILABLE)"
+describe('acpStartRefusalMessage for a plugin\u2019s agent its plugin cannot run now', () => {
+  afterEach(() => setDeclaredAgents({ agents: [], plugins: [], read: false }))
+  const unavailable = (agentId: string, status = 424) => ({ status, body: { error: 'Echo comes from the plugin astera-echo-adapter, which is not installed', code: 'PLUGIN_AGENT_UNAVAILABLE', agent: 'Echo', agentId } })
+
+  it('says why in the words of its row in Settings \u203a 에이전트 목록', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [] }))
+    expect(acpStartRefusalMessage(unavailable('astera-echo-adapter:echo'))).toEqual({ key: 'agentList.orphan.not-installed', params: { plugin: 'astera-echo-adapter' } })
+    // A terminal's start is refused as a chat's is
+    expect(acpStartRefusalMessage(unavailable('astera-echo-adapter:echo', 409))).toEqual({ key: 'agentList.orphan.not-installed', params: { plugin: 'astera-echo-adapter' } })
+  })
+
+  it('says it cannot start now and where to look when this window sees no reason, never the code', () => {
+    setDeclaredAgents(declaredAgentsOf({ plugins: [{ id: 'astera-echo-adapter', displayName: 'Echo adapter', enabled: true, status: 'ready', dir: '/p/e', permissions: ['agents.register'], contributes: { agents: [
+      { id: 'echo', name: 'Echo', publisher: 'Acme', script: 'dist/echo.mjs', roles: ['interactive'], acp: { args: [] } }
+    ] } }] }))
+    const m = acpStartRefusalMessage(unavailable('astera-echo-adapter:echo'))
+    expect(m).toEqual({ key: 'session.spawn.pluginAgentUnavailable', params: { agent: 'Echo' } })
+    expect(translate('ko', m!.key, m!.params)).toBe('플러그인이 지금 Echo 에이전트를 시작할 수 없습니다. 설정 › 에이전트 목록에서 이유를 확인하세요.')
   })
 })

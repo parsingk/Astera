@@ -902,7 +902,8 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   function terminalPresetOf(reg: ExternalReviewer): PresetKey | 'plugin' {
     if (reg.plugin !== undefined) {
       const start = declaredStartOf(reg, 'terminal')
-      if (!start.ok) throw coded(start.error, start.code, reg.name, { agentId: reg.plugin })
+      // The agent's key beside its name, as a chat's refusal has it (acpSessions.ts): the app words the refusal by it
+      if (!start.ok) throw Object.assign(coded(start.error, start.code, reg.name), { agentId: reg.plugin })
       return 'plugin'
     }
     const preset = presetOf(reg)

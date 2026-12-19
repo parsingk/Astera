@@ -24,7 +24,7 @@ import { accountFields } from '../core/agents/agentAccount'
 import { usePiAdapter } from '../core/acp/piAdapter'
 import { PI_ASK_EXTENSION } from '../core/acp/piAsk'
 import type { HostMessage, PtyMeta, PtyOpenOptions } from '../core/host/protocol'
-import type { AgentTerminalSignal } from '../core/orchestration/command'
+import { agentTerminalStartRefusal, type AgentTerminalSignal } from '../core/orchestration/command'
 import { PtyRegistry } from './registry'
 import { createAgentTerminals, resolveTerminalCommand, type AgentTerminalDeps } from './agentTerminals'
 import { attachAgentTerminalPush } from './agentTerminalPush'
@@ -4196,6 +4196,9 @@ describe('agent terminals: a declared agent', () => {
     declare(TERMINAL, { enabled: false })
     const off = await errorOf(m.create({ agentId: REG.id, cwd }, { callerBoxed: false }))
     expect(off).toMatchObject({ code: 'PLUGIN_AGENT_UNAVAILABLE', message: expect.stringContaining('Mock Agents is turned off') })
+    // The agent's key beside its name, as a chat's refusal has it: the app words the refusal by it (Task 14 app check)
+    expect(off).toMatchObject({ agent: 'Mock', agentId: '@acme/mock-agents:mock' })
+    expect(agentTerminalStartRefusal(off)).toMatchObject({ status: 424, body: { code: 'PLUGIN_AGENT_UNAVAILABLE', agent: 'Mock', agentId: '@acme/mock-agents:mock' } })
     expect(ptys.opened).toEqual([])
     expect(versions).toEqual([])
   })

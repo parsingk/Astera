@@ -368,7 +368,7 @@ describe('a plugin\u2019s agent\u2019s accounts', () => {
   it('has the sign-in its plugin declares on its row in Settings, no settings import, and its × takes it out through main', () => {
     declare()
     const html = list({ settings: { reviewers: [MOCK], reviewBy: null }, det: FOUND, onSync: () => {}, onSignIn: () => {} })
-    expect(html).toContain('<button class="ghost" aria-label="mock-agent login 로 로그인" title="mock-agent login 로 로그인">')
+    expect(html).toContain('<button class="ghost" aria-label="mock-agent login 명령으로 로그인" title="mock-agent login 명령으로 로그인">')
     expect(html).not.toContain(translate('ko', 'account.sync.title'))
     expect(html).toContain(`aria-label="${translate('ko', 'account.remove.button')}"`)
     expect(settingsSrc).toContain('if (!isAccountPreset(presetOf(agentRemove)) && agentRemove.plugin === undefined) {')

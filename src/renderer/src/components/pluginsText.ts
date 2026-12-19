@@ -8,6 +8,7 @@ import { SAFE_MODE_REASON, SAFE_MODE_STILL_RUNNING } from '../../../core/plugins
 import type { ConfirmRequest } from '../lib/confirm'
 import type { PluginAgentsInUse } from '../../../core/types'
 import { consentAgentsOf, runLineParts, type ConsentAgent } from '../../../core/plugins/agentDeclarations'
+import { declaredAgentOf } from '../../../core/agents/declared'
 import { formatBytes } from './WorktreeCreateStatus'
 
 type T = (key: MessageKey, params?: MessageParams) => string
@@ -677,9 +678,17 @@ const IN_USE_CONFIRM: Record<InUseAction, MessageKey> = {
   update: 'settings.plugins.inUse.confirm.update'
 }
 
-/** The approved removal mockup: the chats and terminals a change would end, each with its kind and its agent's key (for its
- *  badge), and the label of the button that ends them first; or, while an agent of the plugin works on a Task, which no one
- *  ends, the sentence that says to wait. */
+/** A session a change would end, as the approved removal mockup names it: its agent and its kind ("Mock Agent 대화"), or
+ *  its kind alone where this window no longer knows the agent. */
+const inUseLabel = (s: PluginAgentsInUse['sessions'][number], t: T): string => {
+  const agent = declaredAgentOf(s.agent)?.name
+  if (agent === undefined) return t(s.kind === 'chat' ? 'settings.plugins.inUse.chat' : 'settings.plugins.inUse.terminal')
+  return t(s.kind === 'chat' ? 'settings.plugins.inUse.chatOf' : 'settings.plugins.inUse.terminalOf', { agent })
+}
+
+/** The approved removal mockup: the chats and terminals a change would end, each by its agent and kind, its tab's name
+ *  beside it and its agent's key (for its badge), and the label of the button that ends them first; or, while an agent of
+ *  the plugin works on a Task, which no one ends, the sentence that says to wait. */
 export function inUseAsk(
   use: PluginAgentsInUse,
   action: InUseAction,
@@ -689,7 +698,7 @@ export function inUseAsk(
   return {
     notice: {
       title: t('settings.plugins.inUse.title', { count: use.sessions.length }),
-      items: use.sessions.map((s) => ({ label: s.title, meta: t(s.kind === 'chat' ? 'settings.plugins.inUse.chat' : 'settings.plugins.inUse.terminal'), agent: s.agent })),
+      items: use.sessions.map((s) => ({ label: inUseLabel(s, t), meta: s.title, agent: s.agent })),
       note: t(IN_USE_NOTE[action])
     },
     confirmLabel: t(IN_USE_CONFIRM[action])
@@ -721,7 +730,7 @@ export function failureLine(r: { ok: false; code: string; message: string; reaso
       if (r.inUse === undefined) return r.message
       return r.inUse.busy.length > 0
         ? t('settings.plugins.inUse.wait', { tasks: r.inUse.busy.join(', ') })
-        : t('settings.plugins.inUse.sessions', { sessions: r.inUse.sessions.map((s) => s.title).join(', ') })
+        : t('settings.plugins.inUse.sessions', { sessions: r.inUse.sessions.map((s) => inUseLabel(s, t)).join(', ') })
     case 'HOST_NOT_RUNNING':
       return t('settings.plugins.fail.noHost')
     case 'NOT_SUPPORTED':
