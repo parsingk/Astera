@@ -206,6 +206,11 @@ describe('hostCannotRunAccount', () => {
       expect(hostCannotRunAccount('deepseek-harness', own, { connected: true, features: ['agy-accounts', 'copilot', 'more-agents'] })).toBe(true)
       expect(hostCannotRunAccount('deepseek-harness', own, { connected: true, features: ['more-agents', 'deepseek'] })).toBe(false)
     }
+    // A Host from before Hermes would hand its shell Astera's session and open no terminal for it
+    for (const own of [true, false]) {
+      expect(hostCannotRunAccount('hermes', own, { connected: true, features: ['agy-accounts', 'copilot', 'more-agents', 'deepseek'] })).toBe(true)
+      expect(hostCannotRunAccount('hermes', own, { connected: true, features: ['more-agents', 'deepseek', 'hermes'] })).toBe(false)
+    }
   })
   // It reads the first ten registrations only (MAX_EXTERNAL_REVIEWERS was 10 until these agents came)
   it('holds for any registration past the tenth on a Host from before there could be more', () => {

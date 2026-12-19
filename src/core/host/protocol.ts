@@ -202,6 +202,11 @@ export const HOST_FEATURE_MORE_AGENTS = 'more-agents'
  *  The app checks for it before it adds a DeepSeek account: an older Host starts its chat in DeepSeek's own default and
  *  opens no terminal for it. */
 export const HOST_FEATURE_DEEPSEEK = 'deepseek'
+/** Hermes Agent (2026-12-19): this Host opens it as a terminal session in its own TUI, hands its shell none of Astera's
+ *  session (only ASTERA_AGENT_SHELL), refuses its chat on a profile that never asks, and starts an account's on that
+ *  account's profile. Announced by every Host. The app checks for it before it adds a Hermes account: an older Host would
+ *  hand Hermes's shell Astera's session and token, and opens no terminal for it. */
+export const HOST_FEATURE_HERMES = 'hermes'
 /** An agent coordinator (release step 2): this Host's `run-create`, `jobs create` and the Job-making commands beside them
  *  take `coordinatorAgent` (a registered agent coordinates the Job instead of an account) and
  *  `workerAccount` (the one Claude or Codex account its work starts on). Announced only by a Host that can start an agent

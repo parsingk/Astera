@@ -11,6 +11,7 @@ import {
   HOST_FEATURE_COPILOT,
   HOST_FEATURE_MORE_AGENTS,
   HOST_FEATURE_DEEPSEEK,
+  HOST_FEATURE_HERMES,
   HOST_FEATURE_PROC,
   HOST_FEATURE_PING,
   HOST_FEATURE_SPAWN,
@@ -215,5 +216,7 @@ export function hostCannotRunAccount(preset: AccountPreset | null, ownFolder: bo
   if (before >= 10 && !status.features.includes(HOST_FEATURE_MORE_AGENTS)) return true
   if (preset === null) return false
   if (preset === 'antigravity') return ownFolder && !status.features.includes(HOST_FEATURE_AGY_ACCOUNTS)
-  return !status.features.includes(preset === 'copilot' ? HOST_FEATURE_COPILOT : preset === 'deepseek-harness' ? HOST_FEATURE_DEEPSEEK : HOST_FEATURE_MORE_AGENTS)
+  return !status.features.includes(
+    preset === 'copilot' ? HOST_FEATURE_COPILOT : preset === 'deepseek-harness' ? HOST_FEATURE_DEEPSEEK : preset === 'hermes' ? HOST_FEATURE_HERMES : HOST_FEATURE_MORE_AGENTS
+  )
 }

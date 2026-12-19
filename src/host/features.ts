@@ -3,6 +3,7 @@ import {
   HOST_FEATURE_COPILOT,
   HOST_FEATURE_MORE_AGENTS,
   HOST_FEATURE_DEEPSEEK,
+  HOST_FEATURE_HERMES,
   HOST_FEATURE_BLOCKS,
   HOST_FEATURE_CHAT_TAKEOVER,
   HOST_FEATURE_COORDINATOR_IDLE,
@@ -78,6 +79,8 @@ export function hostFeatures(a: { spawns: boolean; slack?: boolean; workspace?: 
     HOST_FEATURE_MORE_AGENTS,
     // Every Host starts DeepSeek in the permission mode Astera chose, and opens it in dsh-tui where that is installed
     HOST_FEATURE_DEEPSEEK,
+    // Every Host opens Hermes in its TUI and hands its shell only the mark of an agent's
+    HOST_FEATURE_HERMES,
     // Only a Host that can start an agent coordinator (agent terminals and a specs folder, as orchDeps asks) takes one (release step 2)
     ...(a.agentCoordinator === true ? [HOST_FEATURE_AGENT_COORDINATOR] : []),
     // Only a Host that can start a chat coordinator (a spawner: the chat's tools come through the `astera mcp serve` stdio shuttle, which reaches this Host's connection) takes one
