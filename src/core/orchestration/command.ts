@@ -1995,6 +1995,8 @@ const NAMED_CONVERSATION_ID = /^[0-9A-Za-z][0-9A-Za-z_-]{0,99}$/
 const CONVERSATION_IDS: Partial<Record<AgentHistoryStore, { shape: RegExp; says: string }>> = {
   kimi: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
   pi: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
+  // `local-` and 64 hex digits (measured on 1.0.7)
+  hermes: { shape: NAMED_CONVERSATION_ID, says: 'letters, digits, `-` and `_`' },
   'opencode-v1': { shape: OPENCODE_CONVERSATION_ID, says: '`ses_` and its letters and digits' },
   'opencode-v2': { shape: OPENCODE_CONVERSATION_ID, says: '`ses_` and its letters and digits' }
 }

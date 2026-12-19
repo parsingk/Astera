@@ -206,13 +206,15 @@ describe('sessions create --agent --kind terminal', () => {
   describe('a new terminal on a past conversation (release step 6, Task 3)', () => {
     const UUID = '0b6f2c1e-9a4d-4e53-8c1a-7d2f5e9b3a10'
     const SES = 'ses_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3'
+    // Hermes names its conversations `local-` and 64 hex digits (measured on 1.0.7's state.db)
+    const HERMES = 'local-eaf87ceca41a6e7ea0aff784bbaa570f29cb27c8a65e5a2bedac382f9630034f'
     const start = (args: Record<string, unknown>, terminals = stubTerminals(), who: typeof shell = shell) => {
       const deps = makeDeps(terminals)
       return handleCommand(deps, who, 'sessions-create', { agent: AGY, kind: 'terminal', cwd: 'D:/p', ...args }).then((r) => ({ r, terminals, deps }))
     }
 
     it('passes the conversation and its store to the manager, from a person and from an agent alike, a UUID lower-cased as its agent keeps it', async () => {
-      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [UUID, 'copilot', UUID], [UUID.toUpperCase(), 'copilot', UUID], [UUID.toUpperCase(), 'grok-v1', UUID], [UUID, 'grok-v2', UUID], [UUID.toUpperCase(), 'qwen', UUID], [`session_${UUID}`, 'kimi', `session_${UUID}`], ['My-own_1', 'pi', 'My-own_1'], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES]] as const) {
+      for (const [id, store, passed] of [[UUID, 'agy', UUID], [UUID.toUpperCase(), 'agy', UUID], [UUID, 'copilot', UUID], [UUID.toUpperCase(), 'copilot', UUID], [UUID.toUpperCase(), 'grok-v1', UUID], [UUID, 'grok-v2', UUID], [UUID.toUpperCase(), 'qwen', UUID], [`session_${UUID}`, 'kimi', `session_${UUID}`], ['My-own_1', 'pi', 'My-own_1'], [SES, 'opencode-v1', SES], [SES, 'opencode-v2', SES], [HERMES, 'hermes', HERMES]] as const) {
         const { r, terminals } = await start({ conversation: id, conversationStore: store })
         expect(r.status).toBe(200)
         expect(terminals.create).toHaveBeenCalledWith({ agentId: AGY, cwd: 'D:/p', conversation: { id: passed, store } }, { callerBoxed: false })
@@ -276,6 +278,7 @@ describe('sessions create --agent --kind terminal', () => {
         { conversation: SES, conversationStore: 'grok-v2' },
         { conversation: '--yolo', conversationStore: 'pi' },
         { conversation: '../x', conversationStore: 'kimi' },
+        { conversation: '--resume', conversationStore: 'hermes' },
         { conversation: UUID.slice(1), conversationStore: 'agy' },
         { conversation: UUID + '0', conversationStore: 'agy' },
         { conversation: 'ses_short', conversationStore: 'opencode-v1' },
