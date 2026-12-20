@@ -52,6 +52,8 @@ describe('docs/remote-runtime.md', () => {
   const headlessSays: Array<[string, RegExp]> = [
     ['accounts add and its sign-in line', /astera accounts add --provider claude[\s\S]{0,600}signIn/],
     ['what runtime start writes', /settingsCreated[\s\S]{0,400}ask mode/],
+    // Final review Important 4: a profile the app opened once keeps the app's defaults, and the person is told to check
+    ['that a file the app wrote keeps the app\'s defaults', /app's\s+own defaults are skip and Job Continuity off[\s\S]{0,200}astera settings\s+get/],
     ['the settings command and the consent', /astera settings set --permission-mode skip[\s\S]{0,600}consent/],
     ['that the app owns the files while it runs', /app is running on this profile/],
     ['the BLOCKED mark and that Astera never answers it', /BLOCKED[\s\S]{0,800}never\s+answers/],

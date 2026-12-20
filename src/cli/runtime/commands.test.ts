@@ -5,7 +5,7 @@ import type { RemoteSettings } from '../../core/remote/settings'
 const FP = 'F'.repeat(43)
 
 /** A fake machine: settings in memory, an identity once made, and a Host that answers what the test says. */
-const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>; noPrivate?: boolean; settingsCreated?: boolean } = {}) => {
+const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>; noPrivate?: boolean; settingsCreated?: boolean; journalRefused?: boolean } = {}) => {
   let defaultsAsked = 0
   let settings: RemoteSettings = { enabled: false, listen: '127.0.0.1', port: 47831 }
   let identity: { runtimeId: string; spkiSha256: string; displayName: string } | null = null
@@ -31,6 +31,7 @@ const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>
       if (!hostUp) return { down: true }
       if (cmd === 'runtime-reload' || cmd === 'runtime-status') return { status: 200, body: { gateway: gateway.length > 1 ? gateway.shift() : gateway[0], clients: [] } }
       if (cmd === 'pair-create') return { status: 200, body: { code: 'ABCDE23456', expiresAt: 'T', permission: args.permission, id: 'p1' } }
+      if (cmd === 'journal-reload') return o.journalRefused ? { status: 500, body: { error: 'could not read the settings' } } : { status: 200, body: { reloaded: true } }
       if (cmd === 'clients-list') return { status: 200, body: { clients: [{ clientId: 'cli_1' }] } }
       if (cmd === 'clients-revoke') return args.id === 'cli_1' ? { status: 200, body: { revoked: true } } : { status: 404, body: { error: 'unknown client' } }
       return { status: 404, body: { error: 'no' } }
@@ -88,6 +89,25 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     const r = await runRuntimeCommand('runtime-start', {}, m.deps)
     expect(m.defaultsAsked()).toBe(1)
     expect(r.ok && 'settingsCreated' in r.body).toBe(false)
+  })
+  // Final review Important 3: a Host already running (started for `projects add`) read Job Continuity off at its own
+  // start, and `runtime-reload` reloads the Gateway only. The new file's Job Continuity reaches it with journal-reload.
+  it('start tells a running Host to read Job Continuity again when it wrote the settings file', async () => {
+    const m = machine({ hostUp: true })
+    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true, body: { settingsCreated: true } })
+    expect(m.order).toContain('call:journal-reload')
+    expect(m.order.indexOf('call:journal-reload')).toBeGreaterThan(m.order.indexOf('call:runtime-reload:start'))
+  })
+  it('start leaves Job Continuity alone when the settings file was already there', async () => {
+    const m = machine({ hostUp: true, settingsCreated: false })
+    await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(m.order).not.toContain('call:journal-reload')
+  })
+  it('start says so when the Host would not read Job Continuity again', async () => {
+    const m = machine({ hostUp: true, journalRefused: true })
+    const r = await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'FAILED' } })
+    expect(r.ok ? '' : r.error.message).toMatch(/Job Continuity/)
   })
   it('start writes no settings in an agent session or for a bad port', async () => {
     const m = machine()

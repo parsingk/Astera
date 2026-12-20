@@ -84,6 +84,13 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       const reload = await d.hostCall('runtime-reload', {}, { start: true })
       if ('error' in reload) return { ok: false, error: reload.error }
       if ('down' in reload) return failure('HOST_NOT_RUNNING', 'a Host could not be started for this profile')
+      // A Host that was already running read Job Continuity off at its own start, and runtime-reload reloads only the
+      // Gateway: the file just written reaches it here (the permission mode and the migration marker are read on use).
+      if (settingsCreated) {
+        const j = await d.hostCall('journal-reload', {}, { start: false })
+        if (!('status' in j) || j.status !== 200)
+          return failure('FAILED', 'the settings file was written, but the running Host did not read Job Continuity again: run astera host stop, then astera runtime start')
+      }
       let r: { status: number; body: unknown } = reload
       for (let waited = 0; ; waited += POLL_MS) {
         if (r.status !== 200) return answered(r)

@@ -610,7 +610,9 @@ astera settings set    --permission-mode ask               ask or skip; --job-co
 ```
 
 `runtime start` writes the profile's settings the first time, when there is no settings file, and says
-`settingsCreated: true`: ask mode, Job Continuity on. `settings` and `accounts add` and `remove` change this machine's
+`settingsCreated: true`: ask mode, Job Continuity on, and a Host already running reads Job Continuity again. A file the
+app wrote when it opened on the profile is left as it is, with the app's own defaults (skip, Job Continuity off): check
+with `settings get`. `settings` and `accounts add` and `remove` change this machine's
 profile only, so `--runtime` never reaches them; an agent session is refused (5), and so is a profile the app is
 running on (6), since the app owns these files then. `settings set` tells a running Host to read Job Continuity again.
 `accounts add` without `--config-dir` uses the provider's own folder (`~/.claude`, `~/.codex`) and refuses a folder that

@@ -100,6 +100,9 @@ that already belongs to an account is refused with that account's id.
 **What `runtime start` writes.** The first `astera runtime start` on a profile with no settings file writes one, and
 its answer says `settingsCreated: true`. A Runtime starts in ask mode: workers run with the agents' own permission
 checks, which Claude meets in its own auto mode. Job Continuity is on. A settings file that exists is never changed.
+That includes the one the app writes when it opens on the profile, even once to turn the command line on: the app's
+own defaults are skip and Job Continuity off, and `runtime start` then says nothing about settings. Run `astera settings
+get` after `runtime start`, and if it says `skip` or Job Continuity off, set them as below.
 
 **Settings.** `astera settings get` shows the permission mode, Job Continuity, and whether this Host may place work
 (`migrated` means it may; `not-migrated` means the app has not run its one-time migration on this profile yet, so open
