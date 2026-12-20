@@ -8,17 +8,14 @@ import {
   matchLines,
   textSearchPattern,
   TEXT_SEARCH_LINES_PER_FILE,
+  TEXT_SEARCH_MAX_FILE_BYTES,
   TEXT_SEARCH_MAX_QUERY,
+  TEXT_SEARCH_ROWS,
   type TextMatch,
   type TextSearchAnswer
 } from '../core/files/textMatch'
 
-/** How many lines one search lists. Past a screen or two a person types more rather than scrolls a palette. */
-export const TEXT_SEARCH_ROWS = 300
-
-/** The largest file read: the editor's own cap (files.read opens a larger file cut at this size), so a match past it is
- *  one the editor could not show. A file this big that matters is a log or a bundle, not what a search looks for. */
-export const TEXT_SEARCH_MAX_FILE_BYTES = 1024 * 1024
+export { TEXT_SEARCH_ROWS, TEXT_SEARCH_MAX_FILE_BYTES } from '../core/files/textMatch'
 
 /** How many files are read at once: enough to keep the disk busy, few enough that one search does not hold every
  *  libuv thread the rest of main needs. */

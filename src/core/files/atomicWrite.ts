@@ -28,7 +28,15 @@ export async function writeWithinRoot(
   root: string,
   filePath: string,
   content: string,
-  deps: { tmpName?: (filePath: string) => string } = {}
+  deps: {
+    tmpName?: (filePath: string) => string
+    /** The new file's permission bits (the remote file write keeps the old file's): set on the temporary file before the
+     *  rename, so the file never shows another mode. */
+    mode?: number
+    /** Runs after the content is written and before the rename: a throw leaves the target as it was, removes the
+     *  temporary file and is thrown on. The remote file write checks the revision here once more. */
+    beforeRename?: (target: string) => Promise<void>
+  } = {}
 ): Promise<void> {
   const [realDir, realRoot] = await Promise.all([fs.realpath(path.dirname(filePath)), fs.realpath(root)])
   if (!isPathWithin(realRoot, realDir)) throw new Error(`${OUTSIDE_ROOT}: ${filePath}`)
@@ -37,9 +45,12 @@ export async function writeWithinRoot(
   if (await fs.lstat(tmp).then(() => true, () => false)) throw new Error(`${TMP_TAKEN}: ${tmp}`)
   await fs.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' })
   try {
+    if (deps.mode !== undefined) await fs.chmod(tmp, deps.mode)
+    await deps.beforeRename?.(target)
     await fs.rename(tmp, target)
   } catch (e) {
-    // Clean up so a failed rename (antivirus, a lock, the disk) leaves no temporary file behind, then propagate the error
+    // Clean up so a failed rename (antivirus, a lock, the disk) or a refused check leaves no temporary file behind, then
+    // propagate the error
     await fs.rm(tmp, { force: true }).catch(() => {})
     throw e
   }

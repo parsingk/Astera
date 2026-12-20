@@ -16,6 +16,13 @@ export const TEXT_SEARCH_MAX_QUERY = 256
  *  list (`%react` in this repository listed 298 lines of package-lock.json and none of `src/`); the rest of a file is
  *  the editor's find away. */
 export const TEXT_SEARCH_LINES_PER_FILE = 20
+
+/** How many lines one search lists. Past a screen or two a person types more rather than scrolls a palette. */
+export const TEXT_SEARCH_ROWS = 300
+
+/** The largest file read: the editor's own cap (files.read opens a larger file cut at this size), so a match past it is
+ *  one the editor could not show. A file this big that matters is a log or a bundle, not what a search looks for. */
+export const TEXT_SEARCH_MAX_FILE_BYTES = 1024 * 1024
 /** How much of a long line is kept before its first match, so the match reads in its context. */
 const LEAD_CHARS = 40
 

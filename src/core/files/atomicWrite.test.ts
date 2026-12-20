@@ -79,4 +79,28 @@ describe('writeWithinRoot', () => {
     await writeWithinRoot(root, file, 'via link')
     expect(await fs.readFile(path.join(root, 'real', 'c.txt'), 'utf8')).toBe('via link')
   })
+
+  // The remote file write (remoteFiles.ts) keeps the file's mode and checks the revision once more just before the rename
+  it.skipIf(process.platform === 'win32')('gives the new file the mode it is asked for', async () => {
+    const { root } = await mk()
+    const file = path.join(root, 'run.sh')
+    await fs.writeFile(file, 'old')
+    await writeWithinRoot(root, file, 'new', { mode: 0o755 })
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o755)
+  })
+
+  it('leaves the target as it was and no temporary file when the check before the rename throws', async () => {
+    const { root } = await mk()
+    const file = path.join(root, 'a.txt')
+    await fs.writeFile(file, 'old')
+    await expect(
+      writeWithinRoot(root, file, 'new', {
+        beforeRename: async () => {
+          throw new Error('changed meanwhile')
+        }
+      })
+    ).rejects.toThrow('changed meanwhile')
+    expect(await fs.readFile(file, 'utf8')).toBe('old')
+    expect(await fs.readdir(root)).toEqual(['a.txt'])
+  })
 })
