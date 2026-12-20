@@ -8,7 +8,8 @@
 //
 // The actual logic is in run.ts. This file is an entry point that executes immediately at the top
 // level and so cannot be tested; the side-effect-free functions and main() were moved out to make
-// them testable, and all that is left here is the call.
-import { main } from './run'
+// them testable, and all that is left here is the call, and its catch: a throw main did not answer ends as a FAILED
+// answer in the mode asked for (crashAnswer), not as a Node stack.
+import { endOnCrash, main } from './run'
 
-main()
+main().catch((err: unknown) => endOnCrash(err, process.argv.slice(2)))

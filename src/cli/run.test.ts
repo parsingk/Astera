@@ -47,6 +47,7 @@ import {
   keepaliveDuring,
   writePendingReport
 } from './run'
+import { crashAnswer } from './run'
 import { siblingHostError } from './host'
 import { parseArgs } from '../core/orchestration/cliArgs'
 import { createHostOrch } from '../host/orch'
@@ -1887,5 +1888,50 @@ describe('run.ts — one inAgentSession', () => {
     expect(src).toMatch(/import \{[^}]*\bagentShellOf\b[^}]*\} from '\.\/callerSandboxed'/)
     expect(src).not.toMatch(/const (inAgentSession|agentShellOf)\s*=/)
     expect(src).toMatch(/agent: agentShellOf\(process\.env\)/)
+  })
+})
+
+// A throw nothing else answered (final review of the headless runtime, a minor deferred then): a script reads an answer
+// in the mode it asked for, never a Node stack, and a program reading stdout as its link gets nothing there.
+describe('crashAnswer — a throw nothing answered still ends in the mode asked for', () => {
+  const boom = new Error('boom')
+
+  it('a command answers a FAILED envelope and the FAILED code, with no stack', () => {
+    const a = crashAnswer(boom, ['jobs', 'list'])
+    const env = JSON.parse(a.stdout)
+    expect(env.ok).toBe(false)
+    expect(env.error.code).toBe('FAILED')
+    expect(env.error.message).toContain('boom')
+    expect(env.error.message).toContain('--verbose')
+    expect(a.stdout).not.toMatch(/\n\s+at /)
+    expect(a.stderr).toBeNull()
+    expect(a.code).toBe(exitCodeFor('FAILED'))
+  })
+
+  it('--human answers an error line', () => {
+    const a = crashAnswer(boom, ['jobs', 'list', '--human'])
+    expect(a.stdout.startsWith('error: ')).toBe(true)
+    expect(a.stdout).toContain('boom')
+    expect(() => JSON.parse(a.stdout)).toThrow()
+  })
+
+  it('--verbose puts the stack on stderr and leaves the hint out', () => {
+    const a = crashAnswer(boom, ['jobs', 'list', '--verbose'])
+    expect(a.stderr).toContain('boom')
+    expect(a.stderr).toMatch(/\n\s+at /)
+    expect(JSON.parse(a.stdout).error.message).not.toContain('--verbose')
+  })
+
+  it("a command whose stdout is another program's link writes stderr only", () => {
+    for (const argv of [['mcp', 'http'], ['runtime', 'gateway', '--x'], ['hf-proxy', 'generate']]) {
+      const a = crashAnswer(boom, argv)
+      expect(a.stdout, argv.join(' ')).toBe('')
+      expect(a.stderr, argv.join(' ')).toContain('boom')
+    }
+  })
+
+  it('a thrown value that is no Error, on a command line the parser refuses, still gets the envelope', () => {
+    const a = crashAnswer('weird', ['--json', '--human', 'jobs', 'list'])
+    expect(JSON.parse(a.stdout).error.message).toContain('weird')
   })
 })

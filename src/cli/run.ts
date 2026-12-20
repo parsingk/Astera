@@ -1145,6 +1145,39 @@ function out(text: string): void {
   process.stdout.write(ensureTrailingNewline(text))
 }
 
+/** Commands whose stdout is another program's link (the Host reads `mcp http` and `runtime gateway`, a higgsfield shim
+ *  reads `hf-proxy`): nothing but their own frames may reach it, not even an error. */
+const LINK_STDOUT = (argv: readonly string[]): boolean =>
+  (argv[0] === 'mcp' && argv[1] === 'http') || (argv[0] === 'runtime' && argv[1] === 'gateway') || argv[0] === 'hf-proxy'
+
+/**
+ * What a throw nothing below answered prints, and its exit code: a FAILED answer in the mode the command line asked for,
+ * as every other failure is, never a Node stack on a script's stdout. `--verbose` adds the stack on stderr; a command
+ * whose stdout is a link writes stderr only. A command line the parser refuses gets the envelope, as before the mode.
+ */
+export function crashAnswer(err: unknown, argv: readonly string[]): { stdout: string; stderr: string | null; code: number } {
+  const what = err instanceof Error ? err.message : String(err)
+  const stack = err instanceof Error && err.stack ? err.stack : what
+  const code = exitCodeFor('FAILED')
+  if (LINK_STDOUT(argv)) return { stdout: '', stderr: `astera stopped on an error it did not expect: ${stack}`, code }
+  const parsed = parseArgs([...argv])
+  const verbose = 'error' in parsed ? argv.includes('--verbose') : parsed.verbose
+  const asked = 'error' in parsed ? null : outputMode({ json: parsed.json, human: parsed.human, quiet: parsed.quiet })
+  const mode: OutputMode = asked === null || typeof asked !== 'string' ? 'json' : asked
+  const message = `astera stopped on an error it did not expect: ${what}${verbose ? '' : '; run it again with --verbose to see where'}`
+  return { stdout: renderErr({ code: 'FAILED', message }, mode, 'error' in parsed ? undefined : parsed.cmd), stderr: verbose ? stack : null, code }
+}
+
+/** The entry point's catch (index.ts): prints crashAnswer and ends with its code. Not inside main, because main's own
+ *  exits are thrown by the tests that stand in for process.exit, and a catch there would turn each into a failure. */
+export async function endOnCrash(err: unknown, argv: readonly string[]): Promise<void> {
+  const a = crashAnswer(err, argv)
+  if (a.stderr !== null) process.stderr.write(ensureTrailingNewline(a.stderr))
+  if (a.stdout !== '') out(a.stdout)
+  await new Promise((r) => process.stdout.write('', () => r(undefined)))
+  process.exit(a.code)
+}
+
 /** The function the thin shell of the entry point (index.ts) calls straight through. It does not
  *  call itself here, so a test that imports this file does not terminate the process. */
 export async function main(): Promise<void> {
