@@ -37,10 +37,10 @@ const SCREENS: Record<ScreenProvider, readonly WaitingScreen[]> = {
     // "Trust this folder?" in 2.1.353; older builds asked "Do you trust the files in this folder?" or opened with "Quick
     // safety check".
     { reason: 'folder-trust', title: /trustthisfolder\?|doyoutrustthefilesinthisfolder|quicksafetycheck/i, choices: ['No, exit', 'Yes, I trust this folder', 'Yes, proceed'] },
-    { reason: 'permission-question', title: /doyouwantto/i, choices: ['Yes', 'No, and tell Claude what to do differently'] }
+    { reason: 'permission-question', title: /doyouwantto/i, choices: ['Yes', 'No'] }
   ],
   codex: [
-    { reason: 'sign-in', title: /signinwithchatgpttousecodex|choosehowyouwanttousecodex/i, choices: ['Sign in with ChatGPT', 'Sign in with Device Code', 'Use an OpenAI API key', 'Provide your own API key'] },
+    { reason: 'sign-in', title: /signinwithchatgpttousecodex|choosehowyouwanttousecodex/i, choices: ['Sign in with ChatGPT', 'Sign in with Device Code', 'Sign in another way', 'Use an OpenAI API key', 'Provide your own API key'] },
     // "Trust this folder? Codex can read, edit, and run files here" in 0.172; older builds asked "Do you trust the
     // contents of this directory?".
     { reason: 'folder-trust', title: /continueonlyifyoutrustthesefiles|doyoutrustthecontentsofthisdirectory/i, choices: ['Trust and continue', 'Back to', 'Yes,', 'No,'] },

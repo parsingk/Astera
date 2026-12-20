@@ -22,6 +22,23 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
       expect(blockedReasonOf(provider, screen(name))).toBe(reason)
     })
 
+  // A person who moved the cursor and walked away leaves the screen waiting just the same.
+  const CURSOR = /^(\s*)([❯›>])(\s*\d+\.)/
+  const NUMBERED = /^\s*\d+\.\s/
+  for (const [provider, name, reason] of cases)
+    it(`${name} is ${reason} with the cursor on any of its numbered choices`, () => {
+      const rows = screen(name)
+      const at = rows.findIndex((r) => CURSOR.test(r))
+      const col = at < 0 ? -1 : rows[at].search(/[❯›>]/)
+      const others = rows.flatMap((r, i) => (i !== at && NUMBERED.test(r) ? [i] : []))
+      for (const to of others) {
+        const moved = rows.map((r, i) =>
+          i === at ? `${r.slice(0, col)} ${r.slice(col + 1)}` : i === to ? `${r.slice(0, col)}${rows[at][col]}${r.slice(col + 1)}` : r
+        )
+        expect({ to: rows[to], reason: blockedReasonOf(provider, moved) }).toEqual({ to: rows[to], reason })
+      }
+    })
+
   it('a screen at its prompt is not blocked', () => {
     expect(blockedReasonOf('claude', screen('claude-idle-prompt'))).toBeNull()
     expect(blockedReasonOf('codex', screen('codex-idle-prompt'))).toBeNull()
@@ -69,6 +86,8 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
     expect(blockedReasonOf('claude', asked('Do you want to keep it?', '> Yes, go ahead and keep it'))).toBeNull()
     expect(blockedReasonOf('claude', asked('Do you want to see what I did?', '❯ yesterday you said the tests pass'))).toBeNull()
     expect(blockedReasonOf('claude', asked('Do you want to open one?', '> Yes! Open a pull request.'))).toBeNull()
+    expect(blockedReasonOf('claude', asked('Do you want to merge it?', '❯ no'))).toBeNull()
+    expect(blockedReasonOf('claude', asked('Do you want to merge it?', '❯ Nope, not yet'))).toBeNull()
     const codex = ['• Would you like to run the integration tests too?', '', '› Yes, and also lint', '', '  ? for shortcuts']
     expect(blockedReasonOf('codex', codex)).toBeNull()
   })
@@ -77,6 +96,8 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
     const rows = [' Do you want to proceed?', ' ❯ yesterday it passed', '   No, and tell Claude what to do differently (esc)']
     expect(blockedReasonOf('claude', rows)).toBeNull()
     expect(blockedReasonOf('claude', rows.map((r) => r.replace('yesterday it passed', '1. Yes')))).toBe('permission-question')
+    expect(blockedReasonOf('claude', [' Do you want to proceed?', ' ❯ 1. Yes', '   2. Not now'])).toBeNull()
+    expect(blockedReasonOf('claude', [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'])).toBe('permission-question')
   })
 
   it('a menu quoted above the words of its title is not blocked', () => {
