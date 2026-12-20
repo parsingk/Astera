@@ -12,6 +12,7 @@ import { SPAWN_DEADLINE_MS } from '../host/unresponsive'
 import { APP_CALLER, HOST_CALLER } from '../host/driver'
 import { ensureProject } from './projects'
 import { RepairNeeded } from '../settings/repairNeeded'
+import type { BlockedReason } from '../publicContract'
 import { absPath } from '../testPaths'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../sessions/pty'
 import { DEFAULT_IDLE_WAIT_TIMEOUT_MS, OrchCoordinator, type CoordinatorDeps } from './exec/coordinator'
@@ -9065,6 +9066,81 @@ describe('handleCommand — tasks-check-output and tasks-output', () => {
 
 // A worker showing a permission prompt, read off the hook events the Host already reads for `sessions
 // list` (sessionTurn). Read only: nothing here answers it.
+// Headless runtime design §4: a session of the Run that waits on its own screen for a person (the Host's marks,
+// host/blockedSessions.ts) shows in `runs get` and ends `runs wait` and `runs follow`, the way an open question does.
+describe('handleCommand — blocked marks', () => {
+  const SINCE = '2026-08-03T23:59:00.000Z'
+  const task = (id: string, status: 'dispatched' | 'completed' = 'dispatched') => ({
+    id, runId: 'r1', title: id, spec: 's', deps: [], status, consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW
+  })
+  const dispatch = (id: string, taskId: string, sessionId: string, ended = false) => ({
+    id, taskId, provider: 'claude' as const, accountId: 'a1', sessionId, cwd: 'D:/p', specPath: 'D:/p/spec.md',
+    startedAt: NOW, workerState: 'ready' as const, retained: false,
+    ...(ended ? { outcome: 'succeeded' as const, endedAt: NOW } : {})
+  })
+  const seeded = (o: { paused?: boolean } = {}): OrchState => ({
+    ...emptyState(),
+    jobs: [{ id: 'job_1', objective: 'o', cwd: 'D:/p', createdAt: NOW }],
+    runs: [{ id: 'r1', jobId: 'job_1', ordinal: 1, createdAt: NOW, coordinatorSessionId: 's-coord', ...(o.paused ? { paused: true } : {}) }],
+    tasks: [task('t1'), task('t2', 'completed')],
+    dispatches: [dispatch('d1', 't1', 's-w1'), dispatch('d2', 't2', 's-old', true)]
+  })
+  const withBlocks = (blocks: Record<string, { reason: BlockedReason; since: string }>, state = seeded()) => {
+    const deps = makeDeps(state)
+    return { ...deps, blockedSessions: () => new Map(Object.entries(blocks)) } as typeof deps
+  }
+
+  it('runs get lists a blocked worker with its task, and a blocked coordinator', async () => {
+    const deps = withBlocks({ 's-w1': { reason: 'consent', since: SINCE }, 's-coord': { reason: 'sign-in', since: SINCE } })
+    expect((await call(deps, 'runs-get', { id: 'r1' }, '')).body).toMatchObject({
+      id: 'r1',
+      blocked: [
+        { who: 'worker', taskId: 't1', reason: 'consent', since: SINCE },
+        { who: 'coordinator', reason: 'sign-in', since: SINCE }
+      ]
+    })
+  })
+
+  it('runs get leaves the field out when nothing is blocked, or the Host keeps no marks', async () => {
+    expect((await call(withBlocks({}), 'runs-get', { id: 'r1' }, '')).body).not.toHaveProperty('blocked')
+    expect((await call(makeDeps(seeded()), 'runs-get', { id: 'r1' }, '')).body).not.toHaveProperty('blocked')
+  })
+
+  // Review Focus 5: a mark on a session that is no longer the Run's worker, or on a Run that finished, is not the Run's.
+  it('a mark on an ended Dispatch, another Run’s session or a finished Run is not shown', async () => {
+    const stale = withBlocks({ 's-old': { reason: 'consent', since: SINCE }, 's-elsewhere': { reason: 'approval', since: SINCE } })
+    expect((await call(stale, 'runs-get', { id: 'r1' }, '')).body).not.toHaveProperty('blocked')
+    const done: OrchState = { ...seeded(), tasks: [task('t1', 'completed'), task('t2', 'completed')], dispatches: [dispatch('d1', 't1', 's-w1', true), dispatch('d2', 't2', 's-old', true)] }
+    const finished = withBlocks({ 's-w1': { reason: 'consent', since: SINCE }, 's-coord': { reason: 'sign-in', since: SINCE } }, done)
+    expect((await call(finished, 'runs-get', { id: 'r1' }, '')).body).not.toHaveProperty('blocked')
+  })
+
+  it('runs wait ends blocked, with the marks', async () => {
+    const deps = withBlocks({ 's-w1': { reason: 'consent', since: SINCE } })
+    expect((await call(deps, 'runs-wait', { id: 'r1', timeoutMs: 1000 }, '')).body).toEqual({
+      runId: 'r1',
+      jobId: 'job_1',
+      progress: expect.anything(),
+      state: 'blocked',
+      blocked: [{ who: 'worker', taskId: 't1', reason: 'consent', since: SINCE }]
+    })
+  })
+
+  it('an open question and a pause still come first', async () => {
+    const asked: OrchState = { ...seeded(), gates: [{ id: 'gat_1', runId: 'r1', taskId: 't1', question: 'q', status: 'open' as const, createdAt: NOW }] }
+    const q = withBlocks({ 's-w1': { reason: 'consent', since: SINCE } }, asked)
+    expect((await call(q, 'runs-wait', { id: 'r1', timeoutMs: 1000 }, '')).body).toMatchObject({ state: 'waiting' })
+    const p = withBlocks({ 's-w1': { reason: 'consent', since: SINCE } }, seeded({ paused: true }))
+    expect((await call(p, 'runs-wait', { id: 'r1', timeoutMs: 1000 }, '')).body).toMatchObject({ state: 'paused' })
+  })
+
+  it('runs follow ends on a blocked mark with the same ending', async () => {
+    const deps = withBlocks({ 's-w1': { reason: 'approval', since: SINCE } })
+    const r = (await call(deps, 'runs-follow', { id: 'r1', seen: 999, waitMs: 1000 }, '')).body as { ending: unknown }
+    expect(r.ending).toMatchObject({ state: 'blocked', blocked: [{ who: 'worker', taskId: 't1', reason: 'approval' }] })
+  })
+})
+
 describe('handleCommand — waitingForApproval', () => {
   const task = (id: string) => ({
     id,

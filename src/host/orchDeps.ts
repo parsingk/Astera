@@ -457,6 +457,7 @@ const NOT_FORWARDED = [
   'dispatchTask',
   'createSession',
   'sessionSandboxed',
+  'blockedSessions',
   'journalTimeline',
   'github',
   'readUnderstanding',
@@ -610,6 +611,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (final fix pass, C3): a read of this Host's own registries, whose notes say which sessions run
   // in the sandbox, never the app's. It leaves nothing outside the call.
   sessionSandboxed: false,
+  // NOT_FORWARDED as well (headless runtime design §4): the Host's own marks of the sessions that wait on a person's
+  // screen, a map in its memory (blockedSessions.ts), never the app's. A read; it leaves nothing outside the call.
+  blockedSessions: false,
   // NOT_FORWARDED as well (Host journal J7, P10): the Host's own journal read for `runs-follow`, never
   // the app's. A read of a file this Host holds; it leaves nothing outside the call.
   journalTimeline: false,
@@ -794,6 +798,8 @@ export function hostOrchDeps(a: {
   /** Whether a session this Host holds runs in its CLI's sandbox (its note's `sandboxed`, final fix pass C3). Absent: no
    *  caller reads as sandboxed. */
   sessionSandboxed?: OrchServerDeps['sessionSandboxed']
+  /** The sessions whose screen waits on a person now (blockedSessions.ts). Absent: no Run reads as blocked. */
+  blockedSessions?: OrchServerDeps['blockedSessions']
   /** The Host journal's rows for one Run's timeline (J7, P10), `hostJournal.timeline`. Absent (a Host
    *  with no journal): `runs-follow` shows the state's events only. */
   journalTimeline?(runId: string, state: OrchState): JobEvent[]
@@ -1596,6 +1602,7 @@ export function hostOrchDeps(a: {
     ...(a.dispatchTask ? { dispatchTask } : {}),
     ...(a.createSession ? { createSession } : {}),
     ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),
+    ...(a.blockedSessions ? { blockedSessions: a.blockedSessions } : {}),
     ...(a.journalTimeline ? { journalTimeline: a.journalTimeline } : {}),
     ...(github ? { github } : {}),
     ...(a.readUnderstanding ? { readUnderstanding: a.readUnderstanding } : {}),

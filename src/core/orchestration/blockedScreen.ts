@@ -9,7 +9,13 @@
 // 0.172.0 (__fixtures__/blocked/SOURCES.md).
 import type { BlockedReason } from '../publicContract'
 
-type ScreenProvider = 'claude' | 'codex'
+export type ScreenProvider = 'claude' | 'codex'
+
+/** What the Host holds for one agent session whose screen waits on a person (host/blockedSessions.ts). */
+export interface SessionBlock {
+  reason: BlockedReason
+  since: string
+}
 
 interface WaitingScreen {
   reason: BlockedReason
@@ -60,14 +66,14 @@ export function blockedReasonOf(provider: ScreenProvider, screen: readonly strin
 export function blockedAdvice(reason: BlockedReason): string {
   switch (reason) {
     case 'consent':
-      return "A worker waits at Claude's consent for skipping permissions. Accepting it in another shell does not move this session: answer it on this session's screen, or turn skip off with astera settings set, then astera runs stop and astera runs resume."
+      return "A session of this Run waits at Claude's consent for skipping permissions. Accepting it in another shell does not move this session: answer it on this session's screen, or turn skip off with astera settings set, then astera runs stop and astera runs resume."
     case 'folder-trust':
-      return 'A worker waits at a folder trust question. Answer it on that session’s screen, or stop the Run with astera runs stop.'
+      return 'A session of this Run waits at a folder trust question. Answer it on that session’s screen, or stop the Run with astera runs stop.'
     case 'sign-in':
-      return 'A worker waits at a sign-in screen: its account is not signed in on this machine. Sign it in, then astera runs stop and astera runs resume.'
+      return 'A session of this Run waits at a sign-in screen: its account is not signed in on this machine. Sign it in, then astera runs stop and astera runs resume.'
     case 'permission-question':
-      return 'A worker waits for an answer to Claude’s permission question. Answer it on that session’s screen, or stop the Run with astera runs stop.'
+      return 'A session of this Run waits for an answer to Claude’s permission question. Answer it on that session’s screen, or stop the Run with astera runs stop.'
     case 'approval':
-      return 'A worker waits for a Codex approval. Answer it on that session’s screen, or stop the Run with astera runs stop.'
+      return 'A session of this Run waits for a Codex approval. Answer it on that session’s screen, or stop the Run with astera runs stop.'
   }
 }

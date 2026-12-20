@@ -17,6 +17,7 @@ import {
   waitEnd
 } from './cliOutput'
 import { launchRefusalNextSteps } from '../agents/trustView'
+import { blockedAdvice } from './blockedScreen'
 
 describe('exitCodeFor', () => {
   // 설계 §8 의 표를 그대로 고정한다. 이 숫자들은 스크립트가 분기하는 값이라, 바뀌면 남의 CI 가
@@ -181,6 +182,27 @@ describe('waitEnd', () => {
     expect(nextStepsFor({ code: 'WAITING_FOR_INPUT', cmd: 'runs-wait', details: { state: 'limited' } })).toEqual([
       'astera runs wait --id <runId>',
       'astera runs get --id <runId>'
+    ])
+  })
+})
+
+describe('waitEnd — a session waiting on a person (headless runtime design §4)', () => {
+  it('maps blocked to 8 with the first reason’s sentence and the marks', () => {
+    const blocked = [
+      { who: 'worker', taskId: 'tsk_1', reason: 'consent', since: '2026-12-20T00:00:00.000Z' },
+      { who: 'coordinator', reason: 'sign-in', since: '2026-12-20T00:00:00.000Z' }
+    ]
+    const e = waitEnd({ state: 'blocked', runId: 'run_1', progress: { done: 0, total: 1 }, blocked })
+    expect(e?.code).toBe('WAITING_FOR_INPUT')
+    expect(e?.message).toBe(blockedAdvice('consent'))
+    expect(e?.details).toEqual({ runId: 'run_1', progress: { done: 0, total: 1 }, state: 'blocked', blocked })
+  })
+
+  // Nothing here is a question to answer or a pause to resume: see who waits, fix it there, then wait again.
+  it('its next steps read the Run and wait again', () => {
+    expect(nextStepsFor({ code: 'WAITING_FOR_INPUT', cmd: 'runs-wait', details: { state: 'blocked' } })).toEqual([
+      'astera runs get --id <runId>',
+      'astera runs wait --id <runId>'
     ])
   })
 })

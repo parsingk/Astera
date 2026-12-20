@@ -69,6 +69,10 @@ describe('blockedAdvice', () => {
       expect(s, r).not.toMatch(/[/\\~]/)
     }
   })
+  // The coordinator waits at the same screens a worker does (a mark's `who`), and the sentence is the first mark's
+  it('names no worker in particular: the coordinator can be the one waiting', () => {
+    for (const r of reasons) expect(blockedAdvice(r), r).not.toMatch(/\bworker\b/i)
+  })
   it('says that accepting the consent elsewhere does not move this session, and the two ways on', () => {
     const s = blockedAdvice('consent')
     expect(s).toMatch(/another/)

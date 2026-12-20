@@ -602,6 +602,9 @@ export function createHostOrch(a: {
   /** Whether a session this Host holds runs in its CLI's sandbox (sandboxedSession.ts), passed through to `hostOrchDeps`:
    *  what such a session starts starts in the sandbox too (final fix pass, C3). Absent: no caller reads as sandboxed. */
   sessionSandboxed?: OrchServerDeps['sessionSandboxed']
+  /** The sessions whose screen waits on a person now (blockedSessions.ts), passed through to `hostOrchDeps` for
+   *  `runs get`, `runs wait` and `runs follow` (headless runtime design §4). Absent: no Run reads as blocked. */
+  blockedSessions?: OrchServerDeps['blockedSessions']
   /** Whether a live terminal or chat of this Host is the session (sandboxedSession.ts sessionHeldIn), for
    *  `caller-sandboxed` only (remote governance design §7.4). Absent: no session reads as held, so every one counts as
    *  sandboxed there. */
@@ -1003,6 +1006,7 @@ export function createHostOrch(a: {
       ...(a.dispatchTask ? { dispatchTask: a.dispatchTask } : {}),
       ...(a.createSession ? { createSession: a.createSession } : {}),
       ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),
+      ...(a.blockedSessions ? { blockedSessions: a.blockedSessions } : {}),
       ...(a.github ? { github: githubFor(use) } : {}),
       ...(a.readUnderstanding ? { readUnderstanding: a.readUnderstanding } : {}),
       // The agent profiles this Host owns (Agent Profiles design §6), read when a Job or Task is made from one

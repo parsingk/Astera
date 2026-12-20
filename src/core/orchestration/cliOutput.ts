@@ -9,6 +9,8 @@
 // CLI 가 내보내는 것에 대한 것이므로 그 경계에서 씌우는 것이 맞다.
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
 import { launchRefusalNextSteps } from '../agents/trustView'
+import { blockedAdvice } from './blockedScreen'
+import type { BlockedReason } from '../publicContract'
 import { verbsOf } from './cliArgs'
 import { USAGE, spelledCommand } from './cliUsage'
 import {
@@ -521,6 +523,10 @@ const STEPS: Record<
         ]
       : details?.state === 'limited'
       ? ['astera runs wait --id <runId>', 'astera runs get --id <runId>']
+      : // A session waits on its own screen (headless runtime design §4): no question to answer, no pause to resume. The
+        // message says what to do there; then see who still waits, and wait again.
+        details?.state === 'blocked'
+      ? ['astera runs get --id <runId>', 'astera runs wait --id <runId>']
       : [
           'astera questions list --status open',
           'astera questions answer --id <questionId> --answer <text>',
@@ -627,6 +633,8 @@ export function messageFrom(body: unknown, fallback: string): string {
  * 같은 종류의 끝이다 — **사람이 손대기 전에는 움직이지 않는다.** 무엇이 막았는지는 본문의
  * `state` 가 가른다.
  */
+const BLOCKED_REASONS: ReadonlySet<BlockedReason> = new Set(['consent', 'folder-trust', 'sign-in', 'permission-question', 'approval'])
+
 export function waitEnd(body: unknown): CliError | null {
   const b = (body ?? {}) as {
     state?: unknown
@@ -635,6 +643,7 @@ export function waitEnd(body: unknown): CliError | null {
     runId?: unknown
     progress?: unknown
     resetsAt?: unknown
+    blocked?: unknown
   }
   const at = (): Record<string, unknown> => ({ runId: b.runId ?? null, progress: b.progress ?? null })
   switch (b.state) {
@@ -660,6 +669,18 @@ export function waitEnd(body: unknown): CliError | null {
         message: `its agents are waiting for a usage limit to reset at ${String(b.resetsAt)}; they resume by themselves then`,
         details: { ...at(), state: 'limited', resetsAt: b.resetsAt ?? null }
       }
+    // Headless runtime design §4: a session of the Run waits on its own screen for a person; the first mark says what to do
+    case 'blocked': {
+      const marks = Array.isArray(b.blocked) ? (b.blocked as Array<{ reason?: unknown }>) : []
+      const reason = marks[0]?.reason
+      return {
+        code: 'WAITING_FOR_INPUT',
+        message: BLOCKED_REASONS.has(reason as BlockedReason)
+          ? blockedAdvice(reason as BlockedReason)
+          : 'a session of the run waits on its own screen for a person, and nothing moves until someone answers it there',
+        details: { ...at(), state: 'blocked', blocked: b.blocked ?? [] }
+      }
+    }
     case 'timeout':
       return { code: 'TIMEOUT', message: 'it had not finished when the deadline passed', details: at() }
     default:

@@ -247,6 +247,8 @@ export interface Run {
   readonly questionsOpen: number
   /** `runs.get` only, and only above zero: Tasks whose worker shows a permission prompt. */
   readonly waitingForApproval?: number
+  /** `runs.get` only, and only when there is one: the sessions of the Run that wait on their own screen for a person. */
+  readonly blocked?: readonly BlockedMark[]
   /** A GitHub lifecycle Job's Run only: its pull request and CI, derived on every read. */
   readonly github?: GitHubLifecycle
   /** `runs.get` only: the tokens its Tasks' sessions spent, every attempt and every session a roll moved one to. Absent
@@ -799,10 +801,12 @@ interface WaitBase {
 }
 
 /** Where a wait ends: the work is done (`completed`, `failed`), or it needs a person (`waiting` on a question,
- *  `paused`), or every worker waits for a usage limit to reset (`limited`). Data, not an error. */
+ *  `paused`, `blocked` on a session's own screen), or every worker waits for a usage limit to reset (`limited`). Data,
+ *  not an error. */
 export type WaitEnding =
   | (WaitBase & { readonly state: 'waiting'; readonly questionId: string; readonly taskId: string })
   | (WaitBase & { readonly state: 'paused' })
+  | (WaitBase & { readonly state: 'blocked'; readonly blocked: readonly BlockedMark[] })
   | (WaitBase & { readonly state: 'limited'; readonly resetsAt: string })
   | (WaitBase & { readonly state: 'completed' | 'failed' })
 

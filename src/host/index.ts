@@ -95,6 +95,7 @@ import { readPolicyMode } from '../core/audit/policy'
 import { attachPtyHost } from './ptyHost'
 import { attachProcHost } from './procHost'
 import { sessionHeldIn, sessionSandboxedIn } from './sandboxedSession'
+import { createBlockedSessions } from './blockedSessions'
 import { ProcRegistry } from './procRegistry'
 import { createProcHolders, procHeldBy } from './procHolders'
 import { nodeProcSpawn } from './nodeProc'
@@ -769,6 +770,18 @@ async function main(): Promise<void> {
       const account = (await readAccountEntries(path.join(profileDir, 'accounts.json'))).find((a) => a.id === accountId)
       return account !== undefined && providerOf(account) === 'claude'
     },
+    log: (m) => log.write(m)
+  })
+
+  // The agent sessions whose screen waits on a person (headless runtime design §4): a consent, a trust question, a
+  // sign-in, a permission question, an approval. Read by `runs get`, `runs wait` and `runs follow`; nothing answers them.
+  const blockedSessions = createBlockedSessions({
+    registry,
+    providerOf: async (accountId) => {
+      const account = (await readAccountEntries(path.join(profileDir, 'accounts.json'), readFileRetrying)).find((a) => a.id === accountId)
+      return account !== undefined ? providerOf(account) : null
+    },
+    now: () => new Date().toISOString(),
     log: (m) => log.write(m)
   })
 
@@ -1580,6 +1593,8 @@ async function main(): Promise<void> {
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in
     // the sandbox too (final fix pass, C3)
     sessionSandboxed: (sessionId) => sessionSandboxedIn({ ptys: registry, procs }, sessionId),
+    // Which sessions wait on their own screen for a person, for a Run's `blocked` (headless runtime design §4)
+    blockedSessions: () => blockedSessions.snapshot(),
     // Whether the session is one this Host holds at all, for `caller-sandboxed` (remote governance design §7.4)
     sessionHeld: (sessionId) => sessionHeldIn({ ptys: registry, procs }, sessionId),
     // `sessions create` (CLI spec §14): the spawner's path for a terminal session, the chat manager's for

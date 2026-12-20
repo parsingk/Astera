@@ -1281,10 +1281,15 @@ left pending: ${dependents.join(', ')}` : ''
     }
     // Model profiles Task 9 (design 3.9): a Run's external usage, a line per agent and the model it ran on, under its fields
     case 'runs-get': {
-      const { externalUsage, ...run } = data
+      const { externalUsage, blocked, ...run } = data
       const usage = Array.isArray(externalUsage) ? (externalUsage as Record<string, unknown>[]) : []
-      if (usage.length === 0) return fields(data)
-      return [fields(run), '', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`)].join('\n')
+      // Who waits on their own screen for a person, at what, since when (headless runtime design §4)
+      const marks = Array.isArray(blocked) ? (blocked as Record<string, unknown>[]) : []
+      const parts = [fields(run)]
+      if (marks.length > 0)
+        parts.push('', 'blocked:', ...columns(marks.map((m) => [`${str(m.who)} ${m.taskId === undefined ? '' : str(m.taskId)}`.trimEnd(), str(m.reason), `since ${localTime(m.since)}`])).split('\n').map((l) => `  ${l}`))
+      if (usage.length > 0) parts.push('', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`))
+      return parts.join('\n')
     }
     case 'projects-find':
     case 'questions-get':

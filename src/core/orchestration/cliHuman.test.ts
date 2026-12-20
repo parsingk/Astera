@@ -378,6 +378,24 @@ describe('humanFor', () => {
     expect(out).toBe(['id        run_1', 'ordinal   2', 'progress  1/4'].join('\n'))
   })
 
+  // Headless runtime design §4: who waits on a person's screen, at what, since when, under the fields
+  it('runs get prints its blocked sessions under the fields, one line each', () => {
+    const since = '2026-12-20T01:02:03.000Z'
+    const d = new Date(since)
+    const p = (n: number) => String(n).padStart(2, '0')
+    const local = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    const out = humanFor('runs-get', {
+      id: 'run_1',
+      blocked: [
+        { who: 'worker', taskId: 'tsk_1', reason: 'consent', since },
+        { who: 'coordinator', reason: 'sign-in', since }
+      ]
+    })
+    expect(out).toBe(
+      ['id  run_1', '', 'blocked:', `  worker tsk_1  consent  since ${local}`, `  coordinator   sign-in  since ${local}`].join('\n')
+    )
+  })
+
   // Model profiles Task 9 (design 3.9): a Run's external usage, one line per agent, model, profile and runtime; a run on
   // no profile says unknown, never another model
   it('runs get prints the external usage under the fields, one line per agent and model', () => {

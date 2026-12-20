@@ -10,7 +10,7 @@
 // command layer run in both places.
 import { signsInInSession } from '../agents/agentAccount'
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
-import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
+import { FOLLOW_WINDOW_MS, type AnsweredQuestion, type BlockedMark, type StopResult, type WaitEnding, type WaitTimeout } from '../publicContract'
 import { briefTask, externalUsageOf, jobView, latestRunOf, runTokensOf, runView, taskTokensOf, type SpentTokens } from './publicViews'
 import { lastByState } from './stateMemo'
 import { randomBytes } from 'node:crypto'
@@ -148,6 +148,7 @@ import type { Provider } from '../providers/meta'
 import { isValidRule, type ScheduleRule } from '../scheduler/rule'
 import { parseCheckFlag } from '../workUnit/verification'
 import { isTerminal as taskFinished, outcomeOf, progressOf } from './view'
+import type { SessionBlock } from './blockedScreen'
 import { runningRunCount, withoutSupersededLifecycle } from './running'
 import { FINISHED_RUN_GRACE_MS } from './exec/dispatchLoop'
 import { appDriven } from './schedule'
@@ -993,6 +994,10 @@ export interface OrchServerDeps {
     state: SessionState
     prompt: 'permission' | 'question' | null
   } | null>
+  /** The agent sessions whose screen waits on a person now, by session id (headless runtime design §4,
+   *  host/blockedSessions.ts): a map in the Host's memory, read on every probe of `runs wait` and `runs follow`, so it
+   *  is synchronous. Host-injected; absent, nothing is blocked. */
+  blockedSessions?(): ReadonlyMap<string, SessionBlock>
   /** A chat session's turn, for the same wait: the status of the adapter that decodes it (the Host's own
    *  when it holds one, the app's otherwise), its last turn's error, and the prompt it is waiting on.
    *  `undefined` when nobody can say. */
@@ -1355,7 +1360,7 @@ const startable = (tasks: readonly Task[], coordinated: boolean): Set<string> =>
  * 질문을 먼저 본다. 열린 질문이 있는 회차는 Task 가 전부 terminal 이어도 아직 사람을 기다리는
  * 중이고, 그쪽이 스크립트가 먼저 알아야 하는 사실이다.
  */
-const waitEndingFor = (s: OrchState, runId: string, now: string): WaitEnding | null => {
+const waitEndingFor = (s: OrchState, runId: string, now: string, blocks: ReadonlyMap<string, SessionBlock>): WaitEnding | null => {
   const run = s.runs.find((r) => r.id === runId)
   if (!run) return null
   const job = s.jobs.find((j) => j.id === run.jobId)
@@ -1363,6 +1368,10 @@ const waitEndingFor = (s: OrchState, runId: string, now: string): WaitEnding | n
   const open = s.gates.find((g) => g.status === 'open' && g.runId === runId)
   if (open) return { ...base, state: 'waiting', questionId: open.id, taskId: open.taskId }
   if (run.paused === true || job?.paused === true) return { ...base, state: 'paused' }
+  // Headless runtime design §4: a session of the Run waits on its own screen for a person (a consent, a trust question, a
+  // sign-in, a permission question, an approval). Nothing moves until someone answers it there, which Astera never does.
+  const blocked = blockedMarksOf(s, runId, blocks)
+  if (blocked.length > 0) return { ...base, state: 'blocked', blocked }
   // Q3 (S6): every worker of this Run waits for a usage limit to reset, so nothing moves before then.
   // The worker resumes by itself at the reset; this only lets a script stop holding on. No Gate (A58).
   // The coordinator's own wait counts as well (S6 limits D2, limitedUntil).
@@ -1370,6 +1379,26 @@ const waitEndingFor = (s: OrchState, runId: string, now: string): WaitEnding | n
   if (limited) return { ...base, state: 'limited', resetsAt: limited }
   const outcome = outcomeOf(s, runId)
   return outcome === 'running' ? null : { ...base, state: outcome }
+}
+
+const NO_BLOCKS: ReadonlyMap<string, SessionBlock> = new Map()
+
+/** The Host's marks (`blockedSessions`) that are this Run's while it runs: its open Dispatches' sessions, each with its
+ *  Task, then its coordinator's. A mark on a Dispatch that ended, another Run's session or a finished Run is not shown. */
+export const blockedMarksOf = (s: OrchState, runId: string, blocks: ReadonlyMap<string, SessionBlock>): BlockedMark[] => {
+  if (blocks.size === 0 || outcomeOf(s, runId) !== 'running') return []
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run) return []
+  const tasks = new Set(s.tasks.filter((t) => t.runId === runId).map((t) => t.id))
+  const marks: BlockedMark[] = []
+  for (const d of s.dispatches) {
+    if (!tasks.has(d.taskId) || d.outcome || d.endedAt) continue
+    const b = blocks.get(d.sessionId)
+    if (b) marks.push({ who: 'worker', taskId: d.taskId, reason: b.reason, since: b.since })
+  }
+  const c = run.coordinatorSessionId !== undefined ? blocks.get(run.coordinatorSessionId) : undefined
+  if (c) marks.push({ who: 'coordinator', reason: c.reason, since: c.since })
+  return marks
 }
 
 /** How long past its reset a coordinator's stop still counts (S6 limits D2). A stop that should have
@@ -4343,10 +4372,11 @@ export async function handleCommand(
       const probe = (): WaitEnding | null => {
         const cur = deps.getState()
         const now = deps.now?.() ?? new Date().toISOString()
-        if (!byJob) return waitEndingFor(cur, id, now)
+        const blocks = deps.blockedSessions?.() ?? NO_BLOCKS
+        if (!byJob) return waitEndingFor(cur, id, now, blocks)
         const job = cur.jobs.find((j) => j.id === id)
         const run = job && latestRunOf(cur, job)
-        return run ? waitEndingFor(cur, run.id, now) : null
+        return run ? waitEndingFor(cur, run.id, now, blocks) : null
       }
       const timeoutMs =
         typeof args.timeoutMs === 'number' ? args.timeoutMs : DEFAULT_WAIT_TIMEOUT_MS
@@ -4509,7 +4539,15 @@ export async function handleCommand(
       const tokens = deps.spentTokens ? runTokensOf(s, run.id, deps.spentTokens()) : {}
       // What its external agents reported, apart from both (universal agents Task 21c); left out when none did
       const external = externalUsageOf(s, run.id)
-      return okBody({ ...runView(s, run), ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}), ...tokens, ...(external ? { externalUsage: external } : {}) })
+      // Which of its sessions wait on their own screen for a person (headless runtime design §4); left out at none
+      const blocked = blockedMarksOf(s, run.id, deps.blockedSessions?.() ?? NO_BLOCKS)
+      return okBody({
+        ...runView(s, run),
+        ...(waitingTasks > 0 ? { waitingForApproval: waitingTasks } : {}),
+        ...(blocked.length > 0 ? { blocked } : {}),
+        ...tokens,
+        ...(external ? { externalUsage: external } : {})
+      })
     }
     // A finished Run's report, the Host's snapshot stored on the Run (run report design C9, C12). Null for one that
     // finished before reports. For a person in the app or at their own shell: an agent is refused, as it is for the other
@@ -4565,7 +4603,7 @@ export async function handleCommand(
         const cur = deps.getState()
         if (!cur.runs.some((r) => r.id === id)) return { gone: true }
         const extra = journalRows(cur)
-        return { cur, extra, count: ownEvents(cur) + extra.length, ending: waitEndingFor(cur, id, deps.now?.() ?? new Date().toISOString()) }
+        return { cur, extra, count: ownEvents(cur) + extra.length, ending: waitEndingFor(cur, id, deps.now?.() ?? new Date().toISOString(), deps.blockedSessions?.() ?? NO_BLOCKS) }
       }
       const waited = await pollUntil(() => {
         const l = look()
