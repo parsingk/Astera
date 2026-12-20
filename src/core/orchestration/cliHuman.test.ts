@@ -26,6 +26,10 @@ describe('stateWord', () => {
 
   it('나머지는 Task 에서 나온 결과다', () => {
     expect(stateWord({ outcome: 'running' })).toBe('RUNNING')
+    // Headless runtime design call 3: a Run whose session waits on a person's screen; an open question still comes first
+    expect(stateWord({ outcome: 'running', blocked: [{ reason: 'consent' }] })).toBe('BLOCKED')
+    expect(stateWord({ outcome: 'running', questionsOpen: 1, blocked: [{ reason: 'consent' }] })).toBe('WAITING')
+    expect(stateWord({ outcome: 'running', blocked: [] })).toBe('RUNNING')
     // A Job with no Run (jobs get, jobs list): not started, whether or not pendingStart is still set
     expect(stateWord({ outcome: 'pending' })).toBe('PENDING')
     expect(stateWord({ outcome: 'completed' })).toBe('COMPLETE')
@@ -369,6 +373,11 @@ describe('humanFor', () => {
     expect(out).toBe(
       ['id        job_1', 'progress  1/2', '', 'run', '  id        run_1', '  ordinal   3', '  progress  1/2'].join('\n')
     )
+  })
+
+  it('runs list says BLOCKED and the reason where the progress goes', () => {
+    const out = humanFor('runs-list', { runs: [{ id: 'run_1', jobId: 'job_1', ordinal: 1, outcome: 'running', progress: { done: 0, total: 1 }, blocked: [{ who: 'worker', taskId: 't1', reason: 'consent', since: 'x' }] }] })
+    expect(out).toBe('BLOCKED  run_1  job_1  #1  blocked: consent')
   })
 
   // 진행은 사람이 가장 자주 읽는 값이다 — 목록과 같은 모양이어야 한다

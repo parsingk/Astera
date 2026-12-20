@@ -4219,7 +4219,17 @@ export async function handleCommand(
           return j !== undefined && jobInProject(s, j, project)
         })
       }
-      return okBody([...runs].sort((a, b) => a.ordinal - b.ordinal).map((r) => runView(s, r)))
+      // Which of each Run's sessions wait on their own screen for a person (headless runtime design §4): the status a
+      // person reads in this list says BLOCKED
+      const blocks = deps.blockedSessions?.() ?? NO_BLOCKS
+      return okBody(
+        [...runs]
+          .sort((a, b) => a.ordinal - b.ordinal)
+          .map((r) => {
+            const blocked = blockedMarksOf(s, r.id, blocks)
+            return { ...runView(s, r), ...(blocked.length > 0 ? { blocked } : {}) }
+          })
+      )
     }
     /**
      * 끝날 때까지 기다린다 — CI 가 부르는 자리(공개 CLI 설계 §5·§8).

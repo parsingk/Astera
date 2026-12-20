@@ -30,6 +30,7 @@ export function stateWord(o: {
   paused?: boolean
   pendingStart?: boolean
   schedule?: unknown
+  blocked?: unknown
 }): string {
   if (o.pendingStart === true) return 'PENDING'
   // A Job whose latest Run is paused says so in its outcome (command.ts jobView); the Job's own
@@ -37,6 +38,8 @@ export function stateWord(o: {
   if (o.paused === true || o.outcome === 'paused') return 'PAUSED'
   if (o.schedule !== undefined && o.schedule !== null) return 'SCHEDULED'
   if ((o.questionsOpen ?? 0) > 0) return 'WAITING'
+  // A session of the Run waits on its own screen for a person (headless runtime design §4)
+  if (Array.isArray(o.blocked) && o.blocked.length > 0) return 'BLOCKED'
   if (o.outcome === 'completed') return 'COMPLETE'
   if (o.outcome === 'failed') return 'FAILED'
   if (o.outcome === 'running') return 'RUNNING'
@@ -48,9 +51,11 @@ export function stateWord(o: {
 /** 마지막 칸. 사람을 기다리는 중이면 그 수가 진행률보다 급한 소식이다(설계 §6 의 예시).
  *  A schedule that waits on an archived agent profile says which ahead of its progress (lifecycle design §5): its fires
  *  make no Run until the profile is restored. */
-function progressWord(o: { questionsOpen?: number; progress?: { done: number; total: number }; archivedProfiles?: unknown }): string {
+function progressWord(o: { questionsOpen?: number; progress?: { done: number; total: number }; archivedProfiles?: unknown; blocked?: unknown }): string {
   const open = o.questionsOpen ?? 0
   if (open > 0) return open === 1 ? '1 question' : `${open} questions`
+  // What the first waiting session waits at, as `runs get` lists them all
+  if (Array.isArray(o.blocked) && o.blocked.length > 0) return `blocked: ${str((o.blocked[0] as { reason?: unknown }).reason)}`
   if (Array.isArray(o.archivedProfiles) && o.archivedProfiles.length > 0) return `archived profile: ${o.archivedProfiles.map(String).join(', ')}`
   const p = o.progress
   return p ? `${p.done}/${p.total}` : ''

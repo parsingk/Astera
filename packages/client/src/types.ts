@@ -247,7 +247,7 @@ export interface Run {
   readonly questionsOpen: number
   /** `runs.get` only, and only above zero: Tasks whose worker shows a permission prompt. */
   readonly waitingForApproval?: number
-  /** `runs.get` only, and only when there is one: the sessions of the Run that wait on their own screen for a person. */
+  /** `runs.get` and `runs.list`, only when there is one: the sessions of the Run that wait on their own screen for a person. */
   readonly blocked?: readonly BlockedMark[]
   /** A GitHub lifecycle Job's Run only: its pull request and CI, derived on every read. */
   readonly github?: GitHubLifecycle

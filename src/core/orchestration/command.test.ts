@@ -9169,6 +9169,13 @@ describe('handleCommand — blocked marks', () => {
     })
   })
 
+  // Design call 3: the Run's human status reads BLOCKED, and `runs list` is where a status is read
+  it('runs list carries the marks too, and leaves them out at none', async () => {
+    const deps = withBlocks({ 's-w1': { reason: 'consent', since: SINCE } })
+    expect((await call(deps, 'runs-list', {}, '')).body).toMatchObject([{ id: 'r1', blocked: [{ who: 'worker', taskId: 't1', reason: 'consent' }] }])
+    expect(((await call(withBlocks({}), 'runs-list', {}, '')).body as object[])[0]).not.toHaveProperty('blocked')
+  })
+
   it('runs get leaves the field out when nothing is blocked, or the Host keeps no marks', async () => {
     expect((await call(withBlocks({}), 'runs-get', { id: 'r1' }, '')).body).not.toHaveProperty('blocked')
     expect((await call(makeDeps(seeded()), 'runs-get', { id: 'r1' }, '')).body).not.toHaveProperty('blocked')
