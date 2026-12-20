@@ -1293,6 +1293,7 @@ left pending: ${dependents.join(', ')}` : ''
     }
     case 'projects-find':
     case 'questions-get':
+    case 'runs-delete':
     case 'jobs-create':
     case 'jobs-create-from-source':
     case 'tasks-add':

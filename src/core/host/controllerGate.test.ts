@@ -22,6 +22,11 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
       expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
     }
   })
+  // Headless runtime design §7: a paired person cleans up a Run where it ran
+  it('a controller may send runs-delete at full control, not at read-only', () => {
+    expect(controllerRefusal('runs-delete', p('full-control'))).toBeNull()
+    expect(controllerRefusal('runs-delete', p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+  })
   // Headless runtime design §6: what a Task came to is read where the Run ran
   it('a controller may send tasks-result at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('tasks-result')

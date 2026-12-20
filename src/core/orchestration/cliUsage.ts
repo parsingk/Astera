@@ -813,6 +813,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'Adds a new lifecycle task to the run, with a fresh repair and rerun budget, once its latest one completed or failed, and drops the old merge-ready evidence. Refused (409) for a run whose job is not carried through GitHub, a run with no branch of its own (or whose branch was removed), a run not carried through GitHub yet, a run whose lifecycle task still works, and a pull request that is merged or closed (the Host reads it from GitHub first). A worker session Astera started is refused (5). MCP clients need the "Let MCP clients act on GitHub" setting. From inside an agent session, a run of a Job made as a bypass agent profile, or with a task that names one, is refused with 5 unless Astera\'s "Run agents without permission checks" is on.',
     flags: [ID('<runId>', 'the run to carry again')]
   },
+  'runs-delete': {
+    summary: 'delete a job or run and its clean folders',
+    detail:
+      'A job id deletes the job with all its runs; a run id deletes that run. Its worktree folders are removed with it, except a folder with uncommitted changes or one that could not be checked, which stays and is listed in worktreesKept. A branch whose commits were never merged is kept and listed in branchesKept. Refused (409) while a worker of it is open: stop it first. With --merge a failed merge deletes nothing. Refused (5) from inside an agent session.',
+    flags: [
+      ID('<jobId|runId>', 'the job or run to delete'),
+      { name: 'merge', about: 'merge its work into the project first, and delete nothing if that fails' },
+      { name: 'keep-folders', about: 'delete the record only and leave every folder' }
+    ]
+  },
   'runs-checks': {
     summary: "each task's validation and review, and what they came to",
     detail:

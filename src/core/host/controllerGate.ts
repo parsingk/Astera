@@ -77,6 +77,8 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'run-start',
   'run-merge',
   'run-delete',
+  // Headless runtime design §7: a person cleans up a Run where it ran (`astera --runtime r runs delete`)
+  'runs-delete',
   'task-create',
   'task-update',
   'tasks-add',

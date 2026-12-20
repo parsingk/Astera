@@ -415,6 +415,14 @@ describe('reapWorktree (rule 11)', SLOW_IO, () => {
     expect(await reapWorktree(a.toUpperCase(), reapCtx())).toBe(true)
     expect(registry.list()).toEqual([])
   })
+  // Headless runtime design §7: the removal keeps a branch git will not delete, and says which
+  it('reports the branch it kept when the worktree held unmerged commits', async () => {
+    const a = await worked('a')
+    const branch = registry.list()[0].branch
+    const kept: string[] = []
+    expect(await reapWorktree(a, reapCtx(), (b) => kept.push(b))).toBe(true)
+    expect(kept).toEqual([branch])
+  })
   it('refuses a folder the registry does not list', async () => {
     const plain = await tempDir('astera-integrate-notwt-')
     expect(await reapWorktree(plain, reapCtx())).toBe(false)
@@ -503,6 +511,17 @@ describe('worktreeDeps', SLOW_IO, () => {
     const d = worktreeDeps({ integrate: async () => ({ kind: 'merged', uncommitted: 0 }), reap: async (p) => { tried.push(p); return p === 'D:/ok' }, log: () => {}, presence: async (p) => (p === 'D:/gone' ? 'missing' : 'present'), git: cleanGit })
     expect(await d.removeWorktrees(['D:/gone', 'D:/ok', 'D:/stuck'])).toEqual({ failed: ['D:/stuck'], uncommitted: 0 })
     expect(tried).toEqual(['D:/ok', 'D:/stuck'])
+  })
+  it('removeWorktrees reports the branches its removals kept, and leaves the field out at none', async () => {
+    const d = worktreeDeps({
+      integrate: async () => ({ kind: 'merged', uncommitted: 0 }),
+      reap: async (p, onBranchKept) => { if (p === 'D:/a') onBranchKept?.('astera/t1'); return true },
+      log: () => {},
+      presence: async () => 'present',
+      git: cleanGit
+    })
+    expect(await d.removeWorktrees(['D:/a', 'D:/b'])).toEqual({ failed: [], uncommitted: 0, branchesKept: ['astera/t1'] })
+    expect(await d.removeWorktrees(['D:/b'])).toEqual({ failed: [], uncommitted: 0 })
   })
   // 폴더가 있는지는 비동기로 묻는다(presence.ts). 확인하지 못한 폴더는 없는 것이 아니다.
   it('mergeWorktrees does not drop a folder it could not reach: not merged, reported unchecked', async () => {

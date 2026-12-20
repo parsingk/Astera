@@ -4473,6 +4473,74 @@ const withFinishedWorktree = async (): Promise<{
   return { deps, runId, merged, removed, mergeOk }
 }
 
+// Headless runtime design §7: `astera runs delete`, the person's public form of run-delete. It removes the clean folders
+// unless told to keep them, merges first when asked, and is refused to an agent.
+describe('runs-delete', () => {
+  const person = { sessionId: '', role: 'cli' as const }
+  const as = (deps: OrchServerDeps, args: Record<string, unknown>, caller: Parameters<typeof handleCommand>[1] = person) => handleCommand(deps, caller, 'runs-delete', args)
+
+  it('removes the run and its clean folders', async () => {
+    const { deps, runId, removed } = await withFinishedWorktree()
+    const r = await as(deps, { id: runId })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(r.body).toMatchObject({ deleted: runId, tasks: 1 })
+    expect(removed).toEqual([['D:/wt/a']])
+    expect(deps.getState().runs).toHaveLength(0)
+  })
+
+  it('--keep-folders removes the record only', async () => {
+    const { deps, runId, removed } = await withFinishedWorktree()
+    expect((await as(deps, { id: runId, keepFolders: true })).status).toBe(200)
+    expect(removed).toEqual([])
+    expect(deps.getState().runs).toHaveLength(0)
+  })
+
+  it('--merge merges first and stops on a failed merge', async () => {
+    const ok = await withFinishedWorktree()
+    expect((await as(ok.deps, { id: ok.runId, merge: true })).status).toBe(200)
+    expect(ok.merged).toEqual([['D:/wt/a']])
+    const bad = await withFinishedWorktree()
+    bad.mergeOk.value = false
+    expect((await as(bad.deps, { id: bad.runId, merge: true })).status).toBe(409)
+    expect(bad.removed).toEqual([])
+    expect(bad.deps.getState().runs).toHaveLength(1)
+  })
+
+  it('refuses while a dispatch is open (409)', async () => {
+    const { deps, runId, removed } = await withFinishedWorktree()
+    await deps.setState({ ...deps.getState(), dispatches: deps.getState().dispatches.map((d) => ({ ...d, endedAt: undefined, outcome: undefined })) })
+    expect((await as(deps, { id: runId })).status).toBe(409)
+    expect(removed).toEqual([])
+    expect(deps.getState().runs).toHaveLength(1)
+  })
+
+  it('refuses an agent caller', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    for (const caller of [
+      { sessionId: 'sess_agent', role: 'cli' as const },
+      { sessionId: '', role: 'mcp' as const },
+      { sessionId: '', role: 'controller' as const, principal: { clientId: 'cli_ab12', name: 'laptop', permission: 'full-control', kind: 'agent' } }
+    ]) {
+      const r = await as(deps, { id: runId }, caller as never)
+      expect(r.status, caller.role).toBe(403)
+      expect(JSON.stringify(r.body), caller.role).toMatch(/runs delete is for a person/)
+    }
+    expect(deps.getState().runs).toHaveLength(1)
+  })
+
+  it('a paired person deletes it', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    const controller = { sessionId: '', role: 'controller' as const, principal: { clientId: 'cli_ab12', name: 'laptop', permission: 'full-control', kind: 'person' } }
+    expect((await as(deps, { id: runId }, controller as never)).status).toBe(200)
+  })
+
+  it('reports branches kept', async () => {
+    const { deps, runId } = await withFinishedWorktree()
+    Object.assign(deps, { removeWorktrees: async () => ({ failed: [] as string[], uncommitted: 0, branchesKept: ['astera/t1'] }) })
+    expect((await as(deps, { id: runId })).body).toMatchObject({ deleted: runId, branchesKept: ['astera/t1'] })
+  })
+})
+
 describe('run-delete — 병합·워크트리 선택', () => {
   it('아무것도 고르지 않으면 오늘과 같다 — 병합도 폴더 삭제도 없다', async () => {
     const { deps, runId, merged, removed } = await withFinishedWorktree()

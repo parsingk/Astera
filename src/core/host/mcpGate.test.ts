@@ -66,6 +66,11 @@ describe('mcpRefusal', () => {
   it('tasks-check-output and tasks-output are reads: get_check_output and get_task_output', () => {
     for (const cmd of ['tasks-check-output', 'tasks-output']) expect(mcpRefusal(cmd, 'read', false, false)).toBeNull()
   })
+  // Headless runtime design §7: deleting a Run is a person's, never an MCP client's
+  it('runs-delete is not an MCP command', () => {
+    expect([...MCP_READ_COMMANDS, ...MCP_CONTROL_COMMANDS]).not.toContain('runs-delete')
+    for (const access of ['read', 'control'] as const) expect(mcpRefusal('runs-delete', access, true, true)?.status).toBe(403)
+  })
   it('understanding-list and understanding-get are reads, with no second setting: list_work_records and get_work_record', () => {
     for (const cmd of ['understanding-list', 'understanding-get']) {
       expect(MCP_READ_COMMANDS).toContain(cmd)

@@ -274,7 +274,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
 
   /** Rule 11 over the Host's own sessions. **Never throws** (review M8): integrateWorktrees' reap and
    *  worktreeDeps' removal rely on it, and a throw there would turn a finished merge into a failure. */
-  const reap = async (p: string): Promise<boolean> => {
+  const reap = async (p: string, onBranchKept?: (branch: string) => void): Promise<boolean> => {
     try {
       const appUse = await askApp(p)
       if (appUse !== null) {
@@ -301,7 +301,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
         log: d.log,
         closeTimeoutMs: d.closeTimeoutMs,
         pollMs: d.pollMs
-      })
+      }, onBranchKept)
     } catch (err) {
       d.log(`worktree ${p} left alone: ${message(err)}`)
       return false

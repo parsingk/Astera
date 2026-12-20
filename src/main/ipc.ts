@@ -3633,7 +3633,7 @@ export function registerIpc(
       ),
       log: orchLog
     }
-    const reapWorktree = (p: string): Promise<boolean> => reapWorktreeIn(p, reapCtx)
+    const reapWorktree = (p: string, onBranchKept?: (branch: string) => void): Promise<boolean> => reapWorktreeIn(p, reapCtx, onBranchKept)
     /** The three things integrateWorktrees needs from the app (core/orchestration/exec/integrateGit.ts). */
     const gitCtx: IntegrateContext = {
       log: orchLog,

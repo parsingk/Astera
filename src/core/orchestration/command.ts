@@ -709,6 +709,8 @@ export interface OrchServerDeps {
     uncommitted?: number
     dirty?: string[]
     unchecked?: string[]
+    /** The branches of removed folders that git kept, their commits never merged (headless runtime design §7). */
+    branchesKept?: string[]
   }>
   /** Risk-6's orphan cleanup: best-effort removal of a Run worktree `run-start` just made with
    *  `makeRunWorktree`, once starting the coordinator then failed. **Never decides that command's
@@ -4769,9 +4771,9 @@ export async function handleCommand(
     //
     // 지우는 방법은 deleteRuns(core/orchestration/state.ts)가 안다 — TTL prune 과 **같은 함수**다.
     //
-    // 워크트리와 브랜치는 건드리지 않는다: 그것은 사용자의 git 저장소이고 지우는 자리가 이미 있다
-    // (파일 탐색기의 워크트리 패널). 앱이 Run 기록을 지우는 것과 사용자의 저장소를 지우는 것은
-    // 다른 무게다.
+    // 워크트리 폴더는 `removeWorktrees` 로 고른 때만 지운다(앱의 삭제 창 체크, `runs delete` 의 기본값).
+    // 커밋되지 않은 변경이 있거나 확인하지 못한 폴더는 남기고(worktreesKept), 머지되지 않은 커밋을 가진
+    // 브랜치는 git 이 지우지 않으므로 남는다(branchesKept). 그 밖의 브랜치는 폴더와 함께 지워진다.
     case 'run-delete': {
       const id = str(args.id)
       if (!id) return bad('--id is required')
@@ -4864,14 +4866,14 @@ export async function handleCommand(
       // 커밋되지 않은 변경이 있거나 확인하지 못한 폴더는 남기고 그 사실을 돌려준다. 그 폴더는
       // `worktreesFailed` 가 아니라 `worktreesKept` 로 싣는다 — 실패가 아니라 이유가 있어 남긴 것이다.
       let worktreesFailed: string[] = []
-      let removeFacts: { uncommitted?: number; dirty: string[]; unchecked: string[] } | null = null
+      let removeFacts: { uncommitted?: number; dirty: string[]; unchecked: string[]; branchesKept: string[] } | null = null
       // **세 조건이 모두 참이어야 폴더가 지워진다.** 어느 하나가 거짓이면 조용히 아무 일도 일어나지
       // 않고, 사용자에게는 "체크했는데 폴더가 남았다"로 보인다 — 실제로 그렇게 보고됐고, 그때 로그에
       // 아무 흔적이 없어서 어느 조건이 걸렸는지 알 수 없었다. reapWorktree 는 자기 결과를 남기지만
       // 그것은 불린 뒤의 이야기다. 여기서 한 줄을 남기면 그 물음이 로그로 답해진다.
       if (args.removeWorktrees === true && toRemove.length > 0 && deps.removeWorktrees) {
         const r = await deps.removeWorktrees(toRemove)
-        removeFacts = { uncommitted: r.uncommitted, dirty: r.dirty ?? [], unchecked: r.unchecked ?? [] }
+        removeFacts = { uncommitted: r.uncommitted, dirty: r.dirty ?? [], unchecked: r.unchecked ?? [], branchesKept: r.branchesKept ?? [] }
         const keptHere = new Set([...removeFacts.dirty, ...removeFacts.unchecked])
         for (const p of keptHere) keep.add(p)
         worktreesFailed = r.failed.filter((p) => !keptHere.has(p))
@@ -4903,7 +4905,24 @@ export async function handleCommand(
         ...(counted ? { uncommitted } : {}),
         ...(uncommittedUnchecked.length > 0 ? { uncommittedUnchecked } : {}),
         ...(mergeFacts && mergeFacts.notMerged.length > 0 ? { notMerged: mergeFacts.notMerged } : {}),
-        ...(args.removeWorktrees === true && worktreesKept.length > 0 ? { worktreesKept } : {})
+        ...(args.removeWorktrees === true && worktreesKept.length > 0 ? { worktreesKept } : {}),
+        // Branches git kept with their folders gone, their commits never merged (headless runtime design §7)
+        ...(removeFacts && removeFacts.branchesKept.length > 0 ? { branchesKept: removeFacts.branchesKept } : {})
+      })
+    }
+    // `astera runs delete` (headless runtime design §7): a person's run-delete, from their shell or a paired machine. The
+    // clean folders go unless --keep-folders; --merge merges first. An agent never deletes a Run this way.
+    case 'runs-delete': {
+      if (agentCaller(caller))
+        return denied(
+          caller.role === 'controller'
+            ? withUnsaidNote(caller, `runs delete is for a person: run it in your own Astera or shell, not from ${REMOTE_AGENT}`)
+            : 'runs delete is for a person: run it in the app or from your own shell, not from an agent session'
+        )
+      return handleCommand(deps, caller, 'run-delete', {
+        id: args.id,
+        ...(args.merge === true ? { merge: true } : {}),
+        removeWorktrees: args.keepFolders !== true
       })
     }
     // 사람이 '실행' 을 눌렀거나, Run 줄의 ▶ 로 사라진 코디네이터를 다시 띄운다. 부르는 것은 UI 와

@@ -226,6 +226,19 @@ describe('createHostWorktrees', () => {
     expect(h.ptys.liveEntries()).toHaveLength(1)
     expect((await onDisk()).items).toHaveLength(1)
   })
+  // Headless runtime design §7: a clean folder goes, and a branch whose commits were never merged stays and is named
+  it('removes a clean worktree whose branch holds unmerged commits, and reports that branch kept', async () => {
+    const h = rig()
+    const p = await h.wt.fork({ repoPath: repo, name: 'kept' })
+    // A change of content: an empty commit reads as merged to removeWorktree's squash check, and its branch goes
+    await fs.writeFile(path.join(p, 'work.txt'), 'work')
+    gitSync(p, ['add', 'work.txt'])
+    gitSync(p, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'work'])
+    const branch = (await onDisk()).items[0].branch as string
+    expect(await h.wt.removeWorktrees([p])).toEqual({ failed: [], uncommitted: 0, branchesKept: [branch] })
+    await expect(fs.stat(p)).rejects.toThrow()
+    expect(gitSync(repo, ['branch', '--list', branch]).trim()).not.toBe('')
+  })
   // Rule 11 and R9: the Host closes the finished worker in the tree and removes it.
   it('removes a worktree after closing the finished session in it', async () => {
     const a = { dispatches: [] as OrchState['dispatches'] }

@@ -497,7 +497,7 @@ export const WORKTREE_CLOSE_TIMEOUT_MS = 5_000
  * 있는 Dispatch 의 세션(지금 일하는 중이다). 그때는 아무것도 닫지 않고 그 워크트리를 그대로 둔다 —
  * removeWorktree 가 IN_USE 로 거절하는 것이 그 결과다. run-delete 가 retained 에 같은 예외를 둔다.
  */
-export async function reapWorktree(worktreePath: string, ctx: ReapContext): Promise<boolean> {
+export async function reapWorktree(worktreePath: string, ctx: ReapContext, onBranchKept?: (branch: string) => void): Promise<boolean> {
   const inTree = ctx.sessions.inTree(worktreePath)
   const held = ctx.dispatches().some(
     (d) =>
@@ -529,6 +529,8 @@ export async function reapWorktree(worktreePath: string, ctx: ReapContext): Prom
       isPathInUse: ctx.isPathInUse
     })
     ctx.log(`removed worktree ${worktreePath} (branch deleted=${removed.branchDeleted})`)
+    // A branch with commits git would not delete stays (removeWorktree's -d, then the squash check): its caller names it
+    if (removed.branchPreserved) onBranchKept?.(removed.branchPreserved.branch)
     return true
   } catch (e) {
     ctx.log(`worktree cleanup skipped for ${worktreePath}: ${String(e)}`)
@@ -559,7 +561,8 @@ export async function integrateLive(
 
 export function worktreeDeps(ctx: {
   integrate(into: string, paths: string[], opts: { reap?: boolean }): Promise<Integration>
-  reap(p: string): Promise<boolean>
+  /** reapWorktree over the caller's context; `onBranchKept` hears the branch a removal kept. */
+  reap(p: string, onBranchKept?: (branch: string) => void): Promise<boolean>
   log(m: string): void
   /** Whether a folder is there, asked asynchronously with a time limit. Test seam; defaults to the
    *  process-wide action-lane check (worktrees/presence.ts). */
@@ -638,6 +641,8 @@ export function worktreeDeps(ctx: {
       const failed: string[] = []
       const dirty: string[] = []
       const unchecked: string[] = []
+      // Branches whose commits were never merged, which the removal left (headless runtime design §7)
+      const branchesKept: string[] = []
       let uncommitted = 0
       for (const p of paths) {
         const at = await presenceOf(p)
@@ -670,13 +675,14 @@ export function worktreeDeps(ctx: {
           failed.push(p)
           continue
         }
-        if (!(await ctx.reap(p))) failed.push(p)
+        if (!(await ctx.reap(p, (b) => branchesKept.push(b)))) failed.push(p)
       }
       return {
         failed,
         uncommitted,
         ...(dirty.length > 0 ? { dirty } : {}),
-        ...(unchecked.length > 0 ? { unchecked } : {})
+        ...(unchecked.length > 0 ? { unchecked } : {}),
+        ...(branchesKept.length > 0 ? { branchesKept } : {})
       }
     }
   }
