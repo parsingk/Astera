@@ -2,10 +2,12 @@ import { describe, it, expect, vi } from 'vitest'
 import type { RunContext } from '../agentBrowser/scriptRunner'
 import { clickScript, snapshotScript } from '../agentBrowser/guestScripts'
 import type { DeskWindow } from './protocol'
+import { WAIT_TIMEOUT_MS } from '../agentBrowser/script'
 import { LAUNCH_WAIT_MAX_MS } from './script'
 import {
   CDP_WAIT_MS,
   DRAG_CDP_MS,
+  DRAG_START_MS,
   LAYOUT_TRIES,
   NO_CDP,
   PAGE_READY_MS,
@@ -500,10 +502,10 @@ describe('drag and drop inside the page', () => {
     expect(seq).toEqual([
       'Input.setInterceptDrags:true',
       'Input.dispatchMouseEvent:mousePressed',
-      'wait:Input.dragIntercepted:5000',
+      `wait:Input.dragIntercepted:${WAIT_TIMEOUT_MS + DRAG_START_MS}`,
       'Input.dispatchMouseEvent:mouseMoved',
       'Input.dispatchMouseEvent:mouseReleased',
-      'wait:Input.dragIntercepted:5000',
+      `wait:Input.dragIntercepted:${DRAG_START_MS}`,
       'Input.dispatchDragEvent:dragEnter',
       'Input.dispatchDragEvent:dragOver',
       'Input.dispatchDragEvent:drop',
@@ -546,6 +548,67 @@ describe('drag and drop inside the page', () => {
     }
     expect(presses).toEqual([])
     expect(r.cdp.calls.find((c) => c.params?.type === 'drop')?.params).toMatchObject({ x: 300, y: 400, data })
+  })
+
+  /** A rig whose CDP move is answered only once `reach` is called, and whose drag wait hears the drag
+   *  the move starts at that moment (or times out first, as cdp.ts's waitEvent does). */
+  const lateMoveRig = () => {
+    const r = rig()
+    const data = { items: [{ mimeType: 'text/plain', data: 'card-1' }], dragOperationsMask: 1 }
+    let reach: () => void = () => {}
+    const reached = new Promise<void>((res) => (reach = res))
+    const send = r.cdp.send.bind(r.cdp)
+    r.cdp.send = async (method, params) => {
+      const out = await send(method, params)
+      if (params?.type === 'mouseMoved') await reached
+      return out
+    }
+    r.cdp.waitEvent = (_method, ms) =>
+      new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error('timed out')), ms)
+        void reached.then(() => (clearTimeout(t), res({ data })))
+      })
+    return { r, data, reach: () => reach() }
+  }
+
+  // CI runs 50582617072 and 50584030247 (Xvfb): the page logged the CDP press, then the move and the
+  // dragstart exactly 5 s later. The wait for the drag was armed before the move with its own 5 s, so it
+  // ran out a moment before the drag began, and the pointer's press then found a drag already under way.
+  it('on a desk with its own pointer, still takes the CDP drag when the move reaches the page after the drag wait would have run out', async () => {
+    const m = lateMoveRig()
+    const presses: unknown[] = []
+    m.r.desk.pointer = { press: async (a) => void presses.push(a), release: async () => {} }
+    await m.r.h.launch({ command: 'app' })
+    m.r.cdp.evaluates({ x: 10, y: 20 }, { x: 300, y: 400 })
+    vi.useFakeTimers()
+    try {
+      const done = m.r.h.drag('#card', '#column')
+      await vi.advanceTimersByTimeAsync(DRAG_START_MS + 400)
+      m.reach()
+      await vi.advanceTimersByTimeAsync(0)
+      await done
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(presses).toEqual([])
+    expect(m.r.cdp.calls.find((c) => c.params?.type === 'drop')?.params).toMatchObject({ x: 300, y: 400, data: m.data })
+  })
+
+  it('without a pointer of its own, times the drag wait from the move too', async () => {
+    const m = lateMoveRig()
+    await m.r.h.launch({ command: 'app' })
+    m.r.cdp.evaluates({ x: 10, y: 20 }, { x: 300, y: 400 })
+    vi.useFakeTimers()
+    try {
+      const done = m.r.h.drag('#card', '#column')
+      await vi.advanceTimersByTimeAsync(DRAG_START_MS + 400)
+      m.reach()
+      await vi.advanceTimersByTimeAsync(0)
+      await done
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(m.r.cdp.calls.find((c) => c.params?.type === 'drop')?.params).toMatchObject({ x: 300, y: 400, data: m.data })
   })
 
   it('names a source neither press starts a drag from, and still lets the real button go', async () => {
