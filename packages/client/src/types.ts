@@ -218,6 +218,18 @@ export interface Job {
   readonly archivedProfiles?: readonly string[]
 }
 
+/** Why a session of a Run waits on its own screen for a person: Claude's consent for skipping permissions, a folder
+ *  trust question, a sign-in, Claude's permission question, or a Codex approval. Astera answers none of them. */
+export type BlockedReason = 'consent' | 'folder-trust' | 'sign-in' | 'permission-question' | 'approval'
+
+/** One session of a Run that waits on its screen: a worker (with its Task) or the Run's coordinator, since `since`. */
+export interface BlockedMark {
+  readonly who: 'worker' | 'coordinator'
+  readonly taskId?: string
+  readonly reason: BlockedReason
+  readonly since: string
+}
+
 export interface Run {
   readonly id: string
   readonly jobId: string
