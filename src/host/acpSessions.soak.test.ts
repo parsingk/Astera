@@ -26,6 +26,7 @@
 // Each round's turns a second are printed too, the first after the warm-up and the last: a manager that slows down as
 // the sessions it holds pile up shows there before any wait runs out.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -66,6 +67,34 @@ const alive = (pid: number): boolean => {
     return true
   } catch {
     return false
+  }
+}
+
+/** Of `pids`, those still running a process of this soak: alive, and its command line names the soak's folder (`trees`,
+ *  which every agent and every child of one is handed). A PID that ended goes to another process soon, on Windows above
+ *  all, and a long run starts thousands: a 20 minute run on Windows found one of its PIDs answering at the end. When the
+ *  command lines cannot be read, every live one counts. */
+function stillOurs(pids: number[]): number[] {
+  const live = pids.filter(alive)
+  if (live.length === 0) return []
+  try {
+    const text =
+      process.platform === 'win32'
+        ? execFileSync(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process -Filter '${live.map((p) => `ProcessId=${p}`).join(' OR ')}' | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }`],
+            { encoding: 'utf8', windowsHide: true }
+          )
+        : execFileSync('ps', ['-o', 'pid=', '-o', 'command=', '-p', live.join(',')], { encoding: 'utf8' })
+    return text
+      .split(/\r?\n/)
+      .map((l) => /^(\d+) (.*)$/.exec(l.trim()))
+      .filter((m): m is RegExpExecArray => m !== null && m[2].includes(trees))
+      .map((m) => Number(m[1]))
+  } catch (e) {
+    // ps answers 1 when none of them runs any more
+    if (process.platform !== 'win32' && (e as { status?: number }).status === 1) return []
+    return live
   }
 }
 
@@ -114,8 +143,8 @@ beforeAll(() => {
 })
 afterAll(async () => {
   for (const m of managers.splice(0)) await m.dispose()
-  // A failed run can leave its agents behind: only the processes this soak started are ended
-  for (const pid of [...pids, ...childPids()]) if (alive(pid)) process.kill(pid)
+  // A failed run can leave its agents behind: only the processes this soak started, and still its own, are ended
+  for (const pid of stillOurs([...pids, ...childPids()])) process.kill(pid)
   try {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   } catch {
@@ -220,7 +249,7 @@ describe('UA-49: concurrent sessions under a long load', () => {
     // ---- Processes: every agent and every child of one is gone, and their handles with them
     const children = childPids()
     expect(children).toHaveLength(pids.length)
-    await until(() => expect([...pids, ...children].filter(alive)).toEqual([]), 30_000)
+    await until(() => expect(stillOurs([...pids, ...children])).toEqual([]), 30_000)
     await until(() => expect(handles()).toEqual(before), 30_000)
 
     // ---- Order and isolation: each journal holds its own slot's prompts, in order, and only its own replies
