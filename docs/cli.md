@@ -2896,7 +2896,8 @@ by `data.state` or `ok: false` rather than by `data.event`. `--quiet` prints no 
 code is the answer.
 
 **The exit code is `runs wait`'s**: 0 when the run finished well, 8 when a question is open, the run is
-paused or every worker waits for a usage limit to reset, 10 when it failed, 7 when `--timeout-ms`
+paused, every worker waits for a usage limit to reset or a session waits on its own screen for a person, 10 when it
+failed, 7 when `--timeout-ms`
 (default one hour) passes first, and 4 for an unknown run. A follow stops at an open question for
 the same reason a wait does: nothing moves until someone answers it. Answer it and follow again.
 
@@ -2957,9 +2958,10 @@ person skipped.
   "failureSummary":"build failed (exit 2): error TS2322: Type 'string' is not assignable to type 'number'."}]}}
 ```
 
-**`wait` has five endings**, and two of them are a person: the work finished well, the work failed,
-a question is open, the run is paused, or every worker is waiting for a usage limit to reset. The
-exit code says which, and for the three that share 8, `error.details` does (see Exit codes). The
+**`wait` has six endings**, and three of them are a person: the work finished well, the work failed,
+a question is open, the run is paused, every worker is waiting for a usage limit to reset, or a session waits on its
+own screen for a person. The exit code says which, and for the four that share 8, `error.details` does (see Exit
+codes). The
 default deadline is one hour; `--timeout-ms` changes it, and reaching it is exit 7 with the progress so far, not a failure
 of the Job.
 
@@ -3209,14 +3211,14 @@ astera: verbose: call jobs-list took 11ms: status 200
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | A failure none of the codes below describes |
+| 1 | A failure none of the codes below describes, an error astera did not expect included: `FAILED` in the mode asked for, and `--verbose` puts where on stderr |
 | 2 | Invalid arguments: the parser refused, or the command rejected them |
 | 3 | The Host could not be reached, and the state file could not answer this command |
 | 4 | No such id |
 | 5 | Refused for this caller |
 | 6 | Refused because of current state, such as a Job that is already running |
 | 7 | A deadline elapsed, or the Host is running and not answering |
-| 8 | A `wait` stopped before the work ended: a question is open, the run is paused, or every worker is waiting for a usage limit to reset; or `sessions send --wait` stopped at a permission prompt or a question |
+| 8 | A `wait` stopped before the work ended: a question is open, the run is paused, every worker is waiting for a usage limit to reset, or a session waits on its own screen for a person (`blocked`); or `sessions send --wait` stopped at a permission prompt or a question |
 | 9 | The command exists here but not in the running build |
 | 10 | A `wait` ended with the Job or run in failure |
 

@@ -769,7 +769,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'jobs-wait': {
     summary: "wait until this Job's latest run ends",
     detail:
-      'Five endings, and the exit code says which: finished well (0), a question is open, the run is paused, or the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
+      'Six endings, and the exit code says which: finished well (0), a question is open, the run is paused, the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset, or a session of the run has waited a few seconds on its own screen for a person (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
     flags: [ID('<jobId>', 'the Job whose latest run to wait for'), TIMEOUT]
   },
 
@@ -786,7 +786,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runs-wait': {
     summary: 'wait until this run ends',
     detail:
-      'Five endings, and the exit code says which: finished well (0), a question is open, the run is paused, or the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
+      'Six endings, and the exit code says which: finished well (0), a question is open, the run is paused, the run is still running and every open worker, and the coordinator when it is stopped, is waiting for a usage limit to reset, or a session of the run has waited a few seconds on its own screen for a person (8, `details` says which), the run failed (10). If the deadline passes first, it exits 7.',
     flags: [ID('<runId>', 'the run to wait for'), TIMEOUT]
   },
   'runs-follow': {

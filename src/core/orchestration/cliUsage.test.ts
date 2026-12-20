@@ -905,3 +905,11 @@ describe('usage — the word after the command', () => {
     expect(USAGE['agent-profiles-audit-ignore'].detail).toContain('refused with 5')
   })
 })
+
+// The headless runtime's blocked ending (design §4) is an 8 like the other three a person answers: the help of the two
+// waits names it, as docs/cli.md does.
+describe('the waits name the blocked ending', () => {
+  it('runs wait and jobs wait say a session waiting on its own screen for a person ends them', () => {
+    for (const k of ['runs-wait', 'jobs-wait'] as const) expect(USAGE[k].detail, k).toMatch(/its own screen for a person \(8/)
+  })
+})
