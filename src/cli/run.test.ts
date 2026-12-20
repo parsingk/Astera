@@ -34,6 +34,7 @@ import {
   callHost,
   timedCall,
   connectFailureEnd,
+  hostCallFailure,
   loopbackToTry,
   SILENT_HOST_CODE,
   resolveGuidePath,
@@ -828,6 +829,23 @@ describe('loopbackToTry — only a pipe nobody could reach turns to the loopback
     expect(loopbackToTry({ error: 'unreachable' }, undefined, token)).toBeNull()
     for (const bad of ['', 'http://evil.example:80', 'https://127.0.0.1:80', 'http://127.0.0.1:99999', 'http://127.0.0.1:80/x'])
       expect(loopbackToTry({ error: 'unreachable' }, bad, token), bad).toBeNull()
+  })
+})
+
+// 최종 검토 Important 2 (Review Focus 3): runtime·settings·accounts 명령이 쓰는 Host 호출은 접속 실패를 connectFailureEnd 와
+// 같이 가른다. 판이 갈렸거나 답하지 않는 Host 는 돌고 있고 파일을 쥐고 있으니 "Host 없음" 이 아니다. 그렇게 읽으면
+// settings set 과 accounts add 가 앱 옆에서 파일을 쓴다.
+describe('hostCallFailure — 앱 없는 명령의 Host 호출도 접속 실패를 같이 가른다', () => {
+  const addr = '\\\\.\\pipe\\astera-host-x'
+  it('아무것도 없었을 때만 Host 가 없다고 답한다', () => {
+    expect(hostCallFailure({ error: 'unreachable', address: addr, profileDir: 'P' })).toEqual({ down: true })
+  })
+  it('판이 갈린 Host 는 VERSION_MISMATCH, 답하지 않는 Host 는 TIMEOUT 이다', () => {
+    expect(hostCallFailure({ error: 'protocol', address: addr, profileDir: 'P' })).toEqual({ error: expect.objectContaining({ code: 'VERSION_MISMATCH' }) })
+    expect(hostCallFailure({ error: 'timeout', address: addr, profileDir: 'P' })).toEqual({ error: expect.objectContaining({ code: 'TIMEOUT' }) })
+  })
+  it('남의 프로세스는 그 오류다', () => {
+    expect(hostCallFailure({ error: 'impostor', address: addr, profileDir: 'P' })).toEqual({ error: expect.objectContaining({ code: 'PERMISSION_DENIED' }) })
   })
 })
 

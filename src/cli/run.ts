@@ -218,6 +218,15 @@ export function connectFailureEnd(a: {
   }
 }
 
+/** The same split for the runtime, settings and accounts commands' Host call: only a pipe with nobody at it is a Host
+ *  that is not running. One of another protocol, or one that does not say hello, is running and holds the profile's
+ *  files, so `settings set` and `accounts add` must not write beside it (headless runtime design §2, final review). */
+export function hostCallFailure(a: { error: ConnectFailure['error']; address: string; profileDir: string }): { down: true } | { error: CliError } {
+  const end = connectFailureEnd(a)
+  if (end.fallback) return { down: true }
+  return { error: { code: end.code, message: end.message, ...(end.details === undefined ? {} : { details: end.details }) } }
+}
+
 /** 모드에 맞춘 성공 출력. **사람용이 없는 명령은 JSON 으로 되돌린다** — 코디네이터의
  *  명령들에 억지로 표를 씨우면 가이드가 시키는 것을 못 읽게 된다. `args` 는 입력한 그대로의 플래그다 —
  *  다음 쪽을 묻는 줄(`audit list` 의 `more:`)이 같은 것을 다시 묻게 한다. */
@@ -813,10 +822,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
         if (!started.ok) return { error: started.error }
         conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
       }
-      if ('error' in conn) {
-        if (conn.error === 'impostor') return { error: impostorError(address, profileDir) }
-        return { down: true }
-      }
+      if ('error' in conn) return hostCallFailure({ error: conn.error, address, profileDir })
       try {
         // The session it runs in, so the Host sees an agent behind it too (security audit SEC-10).
         const token = workloadTokenFor({ env: a.env, platform: a.platform, home: a.home, profileDir, address })
