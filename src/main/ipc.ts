@@ -299,6 +299,7 @@ import { filterFilePaths } from '../core/files/fileMatch'
 import { pathInUseVerdict, acpSessionsForInUse, acpSessionRoot, agentUsers, reapBeforeRemove } from './pathInUse'
 import { sortEntries, isPathWithin, isSamePath, renamePlan, resolveProjectRootFrom } from '../core/files/tree'
 import { OUTSIDE_ROOT, writeWithinRoot } from '../core/files/atomicWrite'
+import { READ_OUTSIDE_ROOT, readWithinRoot } from '../core/files/boundedRead'
 import { warmWindowsExecutable, windowsSpawn } from '../core/sessions/windowsExecutable'
 import { ensureOnWindowsPath } from '../core/sessions/windowsPath'
 import { ensureInstallDirOnPath } from '../core/sessions/installDirPath'
@@ -5077,24 +5078,18 @@ export function registerIpc(
     )
   })
   ipcMain.handle('files.read', async (_e, filePath: string) => {
-    await assertAllowedPath(filePath)
-    const stat = await fs.stat(filePath)
-    const truncated = stat.size > FILE_READ_MAX
-    let buf: Buffer
-    if (truncated) {
-      const handle = await fs.open(filePath, 'r')
-      try {
-        const alloc = Buffer.alloc(FILE_READ_MAX)
-        const { bytesRead } = await handle.read(alloc, 0, FILE_READ_MAX, 0)
-        buf = alloc.subarray(0, bytesRead)
-      } finally {
-        await handle.close()
-      }
-    } else {
-      buf = await fs.readFile(filePath)
+    const root = await assertAllowedPath(filePath)
+    // The check above is lexical and the read used to follow links, so a repository's
+    // `notes.txt -> ~/.ssh/id_ed25519` showed the key in the editor (R0 audit 2026-12-20).
+    // core/files/boundedRead.ts resolves the path for real against the matched root, as readDataUrl
+    // below does for images, and reads only the regular file it checked.
+    try {
+      return await readWithinRoot(root, filePath, FILE_READ_MAX)
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith(READ_OUTSIDE_ROOT))
+        throw new Error(t(core.lang, 'files.error.pathNotAllowed'))
+      throw e
     }
-    const binary = buf.includes(0)
-    return { content: binary ? '' : buf.toString('utf8'), truncated, binary }
   })
   const IMAGE_READ_MAX = 5 * 1024 * 1024 // 5MB
   ipcMain.handle('files.readDataUrl', async (_e, filePath: string) => {
