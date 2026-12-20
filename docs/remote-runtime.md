@@ -40,11 +40,12 @@ Notifications for a Job on a Runtime follow the Runtime machine's own Slack sett
 
 ## Where it runs
 
-The Runtime is a machine with the Astera app installed: Windows, macOS, or Linux from the `.deb` in a desktop session
-(a Linux server with no desktop, no X11 or Wayland, waits for v1.1). The desktop session is for setting it up: the app
-installs Astera's command line and signs the accounts in. Once set up, the OS recipes below keep it running across
-reboots without anyone logged in on Linux, and from your login on Windows and macOS. Any of the three can be a
-controller.
+The Runtime is a machine with Astera installed: Windows, macOS, or Linux from the `.deb`. A Linux server with no desktop
+runs a Runtime from its shell, but the app is still what turns Astera's command line on (Settings › CLI), so it needs a
+desktop session once for that step. Everything after it works over SSH: accounts, settings, starting and pairing, and
+cleaning up (see [Set up a Runtime with no desktop](#set-up-a-runtime-with-no-desktop)). Once set up, the OS recipes
+below keep it running across reboots without anyone logged in on Linux, and from your login on Windows and macOS. Any of
+the three can be a controller.
 
 Use a private network: your LAN, a VPN, or Tailscale. Do not forward the Runtime's port to the internet. Astera offers
 no relay and opens no port for you.
@@ -73,8 +74,64 @@ refused. Register them on the Runtime, with `astera projects add` or in the app.
 full-control controller can run a Job in any folder of the Runtime, and the app lists it under "Unregistered" for that
 Runtime.
 
-**Accounts.** The Claude and Codex accounts a Runtime uses are signed in on the Runtime machine, in the Astera app, once.
+**Accounts.** The Claude and Codex accounts a Runtime uses are signed in on the Runtime machine, in the Astera app or with `astera accounts add` on its shell, once.
 A controller picks among them; no credential ever travels to or from the controller.
+
+## Set up a Runtime with no desktop
+
+On a machine where the Astera app does not run, such as a server you reach over SSH, the Runtime's shell does what the
+app's Settings would. Each command below changes this machine's profile only: `--runtime` never reaches them, an agent
+session is refused, and while the app is running on this profile it owns these files, so the command is refused with
+"the Astera app is running on this profile" and points at the app's Settings instead.
+
+**Accounts.** Register each account, then sign it in on this machine with the line the answer gives:
+
+```text
+astera accounts add --provider claude --label work
+astera accounts add --provider codex --label work
+astera accounts add --provider claude --label second --config-dir ~/.claude-second
+astera accounts remove --id <accountId>
+```
+
+Without `--config-dir`, an account uses the provider's own folder (`~/.claude`, `~/.codex`). The answer carries the
+account's `id` and a `signIn` line, such as `CLAUDE_CONFIG_DIR=~/.claude-second claude`; run it and sign in. A folder
+that already belongs to an account is refused with that account's id.
+
+**What `runtime start` writes.** The first `astera runtime start` on a profile with no settings file writes one, and
+its answer says `settingsCreated: true`. A Runtime starts in ask mode: workers run with the agents' own permission
+checks, which Claude meets in its own auto mode. Job Continuity is on. A settings file that exists is never changed.
+
+**Settings.** `astera settings get` shows the permission mode, Job Continuity, and whether this Host may place work
+(`migrated` means it may; `not-migrated` means the app has not run its one-time migration on this profile yet, so open
+the app once). Change them with:
+
+```text
+astera settings set --permission-mode skip
+astera settings set --permission-mode ask --job-continuity on
+```
+
+Skip runs Claude and Codex workers without their permission checks. A Claude account that has never accepted Claude's
+own consent for skipping permissions stops at that consent: run `claude` once with that account's folder on this machine
+and accept it, or stay in ask mode.
+
+**A worker waiting on its screen.** When a worker or a Run's coordinator stops at a screen only a person can answer
+(Claude's consent for skipping permissions, a folder trust question, a sign-in, a permission question, a Codex
+approval), the Run shows `BLOCKED` in `runs list`, and `runs get` lists who waits, at what and since when. Astera never
+answers these screens for you. `runs wait` and `runs follow` stop on it and exit 8, with one sentence saying what to do.
+Answer it on the session's screen, or change what caused it (sign the account in, or set ask mode) and then `astera runs
+stop` and `astera runs resume`. The mark goes away once the screen is gone.
+
+**Cleaning up.** Every Run leaves its worktree folders on the Runtime. Delete a Run you are done with, from the Runtime
+or from a paired controller with full control:
+
+```text
+astera --runtime office runs delete --id <runId>
+astera --runtime office runs delete --id <jobId> --merge
+```
+
+The Run's record goes with its clean folders. A folder with uncommitted changes stays (`worktreesKept`), and a branch
+whose commits were never merged stays (`branchesKept`). `--keep-folders` deletes the record only; `--merge` merges the
+work into the project first and deletes nothing if that fails. A Run with a worker still open is refused: stop it first.
 
 ## Pair a controller
 
@@ -144,13 +201,14 @@ astera --runtime office files changes --root web
 
 What a Runtime offers is the same list its pairing is checked against:
 
-- **Reads**, at either permission: projects, accounts, Jobs, runs, tasks, questions, run configurations, checks and
-  output, `runs wait`, `jobs wait`, `runs follow`, a Run's changed files and diffs, sessions (list, read and their
+- **Reads**, at either permission: projects, accounts, Jobs, runs, tasks, a task's result (`tasks result`, without the
+  command line of an external agent), questions, run configurations, checks and output, `runs wait`, `jobs wait`, `runs follow`, a Run's changed files and diffs, sessions (list, read and their
   facts), GitHub reads, a GitHub lifecycle Run's GitHub side (`runs get`), the New Job window's check of a folder
   inside one of the Runtime's projects (`github-preflight`), `requests show` for your own requests, and a project's
   files listed, read and searched with its uncommitted changes and one file's diff (`files list`, `read`, `search`,
   `changes`, `diff`).
-- **Changes**, with a full-control pairing only: creating, running, stopping and resuming Jobs and runs, adding tasks,
+- **Changes**, with a full-control pairing only: creating, running, stopping, resuming and deleting Jobs and runs
+  (`runs delete`), adding tasks,
   answering questions, creating, typing into, resizing and ending sessions, writing a file in a project on the revision
   you read (`files write`), a Job carried through GitHub
   (`jobs create --github-lifecycle`, made from an objective: issue → Job is not offered remotely) and carrying a run
@@ -158,7 +216,7 @@ What a Runtime offers is the same list its pairing is checked against:
   pushes, pull requests and CI reruns it leads to are the Runtime's Host's, with the Runtime's own `gh` login; your
   credentials never reach it.
 - **Never remotely**: anything on this machine only (`host`, `skills`, `higgsfield`, `mcp`, `runtime`, `runtimes`,
-  `projects add`, `browser js`, `app js`), How It Works records, GitHub writes of your own (`github-pr-create`,
+  `projects add`, `settings`, `accounts add`, `accounts remove`, `browser js`, `app js`), How It Works records, GitHub writes of your own (`github-pr-create`,
   `github-ci-rerun`, Jobs from issues and job sources), and the Host's own management.
 
 A command with no remote form is refused with `RUNTIME_CAPABILITY_MISSING` before it reads anything on this machine. In
@@ -515,8 +573,10 @@ list the newest Jobs or runs on that Runtime before trying again.
   `astera runtime pair` again, with `--full-control` if this controller is to change things there.
 - **The Runtime does not come back after a reboot.** Check the OS recipe: the task, LaunchAgent or unit exists and
   runs `astera runtime serve`, and Remote is on (`astera runtime status`).
-- **Sessions or workers fail to start on the Runtime.** Sign the Runtime's accounts in there, in the Astera app; under
-  a service, `claude` and `codex` must be on the recipe's `PATH`.
+- **Sessions or workers fail to start on the Runtime.** Sign the Runtime's accounts in there, in the Astera app or with
+  the `signIn` line `astera accounts add` gave; under a service, `claude` and `codex` must be on the recipe's `PATH`.
+- **A Run says `BLOCKED`.** A worker waits on its own screen for a person: `runs get` says at what. See
+  [Set up a Runtime with no desktop](#set-up-a-runtime-with-no-desktop).
 - **`RUNTIME_CAPABILITY_MISSING` for a newer feature.** The Runtime runs an older Astera; update it there.
 
 ## Error codes

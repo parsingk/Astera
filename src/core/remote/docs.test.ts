@@ -24,9 +24,10 @@ describe('docs/remote-runtime.md', () => {
     ['the crash promise', /crashed Host is back at once[^.]*astera runtime serve/],
     ['the skipped-schedule rule', /schedule time that passes while the Host is down is skipped, not fired late/],
     ['the Slack sentence', /follow the Runtime machine's own Slack settings/],
-    ['the Linux support sentence', /Linux[^.]*\.deb[^.]*desktop session[^.]*v1\.1/],
+    // Headless runtime design §7: a server with no desktop no longer waits for v1.1; the app is needed once, for the command line
+    ['the Linux support sentence', /Linux from the `\.deb`\. A Linux server with no desktop[^.]*command line/],
     ['pairing', /[Pp]air with the string the Runtime prints/],
-    ['accounts', /signed in on the Runtime machine, in the Astera app, once/],
+    ['accounts', /signed in on the Runtime machine, in the Astera app or with `astera accounts add`/],
     ['MCP HTTP lan', /`lan`[^.]*not a secure (?:remote path|way)/],
     ['the MCP authority rule', /allowed only when all three agree/],
     ['stop order', /`astera runtime stop` before `astera host stop`/],
@@ -44,6 +45,20 @@ describe('docs/remote-runtime.md', () => {
     ['what a change refused for the budget means', /`RUNTIME_OUTCOME_UNKNOWN` for a change, which ran/]
   ]
   for (const [what, re] of says) it(`says ${what}`, () => expect(doc).toMatch(re))
+  it('no longer says a server with no desktop waits for v1.1', () => expect(doc).not.toMatch(/v1\.1/))
+
+  // Headless runtime design §7: what a person does on a Runtime where the app never runs, in its own section
+  const headless = '## Set up a Runtime with no desktop'
+  const headlessSays: Array<[string, RegExp]> = [
+    ['accounts add and its sign-in line', /astera accounts add --provider claude[\s\S]{0,600}signIn/],
+    ['what runtime start writes', /settingsCreated[\s\S]{0,400}ask mode/],
+    ['the settings command and the consent', /astera settings set --permission-mode skip[\s\S]{0,600}consent/],
+    ['that the app owns the files while it runs', /app is running on this profile/],
+    ['the BLOCKED mark and that Astera never answers it', /BLOCKED[\s\S]{0,800}never\s+answers/],
+    ['runs wait stops with 8', /`runs wait`[^.]*exits? 8/],
+    ['cleaning up Runs', /astera --runtime \S+ runs delete --id/]
+  ]
+  for (const [what, re] of headlessSays) it(`says ${what}, under ${headless.slice(3)}`, () => expect(section(doc, headless)).toMatch(re))
 
   // Remote governance design §10.4: what this computer sees of a Runtime, how agents and sandboxed sessions count there,
   // and what a revoke does to scheduled Jobs, each in the section a person looks in.
