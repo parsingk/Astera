@@ -17,6 +17,11 @@ import { cliHostTarget, workloadTokenFor } from './host'
 export const sandboxedRemoteRefusal = (cmd: string): string =>
   `a sandboxed session can only read another computer: ${spelledCommand(cmd)} changes work there, so it was not sent (if this shell is not an agent session, unset ASTERA_SESSION)`
 
+/** Why a `files` command is not sent from a sandboxed session (remote files design), a read included: the sandbox decides
+ *  what the session reaches, and another computer's files are past it. */
+export const sandboxedRemoteFileRefusal = (cmd: string): string =>
+  `a sandboxed session gets no file on another computer: its sandbox decides what it reaches, so ${spelledCommand(cmd)} was not sent (if this shell is not an agent session, unset ASTERA_SESSION)`
+
 /** Why an MCP server with no Astera session in its env does not send a change to a Runtime (ruling R13-4): an MCP client
  *  that does not pass the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server leaves it no session to ask
  *  about. An MCP server is always an agent's, so a missing session there is an unknown sandbox, which counts as

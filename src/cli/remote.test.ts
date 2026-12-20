@@ -157,6 +157,33 @@ describe('answerRemote (remote runtime design §2.8, X1-14)', () => {
     expect(linked).toBe(0)
     expect(h.calls).toEqual([])
   })
+  // Remote files design: a sandboxed session reads no Runtime file either; its sandbox decides what it reaches
+  it("a sandboxed session's files read to a Runtime is refused before the registry is read", async () => {
+    const h = deps()
+    let registry = 0
+    const d: RemoteDeps = { ...h.d, registry: () => (registry++, h.d.registry()), callerSandboxed: async () => true }
+    const r = await ask('files-read', { root: 'web', path: 'a.ts' }, d, 'rt_a', true)
+    expect(r).toMatchObject({ error: { code: 'PERMISSION_DENIED' } })
+    expect((r as { error: { message: string } }).error.message).toContain('files read')
+    expect(registry).toBe(0)
+    expect(h.calls).toEqual([])
+  })
+  it('an unsandboxed files read is sent with no request id, and a files write with one', async () => {
+    const h = deps(() => ({ status: 200, body: {} }))
+    const d: RemoteDeps = { ...h.d, callerSandboxed: async () => false }
+    await ask('files-read', { root: 'web', path: 'a.ts' }, d, 'rt_a', false)
+    await ask('files-write', { root: 'web', path: 'a.ts', text: 'x', create: true }, d, 'rt_a', false)
+    expect(h.calls.map((c) => [c.cmd, c.o?.request])).toEqual([
+      ['files-read', undefined],
+      ['files-write', 'req-1']
+    ])
+  })
+  // Remote files design ruling: a call too large for one frame is refused before it is written, as a bad argument
+  it('a call too large for one frame is INVALID_ARGUMENTS naming REMOTE_CALL_TOO_LARGE', async () => {
+    const h = deps(() => new RemoteError('REMOTE_CALL_TOO_LARGE', 'this call is larger than one frame', { unsent: true }))
+    const r = await ask('files-write', { root: 'web', path: 'a.ts', text: 'x', create: true }, h.d, 'rt_a', false)
+    expect(r).toMatchObject({ error: { code: 'INVALID_ARGUMENTS', details: { code: 'REMOTE_CALL_TOO_LARGE', runtime: 'rt_a' } } })
+  })
   it('its jobs list is sent', async () => {
     const h = deps()
     let asked = 0

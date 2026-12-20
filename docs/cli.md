@@ -1202,7 +1202,8 @@ take one, as any flag a command does not take is.
 and sends the command to a paired Runtime instead of this machine's Host ([remote-runtime.md](remote-runtime.md)).
 Only the commands a Runtime offers take it; any other refuses with `RUNTIME_CAPABILITY_MISSING` before it
 reads anything on this machine. After the command, `--runtime` is refused with 2. From inside a sandboxed
-session, a command that changes work on the Runtime is refused with 5 before anything is sent; reads go. A shell
+session, a command that changes work on the Runtime is refused with 5 before anything is sent, as is every `files`
+command; other reads go. A shell
 whose `ASTERA_SESSION` names no session this machine's Astera holds counts as sandboxed: unset it.
 
 **`projects find --path <path>` names the project a folder belongs to**: the registered project whose
@@ -1237,6 +1238,12 @@ credential file (the files the editor's search skips, such as `.env` or a privat
 with 5 and left out of lists, search and changes. A sandboxed session gets no `files` command at all: its
 sandbox decides what it reaches. A remote controller paired read-only can list, read, search and read
 changes, and needs full control to write.
+
+With `--runtime`, the paths are the Runtime's project's and every check is made there. A sandboxed session's
+`files` commands are refused with 5 on this machine before anything is sent, reads included. A call larger than
+one frame (1 MiB), such as a large `files write`, is a 2 with `details.code: REMOTE_CALL_TOO_LARGE`, refused
+before it is sent, so the connection stays. A Runtime's file write keeps the request id, so a resend after a lost
+answer replays the first write instead of writing again.
 
 **`jobs run` refuses a Job that is already running** and names the run that is going. It returns the
 run it started, which is the id to pass to `runs wait`.

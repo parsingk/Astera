@@ -138,6 +138,8 @@ astera --runtime office jobs run --id <jobId>
 astera --runtime office runs follow --id <runId>
 astera --runtime office questions answer --id <questionId> --answer yes
 astera --runtime office runs-changed-files --id <runId>
+astera --runtime office files read --root web --path src/app.ts
+astera --runtime office files changes --root web
 ```
 
 What a Runtime offers is the same list its pairing is checked against:
@@ -145,9 +147,12 @@ What a Runtime offers is the same list its pairing is checked against:
 - **Reads**, at either permission: projects, accounts, Jobs, runs, tasks, questions, run configurations, checks and
   output, `runs wait`, `jobs wait`, `runs follow`, a Run's changed files and diffs, sessions (list, read and their
   facts), GitHub reads, a GitHub lifecycle Run's GitHub side (`runs get`), the New Job window's check of a folder
-  inside one of the Runtime's projects (`github-preflight`), and `requests show` for your own requests.
+  inside one of the Runtime's projects (`github-preflight`), `requests show` for your own requests, and a project's
+  files listed, read and searched with its uncommitted changes and one file's diff (`files list`, `read`, `search`,
+  `changes`, `diff`).
 - **Changes**, with a full-control pairing only: creating, running, stopping and resuming Jobs and runs, adding tasks,
-  answering questions, creating, typing into, resizing and ending sessions, a Job carried through GitHub
+  answering questions, creating, typing into, resizing and ending sessions, writing a file in a project on the revision
+  you read (`files write`), a Job carried through GitHub
   (`jobs create --github-lifecycle`, made from an objective: issue → Job is not offered remotely) and carrying a run
   through GitHub again (`runs reconverge`). Such a Job takes the Runtime's own Settings › GitHub defaults, and the
   pushes, pull requests and CI reruns it leads to are the Runtime's Host's, with the Runtime's own `gh` login; your
@@ -273,7 +278,8 @@ its Astera version and when it was last seen.
 
 A sandboxed session can only read a Runtime. From a session Astera runs in a sandbox, `astera --runtime …` and the MCP
 tools given a `runtimeId` read as usual, but a command that starts or changes work there is refused on this computer
-before anything is sent. When this computer's Host cannot say whether the session is sandboxed, it counts as
+before anything is sent, and so is every `files` command, a read included: the sandbox decides what the session
+reaches, and the Runtime's files are past it. When this computer's Host cannot say whether the session is sandboxed, it counts as
 sandboxed, and so does an `ASTERA_SESSION` that names a session the Host does not hold. An MCP server whose client
 passed it neither `ASTERA_SESSION` nor `ASTERA_GATEWAY_TOKEN` cannot tell which session it serves, so it refuses every
 remote change: send the change with `astera --runtime <id|name> …` from the session's shell instead. A shell with
@@ -417,9 +423,20 @@ renames and Unicode names included.
   different key from then on.
 - Each controller has its own token, kept owner-only on both sides, never printed, never in an argument or the
   environment. Revoking it closes its connections at once.
-- A controller reads and changes Jobs, Runs, Tasks and sessions by their ids. It has no command to read or write an
-  arbitrary file, list a folder, or run a shell on the Runtime. A Run's changed files and diffs come from git, by file
-  ids the Runtime gave.
+- A controller reads and changes Jobs, Runs, Tasks and sessions by their ids, and reaches files only inside a project
+  registered on the Runtime (`files`): by a path relative to that project, checked on the Runtime against the real path
+  on every call, so a link out of the project, `..` and `.git` are refused and a link's target is never named. A
+  read-only pairing lists, reads and searches files and reads a project's changes; writing needs full control, and a
+  write lands only on the revision the controller read. A controller that does not say it is a person (an MCP client,
+  a CLI in an agent session, an older CLI) gets no credential file, such as `.env` or a private key. It has no command
+  to run a shell on the Runtime. A Run's changed files and diffs come from git, by file ids the Runtime gave.
+- The credential-file rule is as strong as the person and agent distinction: a controller says what it is at sign-in,
+  and every client on the controller's computer shares the pairing's token. It stops an MCP client or an agent that says
+  what it is, not a hostile process holding the token. A sandboxed session's refusal is made on the controller's
+  computer only.
+- A call larger than one frame (1 MiB), such as a large file written or a long message, is refused on the controller
+  before it is sent (`INVALID_ARGUMENTS` with `details.code: REMOTE_CALL_TOO_LARGE`), so the connection and the other
+  calls on it stay.
 - **Full control is the Runtime user's power.** A full-control controller starts agents and terminal sessions there and
   types into them, and those run any command the Runtime's user can, in any folder that user can reach. Pair with full
   control only a controller you would trust with that user account; the rest keep the read-only default.

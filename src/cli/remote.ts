@@ -12,8 +12,8 @@
 // 4. a Runtime nobody paired: RUNTIME_NOT_FOUND.
 //
 // Arguments go as typed: a path names a folder on the Runtime, so nothing here resolves it against this machine.
-import { remoteMutation, remoteTarget } from '../core/remote/targets'
-import { sandboxedRemoteRefusal } from './callerSandboxed'
+import { remoteFileCommand, remoteMutation, remoteTarget } from '../core/remote/targets'
+import { sandboxedRemoteFileRefusal, sandboxedRemoteRefusal } from './callerSandboxed'
 import { openRemoteLink, type RemoteLink, type RemoteTarget } from '../core/remote/link'
 import { RemoteError } from '../core/remote/client'
 import { bodyCodeOf, codeForStatus, messageFrom, refusalDetailsOf, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
@@ -38,6 +38,9 @@ type Refused = { error: CliError }
 /** A link failure as the CLI says it: its §3.10 code, the Runtime it was, and for a change whose answer was lost the
  *  request id, so `requests show` on that Runtime can be asked once it answers again. */
 const refusalOf = (e: RemoteError, runtimeId: string, request: string | undefined): Refused => {
+  // Refused before a byte was written (remote files design): the call itself is too large, which is the caller's to change
+  if (e.code === 'REMOTE_CALL_TOO_LARGE')
+    return { error: { code: 'INVALID_ARGUMENTS', message: e.message, details: { code: e.code, runtime: runtimeId } } }
   const code = remoteCodeOf({ code: e.code }) ?? 'FAILED'
   const lost = code === 'RUNTIME_OUTCOME_UNKNOWN' || code === 'REMOTE_TIMEOUT'
   return {
@@ -90,9 +93,10 @@ export async function answerRemote(a: {
         message: `a remote ${spelledCommand(a.cmd)} needs --cwd: the folder on the Runtime, which this machine's folder is not`
       }
     }
-  // §7.4: a sandboxed session only reads a Runtime. Asked before the registry is read, so a refused change opens nothing.
-  if (remoteMutation(a.cmd) && (await a.deps?.callerSandboxed?.()) === true)
-    return { error: { code: 'PERMISSION_DENIED', message: sandboxedRemoteRefusal(a.cmd) } }
+  // §7.4: a sandboxed session only reads a Runtime, and reads none of its files (remote files design). Asked before the
+  // registry is read, so a refused call opens nothing.
+  if ((remoteMutation(a.cmd) || remoteFileCommand(a.cmd)) && (await a.deps?.callerSandboxed?.()) === true)
+    return { error: { code: 'PERMISSION_DENIED', message: remoteFileCommand(a.cmd) ? sandboxedRemoteFileRefusal(a.cmd) : sandboxedRemoteRefusal(a.cmd) } }
   const registry = await (a.deps?.registry ?? (() => controllerRegistry(a.profileDir)))()
   const found = resolveRuntime(await registry.list(), a.runtime)
   if ('code' in found) return { error: { code: found.code, message: found.message } }

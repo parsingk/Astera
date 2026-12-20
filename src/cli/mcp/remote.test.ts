@@ -234,6 +234,15 @@ describe('openMcpRuntimes', () => {
     expect(await rts().refusal('jobs-run')).toBeNull()
   })
 
+  // Remote files design: the files commands are not MCP's, so no laptop setting sends one to a Runtime
+  it('refuses every files command at every MCP access level', async () => {
+    for (const mcpAccess of ['off', 'read', 'control']) {
+      await write({ mcpAccess, mcpSessions: true })
+      for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'])
+        expect(await rts().refusal(cmd), `${cmd} ${mcpAccess}`).toMatch(/./)
+    }
+  })
+
   it('opens one link per Runtime, by id or name, and says RUNTIME_NOT_FOUND for none', async () => {
     opened.length = 0
     const r = rts()
