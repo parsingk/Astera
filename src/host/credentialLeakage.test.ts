@@ -405,7 +405,9 @@ describe('UA-48: no secret leaves the places it belongs', () => {
             try {
               return await probeReviewer({ reviewer: r, cwd, spawn, baseEnv: env, platform: process.platform, clientVersion: '1.5.12' })
             } finally {
-              fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 5 })
+              // As ipc.ts does: an agent still closing holds the folder on Windows, and a folder left is the probe
+              // folders' sweep's (probeFolders.ts); the sweep below searches it meanwhile
+              await fs.promises.rm(cwd, { recursive: true, force: true }).catch(() => {})
             }
           }
         })
