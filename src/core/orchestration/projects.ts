@@ -19,6 +19,20 @@ export function nameFromPath(p: string): string {
   return cut === -1 ? trimmed : trimmed.slice(cut + 1)
 }
 
+/** The project a remote file command names with `--root` (remote files design, Roots): its id, or else a name exactly one
+ *  project has. A name two projects share is refused with both ids, so the caller can name one. */
+export function findProjectByKey(
+  s: OrchState,
+  key: string
+): { project: Project } | { error: 'ROOT_NOT_FOUND' } | { error: 'AMBIGUOUS_ROOT'; ids: string[] } {
+  const byId = s.projects.find((p) => p.id === key)
+  if (byId) return { project: byId }
+  const named = s.projects.filter((p) => p.name === key)
+  if (named.length === 1) return { project: named[0] }
+  if (named.length > 1) return { error: 'AMBIGUOUS_ROOT', ids: named.map((p) => p.id) }
+  return { error: 'ROOT_NOT_FOUND' }
+}
+
 export function findProjectByPath(s: OrchState, path: string): Project | undefined {
   return s.projects.find((p) => isSamePath(p.path, path))
 }
