@@ -28,8 +28,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # The soak, its ten minutes of end checks at most, and npm ci's native build before it (ci.yml)
-    timeout-minutes: ${{ fromJSON(inputs.minutes) + 40 }}
+    # A soak of up to an hour, its ten minutes of end checks at most, and npm ci's native build before it (ci.yml). An
+    # expression cannot add to the input, so the cap is fixed
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
