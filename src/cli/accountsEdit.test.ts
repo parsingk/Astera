@@ -43,6 +43,15 @@ describe('astera accounts add and remove (headless runtime design §3)', () => {
     expect(r).toMatchObject({ ok: true, body: { configDir: dir, signIn: `CLAUDE_CONFIG_DIR=${dir} claude` } })
   })
 
+  // Final review: a --config-dir that names a file threw from mkdir and printed a stack trace
+  it('add refuses a --config-dir that names a file, and writes nothing', async () => {
+    const file = path.join(root, 'not-a-folder')
+    await fs.writeFile(file, 'x')
+    const r = await runAccountsEdit('accounts-add', { provider: 'claude', label: 'f', configDir: file }, rig())
+    expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    await expect(fs.readFile(accountsFile(), 'utf8')).rejects.toThrow()
+  })
+
   it('add codex: the ambient folder says codex login, another says CODEX_HOME', async () => {
     const a = await runAccountsEdit('accounts-add', { provider: 'codex', label: 'cx' }, rig())
     expect(a).toMatchObject({ ok: true, body: { provider: 'codex', configDir: path.join(home, '.codex'), signIn: 'codex login' } })

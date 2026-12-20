@@ -34,8 +34,13 @@ const text = (o: Record<string, unknown>): string => `${JSON.stringify(o, null, 
 
 let seq = 0
 
+/** What a disk that takes no hard links answers to one (some network and FAT mounts). */
+const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'])
+
 /** Creates the file with `HEADLESS_DEFAULTS` and answers true, or answers false when it exists. Never replaces: a link
- *  from a temp file of our own fails when the name is taken, so a file that appears meanwhile wins. */
+ *  from a temp file of our own fails when the name is taken, so a file that appears meanwhile wins. A disk with no hard
+ *  links gets an exclusive create instead, which never replaces either; there a reader can catch the file before its
+ *  one write lands. */
 export async function createHeadlessSettingsIfMissing(file: string): Promise<boolean> {
   await fs.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${++seq}.new`
@@ -44,10 +49,18 @@ export async function createHeadlessSettingsIfMissing(file: string): Promise<boo
     await fs.link(tmp, file)
     return true
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
-    throw e
+    const code = (e as NodeJS.ErrnoException).code
+    if (code === 'EEXIST') return false
+    if (code === undefined || !NO_LINKS.has(code)) throw e
   } finally {
     await fs.rm(tmp, { force: true }).catch(() => {})
+  }
+  try {
+    await fs.writeFile(file, text(HEADLESS_DEFAULTS), { encoding: 'utf8', flag: 'wx' })
+    return true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw e
   }
 }
 

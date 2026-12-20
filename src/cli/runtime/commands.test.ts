@@ -98,6 +98,15 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     expect(m.order).toContain('call:journal-reload')
     expect(m.order.indexOf('call:journal-reload')).toBeGreaterThan(m.order.indexOf('call:runtime-reload:start'))
   })
+  // Final review: a start whose Gateway then failed dropped settingsCreated, and the retry finds the file there and says
+  // nothing, so the person never learned the settings were written.
+  it('a start that fails after writing the settings file still says it wrote it', async () => {
+    const m = machine({ gateway: [{ state: 'starting' }, { state: 'failed', code: 'BIND_IN_USE', message: 'in use' }] })
+    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: false, error: { code: 'FAILED', details: { gateway: 'BIND_IN_USE', settingsCreated: true } } })
+    const kept = machine({ settingsCreated: false, gateway: [{ state: 'starting' }, { state: 'failed', code: 'BIND_IN_USE', message: 'in use' }] })
+    const r = await runRuntimeCommand('runtime-start', {}, kept.deps)
+    expect(r.ok ? {} : r.error.details).not.toHaveProperty('settingsCreated')
+  })
   it('start leaves Job Continuity alone when the settings file was already there', async () => {
     const m = machine({ hostUp: true, settingsCreated: false })
     await runRuntimeCommand('runtime-start', {}, m.deps)

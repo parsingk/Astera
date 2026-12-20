@@ -64,7 +64,13 @@ export async function runAccountsEdit(cmd: string, args: Record<string, unknown>
     if ('refused' in entries) return entries.refused
     const taken = entries.list.find((a) => comparablePath(a.configDir) === comparablePath(dir))
     if (taken) return failure('CONFLICT', `that folder is already the account ${taken.label} (${taken.id})`, { id: taken.id })
-    await fs.mkdir(dir, { recursive: true })
+    try {
+      await fs.mkdir(dir, { recursive: true })
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      if (code === 'EEXIST' || code === 'ENOTDIR') return failure('INVALID_ARGUMENTS', `--config-dir names a file, not a folder: ${dir}`)
+      return failure('FAILED', `the folder for --config-dir could not be made (${code ?? 'error'}): ${dir}`)
+    }
     const registry = d.registry()
     await registry.load()
     const account = await registry.import({ label, configDir: dir, provider })

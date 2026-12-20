@@ -78,34 +78,39 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       // A profile the app never ran gets ask mode, Job Continuity and the migration marker before its Host reads them
       // (headless runtime design §1). An existing file is the app's, or a person's, and stays as it is.
       const settingsCreated = await d.ensureHeadlessSettings()
-      // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
-      const id = await d.ensureIdentity(patch.listen ?? (await d.readSettings()).listen)
-      const s = await d.writeSettings(patch)
-      const reload = await d.hostCall('runtime-reload', {}, { start: true })
-      if ('error' in reload) return { ok: false, error: reload.error }
-      if ('down' in reload) return failure('HOST_NOT_RUNNING', 'a Host could not be started for this profile')
-      // A Host that was already running read Job Continuity off at its own start, and runtime-reload reloads only the
-      // Gateway: the file just written reaches it here (the permission mode and the migration marker are read on use).
-      if (settingsCreated) {
-        const j = await d.hostCall('journal-reload', {}, { start: false })
-        if (!('status' in j) || j.status !== 200)
-          return failure('FAILED', 'the settings file was written, but the running Host did not read Job Continuity again: run astera host stop, then astera runtime start')
-      }
-      let r: { status: number; body: unknown } = reload
-      for (let waited = 0; ; waited += POLL_MS) {
-        if (r.status !== 200) return answered(r)
-        const g = (r.body as { gateway?: { state?: string; code?: string; message?: string } }).gateway
-        if (g?.state === 'ready')
-          return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(r.body as object) } }
-        if (g?.state === 'failed')
-          return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
-        if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)
-        await d.sleep(POLL_MS)
-        const next = await d.hostCall('runtime-status', {}, { start: false })
-        if ('error' in next) return { ok: false, error: next.error }
-        if ('down' in next) return failure('HOST_NOT_RUNNING', 'the Host went away while the Gateway was starting')
-        r = next
-      }
+      // A start that fails after writing the file still says so: the retry finds it there and would not.
+      const started = await (async (): Promise<HostCommandResult> => {
+        // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
+        const id = await d.ensureIdentity(patch.listen ?? (await d.readSettings()).listen)
+        const s = await d.writeSettings(patch)
+        const reload = await d.hostCall('runtime-reload', {}, { start: true })
+        if ('error' in reload) return { ok: false, error: reload.error }
+        if ('down' in reload) return failure('HOST_NOT_RUNNING', 'a Host could not be started for this profile')
+        // A Host that was already running read Job Continuity off at its own start, and runtime-reload reloads only the
+        // Gateway: the file just written reaches it here (the permission mode and the migration marker are read on use).
+        if (settingsCreated) {
+          const j = await d.hostCall('journal-reload', {}, { start: false })
+          if (!('status' in j) || j.status !== 200)
+            return failure('FAILED', 'the settings file was written, but the running Host did not read Job Continuity again: run astera host stop, then astera runtime start')
+        }
+        let r: { status: number; body: unknown } = reload
+        for (let waited = 0; ; waited += POLL_MS) {
+          if (r.status !== 200) return answered(r)
+          const g = (r.body as { gateway?: { state?: string; code?: string; message?: string } }).gateway
+          if (g?.state === 'ready')
+            return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(r.body as object) } }
+          if (g?.state === 'failed')
+            return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
+          if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)
+          await d.sleep(POLL_MS)
+          const next = await d.hostCall('runtime-status', {}, { start: false })
+          if ('error' in next) return { ok: false, error: next.error }
+          if ('down' in next) return failure('HOST_NOT_RUNNING', 'the Host went away while the Gateway was starting')
+          r = next
+        }
+      })()
+      if (!settingsCreated || started.ok) return started
+      return { ok: false, error: { ...started.error, details: { ...(started.error.details ?? {}), settingsCreated: true } } }
     }
     case 'runtime-stop': {
       const s = await d.writeSettings({ enabled: false })

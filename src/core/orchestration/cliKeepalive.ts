@@ -53,7 +53,7 @@ export const KEEPALIVE_MS = HOST_UNRESPONSIVE_MS
 export const KEEPALIVE_PING_MS = PING_MS
 
 /**
- * How long the CLI waits for a merge command (`run-merge`, `run-delete --merge`) before it says the Host
+ * How long the CLI waits for a merge command (`run-merge`, `run-delete --merge`, `runs delete --merge`) before it says the Host
  * did not answer.
  *
  * **Longer than the Host can take, or the client gives up on a merge the Host then finishes** — and for
@@ -67,7 +67,7 @@ export const MERGE_CLIENT_TIMEOUT_MS = 6 * GIT_WRITE_TIMEOUT_MS
 
 /** A call that makes the Host merge worktrees — see MERGE_CLIENT_TIMEOUT_MS. */
 export function mergeCommand(a: { cmd: string; args: Record<string, unknown> }): boolean {
-  return a.cmd === 'run-merge' || (a.cmd === 'run-delete' && a.args.merge === true)
+  return a.cmd === 'run-merge' || ((a.cmd === 'run-delete' || a.cmd === 'runs-delete') && a.args.merge === true)
 }
 
 /**

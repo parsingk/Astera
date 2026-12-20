@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -34,6 +34,21 @@ describe('createHeadlessSettingsIfMissing (headless runtime design §1)', () => 
     expect(await createHeadlessSettingsIfMissing(at())).toBe(false)
     expect(await read()).toEqual({ theme: 'dark' })
     expect(await fs.readdir(dir)).toEqual(['app-settings.json'])
+  })
+  // Final review: a disk that takes no hard links (some network and FAT mounts) made runtime start throw. There the file is
+  // made with an exclusive create, which still never replaces one that is there.
+  it('a disk with no hard links gets the file by an exclusive create, which still never replaces', async () => {
+    const noLinks = vi.spyOn(fs, 'link').mockRejectedValue(Object.assign(new Error('not supported'), { code: 'EPERM' }))
+    try {
+      expect(await createHeadlessSettingsIfMissing(at())).toBe(true)
+      expect(await read()).toEqual(HEADLESS_DEFAULTS)
+      await fs.writeFile(at(), '{"theme":"dark"}')
+      expect(await createHeadlessSettingsIfMissing(at())).toBe(false)
+      expect(await read()).toEqual({ theme: 'dark' })
+      expect(await fs.readdir(dir)).toEqual(['app-settings.json'])
+    } finally {
+      noLinks.mockRestore()
+    }
   })
 })
 
