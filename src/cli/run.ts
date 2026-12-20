@@ -265,6 +265,17 @@ export function stdinMissingError(a: { keys: readonly string[]; text: string }):
   return `${flags} read nothing from standard input: send the text in, or give the flag a value`
 }
 
+/** Standard input as text. `files write --text -` takes it byte for byte, so bytes that are not UTF-8 are refused there
+ *  rather than replaced, and a byte-order mark is kept (final review M3); every other command decodes as it always has. */
+export function stdinTextOf(a: { cmd: string; keys: readonly string[]; bytes: Buffer }): string | { error: string } {
+  if (a.cmd !== 'files-write' || !a.keys.includes('text')) return a.bytes.toString('utf8')
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(a.bytes)
+  } catch {
+    return { error: 'standard input is not UTF-8 text: files write writes text only, as it is' }
+  }
+}
+
 /** Fills the wantsStdin keys parseArgs collected (the flags whose value was '-') with the stdin
  *  text. The original args are not mutated (the same state-spread convention as server.ts). */
 export function applyStdin(a: {
@@ -1081,12 +1092,12 @@ export function writePendingReport(a: {
   }
 }
 
-function readStdin(): Promise<string> {
+function readStdin(): Promise<Buffer> {
   return new Promise((resolve) => {
-    if (process.stdin.isTTY) return resolve('')
+    if (process.stdin.isTTY) return resolve(Buffer.alloc(0))
     const chunks: Buffer[] = []
     process.stdin.on('data', (c: Buffer) => chunks.push(c))
-    process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    process.stdin.on('end', () => resolve(Buffer.concat(chunks)))
   })
 }
 
@@ -1270,7 +1281,9 @@ export async function main(): Promise<void> {
     if (dash !== null) fail({ code: 'INVALID_ARGUMENTS', message: dash })
   }
   if (parsed.wantsStdin.length > 0) {
-    const text = await readStdin()
+    const decoded = stdinTextOf({ cmd: parsed.cmd, keys: parsed.wantsStdin, bytes: await readStdin() })
+    if (typeof decoded !== 'string') fail({ code: 'INVALID_ARGUMENTS', message: decoded.error })
+    const text = decoded
     // **An empty stdin is refused rather than passed on as an empty value.**
     //
     // A `-` is the caller saying "the value is coming on stdin", and nothing arriving means the
@@ -1293,7 +1306,7 @@ export async function main(): Promise<void> {
   // other flag with a `-` does.
   // `plugins configure`'s flags as the Host takes them, with a `--stdin` secret read off standard input (plugins 2c).
   if (parsed.cmd === 'plugins-configure') {
-    const configured = configureArgs(args, args.stdin !== undefined ? await readStdin() : undefined)
+    const configured = configureArgs(args, args.stdin !== undefined ? (await readStdin()).toString('utf8') : undefined)
     if ('error' in configured) fail({ code: 'INVALID_ARGUMENTS', message: configured.error })
     args = configured.args
   }

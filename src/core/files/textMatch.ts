@@ -28,7 +28,8 @@ const LEAD_CHARS = 40
 
 /** One line that holds the query. */
 export type TextMatch = {
-  /** Absolute, named the way the explorer names a file (path.join in main), so opening it lands on the explorer's tab. */
+  /** In the app's search, absolute and named the way the explorer names a file (path.join in main), so opening it lands
+   *  on the explorer's tab; in `files search`, relative to the project's root and written with `/`. */
   path: string
   /** 1-based. */
   line: number

@@ -234,6 +234,12 @@ describe('openMcpRuntimes', () => {
     expect(await rts().refusal('jobs-run')).toBeNull()
   })
 
+  // Final review M5: a call too large for one frame reads the same through MCP as through the CLI
+  it('reports a call too large for one frame as INVALID_ARGUMENTS', async () => {
+    const link = { call: async () => new RemoteError('REMOTE_CALL_TOO_LARGE', 'sessions-send is larger than one call', { unsent: true }), close: () => {} } as unknown as RemoteLink
+    expect(await remoteHostLink(link).call('sessions-send', { text: 'x' })).toEqual({ code: 'INVALID_ARGUMENTS', message: 'sessions-send is larger than one call' })
+  })
+
   // Remote files design: the files commands are not MCP's, so no laptop setting sends one to a Runtime
   it('refuses every files command at every MCP access level', async () => {
     for (const mcpAccess of ['off', 'read', 'control']) {

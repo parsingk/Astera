@@ -2354,7 +2354,10 @@ function fileWriterOf(caller: RuleCaller): string {
   return 'person'
 }
 
-const changedCredential = (f: ChangedFile): boolean => isCredentialFile(f.path) || (f.oldPath !== undefined && isCredentialFile(f.oldPath))
+/** Whether a changed file is a credential file, by its place under the project's folder, so a project registered at `.aws`
+ *  itself is closed whole (final review M6). */
+const changedCredential = (root: string, f: ChangedFile): boolean =>
+  isCredentialFile(nodePath.join(root, f.path)) || (f.oldPath !== undefined && isCredentialFile(nodePath.join(root, f.oldPath)))
 
 /**
  * **The `files` commands** (remote files design): a registered project's files listed, read, written on the revision the
@@ -2418,7 +2421,7 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
       const r = await port.changes(project.path)
       if (r.git === null || credentials) return okBody(r)
-      const files = r.git.files.filter((f) => !changedCredential(f))
+      const files = r.git.files.filter((f) => !changedCredential(project.path, f))
       return okBody({ git: { ...r.git, files, total: r.git.total - (r.git.files.length - files.length) } })
     }
     case 'files-diff': {
@@ -2431,7 +2434,7 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
         return r.reason === 'not-a-repository'
           ? coded(409, `project ${project.id} is not in a git repository`, 'NOT_A_REPOSITORY')
           : coded(409, `git could not read the changes of project ${project.id}`, 'GIT_FAILED')
-      if (!credentials && changedCredential(r.file))
+      if (!credentials && changedCredential(project.path, r.file))
         return coded(403, `${JSON.stringify(r.file.path)} is a credential file: an agent does not read its diff`, 'CREDENTIAL_FILE')
       return okBody(r)
     }

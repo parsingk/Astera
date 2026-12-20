@@ -734,7 +734,7 @@ describe('refusalDetailsOf: a files command refusal', () => {
     expect(refusalDetailsOf({ error: 'x', code: 'AMBIGUOUS_ROOT', ids: ['a', 'b'] })).toEqual({ code: 'AMBIGUOUS_ROOT', ids: ['a', 'b'] })
   })
   it('passes the other file codes alone', () => {
-    for (const code of ['PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE', 'NOT_A_FOLDER', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'ROOT_NOT_FOUND', 'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED'])
+    for (const code of ['PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE', 'NOT_A_FOLDER', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'ROOT_NOT_FOUND', 'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED', 'FILE_ACCESS_DENIED', 'FILE_BUSY', 'FILE_FAILED'])
       expect(refusalDetailsOf({ error: 'x', code }), code).toEqual({ code })
   })
   it('still drops a code no rule passes', () => {

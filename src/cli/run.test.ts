@@ -19,6 +19,7 @@ import {
   exitCodeForStatus,
   ensureTrailingNewline,
   applyStdin,
+  stdinTextOf,
   clientTimeoutMs,
   argsForCall,
   withDefaultProject,
@@ -171,6 +172,18 @@ describe('ensureTrailingNewline', () => {
   })
   it('이미 있으면 그대로 둔다', () => {
     expect(ensureTrailingNewline('abc\n')).toBe('abc\n')
+  })
+})
+
+// Final review M3: a file write keeps its text byte for byte, so bytes that are not UTF-8 are refused, not replaced
+describe('stdinTextOf', () => {
+  const bad = Buffer.from([0x61, 0xff, 0x62])
+  it('refuses files write text that is not UTF-8, and keeps a BOM', () => {
+    expect(stdinTextOf({ cmd: 'files-write', keys: ['text'], bytes: bad })).toMatchObject({ error: expect.stringContaining('UTF-8') })
+    expect(stdinTextOf({ cmd: 'files-write', keys: ['text'], bytes: Buffer.from('\ufeffa\r\n', 'utf8') })).toBe('\ufeffa\r\n')
+  })
+  it('decodes every other command as before', () => {
+    expect(stdinTextOf({ cmd: 'sessions-send', keys: ['text'], bytes: bad })).toBe('a\ufffdb')
   })
 })
 

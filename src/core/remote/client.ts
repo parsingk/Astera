@@ -203,14 +203,14 @@ export async function connectRuntime(o: {
         // Nothing was written: the call is lost with its connection, and a caller may send it again (review C1).
         if (sock.destroyed) return reject(new RemoteError(closeCode ?? 'RUNTIME_OFFLINE', 'the connection to the Runtime is closed', { lost: true, unsent: true }))
         const id = String(++n)
-        const frame = { t: 'call', id, cmd, args, ...co }
+        const line = JSON.stringify({ t: 'call', id, cmd, args, ...co })
         // The Gateway reads at most FRAME_CAP characters a line and closes the whole link past it (REMOTE_BAD_FRAME): a
         // call that long (a large file written, a long message sent) is refused here, before a byte of it is written, so
         // the link and the other calls on it stay (remote files design). Counted as the Gateway counts: UTF-16 units.
-        if (JSON.stringify(frame).length > FRAME_CAP)
+        if (line.length > FRAME_CAP)
           return reject(new RemoteError('REMOTE_CALL_TOO_LARGE', `${cmd} is larger than one call to a Runtime can carry (${FRAME_CAP} characters): send less at a time`, { unsent: true }))
         pending.set(id, { resolve, reject })
-        send(frame)
+        sock.write(`${line}\n`)
       }),
     subscribe: (sub, pty, so, onFrame) => {
       streams.set(sub, onFrame)

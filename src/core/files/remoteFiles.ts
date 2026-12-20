@@ -8,16 +8,22 @@
 // credential file, so the real path meets those two rules again. A read opens the file the stat saw (same device and
 // file number); a write lands only on the revision the caller read, checked again just before the rename.
 //
+// **A name is taken only as its folder lists it.** A disk can open one file under several names: another case on a
+// case-insensitive disk (Windows, macOS, a Windows drive mounted in WSL) or a Windows 8.3 short name (`GIT~1`, `ENV~1`).
+// The rules for `.git` and credential files are made on names, so a segment no folder entry carries is refused before
+// anything opens under it, and a credential file is named by its real absolute path, so a link to `.ssh` or a project
+// registered at `.aws` itself closes what it holds too.
+//
 // Messages name the path the caller sent and never a resolved one: a link out of the root must not tell the caller
-// where it leads. No file content goes into a message.
+// where it leads. No file content goes into a message, and a disk error answers a coded refusal, not its own message,
+// which names the resolved path.
 import { promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { isPathWithin, sortEntries } from './tree'
-import { foldPathCase } from './paths'
-import { relPathRefusal, relSegments } from './relPath'
-import { writeWithinRoot } from './atomicWrite'
+import { isGitSegment, relPathRefusal, relSegments } from './relPath'
+import { OUTSIDE_ROOT, TMP_TAKEN, writeWithinRoot } from './atomicWrite'
 import { readBounded, statFile } from './fileStat'
 import type { FileIndex } from './fileIndex'
 import {
@@ -54,7 +60,8 @@ const refuse = (status: Refused['refused']['status'], code: string, message: str
   refused: { status, code, message, ...(current !== undefined ? { current } : {}) }
 })
 const shown = (rel: string): string => JSON.stringify(rel)
-const notFound = (rel: string): Refused => refuse(404, 'FILE_NOT_FOUND', `${shown(rel)} does not exist in the project`)
+const notFound = (rel: string): Refused =>
+  refuse(404, 'FILE_NOT_FOUND', `${shown(rel)} does not exist in the project under that name: use the names files list shows`)
 const outside = (rel: string): Refused => refuse(403, 'OUTSIDE_ROOT', `${shown(rel)} leads outside the project`)
 const credential = (rel: string): Refused =>
   refuse(403, 'CREDENTIAL_FILE', `${shown(rel)} is a credential file: an agent neither reads nor writes one`)
@@ -86,12 +93,63 @@ async function realRootOf(root: string): Promise<string | Refused> {
 /** A real path inside the real root, root-relative with `/`. */
 const relOfReal = (realRoot: string, real: string): string => path.relative(realRoot, real).split(path.sep).join('/')
 
-/** The two rules a real path meets again, since a link inside the root can lead into `.git` or to a credential file. */
-function realPathRefusal(rel: string, realRel: string, credentials: boolean): Refused | null {
-  if (relSegments(realRel).some((s) => foldPathCase(s) === '.git'))
+/** The two rules a real path meets again, since a link inside the root can lead into `.git` or to a credential file:
+ *  `.git` by the path below the root, a credential file by the whole real path, so a project registered at `.aws` itself
+ *  is closed too. */
+function realPathRefusal(rel: string, realRoot: string, real: string, credentials: boolean): Refused | null {
+  if (relSegments(relOfReal(realRoot, real)).some(isGitSegment))
     return refuse(403, 'PATH_REFUSED', `${shown(rel)} leads into .git, which no file command reads or writes`)
-  if (!credentials && isCredentialFile(realRel)) return credential(rel)
+  if (!credentials && isCredentialFile(real)) return credential(rel)
   return null
+}
+
+/** The first of `segments`, below the real root, that its folder does not list under exactly that name (a Unicode
+ *  normalization aside, since macOS keeps names decomposed), with whether the disk opens something under it all the
+ *  same: another case, or a short name. Null when every segment is listed. A folder that cannot be listed throws, and
+ *  the caller answers that as the disk error it is. */
+async function unlisted(realRoot: string, segments: string[]): Promise<{ at: number; alias: boolean } | null> {
+  for (let i = 0; i < segments.length; i++) {
+    const dir = path.join(realRoot, ...segments.slice(0, i))
+    let names: string[]
+    try {
+      names = await fs.readdir(dir)
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      // The segment before is a file, or went away meanwhile: nothing is under this one
+      if (code === 'ENOTDIR' || code === 'ENOENT') return { at: i, alias: false }
+      throw e
+    }
+    const seg = segments[i]
+    if (names.includes(seg) || names.some((n) => n.normalize('NFC') === seg.normalize('NFC'))) continue
+    return { at: i, alias: await fs.lstat(path.join(dir, seg)).then(() => true, () => false) }
+  }
+  return null
+}
+
+/** A disk error as the refusal it is, naming the path as sent and the error's code and never the resolved path the
+ *  error's own message holds; null for an error that is not the disk's, which stays thrown. */
+export function fileErrorRefusal(rel: string, e: unknown): Refused | null {
+  const message = e instanceof Error ? e.message : ''
+  if (message.startsWith(`${OUTSIDE_ROOT}:`)) return outside(rel)
+  if (message.startsWith(`${TMP_TAKEN}:`)) return refuse(409, 'FILE_BUSY', `${shown(rel)} is being written by another call: try again`)
+  const code = (e as NodeJS.ErrnoException | null)?.code
+  if (typeof code !== 'string' || !/^E[A-Z]+$/.test(code)) return null
+  if (code === 'EACCES' || code === 'EPERM')
+    return refuse(403, 'FILE_ACCESS_DENIED', `${shown(rel)} cannot be opened: this computer's user has no permission for it`)
+  if (code === 'EBUSY') return refuse(409, 'FILE_BUSY', `${shown(rel)} is in use by another program: try again`)
+  if (code === 'ENOENT' || code === 'ENOTDIR') return notFound(rel)
+  return refuse(409, 'FILE_FAILED', `${shown(rel)} could not be read or written (${code})`)
+}
+
+/** `run`'s answer, with a disk error it throws answered as its refusal. */
+async function answering<T>(rel: string, run: () => Promise<T | Refused>): Promise<T | Refused> {
+  try {
+    return await run()
+  } catch (e) {
+    const refused = fileErrorRefusal(rel, e)
+    if (refused) return refused
+    throw e
+  }
 }
 
 /** Reads the open file to its end: its first `keep` bytes, its size and the SHA-256 of all of it. */
@@ -116,9 +174,10 @@ async function readHandle(handle: FileHandle, keep: number): Promise<{ head: Buf
   return { head: Buffer.concat(head), size, revision: hash.digest('hex') }
 }
 
-/** The file at `real` opened for reading, when it is still the regular file a stat just saw; null otherwise. */
-async function openChecked(real: string): Promise<{ handle: FileHandle; mtime: Date } | null> {
-  const seen = await fs.stat(real, { bigint: true })
+/** The file at `real` opened for reading, when it is still the regular file a stat just saw; null otherwise. lstat: a
+ *  real path is never a link, so one there now was put there since, and nothing is opened through it. */
+export async function openChecked(real: string): Promise<{ handle: FileHandle; mtime: Date } | null> {
+  const seen = await fs.lstat(real, { bigint: true })
   if (!seen.isFile()) return null
   const handle = await fs.open(real, 'r')
   const opened = await handle.stat({ bigint: true })
@@ -168,7 +227,7 @@ function decodeUtf8(buf: Buffer): string | null {
   }
 }
 
-export async function listFiles(
+async function listOnDisk(
   root: string,
   rel: string,
   o: { credentials: boolean }
@@ -177,6 +236,7 @@ export async function listFiles(
   if (lex) return lex
   const realRoot = await realRootOf(root)
   if (typeof realRoot !== 'string') return realRoot
+  if (await unlisted(realRoot, relSegments(rel))) return notFound(rel)
   let realDir: string
   try {
     realDir = await fs.realpath(path.join(realRoot, ...relSegments(rel)))
@@ -184,12 +244,11 @@ export async function listFiles(
     return notFound(rel)
   }
   if (!isPathWithin(realRoot, realDir)) return outside(rel)
-  const again = realPathRefusal(rel, relOfReal(realRoot, realDir), o.credentials)
+  const again = realPathRefusal(rel, realRoot, realDir, o.credentials)
   if (again) return again
   if (!(await fs.stat(realDir)).isDirectory()) return refuse(400, 'NOT_A_FOLDER', `${shown(rel)} is a file, not a folder`)
-  const prefix = rel === '' ? '' : `${rel}/`
   const kept = (await fs.readdir(realDir, { withFileTypes: true })).filter(
-    (d) => foldPathCase(d.name) !== '.git' && (o.credentials || !isCredentialFile(prefix + d.name))
+    (d) => !isGitSegment(d.name) && (o.credentials || !isCredentialFile(path.join(realDir, d.name)))
   )
   // Sorted by what the directory says (a link sorts as a file), cut, and only then looked at one by one
   const sorted = sortEntries(kept.map((d) => ({ name: d.name, path: d.name, isDir: d.isDirectory() })))
@@ -219,7 +278,7 @@ export async function listFiles(
   return { entries, truncated: sorted.length > LIST_MAX_ENTRIES }
 }
 
-export async function readFile(
+async function readOnDisk(
   root: string,
   rel: string,
   o: { credentials: boolean }
@@ -231,6 +290,7 @@ export async function readFile(
   const realRoot = await realRootOf(root)
   if (typeof realRoot !== 'string') return realRoot
   if (!o.credentials && isCredentialFile(rel)) return credential(rel)
+  if (await unlisted(realRoot, relSegments(rel))) return notFound(rel)
   let real: string
   try {
     real = await fs.realpath(path.join(realRoot, ...relSegments(rel)))
@@ -238,7 +298,7 @@ export async function readFile(
     return notFound(rel)
   }
   if (!isPathWithin(realRoot, real)) return outside(rel)
-  const again = realPathRefusal(rel, relOfReal(realRoot, real), o.credentials)
+  const again = realPathRefusal(rel, realRoot, real, o.credentials)
   if (again) return again
   const opened = await openChecked(real)
   if (!opened) return refuse(400, 'NOT_A_FILE', `${shown(rel)} is not a file`)
@@ -261,7 +321,7 @@ export async function readFile(
   }
 }
 
-export async function writeFile(
+async function writeOnDisk(
   root: string,
   rel: string,
   text: string,
@@ -282,6 +342,11 @@ export async function writeFile(
   if (!o.credentials && isCredentialFile(rel)) return credential(rel)
   const segments = relSegments(rel)
   const folderMissing = refuse(404, 'FOLDER_NOT_FOUND', `the folder of ${shown(rel)} does not exist: no folder is made`)
+  // Before the file is looked at, so another name of a file says nothing of it (no revision, final review I1)
+  const miss = await unlisted(realRoot, segments)
+  if (miss && miss.at < segments.length - 1) return folderMissing
+  if (miss?.alias)
+    return o.create ? refuse(409, 'FILE_EXISTS', `${shown(rel)} names a file that exists under another name: write that one`) : notFound(rel)
   let realParent: string
   try {
     realParent = await fs.realpath(path.join(realRoot, ...segments.slice(0, -1)))
@@ -291,7 +356,7 @@ export async function writeFile(
   if (!isPathWithin(realRoot, realParent)) return outside(rel)
   if (!(await fs.stat(realParent)).isDirectory()) return folderMissing
   const target = path.join(realParent, segments[segments.length - 1])
-  const again = realPathRefusal(rel, relOfReal(realRoot, target), o.credentials)
+  const again = realPathRefusal(rel, realRoot, target, o.credentials)
   if (again) return again
   const existing = await fs.lstat(target).catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return null
@@ -328,7 +393,7 @@ export async function writeFile(
   return { revision: createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
 }
 
-export async function searchFiles(
+async function searchOnDisk(
   root: string,
   query: string,
   o: { dir?: string; index: Pick<FileIndex, 'list'> }
@@ -347,8 +412,8 @@ export async function searchFiles(
   let truncated = false
   for (const rel of listed.paths) {
     if (dir !== '' && !rel.startsWith(`${dir}/`)) continue
-    if (isCredentialFile(rel)) continue
     const abs = path.join(realRoot, ...rel.split('/'))
+    if (isCredentialFile(abs)) continue
     let text: string
     try {
       // lstat: a link is not a regular file, so nothing is read through one
@@ -373,3 +438,8 @@ export async function searchFiles(
   }
   return { matches, truncated, partial: listed.truncated }
 }
+
+export const listFiles: typeof listOnDisk = (root, rel, o) => answering(rel, () => listOnDisk(root, rel, o))
+export const readFile: typeof readOnDisk = (root, rel, o) => answering(rel, () => readOnDisk(root, rel, o))
+export const writeFile: typeof writeOnDisk = (root, rel, text, o) => answering(rel, () => writeOnDisk(root, rel, text, o))
+export const searchFiles: typeof searchOnDisk = (root, query, o) => answering(o.dir ?? '', () => searchOnDisk(root, query, o))

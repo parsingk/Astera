@@ -1,11 +1,11 @@
 // A project's uncommitted changes and one file's diff (remote files design, Git): against HEAD, untracked files
 // included, with paths relative to the project even when it sits below its repository's top.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { makeRepo, gitSync, tempDir } from '../worktrees/testRepo'
 import { readProjectChanges, readProjectFileDiff } from './projectChanges'
-import type { ChangedFile } from './changedFile'
+import { CHANGES_MAX_FILES, type ChangedFile } from './changedFile'
 
 const write = (repo: string, rel: string, text: string | Buffer): Promise<void> =>
   fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true }).then(() => fs.writeFile(path.join(repo, rel), text))
@@ -98,6 +98,49 @@ describe('readProjectChanges', { timeout: 30_000 }, () => {
     if (!('diff' in d)) throw new Error(JSON.stringify(d))
     expect(d.diff).toContain('+a')
   })
+
+  // Final review M4: a repository made with --object-format=sha256 has another empty tree
+  it('lists every file as added in a sha256 repository with no commit', async () => {
+    const dir = await tempDir('astera-projchanges-')
+    gitSync(dir, ['init', '-b', 'main', '--object-format=sha256'])
+    await write(dir, 'a.txt', 'a\n')
+    gitSync(dir, ['add', 'a.txt'])
+    await write(dir, 'b.txt', 'b\n')
+    const r = await readProjectChanges(dir)
+    if (r.git === null) throw new Error(`no git: ${r.reason}`)
+    expect(r.git.files.map((f) => [f.path, f.status]).sort()).toEqual([
+      ['a.txt', 'added'],
+      ['b.txt', 'added']
+    ])
+    const d = await readProjectFileDiff(dir, r.git.files.find((f) => f.path === 'a.txt')!.id)
+    if (!('diff' in d)) throw new Error(JSON.stringify(d))
+    expect(d.diff).toContain('+a')
+  })
+
+  // Final review I2: an untracked folder nobody ignored (a venv, data) must not make every call read all of it
+  it('reads only the untracked files it returns, and only the one it diffs', async () => {
+    const repo = await makeRepo()
+    const n = CHANGES_MAX_FILES + 5
+    await fs.mkdir(path.join(repo, 'venv'))
+    await Promise.all(Array.from({ length: n }, (_, i) => fs.writeFile(path.join(repo, 'venv', `f${String(i).padStart(5, '0')}.txt`), `${i}\n`)))
+    const reads = vi.spyOn(fs, 'readFile')
+    try {
+      const r = await readProjectChanges(repo)
+      if (r.git === null) throw new Error('no git')
+      expect(r.git.files).toHaveLength(CHANGES_MAX_FILES)
+      expect(r.git.total).toBe(n)
+      expect(r.git.files[0]).toMatchObject({ status: 'added', additions: 1, deletions: 0 })
+      expect(reads.mock.calls.length).toBe(CHANGES_MAX_FILES)
+      reads.mockClear()
+      const last = r.git.files[CHANGES_MAX_FILES - 1]
+      const d = await readProjectFileDiff(repo, last.id)
+      if (!('diff' in d)) throw new Error(JSON.stringify(d))
+      expect(d.file).toMatchObject({ path: last.path, additions: 1 })
+      expect(reads.mock.calls.length).toBe(1)
+    } finally {
+      reads.mockRestore()
+    }
+  }, 120_000)
 
   // Review Focus 5: a project registered below its repository's top sees its own files only, by its own paths
   it('lists a subfolder project’s changes by paths relative to it, and nothing outside it', async () => {

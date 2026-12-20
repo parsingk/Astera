@@ -1216,9 +1216,12 @@ holds is a 4 with `astera projects list` as its step.
 machine, or on a Runtime with `--runtime`. `--root` names the project by its id, or by a name only one
 project has; a name more than one has is a 2 whose `details.ids` lists them. Paths are relative to the
 project and written with `/` on every machine. A path that is absolute, steps through `.` or `..`, holds
-a backslash or a control character is a 2; one inside `.git`, or one that leads out of the project
-through a link, is a 5. Every call checks the file's real path, so a link inside the project that leads
-out of it is refused, and its target is never named.
+a backslash or a control character is a 2; one inside `.git`, in any case, or one that leads out of the
+project through a link, is a 5. Every call checks the file's real path, so a link inside the project that
+leads out of it is refused, and list, read and write never name its target. A name is taken only as its
+folder lists it, the case included: `readme.md` for `README.md`, or a Windows short name such as `GIT~1`,
+is a 4 even where the disk would open it. A file or folder this computer's user may not open is a 5 with
+`details.code: FILE_ACCESS_DENIED`; one another program holds is a 6 with `FILE_BUSY`.
 
 - `files list` and `files read` answer at most 5000 entries and 1 MiB of text. `files read` gives the
   file's `revision`, the SHA-256 of its bytes. A file with a NUL byte is `binary`, and one that is not
@@ -1226,12 +1229,16 @@ out of it is refused, and its target is never named.
 - `files write` needs exactly one of `--expect <revision>` (the revision you read: the file is written
   only if it is unchanged, otherwise a 6 with `details.current`) and `--create` (a new file, a 6 if one
   is there). It writes at most 1 MiB, makes no folder, refuses a link, and keeps the file's mode.
-  `--text -` reads the content from stdin byte for byte, a final newline included. A write leaves one
-  line in the log naming who wrote which file at which revision, never the content.
+  `--text -` reads the content from stdin byte for byte, a final newline included, and refuses bytes
+  that are not UTF-8. A write leaves one line in the log naming who wrote which file at which revision,
+  never the content. The revision is checked again just before the file is replaced, but a program that
+  writes the file between that check and the replace is not seen: its change is lost.
 - `files search` is the editor's text search, with paths relative to the project.
 - `files changes` lists the project's changes since its last commit, untracked files included, with an
   id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
   sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.
+  The diff of an untracked link shows the link's text, as git does, which can name a place outside the
+  project.
 
 An agent's session, an MCP client and a remote controller that does not say it is a person get no
 credential file (the files the editor's search skips, such as `.env` or a private key): it is refused
@@ -1241,8 +1248,9 @@ changes, and needs full control to write.
 
 With `--runtime`, the paths are the Runtime's project's and every check is made there. A sandboxed session's
 `files` commands are refused with 5 on this machine before anything is sent, reads included. A call larger than
-one frame (1 MiB), such as a large `files write`, is a 2 with `details.code: REMOTE_CALL_TOO_LARGE`, refused
-before it is sent, so the connection stays. A Runtime's file write keeps the request id, so a resend after a lost
+one frame, such as a large `files write`, is a 2 with `details.code: REMOTE_CALL_TOO_LARGE`, refused before it
+is sent, so the connection stays. A frame holds 1,048,576 characters of the call as JSON, so a file `files read`
+returned whole may not fit once its line breaks, quotes and tabs are escaped. A Runtime's file write keeps the request id, so a resend after a lost
 answer replays the first write instead of writing again.
 
 **`jobs run` refuses a Job that is already running** and names the run that is going. It returns the

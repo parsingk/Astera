@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import { relPathRefusal, relSegments } from './relPath'
 
-const refusal = (rel: string, allowEmpty = false, platform = 'linux') => relPathRefusal(rel, { allowEmpty, platform })
+const refusal = (rel: string, allowEmpty = false) => relPathRefusal(rel, { allowEmpty })
 
 describe('relPathRefusal', () => {
   for (const rel of ['/x', 'C:x', 'C:\\x', '\\\\server\\s', 'a\\b', 'a/./b', 'a/../b', '..', '.', 'a//b', 'a/b/', 'a\u0000b', 'a\u0007b', 'a\u007fb'])
@@ -20,16 +20,12 @@ describe('relPathRefusal', () => {
       expect(refusal(rel)?.status).toBe(403)
     })
 
-  // Review Focus 3: win32 and darwin fold case, so `.GIT` is the same folder there
-  for (const platform of ['win32', 'darwin'])
-    for (const rel of ['.GIT/config', '.Git/x'])
-      it(`refuses ${rel} with 403 on ${platform}`, () => {
-        expect(refusal(rel, false, platform)?.status).toBe(403)
-      })
-
-  it('leaves .GIT alone on linux, where it is another folder', () => {
-    expect(refusal('.GIT/config', false, 'linux')).toBeNull()
-  })
+  // Review Focus 3, and final review C1: a case-insensitive disk is mounted on every platform (a Windows drive in WSL,
+  // CIFS, casefold ext4), and nobody keeps a real folder called .GIT, so every case is refused everywhere
+  for (const rel of ['.GIT/config', '.Git/x', 'src/.gIt/HEAD'])
+    it(`refuses ${rel} with 403`, () => {
+      expect(refusal(rel)?.status).toBe(403)
+    })
 
   for (const rel of ['src/a.ts', '.github/workflows/ci.yml', '.gitignore', '문서/메모.md', 'a b/c.txt'])
     it(`allows ${rel}`, () => {

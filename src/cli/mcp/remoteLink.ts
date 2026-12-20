@@ -40,7 +40,9 @@ export function remoteHostLink(link: RemoteLink, onAnswer?: () => Promise<void>)
     async call(cmd, args, request) {
       const id = remoteMutation(cmd) ? (request ?? `mcp_${randomUUID()}`) : undefined
       const r = await link.call(cmd, args, id !== undefined ? { request: id } : {})
-      if (r instanceof RemoteError) return { code: remoteCodeOf({ code: r.code }) ?? 'FAILED', message: r.message }
+      if (r instanceof RemoteError)
+        // Refused before it was sent, as the CLI reads it too (cli/remote.ts): the call is the caller's to make smaller
+        return { code: r.code === 'REMOTE_CALL_TOO_LARGE' ? 'INVALID_ARGUMENTS' : (remoteCodeOf({ code: r.code }) ?? 'FAILED'), message: r.message }
       await onAnswer?.()
       return r
     },

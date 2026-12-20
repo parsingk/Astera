@@ -196,6 +196,19 @@ describe('files commands: who may', { timeout: 30_000 }, () => {
     expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toBe('TOKEN=needle\n')
   })
 
+  // Final review M6: a project registered at a credential folder is closed to an agent whole, its changes included
+  it('keeps the changes of a project registered at .aws itself from an agent', async () => {
+    const { root, deps } = await setup()
+    await fs.mkdir(path.join(root, '.aws'))
+    await fs.writeFile(path.join(root, '.aws', 'config'), 'k = v\n')
+    deps.getState().projects.push({ id: 'p4', path: path.join(root, '.aws'), name: 'aws', addedAt: NOW })
+    const forAgent = body(await handleCommand(deps, agentSession, 'files-changes', { root: 'aws' }))
+    expect((forAgent.git as { files: unknown[]; total: number }).files).toEqual([])
+    expect((forAgent.git as { total: number }).total).toBe(0)
+    const forPerson = body(await handleCommand(deps, person, 'files-changes', { root: 'aws' }))
+    expect((forPerson.git as { files: Array<{ path: string }> }).files.map((f) => f.path)).toEqual(['config'])
+  })
+
   it('lets a person’s shell read and write .env', async () => {
     const { deps } = await setup()
     const read = await handleCommand(deps, person, 'files-read', { root: 'web', path: '.env' })

@@ -5,7 +5,8 @@ import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { FILE_MAX_BYTES, LIST_MAX_ENTRIES, listFiles, readFile, searchFiles, writeFile, type Refused } from './remoteFiles'
+import { FILE_MAX_BYTES, LIST_MAX_ENTRIES, fileErrorRefusal, listFiles, openChecked, readFile, searchFiles, writeFile, type Refused } from './remoteFiles'
+import { OUTSIDE_ROOT, TMP_TAKEN } from './atomicWrite'
 import { createFileIndex } from './fileIndex'
 
 let bases: string[] = []
@@ -329,5 +330,151 @@ describe('searchFiles', () => {
   it('refuses a query longer than the search takes', async () => {
     const { root } = await mk()
     expect(codeOf(await searchFiles(root, 'x'.repeat(257), { index: createFileIndex() }))).toBe('QUERY_REFUSED')
+  })
+})
+
+// Final review C1, I1: a disk can open one file under several names (another case on a case-insensitive disk, which
+// Windows, macOS and a Windows drive mounted in WSL all are; a Windows 8.3 short name). The rules for .git and
+// credential files are made on the name the folder lists, so every other name is refused before anything is opened
+describe('a name the folder does not list', () => {
+  it('reads, lists and writes nothing under another case of a name', async () => {
+    const { root } = await mk()
+    await fs.mkdir(path.join(root, 'src'))
+    await fs.writeFile(path.join(root, 'README.md'), 'hello\n')
+    await fs.writeFile(path.join(root, 'src', 'a.ts'), 'a\n')
+    expect(codeOf(await readFile(root, 'readme.md', person))).toBe('FILE_NOT_FOUND')
+    expect(codeOf(await readFile(root, 'SRC/a.ts', person))).toBe('FILE_NOT_FOUND')
+    expect(codeOf(await listFiles(root, 'SRC', person))).toBe('FILE_NOT_FOUND')
+    const w = await writeFile(root, 'readme.md', 'x\n', { expect: sha('hello\n'), ...person })
+    expect(codeOf(w)).toBe('FILE_NOT_FOUND')
+    expect(codeOf(await writeFile(root, 'SRC/b.ts', 'x\n', { create: true, ...person }))).toBe('FOLDER_NOT_FOUND')
+    // The file keeps its name and its bytes
+    expect(await fs.readdir(root)).toContain('README.md')
+    expect(await fs.readFile(path.join(root, 'README.md'), 'utf8')).toBe('hello\n')
+  })
+
+  it.skipIf(process.platform === 'linux')('refuses to create a file that exists under another case', async () => {
+    const { root } = await mk()
+    await fs.writeFile(path.join(root, 'README.md'), 'hello\n')
+    expect(codeOf(await writeFile(root, 'readme.md', 'x\n', { create: true, ...person }))).toBe('FILE_EXISTS')
+    expect(await fs.readdir(root)).toEqual(['README.md'])
+  })
+
+  it('refuses a folder named .GIT on every platform, through a link too', async () => {
+    const { root } = await mk()
+    await fs.mkdir(path.join(root, '.GIT'))
+    await fs.writeFile(path.join(root, '.GIT', 'config'), 'url = https://user:token@example.com\n')
+    await fs.symlink(path.join(root, '.GIT'), path.join(root, 'cfg'), 'junction')
+    expect(codeOf(await readFile(root, '.GIT/config', person))).toBe('PATH_REFUSED')
+    expect(codeOf(await readFile(root, 'cfg/config', person))).toBe('PATH_REFUSED')
+    expect(codeOf(await listFiles(root, 'cfg', person))).toBe('PATH_REFUSED')
+    expect(ok(await listFiles(root, '', person)).entries.map((e) => e.name)).toEqual(['cfg'])
+  })
+
+  it.runIf(process.platform === 'win32')('refuses a Windows short name for .git and for a credential file, and leaks no revision', async (ctx) => {
+    const { root } = await mk()
+    await fs.mkdir(path.join(root, '.git'))
+    await fs.writeFile(path.join(root, '.git', 'config'), 'url = https://user:token@example.com\n')
+    await fs.writeFile(path.join(root, '.env'), 'TOKEN=secret\n')
+    // 8.3 names exist only where the volume makes them
+    if (!(await fs.stat(path.join(root, 'GIT~1')).then(() => true, () => false))) return ctx.skip()
+    expect(codeOf(await readFile(root, 'GIT~1/config', person))).toBe('FILE_NOT_FOUND')
+    expect(codeOf(await listFiles(root, 'GIT~1', person))).toBe('FILE_NOT_FOUND')
+    expect(codeOf(await readFile(root, 'ENV~1', agent))).toBe('FILE_NOT_FOUND')
+    const w = await writeFile(root, 'ENV~1', 'pwned\n', { expect: 'abc', ...agent })
+    expect(codeOf(w)).toBe('FILE_NOT_FOUND')
+    expect('refused' in w && w.refused.current).toBeFalsy()
+    expect(codeOf(await writeFile(root, 'ENV~1', 'pwned\n', { create: true, ...agent }))).toBe('FILE_EXISTS')
+    expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toBe('TOKEN=secret\n')
+  })
+})
+
+// Final review M2, M6: credential files are named by where they really are, the project's own folder included
+describe('credential files by their real place', () => {
+  it('hides what a link to .ssh holds from an agent', async () => {
+    const { root } = await mk()
+    await fs.mkdir(path.join(root, '.ssh'))
+    await fs.writeFile(path.join(root, '.ssh', 'config'), 'Host x\n')
+    await fs.symlink(path.join(root, '.ssh'), path.join(root, 'keys'), 'junction')
+    expect(ok(await listFiles(root, 'keys', agent)).entries).toEqual([])
+    expect(ok(await listFiles(root, 'keys', person)).entries.map((e) => e.name)).toEqual(['config'])
+    expect(codeOf(await readFile(root, 'keys/config', agent))).toBe('CREDENTIAL_FILE')
+  })
+
+  it('closes a project registered at .aws itself to an agent: list, read, write and search', async () => {
+    const { root } = await mk()
+    const aws = path.join(root, '.aws')
+    await fs.mkdir(aws)
+    await fs.writeFile(path.join(aws, 'config'), 'needle = 1\n')
+    expect(ok(await listFiles(aws, '', agent)).entries).toEqual([])
+    expect(codeOf(await readFile(aws, 'config', agent))).toBe('CREDENTIAL_FILE')
+    expect(codeOf(await writeFile(aws, 'config', 'x', { expect: sha('needle = 1\n'), ...agent }))).toBe('CREDENTIAL_FILE')
+    expect(ok(await searchFiles(aws, 'needle', { index: createFileIndex() })).matches).toEqual([])
+    expect(ok(await readFile(aws, 'config', person)).content).toBe('needle = 1\n')
+  })
+})
+
+// Final review I3: a disk error answers a coded refusal naming the path as sent, never the resolved one its message holds
+describe('disk errors', () => {
+  it('maps each disk error to a refusal that carries no path, and leaves any other error thrown', () => {
+    const errno = (code: string): Error => Object.assign(new Error(`${code}: denied, open '/home/u/proj/a.txt'`), { code })
+    const cases: Array<[unknown, string]> = [
+      [errno('EACCES'), 'FILE_ACCESS_DENIED'],
+      [errno('EPERM'), 'FILE_ACCESS_DENIED'],
+      [errno('EBUSY'), 'FILE_BUSY'],
+      [errno('ENOENT'), 'FILE_NOT_FOUND'],
+      [errno('ENOTDIR'), 'FILE_NOT_FOUND'],
+      [errno('ENOSPC'), 'FILE_FAILED'],
+      [new Error(`${OUTSIDE_ROOT}: /home/u/proj/a.txt`), 'OUTSIDE_ROOT'],
+      [new Error(`${TMP_TAKEN}: /home/u/proj/a.txt.1.cmtmp`), 'FILE_BUSY']
+    ]
+    for (const [e, code] of cases) {
+      const r = fileErrorRefusal('a.txt', e)
+      expect(r?.refused.code, String(e)).toBe(code)
+      expect(r?.refused.message).toContain('"a.txt"')
+      expect(r?.refused.message).not.toContain('/home/u')
+    }
+    expect(fileErrorRefusal('a.txt', new TypeError('x is not a function'))).toBeNull()
+  })
+
+  it.runIf(process.platform === 'win32')('answers a write onto a read-only file with FILE_ACCESS_DENIED', async () => {
+    const { root } = await mk()
+    const f = path.join(root, 'locked.txt')
+    await fs.writeFile(f, 'a\n')
+    await fs.chmod(f, 0o444)
+    try {
+      const r = await writeFile(root, 'locked.txt', 'b\n', { expect: sha('a\n'), ...person })
+      expect(codeOf(r)).toBe('FILE_ACCESS_DENIED')
+      expect(JSON.stringify(r)).not.toContain(root.replace(/\\/g, '\\\\'))
+    } finally {
+      await fs.chmod(f, 0o666)
+    }
+  })
+
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)('answers a folder this user cannot read with FILE_ACCESS_DENIED', async () => {
+    const { root } = await mk()
+    const d = path.join(root, 'pgdata')
+    await fs.mkdir(d)
+    await fs.chmod(d, 0)
+    try {
+      const r = await listFiles(root, 'pgdata', person)
+      expect(codeOf(r)).toBe('FILE_ACCESS_DENIED')
+      expect(JSON.stringify(r)).not.toContain(root)
+    } finally {
+      await fs.chmod(d, 0o755)
+    }
+  })
+})
+
+// Final review M1: the file opened is the one realpath named, never a link put there since
+describe('openChecked', () => {
+  it('opens nothing through a link', async () => {
+    const { root } = await mk()
+    await fs.writeFile(path.join(root, 'a.txt'), 'a\n')
+    await fs.symlink(path.join(root, 'a.txt'), path.join(root, 'l.txt'))
+    expect(await openChecked(path.join(root, 'l.txt'))).toBeNull()
+    const opened = await openChecked(path.join(root, 'a.txt'))
+    expect(opened).not.toBeNull()
+    await opened?.handle.close()
   })
 })

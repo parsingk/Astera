@@ -425,11 +425,14 @@ renames and Unicode names included.
   environment. Revoking it closes its connections at once.
 - A controller reads and changes Jobs, Runs, Tasks and sessions by their ids, and reaches files only inside a project
   registered on the Runtime (`files`): by a path relative to that project, checked on the Runtime against the real path
-  on every call, so a link out of the project, `..` and `.git` are refused and a link's target is never named. A
-  read-only pairing lists, reads and searches files and reads a project's changes; writing needs full control, and a
-  write lands only on the revision the controller read. A controller that does not say it is a person (an MCP client,
-  a CLI in an agent session, an older CLI) gets no credential file, such as `.env` or a private key. It has no command
-  to run a shell on the Runtime. A Run's changed files and diffs come from git, by file ids the Runtime gave.
+  on every call, so a link out of the project, `..` and `.git` in any case are refused, list, read and write never
+  name a link's target, and a name is taken only as its folder lists it (another case, or a Windows short name, is
+  not found). A read-only pairing lists, reads and searches files and reads a project's changes; writing needs full
+  control, and a write lands only on the revision the controller read, checked again just before the file is
+  replaced (a program on the Runtime that writes the file between that check and the replace is not seen). A
+  controller that does not say it is a person (an MCP client, a CLI in an agent session, an older CLI) gets no
+  credential file, such as `.env` or a private key. It has no command to run a shell on the Runtime. A Run's changed
+  files and diffs come from git, by file ids the Runtime gave.
 - The credential-file rule is as strong as the person and agent distinction: a controller says what it is at sign-in,
   and every client on the controller's computer shares the pairing's token. It stops an MCP client or an agent that says
   what it is, not a hostile process holding the token. A sandboxed session's refusal is made on the controller's
