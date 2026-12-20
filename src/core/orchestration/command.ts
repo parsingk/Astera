@@ -7252,6 +7252,12 @@ export async function handleCommand(
       }
       const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
       if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
+      // A paired machine reads which external agent did the work, not how this Runtime starts it (headless runtime design §6)
+      const instance = result.instance
+      if (caller.role === 'controller' && instance?.kind === 'external') {
+        const { command: _command, args: _args, env: _env, ...named } = instance
+        return okBody({ ...result, instance: named })
+      }
       return okBody(result)
     }
     case 'agents-eligible': {

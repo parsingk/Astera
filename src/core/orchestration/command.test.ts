@@ -13688,6 +13688,17 @@ describe('tasks-review (task-review)', () => {
   type Answer = { task: Task; review: { dispatchId?: string; reviewer: string; independence: { sameAgent: boolean; sameProvider: boolean; label: string; model: string }; queued?: true } }
   const body = (r: { body: unknown }) => r.body as Answer
 
+  // Headless runtime design §6: a paired machine reads what a Task came to, but not how the Runtime starts its agents
+  it('a controller’s tasks result hides an external agent’s command line, and a local one keeps it', async () => {
+    const x = setup(seeded())
+    const controller = { sessionId: '', role: 'controller' as const, principal: { clientId: 'cli_ab12', name: 'laptop', permission: 'read-only', kind: 'person' } }
+    const remote = await handleCommand(x.deps, controller as never, 'tasks-result', { task: 'tA' })
+    expect(remote.status, JSON.stringify(remote.body)).toBe(200)
+    expect((remote.body as { instance: unknown }).instance).toEqual({ kind: 'external', id: EXT_A.id, name: EXT_A.name })
+    const local = await x.as(person, { task: 'tA' }, 'tasks-result')
+    expect((local.body as { instance: unknown }).instance).toMatchObject({ kind: 'external', id: EXT_A.id, command: '/opt/a', args: ['--acp'] })
+  })
+
   it('a Task done by ext_a reviewed by a Codex account: the Task goes to reviewing and its review Dispatch opens on that account', async () => {
     const x = setup(seeded())
     // The Host's review start, the one every automatic review takes

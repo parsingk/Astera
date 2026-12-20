@@ -22,6 +22,11 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
       expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
     }
   })
+  // Headless runtime design §6: what a Task came to is read where the Run ran
+  it('a controller may send tasks-result at read-only', () => {
+    expect(CONTROLLER_READ_COMMANDS).toContain('tasks-result')
+    expect(controllerRefusal('tasks-result', p('read-only'))).toBeNull()
+  })
   // S5 Task 10: a paired person resumes an ACP agent session (or restarts it from its record) with control
   it('lets sessions-resume through at full-control only', () => {
     expect(CONTROLLER_CONTROL_COMMANDS).toContain('sessions-resume')

@@ -60,6 +60,13 @@ describe('answerRemote (remote runtime design §2.8, X1-14)', () => {
     expect(h.calls).toEqual([])
   })
 
+  // Headless runtime design §6: `astera --runtime r tasks result` reaches the Runtime
+  it('sends tasks result to the Runtime', async () => {
+    const h = deps(() => ({ status: 200, body: { task: 'tA' } }))
+    expect(await ask('tasks-result', { task: 'tA' }, h.d)).not.toMatchObject({ error: expect.anything() })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['tasks-result'])
+  })
+
   it('a remote jobs create needs --cwd, and sends it as typed', async () => {
     const h = deps(() => ({ status: 200, body: { id: 'job_1' } }))
     expect(await ask('jobs-create', { objective: 'o' }, h.d)).toMatchObject({ error: { code: 'INVALID_ARGUMENTS', message: expect.stringMatching(/--cwd/) } })
