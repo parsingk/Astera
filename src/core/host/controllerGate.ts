@@ -31,6 +31,13 @@ export const CONTROLLER_READ_COMMANDS = [
   // Phase 10: a Run's changed files and one file's diff by id, from the Runtime's git.
   'runs-changed-files',
   'runs-diff',
+  // Remote files design: a project's files listed, read and searched, its uncommitted changes and one file's diff. Credential
+  // files stay closed to a controller that is not a person (command.ts filesCommand)
+  'files-list',
+  'files-read',
+  'files-search',
+  'files-changes',
+  'files-diff',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -89,7 +96,9 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'sessions-cancel',
   'sessions-option',
   // S5 Task 10: an ACP agent session resumed, or restarted from its record (remoteSessions.ts): it starts an agent
-  'sessions-resume'
+  'sessions-resume',
+  // Remote files design: a file written in a project, on the revision the controller read
+  'files-write'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

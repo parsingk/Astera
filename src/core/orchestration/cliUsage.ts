@@ -645,6 +645,62 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [{ name: 'path', value: '<path>', required: true, about: 'the project folder, or any path inside it' }]
   },
 
+  'files-list': {
+    summary: 'the entries of a folder in a project',
+    detail:
+      'Paths are relative to the project and written with /, the same on every machine. Folders first, then by name, at most 5000 (`truncated` says when there were more). `.git` is never listed. A link says whether it leads to a file or a folder inside the project, or only that it leads outside (`outside`), never where. An agent does not see credential files. A path outside the project or through a link out of it is refused with 5, a missing folder with 4.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<dir>', about: 'the folder, relative to the project; the project itself when left out' }
+    ]
+  },
+  'files-read': {
+    summary: 'one file in a project, with its revision',
+    detail:
+      '`content` is the text, `revision` the SHA-256 of the whole file: what `files write --expect` takes. At most 1 MiB of text is sent (`truncated` says the rest was left out). A file with a NUL byte is `binary` and one that is not UTF-8 says `utf8: false`; neither sends `content`. A credential file is refused to an agent with 5 (`CREDENTIAL_FILE`), as is a path in `.git` or one leading out of the project.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' }
+    ]
+  },
+  'files-write': {
+    summary: 'replace a file you read, or create a new one',
+    detail:
+      'With --expect the file is written only if its revision is still the one you read; otherwise 6 (`REVISION_CONFLICT`) with the `current` revision, and nothing is written. With --create the file must not exist (6, `FILE_EXISTS`); no folder is made (4, `FOLDER_NOT_FOUND`). At most 1 MiB (2, `CONTENT_TOO_LARGE`), and a file larger than a read returns whole is not written (6, `FILE_TOO_LARGE`). The write goes through a temporary file and a rename, keeps the file\'s mode, and refuses a link (5, `LINK_TARGET`). Answers the new `revision` and `size`. A remote controller needs full control.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },
+      { name: 'text', value: '<text|->', required: true, about: 'the new content; - reads it from stdin, byte for byte' },
+      { name: 'expect', value: '<revision>', about: 'the revision files read gave: replace the file only if it is unchanged' },
+      { name: 'create', about: 'a new file: refused if one is there' }
+    ]
+  },
+  'files-search': {
+    summary: 'the lines in a project that hold some text',
+    detail:
+      'The editor\'s text search: case-insensitive, at most 300 lines (`truncated`), 20 a file, files over 1 MiB and binary files skipped, the project\'s ignore rules applied. Credential files are never searched. Paths in the rows are relative to the project.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'query', value: '<text>', required: true, about: 'the text to find, 1 to 256 characters' },
+      { name: 'path', value: '<dir>', about: 'only this folder, relative to the project' }
+    ]
+  },
+  'files-changes': {
+    summary: 'the files changed in a project since its last commit',
+    detail:
+      'Against HEAD, untracked files included: each file\'s `id` (what `files diff` takes), `path` relative to the project, `oldPath` for a rename, `status` (added, modified, deleted or renamed), and `additions` and `deletions`, or `binary`. A project below its repository\'s top lists only its own files. `git` is null with `reason` when there is no git list: not-a-repository or git-failed. An agent does not see credential files.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'files-diff': {
+    summary: 'the diff of one changed file in a project',
+    detail:
+      'The file is named by its id from `files changes`, never by a path; an id no longer listed is 4 (`FILE_NOT_CHANGED`). An untracked file shows as added against /dev/null. A diff over 1 MiB is cut at a line and `truncated` says so. A folder that is not a git repository is 6 (`NOT_A_REPOSITORY`).',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'file', value: '<fileId>', required: true, about: 'the id from files changes' }
+    ]
+  },
+
   'jobs-list': {
     summary: 'every Job, with the state of its latest run',
     detail:

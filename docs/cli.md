@@ -953,6 +953,13 @@ astera projects get   --id <projectId>
 astera projects find  --path <path>
 astera projects add   --path <path>
 
+astera files   list    --root <projectId|name> [--path <dir>]
+astera files   read    --root <projectId|name> --path <path>
+astera files   write   --root <projectId|name> --path <path> --text <text|-> [--expect <revision>] [--create]
+astera files   search  --root <projectId|name> --query <text> [--path <dir>]
+astera files   changes --root <projectId|name>
+astera files   diff    --root <projectId|name> --file <fileId>
+
 astera jobs    list   [--status <pending|paused|scheduled|waiting|running|completed|failed>] [--project <path>]
 astera jobs    get    --id <jobId | runId>
 astera jobs    run    --id <jobId>
@@ -1203,6 +1210,33 @@ folder is that path or holds it. When registered projects nest, as a package reg
 registered monorepo, the one with the longest folder wins. A folder that only shares a prefix with a
 project (`proj2` beside `proj`) is not inside it. win32 and macOS ignore case. A folder no project
 holds is a 4 with `astera projects list` as its step.
+
+**The `files` commands read and write inside a registered project**, where the project lives: on this
+machine, or on a Runtime with `--runtime`. `--root` names the project by its id, or by a name only one
+project has; a name more than one has is a 2 whose `details.ids` lists them. Paths are relative to the
+project and written with `/` on every machine. A path that is absolute, steps through `.` or `..`, holds
+a backslash or a control character is a 2; one inside `.git`, or one that leads out of the project
+through a link, is a 5. Every call checks the file's real path, so a link inside the project that leads
+out of it is refused, and its target is never named.
+
+- `files list` and `files read` answer at most 5000 entries and 1 MiB of text. `files read` gives the
+  file's `revision`, the SHA-256 of its bytes. A file with a NUL byte is `binary`, and one that is not
+  UTF-8 says `utf8: false`; neither sends `content`.
+- `files write` needs exactly one of `--expect <revision>` (the revision you read: the file is written
+  only if it is unchanged, otherwise a 6 with `details.current`) and `--create` (a new file, a 6 if one
+  is there). It writes at most 1 MiB, makes no folder, refuses a link, and keeps the file's mode.
+  `--text -` reads the content from stdin byte for byte, a final newline included. A write leaves one
+  line in the log naming who wrote which file at which revision, never the content.
+- `files search` is the editor's text search, with paths relative to the project.
+- `files changes` lists the project's changes since its last commit, untracked files included, with an
+  id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
+  sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.
+
+An agent's session, an MCP client and a remote controller that does not say it is a person get no
+credential file (the files the editor's search skips, such as `.env` or a private key): it is refused
+with 5 and left out of lists, search and changes. A sandboxed session gets no `files` command at all: its
+sandbox decides what it reaches. A remote controller paired read-only can list, read, search and read
+changes, and needs full control to write.
 
 **`jobs run` refuses a Job that is already running** and names the run that is going. It returns the
 run it started, which is the id to pass to `runs wait`.

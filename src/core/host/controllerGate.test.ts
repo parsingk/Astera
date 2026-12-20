@@ -86,6 +86,16 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
       expect(controllerRefusal(cmd, { clientId: 'c', name: 'n', permission: 'read-only' } as never), cmd).toBeNull()
   })
 
+  // Remote files design, Permissions: a read-only pairing lists, reads, searches and reads git; a write needs full control
+  it('opens the five file reads at read-only and files-write at full control only', () => {
+    for (const cmd of ['files-list', 'files-read', 'files-search', 'files-changes', 'files-diff']) {
+      expect(controllerRefusal(cmd, p('read-only')), cmd).toBeNull()
+      expect(controllerRefusal(cmd, p('full-control')), cmd).toBeNull()
+    }
+    expect(controllerRefusal('files-write', p('read-only'))?.body.code).toBe('RUNTIME_PERMISSION_DENIED')
+    expect(controllerRefusal('files-write', p('full-control'))).toBeNull()
+  })
+
   // Remote governance design §5.1: the Runtime report is a read; that it answers only a person is the Host's own check
   it('control-plane-report is open at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('control-plane-report')

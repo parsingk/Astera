@@ -89,6 +89,12 @@ describe('mcpRefusal', () => {
     for (const access of ['read', 'control'] as const) expect(mcpRefusal('runs-follow', access, false, false)).toBeNull()
     expect(mcpRefusal('runs-follow', 'off', true, true)?.status).toBe(403)
   })
+  // Remote files design, Permissions: a local MCP client gets no file command, at any setting
+  it('opens none of the files commands to MCP at any access level', () => {
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'])
+      for (const access of ['off', 'read', 'control'] as const)
+        for (const sessions of [false, true]) expect(mcpRefusal(cmd, access, sessions, true)?.status, `${cmd} ${access}`).toBe(403)
+  })
   it('refuses everything else whatever the setting', () => {
     for (const sessions of [false, true])
       for (const cmd of ['chats-answer', 'state-put', 'run-delete', 'task-create', 'run-configs', 'run-resume'])

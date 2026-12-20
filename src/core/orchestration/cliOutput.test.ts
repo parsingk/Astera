@@ -725,6 +725,23 @@ describe('refusalDetailsOf: a plugin whose agents are in use', () => {
 
 // Model profiles (Task 5): every MODEL_PROFILE_* refusal keeps its own code, its reason and its details, so a script
 // tells a missing model from an Ollama it could not reach without reading the sentence
+// Remote files design, Refusals: the file commands' codes, a conflict's current revision and an ambiguous root's ids
+describe('refusalDetailsOf: a files command refusal', () => {
+  it('passes a revision conflict’s code and current revision', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'REVISION_CONFLICT', current: 'abc' })).toEqual({ code: 'REVISION_CONFLICT', current: 'abc' })
+  })
+  it('passes an ambiguous root’s code and ids', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'AMBIGUOUS_ROOT', ids: ['a', 'b'] })).toEqual({ code: 'AMBIGUOUS_ROOT', ids: ['a', 'b'] })
+  })
+  it('passes the other file codes alone', () => {
+    for (const code of ['PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE', 'NOT_A_FOLDER', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'ROOT_NOT_FOUND', 'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED'])
+      expect(refusalDetailsOf({ error: 'x', code }), code).toEqual({ code })
+  })
+  it('still drops a code no rule passes', () => {
+    expect(refusalDetailsOf({ error: 'x', code: 'SOMETHING_ELSE', current: 'abc', ids: ['a'] })).toBeUndefined()
+  })
+})
+
 describe('refusalDetailsOf: a model profile refusal', () => {
   it('carries the code, the reason and the details of every MODEL_PROFILE_ code, and of no other', () => {
     expect(refusalDetailsOf({ error: 'x', code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })).toEqual({ code: 'MODEL_PROFILE_CHECK_FAILED', reason: 'model-missing' })

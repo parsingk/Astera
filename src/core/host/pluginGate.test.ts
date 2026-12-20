@@ -7,6 +7,14 @@ import { PLUGIN_PERMISSIONS } from '../plugins/manifest'
 
 const plugin = (granted: string[]) => ({ id: 'astera-hello', granted: new Set(granted) })
 
+// Remote files design, Permissions: a plugin gets no file command, whatever it was granted
+describe('pluginRefusal: the files commands', () => {
+  it('refuses every files command to a plugin granted everything', () => {
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'])
+      expect(pluginRefusal(cmd, plugin([...PLUGIN_PERMISSIONS]))?.status, cmd).toBe(403)
+  })
+})
+
 describe('pluginRefusal (plugin runtime design P12)', () => {
   it('admits each command with its permission and refuses it without, naming both', () => {
     for (const [cmd, permission] of Object.entries(PLUGIN_COMMAND_PERMISSIONS)) {

@@ -1,0 +1,252 @@
+// The `files` commands on the command path (remote files design): list, read, write, search, changes and diff inside a
+// registered project, with the permission table's rules applied before the file service is asked.
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
+import path from 'node:path'
+import { handleCommand, type OrchServerDeps } from './command'
+import { emptyState, type OrchState } from './state'
+import { listFiles, readFile, searchFiles, writeFile } from '../files/remoteFiles'
+import { createFileIndex } from '../files/fileIndex'
+import { readProjectChanges, readProjectFileDiff } from '../git/projectChanges'
+import { gitSync, makeRepo } from '../worktrees/testRepo'
+
+const NOW = '2026-12-20T00:00:00.000Z'
+const COMMANDS = ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'] as const
+
+let roots: string[] = []
+afterEach(async () => {
+  for (const r of roots) await fs.rm(r, { recursive: true, force: true })
+  roots = []
+})
+
+const port = (): NonNullable<OrchServerDeps['files']> => ({
+  list: listFiles,
+  read: readFile,
+  write: writeFile,
+  search: (root, query, o) => searchFiles(root, query, { ...o, index: createFileIndex() }),
+  changes: readProjectChanges,
+  diff: readProjectFileDiff
+})
+
+const setup = async (extra: Partial<OrchServerDeps> = {}) => {
+  const root = await makeRepo('astera-cmdfiles-')
+  roots.push(root)
+  await fs.mkdir(path.join(root, 'src'))
+  await fs.writeFile(path.join(root, 'src', 'a.ts'), 'export const needle = 1\n')
+  await fs.writeFile(path.join(root, '.env'), 'TOKEN=needle\n')
+  const state: OrchState = {
+    ...emptyState(),
+    projects: [
+      { id: 'p1', path: root, name: 'web', addedAt: NOW },
+      { id: 'p2', path: path.join(root, 'x'), name: 'dup', addedAt: NOW },
+      { id: 'p3', path: path.join(root, 'y'), name: 'dup', addedAt: NOW }
+    ]
+  }
+  const log = vi.fn()
+  const deps = {
+    getState: () => state,
+    setState: async () => {},
+    startWorker: async () => ({ sessionId: 's', cwd: root, specPath: 'S' }),
+    releaseWorker: async () => {},
+    listAccounts: () => [],
+    readWorker: async () => '',
+    now: () => NOW,
+    files: port(),
+    log,
+    ...extra
+  } as OrchServerDeps
+  return { root, deps, log }
+}
+
+type Caller = Parameters<typeof handleCommand>[1]
+const person: Caller = { sessionId: '', role: 'cli' }
+const agentSession: Caller = { sessionId: 's1', role: 'cli' }
+const mcp: Caller = { sessionId: '', role: 'mcp' }
+const plugin: Caller = { sessionId: '', role: 'plugin' }
+const controller = (kind?: 'person' | 'agent' | 'unsaid'): Caller =>
+  ({
+    sessionId: '',
+    role: 'controller',
+    principal: { clientId: 'c1', name: 'laptop', permission: 'full-control', ...(kind ? { kind } : {}) }
+  }) as Caller
+
+const sha = (t: string): string => createHash('sha256').update(t).digest('hex')
+const body = (r: { body: unknown }) => r.body as Record<string, unknown> & { error?: string; code?: string }
+
+describe('files commands: through the port', { timeout: 30_000 }, () => {
+  it('lists, reads, writes, searches, and reads the project’s changes and one diff, for a person’s shell', async () => {
+    const { root, deps } = await setup()
+    const list = await handleCommand(deps, person, 'files-list', { root: 'web' })
+    expect(list.status).toBe(200)
+    expect((body(list).entries as Array<{ name: string }>).map((e) => e.name)).toEqual(['src', '.env', 'f.txt'])
+
+    const read = await handleCommand(deps, person, 'files-read', { root: 'p1', path: 'src/a.ts' })
+    expect(body(read)).toMatchObject({ content: 'export const needle = 1\n', revision: sha('export const needle = 1\n') })
+
+    const write = await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/a.ts', text: 'changed\n', expect: sha('export const needle = 1\n') })
+    expect(write.status).toBe(200)
+    expect(body(write)).toEqual({ revision: sha('changed\n'), size: 8 })
+    expect(await fs.readFile(path.join(root, 'src', 'a.ts'), 'utf8')).toBe('changed\n')
+
+    const search = await handleCommand(deps, person, 'files-search', { root: 'web', query: 'changed' })
+    expect((body(search).matches as Array<{ path: string }>).map((m) => m.path)).toEqual(['src/a.ts'])
+
+    const changes = await handleCommand(deps, person, 'files-changes', { root: 'web' })
+    expect(changes.status).toBe(200)
+    const files = (body(changes).git as { files: Array<{ id: string; path: string }> }).files
+    const a = files.find((f) => f.path === 'src/a.ts')!
+    const diff = await handleCommand(deps, person, 'files-diff', { root: 'web', file: a.id })
+    expect(diff.status).toBe(200)
+    expect(body(diff).diff).toContain('+changed')
+  })
+
+  it('answers 404 FILE_NOT_CHANGED for an id no longer listed', async () => {
+    const { deps } = await setup()
+    const r = await handleCommand(deps, person, 'files-diff', { root: 'web', file: 'nope' })
+    expect(r.status).toBe(404)
+    expect(body(r).code).toBe('FILE_NOT_CHANGED')
+  })
+
+  it('answers files-changes with git: null and files-diff with 409 NOT_A_REPOSITORY outside a repository', async () => {
+    const { root, deps } = await setup()
+    await fs.rm(path.join(root, '.git'), { recursive: true, force: true })
+    const changes = await handleCommand(deps, person, 'files-changes', { root: 'web' })
+    expect(changes.status).toBe(200)
+    expect(body(changes)).toEqual({ git: null, reason: 'not-a-repository' })
+    const diff = await handleCommand(deps, person, 'files-diff', { root: 'web', file: 'x' })
+    expect(diff.status).toBe(409)
+    expect(body(diff).code).toBe('NOT_A_REPOSITORY')
+  })
+
+  it('passes a file service refusal on with its status, code and current revision', async () => {
+    const { deps } = await setup()
+    const r = await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/a.ts', text: 'x', expect: sha('stale') })
+    expect(r.status).toBe(409)
+    expect(body(r)).toMatchObject({ code: 'REVISION_CONFLICT', current: sha('export const needle = 1\n') })
+  })
+})
+
+describe('files commands: the root and the arguments', () => {
+  it('refuses a name two projects share with 400 AMBIGUOUS_ROOT naming both ids', async () => {
+    const { deps } = await setup()
+    const r = await handleCommand(deps, person, 'files-list', { root: 'dup' })
+    expect(r.status).toBe(400)
+    expect(body(r)).toMatchObject({ code: 'AMBIGUOUS_ROOT', ids: ['p2', 'p3'] })
+  })
+
+  it('answers 404 ROOT_NOT_FOUND for a root nobody has, and 400 without --root', async () => {
+    const { deps } = await setup()
+    expect(body(await handleCommand(deps, person, 'files-list', { root: 'nope' })).code).toBe('ROOT_NOT_FOUND')
+    expect((await handleCommand(deps, person, 'files-list', {})).status).toBe(400)
+  })
+
+  it('answers 404 ROOT_NOT_FOUND on changes and diff when the project folder is gone', async () => {
+    const { root, deps } = await setup()
+    await fs.rm(root, { recursive: true, force: true })
+    for (const cmd of ['files-changes', 'files-diff'] as const) {
+      const r = await handleCommand(deps, person, cmd, { root: 'web', file: 'f' })
+      expect(r.status, cmd).toBe(404)
+      expect(body(r).code, cmd).toBe('ROOT_NOT_FOUND')
+    }
+  })
+
+  it('refuses a path the lexical rules refuse before the file service', async () => {
+    const { deps } = await setup()
+    const r = await handleCommand(deps, person, 'files-read', { root: 'web', path: '../x' })
+    expect(r.status).toBe(400)
+    expect(body(r).code).toBe('PATH_REFUSED')
+  })
+
+  it('needs exactly one of --expect and --create on a write', async () => {
+    const { deps } = await setup()
+    expect((await handleCommand(deps, person, 'files-write', { root: 'web', path: 'n.txt', text: 'x' })).status).toBe(400)
+    expect((await handleCommand(deps, person, 'files-write', { root: 'web', path: 'n.txt', text: 'x', expect: 'a', create: true })).status).toBe(400)
+    expect((await handleCommand(deps, person, 'files-write', { root: 'web', path: 'n.txt', create: true })).status).toBe(400)
+    expect((await handleCommand(deps, person, 'files-write', { root: 'web', path: 'n.txt', text: '', create: true })).status).toBe(200)
+  })
+
+  it('answers 409 on every command where no file service is wired', async () => {
+    const { deps } = await setup({ files: undefined })
+    for (const cmd of COMMANDS) expect((await handleCommand(deps, person, cmd, { root: 'web', path: 'a', query: 'q', file: 'f', text: '', create: true })).status, cmd).toBe(409)
+  })
+})
+
+describe('files commands: who may', { timeout: 30_000 }, () => {
+  it('lets an agent session read src but not .env, keeps .env out of its list, search and changes, and refuses it .env writes and diffs', async () => {
+    const { root, deps } = await setup()
+    expect((await handleCommand(deps, agentSession, 'files-read', { root: 'web', path: 'src/a.ts' })).status).toBe(200)
+    expect(body(await handleCommand(deps, agentSession, 'files-read', { root: 'web', path: '.env' })).code).toBe('CREDENTIAL_FILE')
+    expect(body(await handleCommand(deps, agentSession, 'files-write', { root: 'web', path: '.env', text: 'x', create: true })).code).toBe('CREDENTIAL_FILE')
+    const list = body(await handleCommand(deps, agentSession, 'files-list', { root: 'web' }))
+    expect((list.entries as Array<{ name: string }>).map((e) => e.name)).not.toContain('.env')
+    const search = body(await handleCommand(deps, agentSession, 'files-search', { root: 'web', query: 'needle' }))
+    expect((search.matches as Array<{ path: string }>).map((m) => m.path)).toEqual(['src/a.ts'])
+    // .env is untracked, so it is a change a person sees and an agent does not
+    const seen = (c: Caller) =>
+      handleCommand(deps, c, 'files-changes', { root: 'web' }).then((r) => (body(r).git as { files: Array<{ id: string; path: string }>; total: number }))
+    const forPerson = await seen(person)
+    const env = forPerson.files.find((f) => f.path === '.env')!
+    expect(env).toBeDefined()
+    const forAgent = await seen(agentSession)
+    expect(forAgent.files.map((f) => f.path)).not.toContain('.env')
+    expect(forAgent.total).toBe(forPerson.total - 1)
+    expect(body(await handleCommand(deps, agentSession, 'files-diff', { root: 'web', file: env.id })).code).toBe('CREDENTIAL_FILE')
+    expect((await handleCommand(deps, person, 'files-diff', { root: 'web', file: env.id })).status).toBe(200)
+    expect(await fs.readFile(path.join(root, '.env'), 'utf8')).toBe('TOKEN=needle\n')
+  })
+
+  it('lets a person’s shell read and write .env', async () => {
+    const { deps } = await setup()
+    const read = await handleCommand(deps, person, 'files-read', { root: 'web', path: '.env' })
+    expect(body(read).content).toBe('TOKEN=needle\n')
+    const write = await handleCommand(deps, person, 'files-write', { root: 'web', path: '.env', text: 'T=2\n', expect: body(read).revision })
+    expect(write.status).toBe(200)
+  })
+
+  it('treats an MCP client and a plugin as agents', async () => {
+    const { deps } = await setup()
+    for (const c of [mcp, plugin]) expect(body(await handleCommand(deps, c, 'files-read', { root: 'web', path: '.env' })).code).toBe('CREDENTIAL_FILE')
+  })
+
+  it('lets a controller that is a person read .env, and refuses one that is an agent or did not say', async () => {
+    const { deps } = await setup()
+    expect((await handleCommand(deps, controller('person'), 'files-read', { root: 'web', path: '.env' })).status).toBe(200)
+    for (const kind of ['agent', 'unsaid', undefined] as const)
+      expect(body(await handleCommand(deps, controller(kind), 'files-read', { root: 'web', path: '.env' })).code, String(kind)).toBe('CREDENTIAL_FILE')
+  })
+
+  it('refuses all six to a sandboxed session with 403', async () => {
+    const { deps } = await setup({ sessionSandboxed: async () => true })
+    for (const cmd of COMMANDS) {
+      const r = await handleCommand(deps, agentSession, cmd, { root: 'web', path: 'src/a.ts', query: 'q', file: 'f', text: '', create: true })
+      expect(r.status, cmd).toBe(403)
+      expect(body(r).error, cmd).toContain('sandbox')
+    }
+  })
+})
+
+describe('files commands: the write record', { timeout: 30_000 }, () => {
+  it('logs one line for a write, naming who, the project, the path and the revision and none of the content', async () => {
+    const { deps, log } = await setup()
+    await handleCommand(deps, agentSession, 'files-write', { root: 'web', path: 'src/new.ts', text: 'SECRET_CONTENT', create: true })
+    expect(log).toHaveBeenCalledTimes(1)
+    const line = String(log.mock.calls[0][0])
+    expect(line).toBe(`files-write session:s1 p1 src/new.ts ${sha('SECRET_CONTENT')}`)
+    expect(line).not.toContain('SECRET_CONTENT')
+    await handleCommand(deps, controller('person'), 'files-write', { root: 'web', path: 'src/other.ts', text: 'x', create: true })
+    expect(String(log.mock.calls[1][0])).toBe(`files-write controller:laptop:person p1 src/other.ts ${sha('x')}`)
+    await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/third.ts', text: 'y', create: true })
+    expect(String(log.mock.calls[2][0])).toBe(`files-write person p1 src/third.ts ${sha('y')}`)
+  })
+
+  it('logs nothing for a refused write or a read', async () => {
+    const { deps, log } = await setup()
+    await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/a.ts', text: 'x', expect: sha('stale') })
+    await handleCommand(deps, person, 'files-read', { root: 'web', path: 'src/a.ts' })
+    expect(log).not.toHaveBeenCalled()
+  })
+})
+
+// The repository top is the project here; a subfolder project is projectChanges.test.ts's (Review Focus 5)
+void gitSync

@@ -465,6 +465,7 @@ const NOT_FORWARDED = [
   'reviewerSettings',
   'appWideYolo',
   'changes',
+  'files',
   'readExternalLog',
   'auditWrites',
   'jobSources',
@@ -635,6 +636,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (remote runtime design Phase 10): git reads on this Host's machine, never the app's. It
   // runs `git diff` and leaves nothing outside the call.
   changes: false,
+  // NOT_FORWARDED as well (remote files design): this Host's project files and git, never the app's. A write leaves a file
+  // behind, marked once it was written (the wrapper in hostOrchDeps); list, read, search, changes and diff leave nothing.
+  files: true,
   // NOT_FORWARDED as well (PoC-A finding 1): a read of a transcript file this Host's external drivers wrote, never the app's.
   // It leaves nothing outside the call.
   readExternalLog: false,

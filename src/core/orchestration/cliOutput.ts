@@ -48,10 +48,18 @@ export interface CliError {
  *  `name-taken`, …), and `agent` with its `code` (an ACP agent that did not start, S5 Task 9), and the `code` and `field`
  *  of a refused `sessions resume` (BINDING_MISMATCH, UNSUPPORTED_CAPABILITY, S5 Task 10), and the `code`, `reason` and
  *  `details` of every model profile refusal (`MODEL_PROFILE_*`, Task 5), and the `code`, `sessions` and `busy` of a plugin
- *  change its agents' use refused (`PLUGIN_AGENT_IN_USE`, provider plugin SDK §8). Undefined rather than an empty
+ *  change its agents' use refused (`PLUGIN_AGENT_IN_USE`, provider plugin SDK §8), and a `files` command's code with a conflict's
+ *  `current` revision and an ambiguous root's `ids` (remote files design). Undefined rather than an empty
  *  object so a failure that names none prints `details: {}`
  *  exactly as it did before.
  *  Here rather than in run.ts because `astera mcp serve` builds the same details (cli/mcp/server.ts). */
+/** The codes a `files` command refuses with (remote files design, Refusals), passed on as a detail. */
+const FILE_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  'PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE',
+  'NOT_A_FOLDER', 'REVISION_CONFLICT', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'AMBIGUOUS_ROOT', 'ROOT_NOT_FOUND',
+  'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED'
+])
+
 export function refusalDetailsOf(body: unknown): Record<string, unknown> | undefined {
   if (body === null || typeof body !== 'object') return undefined
   const out: Record<string, unknown> = {}
@@ -90,6 +98,14 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     out.code = code
     if (Array.isArray(sessions)) out.sessions = sessions
     if (Array.isArray(busy)) out.busy = busy
+  }
+  // Remote files design, Refusals: a files command names its own code, a revision conflict the revision the file has now,
+  // and a name more than one project has the ids to choose from
+  if (typeof code === 'string' && FILE_REFUSAL_CODES.has(code)) {
+    out.code = code
+    const { current, ids } = body as Record<string, unknown>
+    if (typeof current === 'string' && current !== '') out.current = current
+    if (Array.isArray(ids)) out.ids = ids.filter((x) => typeof x === 'string')
   }
   // The launch gate's refusals name the registration and what is missing or wrong, beside `agent` and `code`
   if (isLaunchRefusalCode(code)) {

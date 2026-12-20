@@ -76,7 +76,11 @@ import { attributeChangedFiles } from '../review/changesAttribution'
 import { diffFindings } from '../review/diffFindings'
 import type { ChangedFile } from '../git/changes'
 import type { SwitchedCommand } from './cliAgentContext'
-import { findProject, findProjectByPath, findProjectContaining, jobInProject } from './projects'
+import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
+import type { Refused, listFiles, readFile, searchFiles, writeFile } from '../files/remoteFiles'
+import type { readProjectChanges, readProjectFileDiff } from '../git/projectChanges'
+import { relPathRefusal } from '../files/relPath'
+import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
 import { checksForRun } from './runChecks'
 import { completionForRun } from './runCompletion'
@@ -1037,6 +1041,17 @@ export interface OrchServerDeps {
     /** Whether base is an ancestor of head (Phase 3 Part 4: a range that is not a fast-forward is attributed to no one);
      *  null when git cannot tell. Absent, `runs-changed-files` answers no attribution. */
     isAncestor?(repo: string, base: string, head: string): Promise<boolean | null>
+  }
+  /** The `files` commands' service (remote files design): core/files/remoteFiles.ts and core/git/projectChanges.ts over a
+   *  registered project's folder, read where the project lives. The Host and the app both inject it. Absent, every
+   *  `files-*` command answers 409. */
+  files?: {
+    list: typeof listFiles
+    read: typeof readFile
+    write: typeof writeFile
+    search(root: string, query: string, o: { dir?: string }): ReturnType<typeof searchFiles>
+    changes: typeof readProjectChanges
+    diff: typeof readProjectFileDiff
   }
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
@@ -2326,6 +2341,108 @@ export function sandboxedCaller(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, 
   // Answered in the same turn when the answer is (the Host's is a read of its registries): a command that commits before
   // its first await keeps doing so
   return sessionInSandbox(deps, caller.sessionId)
+}
+
+type FilesCommand = 'files-list' | 'files-read' | 'files-write' | 'files-search' | 'files-changes' | 'files-diff'
+
+/** A file service refusal as the reply: its status, its code, and a conflict's current revision. */
+const filesRefused = (r: Refused): Reply => ({
+  status: r.refused.status,
+  body: { error: r.refused.message, code: r.refused.code, ...(r.refused.current !== undefined ? { current: r.refused.current } : {}) }
+})
+
+/** Who a write record names (remote files design, Records and logs): a controller by its name and its declared kind, a
+ *  session by its id, an agent's shell, an MCP client or a plugin by what it is, and anyone else as the person. */
+function fileWriterOf(caller: RuleCaller): string {
+  if (caller.role === 'controller') return `controller:${caller.principal?.name ?? '?'}:${caller.principal?.kind ?? 'unsaid'}`
+  if (caller.role === 'mcp' || caller.role === 'plugin') return caller.role
+  if (caller.agentShell === true) return 'agent-shell'
+  if (caller.sessionId !== '' && caller.sessionId !== APP_CALLER && caller.sessionId !== HOST_CALLER) return `session:${caller.sessionId}`
+  return 'person'
+}
+
+const changedCredential = (f: ChangedFile): boolean => isCredentialFile(f.path) || (f.oldPath !== undefined && isCredentialFile(f.oldPath))
+
+/**
+ * **The `files` commands** (remote files design): a registered project's files listed, read, written on the revision the
+ * caller read, searched, and its uncommitted changes with one file's diff, answered where the project lives. The rules,
+ * in this order: no service here (409); a sandboxed session (403, its sandbox decides what it reaches); the project, by
+ * id or a name only it has; the path's lexical rules; credential files closed to an agent (`agentCaller`). The service
+ * checks the real path on every call. A write leaves one log line, with no content in it.
+ */
+async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: FilesCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
+  const port = deps.files
+  if (!port) return conflict('files are read where the project lives, and this caller cannot read them there')
+  if (await sandboxedCaller(deps, caller)) return denied('a sandboxed session gets no file command: its sandbox decides what it reaches')
+  const key = str(args.root)
+  if (!key) return bad('--root is required: a project id, or a name only one project has')
+  const found = findProjectByKey(s, key)
+  if ('error' in found)
+    return found.error === 'AMBIGUOUS_ROOT'
+      ? { status: 400, body: { error: `more than one project is called ${key}: name one by its id`, code: 'AMBIGUOUS_ROOT', ids: found.ids } }
+      : coded(404, `no project has the id or name ${key}`, 'ROOT_NOT_FOUND')
+  const project = found.project
+  const pathOf = (allowEmpty: boolean): { rel: string } | Reply => {
+    const rel = typeof args.path === 'string' ? args.path : ''
+    const r = relPathRefusal(rel, { allowEmpty })
+    return r ? coded(r.status, r.message, 'PATH_REFUSED') : { rel }
+  }
+  const credentials = !agentCaller(caller)
+  switch (cmd) {
+    case 'files-list': {
+      const p = pathOf(true)
+      if ('status' in p) return p
+      const r = await port.list(project.path, p.rel, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-read': {
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.read(project.path, p.rel, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-write': {
+      const p = pathOf(false)
+      if ('status' in p) return p
+      if (typeof args.text !== 'string') return bad('--text is required: the new content, or - to read it from stdin')
+      const expect = str(args.expect)
+      const create = args.create === true
+      if ((expect === null) === !create) return bad('give exactly one of --expect <revision> (replace the file you read) and --create (a new file)')
+      const r = await port.write(project.path, p.rel, args.text, { ...(expect !== null ? { expect } : { create: true as const }), credentials })
+      if ('refused' in r) return filesRefused(r)
+      deps.log?.(`files-write ${fileWriterOf(caller)} ${project.id} ${p.rel} ${r.revision}`)
+      return okBody(r)
+    }
+    case 'files-search': {
+      const dir = typeof args.path === 'string' ? args.path : ''
+      const lex = relPathRefusal(dir, { allowEmpty: true })
+      if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
+      const query = typeof args.query === 'string' ? args.query : ''
+      const r = await port.search(project.path, query, dir !== '' ? { dir } : {})
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-changes': {
+      if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+      const r = await port.changes(project.path)
+      if (r.git === null || credentials) return okBody(r)
+      const files = r.git.files.filter((f) => !changedCredential(f))
+      return okBody({ git: { ...r.git, files, total: r.git.total - (r.git.files.length - files.length) } })
+    }
+    case 'files-diff': {
+      const fileId = str(args.file)
+      if (!fileId) return bad('--file is required: a file id from files changes')
+      if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+      const r = await port.diff(project.path, fileId)
+      if ('notChanged' in r) return coded(404, `no changed file ${fileId} in project ${project.id}; read files changes again`, 'FILE_NOT_CHANGED')
+      if ('git' in r)
+        return r.reason === 'not-a-repository'
+          ? coded(409, `project ${project.id} is not in a git repository`, 'NOT_A_REPOSITORY')
+          : coded(409, `git could not read the changes of project ${project.id}`, 'GIT_FAILED')
+      if (!credentials && changedCredential(r.file))
+        return coded(403, `${JSON.stringify(r.file.path)} is a credential file: an agent does not read its diff`, 'CREDENTIAL_FILE')
+      return okBody(r)
+    }
+  }
 }
 
 /** The commands that hand work on to something that may run outside the caller's sandbox, read before the state
@@ -4046,6 +4163,13 @@ export async function handleCommand(
       const project = findProjectContaining(s, p)
       return project ? okBody(project) : notFound(`no project registered for: ${p}`)
     }
+    case 'files-list':
+    case 'files-read':
+    case 'files-write':
+    case 'files-search':
+    case 'files-changes':
+    case 'files-diff':
+      return filesCommand(deps, caller, routed, args, s)
     // **회차를 낸다, 계획이 아니라.** `--job` 은 한 계획의 회차만 추린다. 번호순으로 내보내는
     // 것은 배열에 들어간 순서가 곧 시간순이 아니기 때문이다 — 예약은 발화마다 뒤에 붙지만
     // 사람이 앞 회차를 지우면 그 자리가 메워지지 않는다.
