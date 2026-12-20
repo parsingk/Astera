@@ -1,0 +1,50 @@
+name: Soak
+
+# UA-49 (universal agent platform spec §12, 동시 세션 및 장시간 부하; §12.1 Process cleanup): the soak in
+# src/host/acpSessions.soak.test.ts, which `npm test` leaves out because it runs for minutes on purpose. On demand only,
+# on any branch, for as many minutes as asked: many fake ACP agent sessions at once, then no process left, no crossed
+# or reordered turn and no memory growth beyond what the manager keeps (the test's header says how each is judged).
+#
+# The three systems end an agent's processes three ways (taskkill and the job object Node's spawn makes on Windows, a
+# process group on macOS and Linux), so each runs it. Node 24 only: the soak measures the Host's own load, which the
+# Node version under it does not change, and CI already runs the suite on both.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long the soak runs, in minutes
+        required: true
+        default: '20'
+
+# Read only: nothing here writes to the repository (Plugin Ecosystem spec §4.4).
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: soak (${{ matrix.os }}, node 24)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    # The soak, its ten minutes of end checks at most, and npm ci's native build before it (ci.yml)
+    timeout-minutes: ${{ fromJSON(inputs.minutes) + 40 }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # What machine this ran on (ci.yml): a soak's pace and heap depend on it
+      - name: Runner spec
+        shell: bash
+        run: node -e 'const os = require("node:os"); console.log(os.platform(), os.arch(), "|", os.cpus().length, "vCPU |", Math.round(os.totalmem() / 1024 ** 3), "GB RAM")'
+
+      - run: npm ci
+
+      - run: npm run test:soak
+        env:
+          SOAK_MINUTES: ${{ inputs.minutes }}
