@@ -5,7 +5,8 @@ import type { RemoteSettings } from '../../core/remote/settings'
 const FP = 'F'.repeat(43)
 
 /** A fake machine: settings in memory, an identity once made, and a Host that answers what the test says. */
-const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>; noPrivate?: boolean } = {}) => {
+const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>; noPrivate?: boolean; settingsCreated?: boolean } = {}) => {
+  let defaultsAsked = 0
   let settings: RemoteSettings = { enabled: false, listen: '127.0.0.1', port: 47831 }
   let identity: { runtimeId: string; spkiSha256: string; displayName: string } | null = null
   let hostUp = o.hostUp ?? false
@@ -36,9 +37,13 @@ const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>
     },
     sleep: async () => {},
     privateAddress: () => o.noPrivate ? null : '192.168.0.7',
-    hostname: () => 'desk.local'
+    hostname: () => 'desk.local',
+    ensureHeadlessSettings: async () => {
+      defaultsAsked++
+      return o.settingsCreated ?? true
+    }
   }
-  return { deps, order, settings: () => settings, hostUp: () => hostUp }
+  return { deps, order, settings: () => settings, hostUp: () => hostUp, defaultsAsked: () => defaultsAsked }
 }
 
 describe('astera runtime (remote runtime design §2.9)', () => {
@@ -70,6 +75,25 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     const m = machine()
     expect(await runRuntimeCommand('runtime-start', { port: 'x' }, m.deps)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
     expect(m.order).toEqual([])
+  })
+  // Headless runtime design §1: a profile the app never ran gets ask mode, Job Continuity and the migration marker.
+  it('start writes headless defaults when the profile has no settings file, and says so', async () => {
+    const m = machine()
+    const r = await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(m.defaultsAsked()).toBe(1)
+    expect(r).toMatchObject({ ok: true, body: { settingsCreated: true } })
+  })
+  it('start says nothing about settings when the file was already there', async () => {
+    const m = machine({ settingsCreated: false })
+    const r = await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(m.defaultsAsked()).toBe(1)
+    expect(r.ok && 'settingsCreated' in r.body).toBe(false)
+  })
+  it('start writes no settings in an agent session or for a bad port', async () => {
+    const m = machine()
+    await runRuntimeCommand('runtime-start', {}, { ...m.deps, agentSession: true })
+    await runRuntimeCommand('runtime-start', { port: 'x' }, m.deps)
+    expect(m.defaultsAsked()).toBe(0)
   })
   it('stop writes the setting off and starts no Host', async () => {
     const m = machine()

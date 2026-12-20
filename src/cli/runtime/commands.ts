@@ -27,6 +27,9 @@ export interface RuntimeCommandDeps {
   hostname(): string
   /** Run inside an agent session Astera started (`ASTERA_SESSION` is set; security audit SEC-10). */
   agentSession?: boolean
+  /** Creates the profile's app-settings.json with the headless defaults when it is missing (headless runtime design §1),
+   *  answering whether it did. Never replaces a file. */
+  ensureHeadlessSettings(): Promise<boolean>
 }
 
 /** `runtime start` and `runtime pair` from an agent session (security audit SEC-10). A speed bump, as every role check
@@ -72,6 +75,9 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
         if (!Number.isInteger(port) || port < 1 || port > 65535) return failure('INVALID_ARGUMENTS', '--port needs a whole number from 1 to 65535')
         patch.port = port
       }
+      // A profile the app never ran gets ask mode, Job Continuity and the migration marker before its Host reads them
+      // (headless runtime design §1). An existing file is the app's, or a person's, and stays as it is.
+      const settingsCreated = await d.ensureHeadlessSettings()
       // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
       const id = await d.ensureIdentity(patch.listen ?? (await d.readSettings()).listen)
       const s = await d.writeSettings(patch)
@@ -82,7 +88,8 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       for (let waited = 0; ; waited += POLL_MS) {
         if (r.status !== 200) return answered(r)
         const g = (r.body as { gateway?: { state?: string; code?: string; message?: string } }).gateway
-        if (g?.state === 'ready') return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(r.body as object) } }
+        if (g?.state === 'ready')
+          return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(r.body as object) } }
         if (g?.state === 'failed')
           return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
         if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)

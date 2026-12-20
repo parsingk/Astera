@@ -46,6 +46,15 @@ describe('createThisMachineControl', () => {
     expect(h.settings().enabled).toBe(false)
   })
 
+  // Headless runtime design §1 is for a profile no app runs. Here the app owns app-settings.json and its store's next
+  // write would replace anything written beside it, so a start from Settings writes no defaults.
+  it('a start from the app writes no headless settings', async () => {
+    const h = rig()
+    const r = await h.control.start('192.168.0.235')
+    expect(r.ok).toBe(true)
+    expect(r.ok && 'settingsCreated' in r.body).toBe(false)
+  })
+
   // Nothing the renderer sends is trusted: an address this machine does not offer is refused before anything is written.
   it('refuses an address that is not offered, every interface included', async () => {
     for (const listen of ['0.0.0.0', '::', '203.0.113.9', 42, undefined]) {

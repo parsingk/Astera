@@ -7,6 +7,7 @@ import { GITHUB_LIFECYCLE_DEFAULTS } from '../core/github/lifecycle'
 import { RepairNeeded } from '../core/settings/repairNeeded'
 import type { DesktopNotifySettings } from '../core/notify/settings'
 import { WORKSPACE_FEATURES_DEFAULTS } from '../core/settings/workspaceFeatures'
+import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 
 let dir: string
 beforeEach(async () => {
@@ -78,6 +79,19 @@ describe('AppSettingsStore', () => {
       firstRunAsked: false,
       firstSessionMade: false
     })
+  })
+
+  // Headless runtime design §1: `runtime start` writes these five on a profile no app has run. A person who later
+  // opens the app there gets ask mode and Job Continuity, no second migration, and its first-run screens.
+  it('loads the headless defaults as written', async () => {
+    await createHeadlessSettingsIfMissing(file())
+    const store = new AppSettingsStore(file())
+    expect(await store.load()).toEqual({ recovered: false })
+    expect(store.getAgentPermissionMode()).toBe('manual')
+    expect(store.getJobContinuityEnabled()).toBe(true)
+    expect(store.orchAlwaysOnMigration()).toBeNull()
+    expect(store.getFirstRunAsked()).toBe(false)
+    expect(store.getFirstSessionMade()).toBe(false)
   })
 
   it('agent browser is off until turned on, and survives a reload', async () => {

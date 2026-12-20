@@ -39,7 +39,10 @@ export function createThisMachineControl(d: ThisMachineDeps) {
     sleep: d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     privateAddress: () => privateIPv4s(d.interfaces())[0]?.address ?? null,
     hostname: d.hostname,
-    agentSession: false
+    agentSession: false,
+    // The app owns app-settings.json (headless runtime design §1 is for a profile no app runs): its store's next write
+    // would replace a file written beside it.
+    ensureHeadlessSettings: async () => false
   }
   /** One command at a time: a second click waits for the first rather than racing it (review focus 5). */
   let queue: Promise<unknown> = Promise.resolve()
