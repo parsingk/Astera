@@ -901,6 +901,9 @@ astera runtime start   [--listen <addr>] [--port <n>]
 astera runtime pair    [--full-control | --read-only] [--name <n>]
 astera runtime revoke  --id <clientId>
 
+astera settings get
+astera settings set    [--permission-mode <ask|skip>] [--job-continuity <on|off>]
+
 astera runtimes list
 astera runtimes add    [--pair <string>] [--address <host>] [--port <n>] [--code <code>] [--fingerprint <fp>] [--name <n>] [--replace]
 astera runtimes remove --id <runtimeId|name>

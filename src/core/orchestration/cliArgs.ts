@@ -206,6 +206,9 @@ export const NOUNS = {
   // <profile>/runtimes (cli/runtimes.ts). `add` pairs, `remove` forgets without revoking. `get` and `ping` ask the
   // Runtime itself, and `expect` edits what this machine expects there (remote governance design §10.2).
   runtimes: ['add', 'list', 'remove', 'get', 'ping', 'expect'],
+  // **A Runtime the app never ran** (headless runtime design §2): answered in the CLI process from the profile's
+  // app-settings.json (cli/settings.ts). `set` is refused while the app is attached and in an agent session.
+  settings: ['get', 'set'],
   // **Answered by the Host's plugin manager** (plugin runtime design P5): this machine's app and CLI install, list and
   // switch plugins. `install` asks the Host to inspect the folder first and needs --yes or --grant (cli/plugins.ts).
   // `validate`, `init` and `pack` are the plugin author's, answered in the CLI process without a Host (cli/pluginDev.ts);

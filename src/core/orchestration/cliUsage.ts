@@ -254,6 +254,20 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     ]
   },
   'runtime-clients': { summary: 'the controllers paired with this machine' },
+  'settings-get': {
+    summary: 'the permission mode, Job Continuity and whether the Host may dispatch, from this profile',
+    detail:
+      'For a Runtime no Astera app runs. permissionMode is ask (an agent asks before it acts) or skip (it acts without asking); jobContinuity is whether the Host keeps the journal that lets a Job survive a restart; dispatchGate is migrated when the Host may start workers. It reads the profile and needs no Host and no app.'
+  },
+  'settings-set': {
+    summary: 'change the permission mode or Job Continuity on a Runtime no app runs',
+    detail:
+      'Writes app-settings.json, keeping every other setting, and asks a running Host to read Job Continuity again. A missing file is made with the headless defaults first. Refused with 6 while the Astera app is running on this profile (change it in the app’s Settings then), and with 5 inside an agent session. With skip, a Claude account that never accepted Claude’s own consent for skipping permissions stops at it; Astera never accepts it.',
+    flags: [
+      { name: 'permission-mode', value: '<ask|skip>', about: 'ask: agents ask before they act (the default); skip: they act without asking' },
+      { name: 'job-continuity', value: '<on|off>', about: 'whether the Host keeps the journal' }
+    ]
+  },
   'runtime-revoke': {
     summary: 'unpair a controller and close its connections now',
     flags: [ID('<clientId>', 'the controller to unpair (from `runtime clients`)')]

@@ -5186,20 +5186,34 @@ describe('the Host journal at the commit points (Host journal Task 5)', () => {
     expect(f.committed.map((c) => c.actor)).toEqual(f.committed.map(() => ({ surface: 'host' })))
   })
 
-  it('journal-append and journal-reload are the app’s alone, need a journal, and take no request id', async () => {
+  it('journal-append is the app’s alone, both need a journal, and take no request id', async () => {
     await seed()
     const f = fake()
     const orch = orchOver({ journal: f.journal })
     const cli: OrchCaller = { role: 'cli', toOthers: () => {} }
     const ops = [{ op: 'recovery-finish', id: 'rca_1', status: 'failed', at: NOW }]
     expect((await orch.call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: cli })).status).toBe(403)
-    expect((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: cli })).status).toBe(403)
     expect((await orchOver().call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: app })).status).toBe(501)
     expect((await orch.call({ cmd: 'journal-append', args: { ops: [{ op: 'nope' }] }, sessionId: '', from: app })).status).toBe(400)
     expect((await orch.call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: app, request: 'r1' })).status).toBe(400)
     expect(await orch.call({ cmd: 'journal-append', args: { ops }, sessionId: '', from: app })).toEqual({ status: 200, body: { applied: 1, failed: 0 } })
     expect(f.journal.append).toHaveBeenCalledWith([{ op: 'recovery-finish', id: 'rca_1', status: 'failed', at: NOW }])
     expect(await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: app })).toEqual({ status: 200, body: { enabled: true, writer: true } })
+  })
+
+  // Headless runtime design §2: `astera settings set` on a profile the app does not run asks the Host to read Job
+  // Continuity again, from a person's shell. Never an agent's, and never a paired controller's.
+  it('journal-reload is also a person’s CLI to send, never an agent shell’s or a controller’s', async () => {
+    await seed()
+    const f = fake()
+    const orch = orchOver({ journal: f.journal })
+    const cli: OrchCaller = { role: 'cli', toOthers: () => {} }
+    expect(await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: cli })).toEqual({ status: 200, body: { enabled: true, writer: true } })
+    expect((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: 's1', from: cli })).status).toBe(403)
+    expect((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: { ...cli, agentShell: true } })).status).toBe(403)
+    // A controller is refused before this line (the controller gate's 401); it never reaches the reload.
+    const controller: OrchCaller = { role: 'controller', toOthers: () => {} }
+    expect([401, 403]).toContain((await orch.call({ cmd: 'journal-reload', args: {}, sessionId: '', from: controller })).status)
   })
 })
 

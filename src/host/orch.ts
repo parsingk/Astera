@@ -2228,8 +2228,11 @@ export function createHostOrch(a: {
         }
         // **Beside slack-reload, for its reason (Host journal J3, P7).** The app's reconciler rows and its
         // settings changes. Never a command layer command, never a receipt.
+        // journal-reload is also a person's CLI's (headless runtime design §2): `astera settings set` on a profile the app
+        // does not run asks the Host to read Job Continuity again. Never an agent shell's.
         if (cmd === 'journal-append' || cmd === 'journal-reload') {
-          if (from?.role !== 'app') return { status: 403, body: { error: `${cmd} is the app’s to send` } }
+          const sender = from?.role === 'app' || (cmd === 'journal-reload' && from?.role === 'cli' && !agentShell(from, sessionId))
+          if (!sender) return { status: 403, body: { error: cmd === 'journal-reload' ? 'journal-reload is for this machine’s app and a person’s CLI' : `${cmd} is the app’s to send` } }
           if (!a.journal) return { status: 501, body: { error: 'this Host keeps no journal' } }
           if (cmd === 'journal-reload') {
             await ready()

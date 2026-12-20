@@ -671,6 +671,9 @@ const NOT_SWITCHED = [
   'runtimes-get',
   'runtimes-ping',
   'runtimes-expect',
+  // A Runtime no app runs (headless runtime design §2), answered in the CLI process from the profile (src/cli/settings.ts).
+  'settings-get',
+  'settings-set',
   // Answered by the Host's plugin manager (src/host/plugins/commands.ts), beside `projects-add`.
   'plugins-install',
   'plugins-list',

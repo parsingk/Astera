@@ -297,4 +297,12 @@ describe('the module graph', () => {
     expect(refusal).toBeGreaterThan(0)
     expect(refusal).toBeLessThan(src.indexOf('await readStdin()'))
   })
+  // Headless runtime design §2: `settings` is a person's change on this machine's own profile, never another's.
+  it('run.ts refuses settings with --runtime before its branch reads the profile', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('./run.ts', import.meta.url), 'utf8')
+    const branch = src.indexOf("parsed.cmd.startsWith('settings-')")
+    expect(branch).toBeGreaterThan(0)
+    expect(src.indexOf("remoteTarget(parsed.cmd) === 'no'")).toBeLessThan(branch)
+  })
 })

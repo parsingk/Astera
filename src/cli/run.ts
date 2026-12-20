@@ -39,6 +39,7 @@ import { runMcpHttp } from './mcp/http'
 import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
 import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
+import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
 import { controllerRegistry, runRuntimesCommand } from './runtimes'
 import { localReportExtensions } from '../core/controlPlane/local'
 import { answerRemote, trailingRuntimeError } from './remote'
@@ -832,6 +833,34 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
   }
 }
 
+/** What this profile's Host says about the app, asked without starting a Host (headless runtime design §2): the
+ *  settings and account writes refuse while the app is attached, and a Host that cannot be asked writes nothing. */
+const hostPresence = async (call: RuntimeCommandDeps['hostCall']): Promise<HostPresence> => {
+  const r = await call('status', {}, { start: false })
+  if ('down' in r) return { up: false }
+  if ('error' in r) return { error: r.error }
+  const attached = (r.body as { appAttached?: unknown } | null)?.appAttached
+  if (r.status !== 200 || typeof attached !== 'boolean')
+    return { error: { code: 'FAILED', message: 'the Host did not say whether the Astera app is attached; nothing was written' } }
+  return { up: true, appAttached: attached }
+}
+
+/** The settings command's deps over the same Host connection the runtime commands use. */
+const profileWriteDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home: string; noKeepalive: boolean }): SettingsDeps => {
+  const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const rt = runtimeDeps(a)
+  return {
+    settingsFile: path.join(profileDir, 'app-settings.json'),
+    agentSession: agentShellOf(a.env),
+    hostStatus: () => hostPresence(rt.hostCall),
+    journalReload: async () => {
+      const r = await rt.hostCall('journal-reload', {}, { start: false })
+      // The change is written; a Host that did not take the reload reads it at its next start.
+      if ('error' in r || ('status' in r && r.status !== 200)) logToStderr('the Host did not read Job Continuity again; it will at its next start')
+    }
+  }
+}
+
 /** `callHost`, timed for `--verbose`: how long the round trip took and how it ended. With `--verbose`
  *  off this is `callHost` itself. */
 export function timedCall(
@@ -1459,6 +1488,21 @@ export async function main(): Promise<void> {
       process.exit(await runServe(serveDeps({ env: process.env, platform: process.platform, home: homedir() })))
     }
     const done = await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }))
+    if (!done.ok) fail(done.error)
+    out(renderOk(parsed.cmd, done.body, mode))
+    process.exit(0)
+  }
+
+  // **settings 도 이 프로세스가 답한다** (headless runtime design §2): 앱이 한 번도 돌지 않은 Runtime 의
+  // app-settings.json 을 읽고 고친다. Host 에는 앱이 붙어 있는지와, 고친 뒤 Job Continuity 를 다시 읽으라는 것만
+  // 묻는다. runtime 명령과 같은 이유로 요청 id 를 받지 않는다.
+  if (parsed.cmd.startsWith('settings-')) {
+    if (presented)
+      fail({
+        code: 'INVALID_ARGUMENTS',
+        message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
+      })
+    const done = await runSettingsCommand(parsed.cmd, parsed.args, profileWriteDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }))
     if (!done.ok) fail(done.error)
     out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)
