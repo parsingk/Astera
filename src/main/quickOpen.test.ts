@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import path from 'node:path'
 import { createQuickOpen, QUICK_OPEN_MATCHES } from './quickOpen'
-import type { FileIndexAnswer } from './fileIndex'
+import type { FileIndexAnswer } from '../core/files/fileIndex'
 
 const ROOT = path.resolve('/proj')
 const OTHER = path.resolve('/worktree')

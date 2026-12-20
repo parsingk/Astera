@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { FileIndex } from './fileIndex'
+import type { FileIndex } from '../core/files/fileIndex'
 
 /** How many files Quick Open lists for one query. More than the composer's `@` menu (30): this box is the whole way to
  *  a file, not a hint beside a sentence. Past a screen of rows a person types another letter rather than scrolls. */

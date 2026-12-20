@@ -288,7 +288,7 @@ import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/
 import { continueBriefOf, continueSpawn } from './continueBrief'
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
-import { createFileIndex } from './fileIndex'
+import { createFileIndex } from '../core/files/fileIndex'
 import { createQuickOpen } from './quickOpen'
 import { createTextSearch } from './textSearch'
 import { completionProducer, createProblems, createProblemsPing, lspProducer, statMtime, testProducer } from './problems'

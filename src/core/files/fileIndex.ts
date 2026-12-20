@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { buildIndexIgnoreMatcher, isPathWithin } from '../core/files/tree'
-import { filterFilePaths } from '../core/files/fileMatch'
-import type { FileChange } from '../core/files/changeBatch'
-import { defaultCwdProbe, type Probe } from '../core/sessions/pathProbe'
+import { buildIndexIgnoreMatcher, isPathWithin } from './tree'
+import { filterFilePaths } from './fileMatch'
+import type { FileChange } from './changeBatch'
+import { defaultCwdProbe, type Probe } from '../sessions/pathProbe'
 
 /** How many files one project's list holds. A repository larger than this is answered from the first
  *  slice of its walk, which is breadth-first, so what is missing is the deepest corners rather than
