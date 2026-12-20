@@ -1040,6 +1040,22 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [{ name: 'agent', value: '<claude|codex>', about: 'only this vendor' }]
   },
 
+  'accounts-add': {
+    summary: 'register an agent account folder on a Runtime no app runs',
+    detail:
+      'Registers the folder the claude or codex CLI keeps its sign-in in, so Jobs here can run with it. Without --config-dir it is the folder the CLI uses by itself (~/.claude or ~/.codex); a folder that is missing is made. It signs nothing in: the answer says the command that signs that folder in. Refused with 6 for a folder already registered (the answer names that account), and while the Astera app is running on this profile (add it in the app’s Settings then), and with 5 inside an agent session.',
+    flags: [
+      { name: 'provider', value: '<claude|codex>', required: true, about: 'which CLI the folder belongs to' },
+      { name: 'label', value: '<name>', required: true, about: 'what to call the account' },
+      { name: 'config-dir', value: '<dir>', about: 'the folder (default ~/.claude or ~/.codex)' }
+    ]
+  },
+  'accounts-remove': {
+    summary: 'unregister an agent account; its folder and sign-in stay',
+    detail: 'Refused while the Astera app is running on this profile, and with 5 inside an agent session.',
+    flags: [ID('<accountId>', 'the account to unregister (from `accounts list`)')]
+  },
+
   // Answered in the CLI process from the profile's files, with no Host and no app (cli/skills.ts).
   'run-configs-list': {
     summary: "the run configurations of a Job's project",

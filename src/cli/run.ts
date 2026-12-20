@@ -40,6 +40,9 @@ import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
 import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
+import { runAccountsEdit } from './accountsEdit'
+import { AccountRegistry } from '../core/accounts/registry'
+import { makeDescriptors } from '../core/providers/descriptor'
 import { controllerRegistry, runRuntimesCommand } from './runtimes'
 import { localReportExtensions } from '../core/controlPlane/local'
 import { answerRemote, trailingRuntimeError } from './remote'
@@ -1503,6 +1506,32 @@ export async function main(): Promise<void> {
         message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
       })
     const done = await runSettingsCommand(parsed.cmd, parsed.args, profileWriteDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }))
+    if (!done.ok) fail(done.error)
+    out(renderOk(parsed.cmd, done.body, mode))
+    process.exit(0)
+  }
+
+  // **accounts add·remove 도 이 프로세스가 답한다** (headless runtime design §3): 앱이 돌지 않는 Runtime 의 계정 폴더를
+  // accounts.json 에 등록한다. `accounts list` 는 그대로 Host 의 것이다. settings 와 같은 이유로 요청 id 를 받지 않는다.
+  if (parsed.cmd === 'accounts-add' || parsed.cmd === 'accounts-remove') {
+    if (presented)
+      fail({
+        code: 'INVALID_ARGUMENTS',
+        message: `${spelledCommand(parsed.cmd)} does not go through the Host's command layer, so it cannot carry a request id`
+      })
+    const w = profileWriteDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive })
+    const accountsFile = path.join(path.dirname(w.settingsFile), 'accounts.json')
+    const done = await runAccountsEdit(parsed.cmd, parsed.args, {
+      accountsFile,
+      registry: () => {
+        const descriptors = makeDescriptors(process.platform)
+        return new AccountRegistry(accountsFile, path.join(homedir(), descriptors.claude.accountsRootName), path.join(homedir(), descriptors.codex.accountsRootName))
+      },
+      home: homedir(),
+      cwd: process.cwd(),
+      agentSession: w.agentSession,
+      hostStatus: w.hostStatus
+    })
     if (!done.ok) fail(done.error)
     out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)

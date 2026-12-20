@@ -674,6 +674,9 @@ const NOT_SWITCHED = [
   // A Runtime no app runs (headless runtime design §2), answered in the CLI process from the profile (src/cli/settings.ts).
   'settings-get',
   'settings-set',
+  // Its account folders (headless runtime design §3), answered in the CLI process (src/cli/accountsEdit.ts).
+  'accounts-add',
+  'accounts-remove',
   // Answered by the Host's plugin manager (src/host/plugins/commands.ts), beside `projects-add`.
   'plugins-install',
   'plugins-list',

@@ -993,6 +993,8 @@ astera tasks   dismiss --task <taskId> --finding <ref> --note <text>
 astera tasks   undismiss --task <taskId> --finding <ref>
 
 astera accounts list  [--agent <claude|codex>]
+astera accounts add    --provider <claude|codex> --label <name> [--config-dir <dir>]
+astera accounts remove --id <accountId>
 
 astera run-configs list --job <jobId>
 

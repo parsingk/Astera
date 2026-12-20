@@ -142,7 +142,9 @@ export const NOUNS = {
   questions: ['list', 'get', 'answer'],
   // `jobs create --coordinator-account` 와 `tasks add --account` 에 넣을 id 가 여기서 나온다.
   // 동사 없는 `accounts` 는 가이드가 가르치는 세션 명령 그대로다(BARE_NOUNS).
-  accounts: ['list'],
+  // `add` 와 `remove` 는 CLI 프로세스가 답한다(headless runtime design §3, cli/accountsEdit.ts): 앱이 돌지 않는 Runtime 의
+  // 계정 폴더를 등록한다. `list` 는 그대로 Host 가 답한다.
+  accounts: ['list', 'add', 'remove'],
   // `tasks add --validate` 에 넣을 id 가 여기서 나온다(phase D). 동사 없는 `run-configs` 는 가이드가
   // 가르치는 세션 명령 그대로다(BARE_NOUNS) — 그쪽은 가장 최근 회차의 것이고 이쪽은 --job 의 것이다.
   'run-configs': ['list'],
