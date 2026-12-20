@@ -289,6 +289,7 @@ import { continueBriefOf, continueSpawn } from './continueBrief'
 import { extractStatusLineModel, extractStatusLineSession } from '../core/usage/statusline'
 import { listCodexMentions } from './codexMentions'
 import { createFileIndex } from '../core/files/fileIndex'
+import { createFilesPort } from '../core/files/filesPort'
 import { createQuickOpen } from './quickOpen'
 import { createTextSearch } from './textSearch'
 import { completionProducer, createProblems, createProblemsPing, lspProducer, statMtime, testProducer } from './problems'
@@ -3753,6 +3754,9 @@ export function registerIpc(
         // Phase 3 Part 4: a range that is not a fast-forward is attributed to no one
         isAncestor: (repo, base, head) => isAncestorOf(repo, base, head)
       },
+      // The files commands (remote files design), from this machine's disk and git as the Host answers them, searching over
+      // the index the editor's own search keeps
+      files: createFilesPort(fileIndex),
       // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
       auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself

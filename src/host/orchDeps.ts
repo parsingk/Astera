@@ -695,6 +695,18 @@ type Unlisted<T, Listed extends PropertyKey> = Exclude<keyof T, Listed>
 type NothingLeft<T extends never> = T
 type _everyDependencyIsClassified = NothingLeft<Unlisted<OrchServerDeps, Classified>>
 
+/** The files port with a write's effect marked once it wrote. */
+function filesMarked(files: NonNullable<OrchServerDeps['files']>, onEffect: () => void): NonNullable<OrchServerDeps['files']> {
+  return {
+    ...files,
+    write: async (...args) => {
+      const r = await files.write(...args)
+      if (!('refused' in r)) onEffect()
+      return r
+    }
+  }
+}
+
 export function hostOrchDeps(a: {
   getState: OrchServerDeps['getState']
   setState: OrchServerDeps['setState']
@@ -805,6 +817,8 @@ export function hostOrchDeps(a: {
   appWideYolo?: OrchServerDeps['appWideYolo']
   /** A Run's changed files and diffs from this Host's git (Phase 10). Absent: the two commands answer 409. */
   changes?: OrchServerDeps['changes']
+  /** This Host's project files and git, for the `files` commands (remote files design). Absent: they answer 409. */
+  files?: OrchServerDeps['files']
   /** An external attempt's turn log, for `tasks-output` (the file `exec/externalWork.ts` writes). Absent: such an attempt reads as recorded nothing. */
   readExternalLog?: OrchServerDeps['readExternalLog']
   /** The files this Host's observe audit saw a Task write (Phase 3 Part 4). Absent: no attribution is confirmed by it. */
@@ -1590,6 +1604,9 @@ export function hostOrchDeps(a: {
     ...(a.reviewerSettings ? { reviewerSettings: a.reviewerSettings } : {}),
     ...(a.appWideYolo ? { appWideYolo: a.appWideYolo } : {}),
     ...(a.changes ? { changes: a.changes } : {}),
+    // A write marks its effect once the file is written, so a keyed retry replays it (request receipts design §3); a
+    // refused write wrote nothing, and the reads leave nothing
+    ...(a.files ? { files: filesMarked(a.files, () => a.onEffect?.()) } : {}),
     ...(a.readExternalLog ? { readExternalLog: a.readExternalLog } : {}),
     ...(a.auditWrites ? { auditWrites: a.auditWrites } : {}),
     ...(a.jobSources ? { jobSources: a.jobSources } : {}),

@@ -87,6 +87,8 @@ import { DESKTOP_ACTOR, HOST_ACTOR, actorOf, type JournalActor } from '../core/c
 import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, type UseRecorder } from './credentials/recordUses'
 import { defaultPrGit } from '../core/github/prCreate'
 import { parseJournalOps } from '../core/continuity/journalOps'
+import { createFilesPort } from '../core/files/filesPort'
+import { createFileIndex } from '../core/files/fileIndex'
 
 /** One reply — today's HTTP status and body, the shape `OrchCall.call` already answers with. Named
  *  only because the receipt store below holds one. */
@@ -932,6 +934,9 @@ export function createHostOrch(a: {
     if (role !== 'plugin' && sessionId !== '') return { caller: { actor: 'session', sessionId, ...workOfSession(store.get(), sessionId) }, background: false }
     return { caller: { actor: 'outside' }, background: false }
   }
+  // The files commands (remote files design) read and write this machine's project folders and git, so the Host answers
+  // them with no app. Built once, not per call: its file index keeps each project's walk between searches
+  const filesPort = createFilesPort(createFileIndex())
   const depsFor = (marks: CallMarks, actor: JournalActor, use?: { caller: UseCaller; background: boolean }, controllerKind?: ControllerKind): OrchServerDeps => {
     // Who answered a Gate or forced a completion in this commit, as a group (run report design §4.4).
     const group = actorGroupOf(actor, controllerKind)
@@ -1008,6 +1013,7 @@ export function createHostOrch(a: {
       // Settings › 검토자 from the same file, for `tasks review` to say whether its review will be refused for its model
       reviewerSettings: () => readReviewerSettings(path.join(a.profileDir, 'app-settings.json')),
       ...(a.changes ? { changes: a.changes } : {}),
+      files: filesPort,
       // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
       // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
       readExternalLog: async ({ taskId, dispatchId }) => {

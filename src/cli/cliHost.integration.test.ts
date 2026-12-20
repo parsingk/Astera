@@ -1559,6 +1559,32 @@ describe('the public CLI against a real Host (§48, §49)', { timeout: 60_000 },
     expect(outside.code).toBe(4)
   })
 
+  // Remote files design: the Host answers the files commands from this machine's disk and git, with the app closed
+  it('files write --create, files read and files changes answer from the Host', async () => {
+    const project = await makeRepo('astera-cli-int-files-')
+    cleanups.push(() => rmrf(project))
+    const seed = ensureProject(emptyState(), { path: project, now: '2026-12-20T00:00:00.000Z' })
+    const h = await hostRig({ repo: false, seed: seed.state })
+    const id = seed.project.id
+
+    const written = okData(await astera(['files', 'write', '--root', id, '--path', 'notes.txt', '--text', 'hello\n', '--create'], h.env), 'files write')
+    expect(written).toMatchObject({ size: 6 })
+    expect(await fs.readFile(path.join(project, 'notes.txt'), 'utf8')).toBe('hello\n')
+
+    const read = okData(await astera(['files', 'read', '--root', id, '--path', 'notes.txt'], h.env), 'files read')
+    expect(read).toMatchObject({ content: 'hello\n', revision: written.revision })
+
+    const changes = okData(await astera(['files', 'changes', '--root', id], h.env), 'files changes')
+    expect((changes.git as { files: Array<{ path: string; status: string }> }).files).toEqual([
+      expect.objectContaining({ path: 'notes.txt', status: 'added' })
+    ])
+
+    // A stale revision is a 6 whose details carry the code and the revision the file has now
+    const stale = await astera(['files', 'write', '--root', id, '--path', 'notes.txt', '--text', 'x', '--expect', 'abc'], h.env)
+    expect(stale.code).toBe(6)
+    expect(stale.envelope.error).toMatchObject({ details: { code: 'REVISION_CONFLICT', current: written.revision } })
+  })
+
   // §49 "Unix socket cleanup". What is left at an address is cleared only when nothing answers there.
   describe('what is left at an address', () => {
     /** A profile with one Job in its file and no Host: what an ungraceful exit leaves. */

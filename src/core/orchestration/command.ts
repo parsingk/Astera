@@ -77,8 +77,8 @@ import { diffFindings } from '../review/diffFindings'
 import type { ChangedFile } from '../git/changes'
 import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
-import type { Refused, listFiles, readFile, searchFiles, writeFile } from '../files/remoteFiles'
-import type { readProjectChanges, readProjectFileDiff } from '../git/projectChanges'
+import type { Refused } from '../files/remoteFiles'
+import type { FilesPort } from '../files/filesPort'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -1045,14 +1045,7 @@ export interface OrchServerDeps {
   /** The `files` commands' service (remote files design): core/files/remoteFiles.ts and core/git/projectChanges.ts over a
    *  registered project's folder, read where the project lives. The Host and the app both inject it. Absent, every
    *  `files-*` command answers 409. */
-  files?: {
-    list: typeof listFiles
-    read: typeof readFile
-    write: typeof writeFile
-    search(root: string, query: string, o: { dir?: string }): ReturnType<typeof searchFiles>
-    changes: typeof readProjectChanges
-    diff: typeof readProjectFileDiff
-  }
+  files?: FilesPort
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
   auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
