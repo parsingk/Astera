@@ -47,6 +47,18 @@ describe('readChanges', { timeout: 30_000 }, () => {
     for (const x of files) expect(x.id).toBe(fileIdOf(x))
   })
 
+  // The project commands read a project registered below its repository's top (remote files design, Git)
+  it('lists only the files under a pathspec when one is given', async () => {
+    const repo = await makeRepo()
+    await write(repo, 'app/x.ts', 'a\n')
+    await write(repo, 'other.ts', 'b\n')
+    commit(repo, 'base')
+    await write(repo, 'app/x.ts', 'a\nb\n')
+    await write(repo, 'other.ts', 'c\n')
+    const files = (await readChanges(repo, 'HEAD', null, undefined, { pathspec: 'app/' }))!
+    expect(files.map((x) => x.path)).toEqual(['app/x.ts'])
+  })
+
   it('a rename that changes only the case is one renamed file', async () => {
     const repo = await makeRepo()
     await write(repo, 'Readme.md', 'hello\n')
