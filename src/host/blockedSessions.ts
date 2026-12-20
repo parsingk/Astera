@@ -11,6 +11,9 @@ import { blockedReasonOf, type ScreenProvider, type SessionBlock } from '../core
  *  within this much of its appearing. While output keeps coming, a read every window. */
 export const BLOCKED_READ_MS = 1_000
 
+/** How long an account not found stays not found before it is asked for again. */
+const MISS_RETRY_MS = 60_000
+
 export interface BlockedSessionsDeps {
   registry: Pick<PtyRegistry, 'onData' | 'onExit' | 'metaOf' | 'sessionPty' | 'readScreen'>
   /** The provider of the account a session runs with, or null for one whose screens are not read (an account removed,
@@ -33,13 +36,21 @@ const defaultSchedule = (f: () => void, ms: number): void => {
 export function createBlockedSessions(d: BlockedSessionsDeps): BlockedSessions {
   const marks = new Map<string, SessionBlock>()
   const pending = new Set<string>()
-  // An account's provider never changes; one not found yet (accounts.json written after the spawn) is asked again.
+  // An account's provider never changes. One not found (another agent's account: accounts.json holds only claude and
+  // codex, or one written after the spawn) is asked again only after MISS_RETRY_MS, not on every window of output.
   const providers = new Map<string, ScreenProvider>()
+  const misses = new Map<string, number>()
   const providerFor = async (accountId: string): Promise<ScreenProvider | null> => {
     const known = providers.get(accountId)
     if (known) return known
+    const now = Date.parse(d.now())
+    const missed = misses.get(accountId)
+    if (missed !== undefined && now - missed < MISS_RETRY_MS) return null
     const p = await d.providerOf(accountId)
-    if (p !== null) providers.set(accountId, p)
+    if (p !== null) {
+      providers.set(accountId, p)
+      misses.delete(accountId)
+    } else misses.set(accountId, now)
     return p
   }
   const schedule = d.schedule ?? defaultSchedule

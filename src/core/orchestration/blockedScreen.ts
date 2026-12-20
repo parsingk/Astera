@@ -105,7 +105,7 @@ export function blockedAdvice(reason: BlockedReason): string {
     case 'folder-trust':
       return 'A session of this Run waits at a folder trust question. Answer it on that session’s screen, or stop the Run with astera runs stop.'
     case 'sign-in':
-      return 'A session of this Run waits at a sign-in screen: its account is not signed in on this machine. Sign it in, then astera runs stop and astera runs resume.'
+      return 'A session of this Run waits at a sign-in or first start screen: its account is not signed in on this machine, or its first start was never finished there. Run the agent once with that account and finish it, then astera runs stop and astera runs resume.'
     case 'permission-question':
       return 'A session of this Run waits for an answer to Claude’s permission question. Answer it on that session’s screen, or stop the Run with astera runs stop.'
     case 'approval':

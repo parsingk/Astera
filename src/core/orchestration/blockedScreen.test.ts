@@ -117,6 +117,13 @@ describe('blockedAdvice', () => {
   it('names no worker in particular: the coordinator can be the one waiting', () => {
     for (const r of reasons) expect(blockedAdvice(r), r).not.toMatch(/\bworker\b/i)
   })
+  // Final review: Claude's first-run theme screen is drawn for a folder with credentials whose first start nobody
+  // finished too (SOURCES.md), so the sentence does not say the account is signed out.
+  it('the sign-in sentence also covers a first start nobody finished', () => {
+    const s = blockedAdvice('sign-in')
+    expect(s).toMatch(/first start/)
+    expect(s).not.toMatch(/is not signed in on this machine\./)
+  })
   it('says that accepting the consent elsewhere does not move this session, and the two ways on', () => {
     const s = blockedAdvice('consent')
     expect(s).toMatch(/another/)

@@ -7,6 +7,8 @@
 // 너비가 바뀌는 것이 정상이다. 기계가 읽을 것은 `--json` 의 봉투다.
 
 import { jobNameOf } from './jobName'
+import { blockedAdvice } from './blockedScreen'
+import type { BlockedReason } from '../publicContract'
 import { diagnosticLine, findingsCountOf, oneLine } from './pluginChecks'
 import type { CheckResult, JobSourceRef } from './types'
 import type { AuditAction, CoverageNote, SandboxCoverageRow } from '../audit/types'
@@ -1288,11 +1290,16 @@ left pending: ${dependents.join(', ')}` : ''
     case 'runs-get': {
       const { externalUsage, blocked, ...run } = data
       const usage = Array.isArray(externalUsage) ? (externalUsage as Record<string, unknown>[]) : []
-      // Who waits on their own screen for a person, at what, since when (headless runtime design §4)
+      // Who waits on their own screen for a person, in which session, at what, since when, then what to do for each
+      // reason (headless runtime design §4)
       const marks = Array.isArray(blocked) ? (blocked as Record<string, unknown>[]) : []
       const parts = [fields(run)]
-      if (marks.length > 0)
-        parts.push('', 'blocked:', ...columns(marks.map((m) => [`${str(m.who)} ${m.taskId === undefined ? '' : str(m.taskId)}`.trimEnd(), str(m.reason), `since ${localTime(m.since)}`])).split('\n').map((l) => `  ${l}`))
+      if (marks.length > 0) {
+        const rows = marks.map((m) => [`${str(m.who)} ${m.taskId === undefined ? '' : str(m.taskId)}`.trimEnd(), str(m.sessionId ?? ''), str(m.reason), `since ${localTime(m.since)}`])
+        // An Astera newer than this one can send a reason this one has no sentence for: its code stays in the row.
+        const advice = [...new Set(marks.map((m) => str(m.reason)))].map((r) => blockedAdvice(r as BlockedReason) as string | undefined).filter((a): a is string => typeof a === 'string')
+        parts.push('', 'blocked:', ...columns(rows).split('\n').map((l) => `  ${l}`), ...advice.map((a) => `  ${a}`))
+      }
       if (usage.length > 0) parts.push('', 'external usage:', ...columns(usage.map(usageRow)).split('\n').map((l) => `  ${l}`))
       return parts.join('\n')
     }

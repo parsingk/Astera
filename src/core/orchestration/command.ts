@@ -1372,7 +1372,10 @@ const waitEndingFor = (s: OrchState, runId: string, now: string, blocks: Readonl
   if (run.paused === true || job?.paused === true) return { ...base, state: 'paused' }
   // Headless runtime design §4: a session of the Run waits on its own screen for a person (a consent, a trust question, a
   // sign-in, a permission question, an approval). Nothing moves until someone answers it there, which Astera never does.
-  const blocked = blockedMarksOf(s, runId, blocks)
+  // Only a mark held for BLOCKED_SETTLE_MS ends a wait: rolling answers a rolled session's trust question 400 ms after it
+  // sees it, and a mark read in that window is gone a second later.
+  const settled = Date.parse(now) - BLOCKED_SETTLE_MS
+  const blocked = blockedMarksOf(s, runId, blocks).filter((m) => Date.parse(m.since) <= settled)
   if (blocked.length > 0) return { ...base, state: 'blocked', blocked }
   // Q3 (S6): every worker of this Run waits for a usage limit to reset, so nothing moves before then.
   // The worker resumes by itself at the reset; this only lets a script stop holding on. No Gate (A58).
@@ -1385,6 +1388,9 @@ const waitEndingFor = (s: OrchState, runId: string, now: string, blocks: Readonl
 
 const NO_BLOCKS: ReadonlyMap<string, SessionBlock> = new Map()
 
+/** How long a session's mark must hold before a wait ends on it (waitEndingFor). */
+const BLOCKED_SETTLE_MS = 3_000
+
 /** The Host's marks (`blockedSessions`) that are this Run's while it runs: its open Dispatches' sessions, each with its
  *  Task, then its coordinator's. A mark on a Dispatch that ended, another Run's session or a finished Run is not shown. */
 export const blockedMarksOf = (s: OrchState, runId: string, blocks: ReadonlyMap<string, SessionBlock>): BlockedMark[] => {
@@ -1396,10 +1402,10 @@ export const blockedMarksOf = (s: OrchState, runId: string, blocks: ReadonlyMap<
   for (const d of s.dispatches) {
     if (!tasks.has(d.taskId) || d.outcome || d.endedAt) continue
     const b = blocks.get(d.sessionId)
-    if (b) marks.push({ who: 'worker', taskId: d.taskId, reason: b.reason, since: b.since })
+    if (b) marks.push({ who: 'worker', taskId: d.taskId, sessionId: d.sessionId, reason: b.reason, since: b.since })
   }
   const c = run.coordinatorSessionId !== undefined ? blocks.get(run.coordinatorSessionId) : undefined
-  if (c) marks.push({ who: 'coordinator', reason: c.reason, since: c.since })
+  if (c && run.coordinatorSessionId !== undefined) marks.push({ who: 'coordinator', sessionId: run.coordinatorSessionId, reason: c.reason, since: c.since })
   return marks
 }
 
@@ -7281,12 +7287,12 @@ export async function handleCommand(
       }
       const result = collaborationResultOf(s, id, revision, registrations, await changedPathsOf(deps, s, task, revision))
       if (!result) return notFound(`task ${id} has no attempt for revision ${revision ?? revisionOf(task)}`)
-      // A paired machine reads which external agent did the work, not how this Runtime starts it (headless runtime design §6)
+      // A paired machine reads which external agent did the work, not how this Runtime starts it (headless runtime design §6).
+      // What is shown is chosen, so a field added later stays here; command and args read empty, as for a registration
+      // this Runtime no longer has (collabResult.ts).
       const instance = result.instance
-      if (caller.role === 'controller' && instance?.kind === 'external') {
-        const { command: _command, args: _args, env: _env, ...named } = instance
-        return okBody({ ...result, instance: named })
-      }
+      if (caller.role === 'controller' && instance?.kind === 'external')
+        return okBody({ ...result, instance: { kind: 'external', id: instance.id, name: instance.name, command: '', args: [], ...(instance.preset === undefined ? {} : { preset: instance.preset }) } })
       return okBody(result)
     }
     case 'agents-eligible': {

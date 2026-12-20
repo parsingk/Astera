@@ -121,6 +121,24 @@ describe('createBlockedSessions (headless runtime design §4)', () => {
     expect(h.providerReads()).toBe(1)
   })
 
+  // Final review: accounts.json holds only claude and codex accounts, so a session of any other agent asked for its
+  // account's provider, and re-read the file, on every window of output. A miss is kept for a minute.
+  it('asks again for an account it did not find only after a minute', async () => {
+    const h = rig({ provider: () => null })
+    h.open('p1', 's1')
+    h.show('p1', CONSENT)
+    for (let i = 0; i < 3; i++) {
+      h.data('p1')
+      await h.tick()
+    }
+    expect(h.providerReads()).toBe(1)
+    h.at('2026-12-20T00:01:01.000Z')
+    h.data('p1')
+    await h.tick()
+    expect(h.providerReads()).toBe(2)
+    expect(h.blocked.snapshot().size).toBe(0)
+  })
+
   it('drops the mark when the session ends, and keeps it while another pty still holds the session', async () => {
     const h = rig()
     h.open('p1', 's1')

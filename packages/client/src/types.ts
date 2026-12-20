@@ -226,6 +226,8 @@ export type BlockedReason = 'consent' | 'folder-trust' | 'sign-in' | 'permission
 export interface BlockedMark {
   readonly who: 'worker' | 'coordinator'
   readonly taskId?: string
+  /** The session whose screen waits: the one to answer on (`sessions read`, `sessions input`). */
+  readonly sessionId: string
   readonly reason: BlockedReason
   readonly since: string
 }

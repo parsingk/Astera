@@ -9163,8 +9163,8 @@ describe('handleCommand — blocked marks', () => {
     expect((await call(deps, 'runs-get', { id: 'r1' }, '')).body).toMatchObject({
       id: 'r1',
       blocked: [
-        { who: 'worker', taskId: 't1', reason: 'consent', since: SINCE },
-        { who: 'coordinator', reason: 'sign-in', since: SINCE }
+        { who: 'worker', taskId: 't1', sessionId: 's-w1', reason: 'consent', since: SINCE },
+        { who: 'coordinator', sessionId: 's-coord', reason: 'sign-in', since: SINCE }
       ]
     })
   })
@@ -9197,8 +9197,18 @@ describe('handleCommand — blocked marks', () => {
       jobId: 'job_1',
       progress: expect.anything(),
       state: 'blocked',
-      blocked: [{ who: 'worker', taskId: 't1', reason: 'consent', since: SINCE }]
+      blocked: [{ who: 'worker', taskId: 't1', sessionId: 's-w1', reason: 'consent', since: SINCE }]
     })
+  })
+
+  // Final review: rolling presses Enter on a rolled session's trust question 400 ms after it sees it. A mark read in that
+  // window is gone a second later, and a wait that ended on it would send a script to a person for nothing. A wait ends
+  // only on a mark held for BLOCKED_SETTLE_MS; runs get still shows the screen as it is now.
+  it('a mark younger than a few seconds shows in runs get but does not end a wait', async () => {
+    const fresh = new Date(Date.parse(NOW) - 1000).toISOString()
+    const deps = withBlocks({ 's-w1': { reason: 'folder-trust', since: fresh } })
+    expect((await call(deps, 'runs-wait', { id: 'r1', timeoutMs: 150 }, '')).body).toMatchObject({ state: 'timeout' })
+    expect((await call(deps, 'runs-get', { id: 'r1' }, '')).body).toMatchObject({ blocked: [{ reason: 'folder-trust', since: fresh }] })
   })
 
   it('an open question and a pause still come first', async () => {
@@ -13769,7 +13779,9 @@ describe('tasks-review (task-review)', () => {
     const controller = { sessionId: '', role: 'controller' as const, principal: { clientId: 'cli_ab12', name: 'laptop', permission: 'read-only', kind: 'person' } }
     const remote = await handleCommand(x.deps, controller as never, 'tasks-result', { task: 'tA' })
     expect(remote.status, JSON.stringify(remote.body)).toBe(200)
-    expect((remote.body as { instance: unknown }).instance).toEqual({ kind: 'external', id: EXT_A.id, name: EXT_A.name })
+    // Final review: what is shown is chosen, not what is hidden, and the type's command and args read empty, as for a
+    // registration this Runtime no longer has (collabResult.ts)
+    expect((remote.body as { instance: unknown }).instance).toEqual({ kind: 'external', id: EXT_A.id, name: EXT_A.name, command: '', args: [] })
     const local = await x.as(person, { task: 'tA' }, 'tasks-result')
     expect((local.body as { instance: unknown }).instance).toMatchObject({ kind: 'external', id: EXT_A.id, command: '/opt/a', args: ['--acp'] })
   })

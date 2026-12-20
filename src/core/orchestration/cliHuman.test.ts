@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { columns, displayWidth, humanFor, quietFor, shellOf, stateWord } from './cliHuman'
 import { dataFor } from './cliOutput'
+import { blockedAdvice } from './blockedScreen'
 import { ACTION_PHRASES, COVERAGE_NOTE_PHRASES } from '../audit/phrases'
 import type { AuditAction, CoverageNote } from '../audit/types'
 import { SANDBOX_COVERAGE } from '../sandbox/coverage'
@@ -387,8 +388,9 @@ describe('humanFor', () => {
     expect(out).toBe(['id        run_1', 'ordinal   2', 'progress  1/4'].join('\n'))
   })
 
-  // Headless runtime design §4: who waits on a person's screen, at what, since when, under the fields
-  it('runs get prints its blocked sessions under the fields, one line each', () => {
+  // Headless runtime design §4: who waits on a person's screen, in which session, at what, since when, under the fields,
+  // then the plain sentence on what to do for each reason (final review: the sentence was only in the exit-8 message)
+  it('runs get prints its blocked sessions under the fields, one line each, then what to do', () => {
     const since = '2026-12-20T01:02:03.000Z'
     const d = new Date(since)
     const p = (n: number) => String(n).padStart(2, '0')
@@ -396,12 +398,20 @@ describe('humanFor', () => {
     const out = humanFor('runs-get', {
       id: 'run_1',
       blocked: [
-        { who: 'worker', taskId: 'tsk_1', reason: 'consent', since },
-        { who: 'coordinator', reason: 'sign-in', since }
+        { who: 'worker', taskId: 'tsk_1', sessionId: 's-w1', reason: 'consent', since },
+        { who: 'coordinator', sessionId: 's-coord', reason: 'sign-in', since }
       ]
     })
     expect(out).toBe(
-      ['id  run_1', '', 'blocked:', `  worker tsk_1  consent  since ${local}`, `  coordinator   sign-in  since ${local}`].join('\n')
+      [
+        'id  run_1',
+        '',
+        'blocked:',
+        `  worker tsk_1  s-w1     consent  since ${local}`,
+        `  coordinator   s-coord  sign-in  since ${local}`,
+        `  ${blockedAdvice('consent')}`,
+        `  ${blockedAdvice('sign-in')}`
+      ].join('\n')
     )
   })
 
