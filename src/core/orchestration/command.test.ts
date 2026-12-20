@@ -6333,6 +6333,54 @@ describe('runs stop', () => {
     expect((await call(deps, 'runs-resume')).status).toBe(400)
   })
 
+  // 반복문이 띄운 워커를 멈춘 회차. Task 를 Job 의 계획에 넣으면 회차마다 사본이 생기므로, 회차에 바로 넣는다.
+  const withLoopWorker = async () => {
+    const deps = makeDeps()
+    await call(deps, 'run-create', { objective: 'o', cwd: 'D:/p', auto: true })
+    const jobId = deps.getState().jobs[0].id
+    await call(deps, 'run-start', { run: jobId })
+    const runId = deps.getState().runs.find((r) => r.jobId === jobId)!.id
+    const t = await call(deps, 'task-create', { account: 'acc1', runId, title: 't', spec: 's' })
+    const taskId = (t.body as { id: string }).id
+    await call(deps, 'worker-start', { taskId, agent: 'codex', account: 'acc1', worktree: 'current' })
+    expect((await call(deps, 'runs-stop', { id: runId })).status).toBe(200)
+    return { deps, jobId, runId, taskId }
+  }
+
+  // Remote PoC 2026-12-20: a Run the loop places sat `running` after `runs resume` with its stopped Task
+  // `dispatched` and no worker, for ever. Only a coordinator retries a closed Dispatch (`startable`), and
+  // such a Run has none, so `jobs run` took it for idle and made a second Run beside it.
+  it('runs resume puts the Task a stop left back to ready on a Run the loop places', async () => {
+    const { deps, jobId, runId, taskId } = await withLoopWorker()
+    expect(deps.getState().tasks.find((t) => t.id === taskId)?.status).toBe('dispatched')
+    expect((await call(deps, 'runs-resume', { id: runId })).status).toBe(200)
+    expect(deps.getState().tasks.find((t) => t.id === taskId)?.status).toBe('ready')
+    // The loop can place it again, so the Run is still going and a second Run is refused
+    expect((await call(deps, 'jobs-run', { id: jobId })).status).toBe(409)
+    expect(deps.getState().runs.filter((r) => r.jobId === jobId)).toHaveLength(1)
+  })
+
+  // A coordinator retries a closed Dispatch itself (`worker-start --retry-of`), with the attempt it retries;
+  // the Run its session drives keeps the Task as the stop left it.
+  it('runs resume leaves the stopped Task of a Run its session drives to that session', async () => {
+    const { deps, runId } = await withWorker()
+    const taskId = deps.getState().tasks.find((t) => t.runId === runId)!.id
+    await call(deps, 'runs-stop', { id: runId })
+    expect((await call(deps, 'runs-resume', { id: runId })).status).toBe(200)
+    expect(deps.getState().tasks.find((t) => t.id === taskId)?.status).toBe('dispatched')
+  })
+
+  // A Task that finished before the stop, or one whose attempt ended another way, is not the stop's to undo.
+  it('runs resume readies only Tasks whose latest attempt the stop closed', async () => {
+    const { deps, runId, taskId } = await withLoopWorker()
+    const other = await call(deps, 'task-create', { account: 'acc1', runId, title: 'u', spec: 's' })
+    const otherId = (other.body as { id: string }).id
+    await call(deps, 'task-update', { id: otherId, status: 'completed' })
+    expect((await call(deps, 'runs-resume', { id: runId })).status).toBe(200)
+    expect(deps.getState().tasks.find((t) => t.id === taskId)?.status).toBe('ready')
+    expect(deps.getState().tasks.find((t) => t.id === otherId)?.status).toBe('completed')
+  })
+
   // The same view `runs get` answers with, derived fields included, so a caller needs no second read.
   it('runs resume answers with the Run as runs get shows it', async () => {
     const { deps, runId } = await withWorker()

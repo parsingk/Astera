@@ -1294,7 +1294,8 @@ const runMoves = (s: OrchState, job: Job, run: JobRun, now: string): boolean => 
  *   has no account (tasksMissingAccounts); a coordinator starts it.
  * - `failed` under the circuit break, and `dispatched` with its Dispatch closed: **only a coordinator**
  *   starts them again (`worker-start --retry-of`). Nothing in the app does: slotsToFill takes `ready`
- *   only, and recovery acts on open Dispatches alone.
+ *   only, and recovery acts on open Dispatches alone. (`runs resume` puts the ones a stop left back to
+ *   `ready` on a Run the loop places: state.ts resumeRun.)
  * - `pending`: when each of its dependencies can still complete (`canComplete`), since recomputeReady
  *   frees it only once they are all `completed`.
  */
@@ -4342,7 +4343,7 @@ export async function handleCommand(
         base = deps.getState()
       }
       // Answered with the view `runs get` gives (derived fields included); refusals are commit's.
-      const resumed = resumeRun(base, id)
+      const resumed = resumeRun(base, id, now)
       const reply = await commit(resumed)
       if (!resumed.ok || reply.status !== 200) return reply
       // **A Run `runs stop` paused gets its coordinator back** (the user's decision, 2026-10-01): the

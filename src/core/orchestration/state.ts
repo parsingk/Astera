@@ -579,12 +579,33 @@ export function resumeSchedule(s: OrchState, jobId: string): Res<Job> {
  * 다시 돌리는 것은 그 코디네이터를 되찾는 일이다. Task 가 없는 회차는 다시 돌려도 시작할 것이 없어
  * "다시 움직인다" 로 표시가 걷히지 않았고, 약 30초 뒤의 재시도가 사람이 되찾은 코디네이터를 멈췄다.
  */
-export function resumeRun(s: OrchState, runId: string): Res<JobRun> {
+/**
+ * Lets a paused Run go again. **On a Run the loop places, the Tasks a stop left go back to `ready`** (remote PoC
+ * 2026-12-20): `runs stop` closes their Dispatches and leaves them `dispatched`, and only a coordinator retries a closed
+ * Dispatch (`worker-start --retry-of`), so with no coordinator nothing ever started them again and the Run sat
+ * `running` for ever. A stopped Task is `dispatched`, has no open Dispatch, and its latest attempt was closed by a stop.
+ * A Run a coordinator or its own session drives keeps them for that driver, which retries with the attempt it retries.
+ */
+export function resumeRun(s: OrchState, runId: string, now: string): Res<JobRun> {
   const run = s.runs.find((r) => r.id === runId)
   if (!run) return gone(`unknown run: ${runId}`)
   if (!run.paused) return ok(s, run)
   const { paused: _drop, coordinatorStopPending: _stop, ...resumed } = run
-  return ok({ ...s, runs: s.runs.map((r) => (r.id === runId ? resumed : r)) }, resumed)
+  const loopPlaces = placedByApp(jobOf(s, run), run) && run.coordinatorSessionId === undefined
+  const stopped = (t: Task): boolean =>
+    loopPlaces &&
+    t.runId === runId &&
+    t.status === 'dispatched' &&
+    !s.dispatches.some((d) => d.taskId === t.id && !d.outcome && !d.endedAt) &&
+    latestImplDispatch(s, t.id)?.closedBy === 'stop'
+  return ok(
+    {
+      ...s,
+      runs: s.runs.map((r) => (r.id === runId ? resumed : r)),
+      tasks: s.tasks.map((t) => (stopped(t) ? { ...t, status: 'ready' as const, updatedAt: now } : t))
+    },
+    resumed
+  )
 }
 
 /** The range with `patch` applied: a base is kept once set, a head replaces. Null when nothing changes. */

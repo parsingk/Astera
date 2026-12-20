@@ -479,7 +479,9 @@ from **Settings → Info**.
 
 **Stopping a worker.** `worker-stop --dispatch <id>` ends the worker's session and marks its Dispatch
 stopped. `runs stop --id <runId>` does the same for every open worker of a run, stops its
-coordinator, and pauses the run.
+coordinator, and pauses the run. `runs resume --id <runId>` lets it go again. On a run Astera places
+itself, with no coordinator, the tasks the stop left go back to `ready`, so they are placed again; a
+coordinator retries its own stopped tasks.
 Both refuse with 6, and end nothing, while a worker is still starting: the message is `the worker is
 still starting; try again in a moment`, and the answer is to run the same command a few seconds later.
 That refusal lasts only two minutes from the start. A start older than that is taken as one that died,

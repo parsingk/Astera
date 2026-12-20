@@ -734,7 +734,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'runs-resume': {
     summary: 'let a paused run go again',
     detail:
-      'From inside an agent session, a run of a Job made as a bypass agent profile, or with an unfinished task that names one, is refused with 5 unless Astera\'s "Run agents without permission checks" is on. From inside a sandboxed session, a run of a Job no sandboxed session made is refused with 5 (SANDBOX_UNAVAILABLE: outside-sandbox job <jobId>).',
+      'On a run Astera places itself, with no coordinator, the tasks `runs stop` left go back to ready, so they are placed again; a coordinator retries its own stopped tasks. From inside an agent session, a run of a Job made as a bypass agent profile, or with an unfinished task that names one, is refused with 5 unless Astera\'s "Run agents without permission checks" is on. From inside a sandboxed session, a run of a Job no sandboxed session made is refused with 5 (SANDBOX_UNAVAILABLE: outside-sandbox job <jobId>).',
     flags: [ID('<runId>', 'the run to resume')]
   },
   'runs-reconverge': {
