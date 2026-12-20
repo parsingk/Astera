@@ -5,6 +5,7 @@ import { killOnce, openAcpSession, type AcpFailureKind, type AcpSession } from '
 import { agentDialectOf } from './dialect'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
 import { isPiChat } from './piAdapter'
+import { redactAgentText } from './shared'
 import { agentChildEnv, resolveAgentCommand } from './spawn'
 import type { AgentProbe } from './probeTypes'
 import { checkAgentVersion } from './version'
@@ -13,6 +14,17 @@ import type { ExternalReviewer } from '../settings/externalReviewers'
 export type { ReviewerProbe } from './probeTypes'
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** What the agent says of itself, redacted and cut as a chat's handshake is (host/acpResume.ts shownHandshake): the answer
+ *  reaches Settings, agent-checks.json and `agents doctor --probe` (UA-48). */
+function shownAgent(info: AcpSession['agent']): AcpSession['agent'] {
+  const agent: AcpSession['agent'] = {}
+  for (const k of ['name', 'title', 'version'] as const) {
+    const v = info[k]
+    if (v !== undefined) agent[k] = redactAgentText(v, k === 'title' ? 300 : 100)
+  }
+  return agent
+}
 
 /** The version gate first (an agent older than its preset's minimum is refused and not started), then initialize +
  *  session/new in `cwd` (a temporary folder the caller made), then close. Never throws. */
@@ -44,7 +56,7 @@ export async function probeReviewer(a: {
     // Its dialect's open limit, and its close (Hermes: a cold gateway, and the gateway its other windows share)
     session = await openAcpSession({ proc, cwd: a.cwd, clientVersion: a.clientVersion, log: () => {}, timeouts: a.timeouts, dialect: agentDialectOf(a.reviewer) })
     // What answers in a chat with Pi is the adapter, by its own name and version
-    const agent = gate?.version && isPiChat(a.reviewer) ? { name: 'pi', title: 'Pi', version: gate.version } : session.agent
+    const agent = gate?.version && isPiChat(a.reviewer) ? { name: 'pi', title: 'Pi', version: gate.version } : shownAgent(session.agent)
     return { ok: true, agent, ...(gate?.version ? { cliVersion: gate.version } : {}) }
   } catch (e) {
     const kind = (e as { kind?: AcpFailureKind } | null)?.kind

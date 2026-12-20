@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -6,6 +7,8 @@ import { probeReviewer } from './probe'
 import { nodeProcFactory } from '../sessions/nodeProcFactory'
 import type { ProcFactory, ProcLike } from '../sessions/proc'
 import { JSONRPC_LINE_MAX_CHARS } from './jsonRpc'
+import { fakeAgent } from './__fixtures__/fakeAcpV1.js'
+import { rememberSecretValues } from '../remote/redact'
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'fakeAgent.mjs')
 const base = { cwd: os.tmpdir(), spawn: nodeProcFactory, baseEnv: process.env, platform: process.platform, clientVersion: 't' }
@@ -15,6 +18,16 @@ describe('probeReviewer', () => {
   it('answers the agent info after initialize and session/new', async () => {
     const r = await probeReviewer({ ...base, reviewer: fake('approve') })
     expect(r).toEqual({ ok: true, agent: { name: 'fake-agent', title: 'Fake Agent', version: '0.0.1' } })
+  }, 20_000)
+
+  // UA-48: the answer reaches Settings, agent-checks.json and `agents doctor --probe`, so the agent's words about itself are
+  // redacted there as a chat's handshake is (acpResume.ts shownHandshake)
+  it('redacts a secret the agent puts in its own name and version', async () => {
+    const secret = 'probe-secret-7f3a9c2e1b'
+    rememberSecretValues([secret])
+    const agent = fakeAgent({ agentInfo: { name: `fake ${secret}`, version: `1.0.0-${secret}` }, turns: [] }, mkdtempSync(path.join(os.tmpdir(), 'astera-probe-')))
+    const r = await probeReviewer({ ...base, reviewer: { command: agent.command, args: agent.args } })
+    expect(r).toEqual({ ok: true, agent: { name: 'fake [redacted]', version: '1.0.0-[redacted]' } })
   }, 20_000)
 
   it('maps a sign-in request to sign-in', async () => {
