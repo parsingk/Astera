@@ -2416,7 +2416,9 @@ describe('the health check', () => {
     await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
     expect((await recordOf())?.previous).toBeUndefined()
     expect(existsSync(previousDir())).toBe(false)
-    expect(events().filter((e) => e === 'activated')).toHaveLength(2)
+    // The record changes before the audit line is written: a loaded runner read the record before the second line (CI
+    // 2026-12-20)
+    await waitFor(() => expect(events().filter((e) => e === 'activated')).toHaveLength(2))
   })
 
   // Review Focus 3: the runtime retried it once, which is no failure
@@ -2430,7 +2432,8 @@ describe('the health check', () => {
     expect((await recordOf())?.activation).toBeDefined()
     m.runtimeChanged(ID, 'running')
     await waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
-    expect(events()).toContain('activated')
+    // The record changes before the audit line is written
+    await waitFor(() => expect(events()).toContain('activated'))
     expect(events()).not.toContain('activation-failed')
   })
 
