@@ -3,10 +3,11 @@
 // terminal holds now, not from the output stream: a dialog that repaints, or whose highlight moves, is the same screen,
 // and one the person answered is gone from it. Pure: the Host reads the screen and keeps the marks (host/blockedSessions.ts).
 //
-// A screen is one only with both of its halves: its own title words anywhere on the screen, and the cursor on a row
-// that is one of its own choices. The words alone are what a worker prints when it quotes Claude's docs or a test log;
-// a cursor on a choice is what a person has to move. The phrases were read from Claude Code 2.1.353 and codex-cli
-// 0.172.0 (__fixtures__/blocked/SOURCES.md).
+// A screen is one only with all of its parts: its own title words, then below them its menu, the cursor on a row that
+// is one of its own choices with another of its choices a few rows away. The words alone are what a worker prints when
+// it quotes Claude's docs or a test log, and a glyph before one answer is what an agent's input shows after a person
+// typed "yes" to the agent's own question; a menu is what a person has to move through. The phrases were read from
+// Claude Code 2.1.353 and codex-cli 0.172.0 (__fixtures__/blocked/SOURCES.md).
 import type { BlockedReason } from '../publicContract'
 
 export type ScreenProvider = 'claude' | 'codex'
@@ -47,16 +48,50 @@ const SCREENS: Record<ScreenProvider, readonly WaitingScreen[]> = {
   ]
 }
 
-/** A row the cursor sits on: Claude draws ❯, Codex › (U+203A), older dialogs a plain >. */
-const CURSOR_ROW = /^\s*[❯›>]\s*(?:✔\s*)?(?:\d+[.)]\s*)?(.*)$/
+/** A row as a menu draws it: the cursor (Claude ❯, Codex › U+203A, older dialogs a plain >) or none, Claude's ✔ on the
+ *  current theme, a number, then the label. Older builds draw the dialog inside a side border. */
+const MENU_ROW = /^\s*[│┃║]?\s*([❯›>])?\s*(?:✔\s*)?(?:\d+[.)]\s*)?(.*?)\s*[│┃║]?\s*$/
+
+/** How far from the cursor row another of the screen's choices may sit: Codex puts a line of description under each. */
+const MENU_REACH = 3
+
+const squash = (text: string): string => text.replace(/\s+/g, '').toLowerCase()
+
+/** Whether a row's label is that choice. A one-word label must end where a word does: `Yes` is not `yesterday`. */
+function isChoice(label: string, choice: string): boolean {
+  const c = squash(choice)
+  if (!label.startsWith(c)) return false
+  return /\s/.test(choice) || !/[\p{L}\p{N}]/u.test(label.charAt(c.length))
+}
 
 /** The waiting screen `screen` shows for a session of `provider`, or null when it shows none. */
 export function blockedReasonOf(provider: ScreenProvider, screen: readonly string[]): BlockedReason | null {
-  const squashed = screen.join('').replace(/\s+/g, '')
-  const chosen = screen.map((row) => CURSOR_ROW.exec(row)?.[1]?.replace(/\s+/g, '').toLowerCase()).filter((c): c is string => c !== undefined && c !== '')
+  const rows = screen.map((row) => {
+    const m = MENU_ROW.exec(row)
+    return { cursor: m?.[1] !== undefined, label: squash(m?.[2] ?? '') }
+  })
+  // Where each row starts in the screen with every space removed, so a title found there has a row.
+  const starts: number[] = []
+  let squashed = ''
+  for (const row of screen) {
+    starts.push(squashed.length)
+    squashed += squash(row)
+  }
+  const rowAt = (offset: number): number => {
+    let r = 0
+    while (r + 1 < starts.length && starts[r + 1] <= offset) r++
+    return r
+  }
   for (const s of SCREENS[provider]) {
-    if (!s.title.test(squashed)) continue
-    if (s.choices.some((label) => chosen.some((c) => c.startsWith(label.replace(/\s+/g, '').toLowerCase())))) return s.reason
+    const title = s.title.exec(squashed)
+    if (!title) continue
+    const titleRow = rowAt(title.index)
+    const isOwn = (label: string): boolean => s.choices.some((choice) => isChoice(label, choice))
+    for (let r = titleRow + 1; r < rows.length; r++) {
+      if (!rows[r].cursor || !isOwn(rows[r].label)) continue
+      for (let o = Math.max(titleRow + 1, r - MENU_REACH); o <= Math.min(rows.length - 1, r + MENU_REACH); o++)
+        if (o !== r && isOwn(rows[o].label)) return s.reason
+    }
   }
   return null
 }

@@ -52,6 +52,50 @@ describe('blockedReasonOf (headless runtime design §4)', () => {
     expect(blockedReasonOf('codex', codexQuoted)).toBeNull()
   })
 
+  // Review Focus 1, from the final review: an agent's own question with a typed answer under the cursor glyph is not a
+  // dialog. A screen is one only with its menu: a second of its own choices near the cursor row, under its title.
+  it('a typed answer to a question an agent asked in its own words is not blocked', () => {
+    const asked = (question: string, answer: string): string[] => [
+      `⏺ I found three flaky tests. ${question}`,
+      '',
+      answer,
+      '',
+      '✻ Working… (3s · esc to interrupt)',
+      '────────────────────────────────────────',
+      '❯ ',
+      '────────────────────────────────────────'
+    ]
+    expect(blockedReasonOf('claude', asked('Do you want to start them now, or later?', '❯ yes'))).toBeNull()
+    expect(blockedReasonOf('claude', asked('Do you want to keep it?', '> Yes, go ahead and keep it'))).toBeNull()
+    expect(blockedReasonOf('claude', asked('Do you want to see what I did?', '❯ yesterday you said the tests pass'))).toBeNull()
+    expect(blockedReasonOf('claude', asked('Do you want to open one?', '> Yes! Open a pull request.'))).toBeNull()
+    const codex = ['• Would you like to run the integration tests too?', '', '› Yes, and also lint', '', '  ? for shortcuts']
+    expect(blockedReasonOf('codex', codex)).toBeNull()
+  })
+
+  it('a one-word choice is a whole word: yesterday is not Yes', () => {
+    const rows = [' Do you want to proceed?', ' ❯ yesterday it passed', '   No, and tell Claude what to do differently (esc)']
+    expect(blockedReasonOf('claude', rows)).toBeNull()
+    expect(blockedReasonOf('claude', rows.map((r) => r.replace('yesterday it passed', '1. Yes')))).toBe('permission-question')
+  })
+
+  it('a menu quoted above the words of its title is not blocked', () => {
+    const quoted = ['  ❯ 1. Yes', '    3. No, and tell Claude what to do differently (esc)', '⏺ That is the dialog you get after: Do you want to proceed?']
+    expect(blockedReasonOf('claude', quoted)).toBeNull()
+  })
+
+  it('a dialog drawn inside a side border, as older builds draw it, still reads', () => {
+    const boxed = [
+      '╭───────────────────────────────────────────────╮',
+      '│ Do you trust the files in this folder?        │',
+      '│                                               │',
+      '│ ❯ Yes, proceed                                │',
+      '│   No, exit                                    │',
+      '╰───────────────────────────────────────────────╯'
+    ]
+    expect(blockedReasonOf('claude', boxed)).toBe('folder-trust')
+  })
+
   it('a claude screen is not read for codex, nor the reverse', () => {
     expect(blockedReasonOf('codex', screen('claude-consent'))).toBeNull()
     expect(blockedReasonOf('codex', screen('claude-permission-question'))).toBeNull()
