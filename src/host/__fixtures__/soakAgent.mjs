@@ -1,6 +1,8 @@
 // A fake ACP agent for the UA-49 soak (acpSessions.soak.test.ts): `node soakAgent.mjs <folder>`. As it starts it starts
 // a child of its own that only waits, as a tool an agent runs would, and leaves an empty file `<its pid>.<the child's
-// pid>` in the folder, so the soak can see that a session's end ends the agent's tree and not the agent alone. The child
+// pid>.<a token>` in the folder, so the soak can see that a session's end ends the agent's tree and not the agent alone
+// (the token, since Windows gives the PIDs of a pair that ended to the next pair soon: two files of the same name were
+// one agent short at the end of a 20 minute run). The child
 // is handed the folder too, so the agent's and the child's command lines both name it: a PID still answering at the end
 // is one of the soak's only when its command line says so. Its stdin
 // closing ends it with its child, as a well-behaved agent ends; a crash leaves the child behind, as a real crash does.
@@ -10,13 +12,14 @@
 // for session/cancel, then answers cancelled; `stubborn` says one chunk and answers nothing, the cancel included; `crash`
 // says one chunk and exits.
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 
 const [folder] = process.argv.slice(2)
 const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)', folder], { stdio: 'ignore' })
-writeFileSync(path.join(folder, `${process.pid}.${child.pid}`), '')
+writeFileSync(path.join(folder, `${process.pid}.${child.pid}.${randomBytes(4).toString('hex')}`), '')
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
 const say = (sessionId, text) => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })

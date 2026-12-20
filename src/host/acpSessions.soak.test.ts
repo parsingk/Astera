@@ -23,8 +23,9 @@
 //   the journals and the registry grew, up to twice over for the objects that hold it, and a fixed margin besides. A
 //   buffer, listener, timer or connection kept for every turn or every process ever started grows it beyond that.
 //
-// Each round's turns a second are printed too, the first after the warm-up and the last: a manager that slows down as
-// the sessions it holds pile up shows there before any wait runs out.
+// The turns a second of the first and the last quarter of the rounds after the warm-up are printed too: a manager that
+// slows down as the sessions it holds pile up shows there before any wait runs out. A quarter, not a round: a round's
+// pace swings with how many cancels that go unanswered (five seconds each) fall in it.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -224,12 +225,12 @@ describe('UA-49: concurrent sessions under a long load', () => {
     const turnsSent = (): number => lives.reduce((n, l) => n + l.sent.length, 0)
     const deadline = Date.now() + MINUTES * 60_000
     let warm: { heap: number; stored: number } | null = null
-    /** Each round's turns a second. */
-    const pace: number[] = []
+    /** Each round's turns and how long it took. */
+    const rounds: { turns: number; ms: number }[] = []
     for (let round = 0; round < 2 || Date.now() < deadline; round++) {
       const from = { at: performance.now(), turns: turnsSent() }
       await Promise.all(Array.from({ length: SESSIONS }, (_, n) => life(n, round)))
-      pace.push(((turnsSent() - from.turns) * 1000) / (performance.now() - from.at))
+      rounds.push({ turns: turnsSent() - from.turns, ms: performance.now() - from.at })
       // Between rounds no session runs: the heap holds what the manager keeps and nothing in flight
       if (round === 0) warm = { heap: heap(), stored: stored() }
     }
@@ -238,10 +239,13 @@ describe('UA-49: concurrent sessions under a long load', () => {
     const allowed = MEMORY.perStoredByte * (end.stored - warm!.stored) + MEMORY.marginBytes
     const mb = (n: number): string => `${(n / 1024 / 1024).toFixed(1)} MB`
     const count = (kind: Kind): number => lives.reduce((n, l) => n + l.sent.filter((x) => x.kind === kind).length, 0)
+    const quarter = Math.max(1, Math.floor((rounds.length - 1) / 4))
+    const pace = (some: typeof rounds): string => ((some.reduce((n, r) => n + r.turns, 0) * 1000) / some.reduce((n, r) => n + r.ms, 0)).toFixed(1)
     // Printed before anything is checked, so a failing run says what it ran too
     console.log(
-      `soak: ${pace.length} rounds, ${lives.length} sessions, ${pids.length} agents; turns ${count('turn')} answered, ${count('slow')} cancelled, ` +
-        `${count('stubborn')} ignoring the cancel, ${count('crash')} crashing; ${pace[1].toFixed(1)} turns/s after the warm-up, ${pace.at(-1)!.toFixed(1)} in the last round; ` +
+      `soak: ${rounds.length} rounds, ${lives.length} sessions, ${pids.length} agents; turns ${count('turn')} answered, ${count('slow')} cancelled, ` +
+        `${count('stubborn')} ignoring the cancel, ${count('crash')} crashing; ${pace(rounds.slice(1, 1 + quarter))} turns/s in the first quarter after the warm-up, ` +
+        `${pace(rounds.slice(-quarter))} in the last; ` +
         `heap ${mb(warm!.heap)} after the warm-up, ${mb(end.heap)} at the end (grew ${mb(grown)}, allowed ${mb(allowed)}); journals and registry grew ${mb(end.stored - warm!.stored)}`
     )
     await m.dispose()
