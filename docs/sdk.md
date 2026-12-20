@@ -243,6 +243,7 @@ back.
 | `waiting` | a question waits for a person | `questionId`, `taskId` |
 | `paused` | the Run was stopped | |
 | `limited` | every worker waits for a usage limit to reset | `resetsAt` |
+| `blocked` | a session of the Run has waited a few seconds on its own screen for a person (a consent, a folder trust question, a sign-in, a permission question, a Codex approval); Astera never answers it | `blocked`: `who`, `taskId` for a worker, `sessionId`, `reason`, `since` |
 | `timeout` | the Host's deadline passed first; the Run goes on | `runId` (null when a Job had no Run yet) |
 
 The Host waits 1 hour unless the call names `timeoutMs`:

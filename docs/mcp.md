@@ -353,8 +353,10 @@ the Run's news as one chat turn that begins `Astera:`. The MCP access settings a
    that, or reaches an ending, for at most `waitSeconds`.
 3. Stop when `ending` is not `null`. Its `state` says why: `completed` or `failed` (the Run
    finished), `waiting` (a question is open: `questionId` and `taskId`; answer it with
-   `answer_question`, then go on with the loop), `paused` (`resume_run` continues it) or `limited`
-   (every agent of the Run waits for a usage limit to reset, at `resetsAt`; it resumes by itself).
+   `answer_question`, then go on with the loop), `paused` (`resume_run` continues it), `limited`
+   (every agent of the Run waits for a usage limit to reset, at `resetsAt`; it resumes by itself) or
+   `blocked` (a session of the Run waits on its own screen for a person: `blocked` lists who, the
+   `sessionId` and the reason; only a person answers it, so tell them and stop).
    A window with no change answers with empty `events` and `ending: null`: call again with the same
    `seen`.
 

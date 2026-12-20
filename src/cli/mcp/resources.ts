@@ -124,7 +124,7 @@ export function registerPrompts(server: McpServer): void {
         '3. Call list_run_configs to see the run configurations available.',
         '4. Call create_job with the project id, the objective above, convergence: true, and a requestId you generate (so a retry does not create a second Job). Review the Job it returns.',
         '5. Call run_job with the Job id.',
-        '6. Follow the Run with wait_for_run: call it with the Run id and seen 0, then again each time with the seen of its previous answer. It holds up to 40 seconds and answers when something changed; empty events and ending: null mean nothing did, so call again. Stop when ending is not null: the Run finished, or will not move on its own for now (waiting on a question, paused, or limited until a usage limit resets). Read get_completion for where each Task stands, and list_questions for anything that blocks the Run.',
+        '6. Follow the Run with wait_for_run: call it with the Run id and seen 0, then again each time with the seen of its previous answer. It holds up to 40 seconds and answers when something changed; empty events and ending: null mean nothing did, so call again. Stop when ending is not null: the Run finished, or will not move on its own for now (waiting on a question, paused, limited until a usage limit resets, or blocked on a screen only a person can answer). Read get_completion for where each Task stands, and list_questions for anything that blocks the Run.',
         '7. When a question is open, call answer_question with its id and an answer you can stand behind; ask the person when you cannot. Then go back to step 6.',
         '8. Report the outcome from get_run and get_completion.'
       ])

@@ -80,9 +80,9 @@ A controller picks among them; no credential ever travels to or from the control
 ## Set up a Runtime with no desktop
 
 On a machine where the Astera app does not run, such as a server you reach over SSH, the Runtime's shell does what the
-app's Settings would. Each command below changes this machine's profile only: `--runtime` never reaches them, an agent
-session is refused, and while the app is running on this profile it owns these files, so the command is refused with
-"the Astera app is running on this profile" and points at the app's Settings instead.
+app's Settings would. Each command below is this machine's profile only: `--runtime` never reaches them. The ones that
+change it are refused in an agent session, and while the app is running on this profile it owns these files, so they
+are refused with "the Astera app is running on this profile" and point at the app's Settings instead.
 
 **Accounts.** Register each account, then sign it in on this machine with the line the answer gives:
 
@@ -119,8 +119,8 @@ and accept it, or stay in ask mode.
 
 **A worker waiting on its screen.** When a worker or a Run's coordinator stops at a screen only a person can answer
 (Claude's consent for skipping permissions, a folder trust question, a sign-in, a permission question, a Codex
-approval), the Run shows `BLOCKED` in `runs list`, and `runs get` lists who waits, at what and since when. Astera never
-answers these screens for you. `runs wait` and `runs follow` stop on it and exit 8, with one sentence saying what to do.
+approval), the Run shows `BLOCKED` in `runs list`, and `runs get` lists who waits, in which session, at what and since
+when, with a sentence on what to do. Astera never answers these screens for you. `runs wait` and `runs follow` stop on it and exit 8, with one sentence saying what to do.
 Answer it on the session's screen, or change what caused it (sign the account in, or set ask mode) and then `astera runs
 stop` and `astera runs resume`. The mark goes away once the screen is gone.
 
@@ -135,6 +135,7 @@ astera --runtime office runs delete --id <jobId> --merge
 The Run's record goes with its clean folders. A folder with uncommitted changes stays (`worktreesKept`), and a branch
 whose commits were never merged stays (`branchesKept`). `--keep-folders` deletes the record only; `--merge` merges the
 work into the project first and deletes nothing if that fails. A Run with a worker still open is refused: stop it first.
+A kept folder is yours to look at; once you have what you need from it, `git worktree remove` in the project removes it.
 
 ## Pair a controller
 

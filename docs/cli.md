@@ -612,9 +612,10 @@ astera settings set    --permission-mode ask               ask or skip; --job-co
 `runtime start` writes the profile's settings the first time, when there is no settings file, and says
 `settingsCreated: true`: ask mode, Job Continuity on, and a Host already running reads Job Continuity again. A file the
 app wrote when it opened on the profile is left as it is, with the app's own defaults (skip, Job Continuity off): check
-with `settings get`. `settings` and `accounts add` and `remove` change this machine's
-profile only, so `--runtime` never reaches them; an agent session is refused (5), and so is a profile the app is
-running on (6), since the app owns these files then. `settings set` tells a running Host to read Job Continuity again.
+with `settings get`. `settings` and `accounts add` and `remove` are this machine's profile only, so `--runtime` never
+reaches them. `settings set`, `accounts add` and `accounts remove` are refused in an agent session (5), on a profile the
+app is running on (6), since the app owns these files then, and when the profile's Host is running but does not answer
+(7, or 9 for a Host of another build). `settings set` tells a running Host to read Job Continuity again.
 `accounts add` without `--config-dir` uses the provider's own folder (`~/.claude`, `~/.codex`) and refuses a folder that
 another account already has. Setting `skip` adds a `note`: a Claude account that has never accepted Claude's consent for
 skipping permissions stops at it.
@@ -1182,12 +1183,15 @@ permission prompt: the number of those Tasks, read from the same hook events as 
 ([mcp.md](mcp.md) says more).
 
 **`runs get` and `runs list` carry `blocked`** while a session of the run waits on its own screen for a person: one
-entry per session, with `who` (`worker`, with its `taskId`, or `coordinator`), `reason` and `since`. The reasons are
+entry per session, with `who` (`worker`, with its `taskId`, or `coordinator`), the `sessionId` to answer it on, `reason`
+and `since`. The reasons are
 `consent` (Claude's consent for skipping permissions), `folder-trust`, `sign-in`, `permission-question` (Claude's) and
 `approval` (Codex's). The Host reads it from the session's own screen, about a second after its output, and drops it
 once the screen moves on or the session ends; a run that has finished shows none. Astera never answers these screens.
 `runs list` prints such a run as `BLOCKED` with `blocked: <reason>` where its progress goes, and `runs get` lists every
-waiting session; `runs wait` and `runs follow` end on it (exit 8, below). With none it is left out.
+waiting session with a sentence on what to do; `runs wait`, `jobs wait` and `runs follow` end on a mark that has held for
+a few seconds (exit 8, below), so a screen Astera's own account switch answers at once does not end them. With none it is
+left out.
 
 **`runs get` carries `externalUsage`** when an external agent reported its own usage (`usage_update` or token counts over ACP): one entry per agent and model (`modelProviderId`, `modelId`, `modelProfileId`, `runtimeId` and `billingKind`: the model profile its attempts ran on, or `unknown` with no model for attempts on none) with how many attempts reported, the tokens and costs it sent in its own units, apart from `tokens`, and `worker-show` shows the same on the attempt; nothing is priced or added to an account's tokens, and an agent that reported none leaves it out. `externalUsage` leaves out a cost of 0, as an OpenCode session's `modelUsage` does: OpenCode reports 0 for a model it has no price for, which does not say the work was free (`worker-show` shows the attempt's report as the agent sent it). Usage kept before model profiles reads as the `unknown` entry.
 
@@ -1429,7 +1433,8 @@ its cancel: `status` is `cancelled` (`unknown` until the cancel is confirmed), a
 `refs.diff` and `refs.transcript`) is left out. A `--revision` above the task's is a 2; any other revision with no attempt, and an id nothing
 has, are a 4. A worker session may read only a task of a run it works on (5). Answered by the Host. A paired controller
 reads it too (`astera --runtime <id> tasks result`), with an external agent's `instance` named by `kind`, `id`, `name`
-and `preset` only: its command line, arguments and environment names stay on the Runtime.
+and `preset` only: its `command` and `args` come empty, and its command line, arguments and environment names stay on
+the Runtime.
 
 **A delegated task tells its run's coordinator what it came to.** When a task handed out with `tasks delegate` reaches
 an outcome, its run's inbox gets one `status` message that names the task and no dispatch. The coordinator reads it with
@@ -3243,8 +3248,9 @@ passed with the turn still going, and 1 a session that ended mid-turn.
 
 **An 8 has four causes, and `error.details` says which.** A question is open when
 `error.details.questionId` is set. The run is paused when `error.details.state` is `paused`. A session of the run waits
-on its own screen for a person when `error.details.state` is `blocked`: `error.details.blocked` lists them as `runs get`
-does, the message is the sentence for the first one's reason, and its `nextSteps` are `astera runs get --id <runId>` and
+on its own screen for a person when `error.details.state` is `blocked`, once the screen has stayed a few seconds:
+`error.details.blocked` lists them as `runs get` does, each with the `sessionId` to answer it on, the message is the
+sentence for the first one's reason, and its `nextSteps` are `astera runs get --id <runId>` and
 `astera runs wait --id <runId>`. An open question and a pause come before it. The fourth
 needs nobody: `error.details.state` is `limited` when every open worker Dispatch of the run is waiting
 for a usage limit to reset, and, if the run has a coordinator, its own stop counts too, as long as its
