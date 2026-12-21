@@ -335,6 +335,10 @@ never read from an argument or an environment variable.
 
 ## Use it from the Astera app
 
+- **Connect.** Settings › Remote › Connect a Runtime: an SSH destination (or a pairing string), a name and the
+  permission. A server key seen for the first time is chosen from the keys the server offers; a Remote that is off is
+  turned on when you say so, on the server's own 127.0.0.1 only. Each failure says what to fix in one line. The list
+  of paired Runtimes says how each is reached: SSH and its destination, or the pairing string's address.
 - **Jobs.** The Jobs view has a runtime selector: pick the Runtime, then one of its projects. Its Jobs, Runs, Tasks,
   timeline, completion checks and questions show as they are on the Runtime; with a full-control pairing you create,
   run, pause, resume, merge and delete them there. A read-only pairing shows the same screens with the controls off
