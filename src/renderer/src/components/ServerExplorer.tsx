@@ -7,11 +7,11 @@ import { ChevronDown, ChevronRight, RefreshCw, X } from 'lucide-react'
 import type { ChangedFile } from '../../../core/git/changedFile'
 import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
-import { ContextMenu, type MenuItem } from './ContextMenu'
+import { ContextMenu } from './ContextMenu'
 import { ExplorerFolderPicker, type ExplorerPicker, type PickerRequest } from './ExplorerFolderPicker'
 import { useI18n } from '../i18n/I18nProvider'
 import { pollWhileVisible } from '../lib/visiblePoll'
-import { serverPathOf } from '../lib/serverPath'
+import { serverMenuItems } from '../lib/serverOps'
 import { useServerLink } from '../lib/serverLinks'
 import type { ServerChanges, ServerSource } from '../lib/serverSource'
 import {
@@ -63,20 +63,8 @@ export function rowScrollTop(rowTop: number, rowHeight: number, scrollTop: numbe
   return revealScrollTop([rowTop, rowTop + rowHeight], 0, scrollTop, viewportH)
 }
 
-/** A row's menu: open for a file, then the server path and the relative path to copy. Nothing that changes the server. */
-export function serverMenuItems(
-  row: ServerRow,
-  root: RemoteRoot,
-  platform: string | undefined,
-  a: { open(): void; copy(text: string): void },
-  t: (key: 'workspace.server.menu.open' | 'explorer.menu.copyPath' | 'explorer.menu.copyRelativePath') => string
-): MenuItem[] {
-  return [
-    ...(row.kind === 'file' ? [{ label: t('workspace.server.menu.open'), onSelect: a.open }] : []),
-    { label: t('explorer.menu.copyPath'), onSelect: () => a.copy(serverPathOf(root, row.rel, platform)) },
-    { label: t('explorer.menu.copyRelativePath'), onSelect: () => a.copy(row.rel) }
-  ]
-}
+/** A row's menu (server file operations design): its rules live in serverOps.ts. */
+export { serverMenuItems }
 
 /** What one run of the explorer's read effect sends (review M4): a new root (or the first run) empties the tree and
  *  reads the top and the changes once; a refresh key moved since reads the open folders again; nothing else reads. */
@@ -302,7 +290,23 @@ export function ServerExplorer({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={serverMenuItems(menu.row, root, platform, { open: () => open(menu.row), copy }, (k) => t(k))}
+          items={serverMenuItems(
+            menu.row,
+            root,
+            platform,
+            {
+              open: () => open(menu.row),
+              copy,
+              newFile: () => {},
+              newFolder: () => {},
+              rename: () => {},
+              remove: () => {},
+              download: () => {},
+              history: () => {}
+            },
+            { ops: false, chunk: false, write: false },
+            (k) => t(k)
+          )}
           onClose={() => setMenu(null)}
         />
       )}

@@ -57,11 +57,22 @@ describe('ServerExplorer', () => {
     const t = (k: string): string => k
     const copy = vi.fn()
     const open = vi.fn()
-    const file = serverMenuItems({ rel: 'src/a.ts', name: 'a.ts', depth: 1, kind: 'file', outside: false }, box, 'linux', { open, copy }, t)
-    expect(file.map((i) => (typeof i === 'object' && 'label' in i ? i.label : i))).toEqual(['workspace.server.menu.open', 'explorer.menu.copyPath', 'explorer.menu.copyRelativePath'])
-    const folder = serverMenuItems({ rel: 'src', name: 'src', depth: 0, kind: 'dir', outside: false }, box, 'linux', { open, copy }, t)
+    const none = { newFile: vi.fn(), newFolder: vi.fn(), rename: vi.fn(), remove: vi.fn(), download: vi.fn(), history: vi.fn() }
+    // A read-only pairing on a Runtime without downloads: open and the copies, the download shown disabled
+    const caps = { ops: true, chunk: false, write: false }
+    const file = serverMenuItems({ rel: 'src/a.ts', name: 'a.ts', depth: 1, kind: 'file', outside: false }, box, 'linux', { open, copy, ...none }, caps, t)
+    expect(file.map((i) => (typeof i === 'object' && 'label' in i ? i.label : i))).toEqual([
+      'workspace.server.menu.open',
+      'separator',
+      'workspace.server.menu.download',
+      'separator',
+      'explorer.menu.copyPath',
+      'explorer.menu.copyRelativePath'
+    ])
+    const folder = serverMenuItems({ rel: 'src', name: 'src', depth: 0, kind: 'dir', outside: false }, box, 'linux', { open, copy, ...none }, caps, t)
     expect(folder.map((i) => (typeof i === 'object' && 'label' in i ? i.label : i))).toEqual(['explorer.menu.copyPath', 'explorer.menu.copyRelativePath'])
-    for (const i of file) if (typeof i === 'object' && 'onSelect' in i) i.onSelect()
+    expect(none.download).not.toHaveBeenCalled()
+    for (const i of file) if (typeof i === 'object' && 'onSelect' in i && i.disabled !== true) i.onSelect()
     expect(open).toHaveBeenCalledTimes(1)
     expect(copy.mock.calls).toEqual([['/srv/repo/src/a.ts'], ['src/a.ts']])
   })
