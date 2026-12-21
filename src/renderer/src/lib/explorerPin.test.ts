@@ -28,6 +28,20 @@ beforeEach(async () => {
 })
 
 describe('explorerPin storage', () => {
+  // Remote workspace screens design §2.2: the pin may be a server project; an old stored pin still reads as local
+  it('keeps a server project pin apart from a local one, and an old plain path reads as local', async () => {
+    const box = { kind: 'remote' as const, runtimeId: 'rt_box', runtimeName: 'build-box', projectId: 'p1', projectName: 'repo', path: '/srv/repo' }
+    await load({ 'cm.explorerPin': 'D:\\work' })
+    expect(mod.read()).toBe('D:\\work')
+    expect(mod.readRemote()).toBeNull()
+    mod.write(box)
+    expect(mod.read()).toBeNull()
+    expect(mod.readRemote()).toEqual(box)
+    mod.write('/home/u/notes')
+    expect(mod.read()).toBe('/home/u/notes')
+    expect(mod.readRemote()).toBeNull()
+  })
+
   it('reads null when nothing or only blanks are stored', async () => {
     expect(mod.read()).toBeNull()
     await load({ 'cm.explorerPin': '   ' })
