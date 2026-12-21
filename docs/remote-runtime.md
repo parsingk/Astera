@@ -357,14 +357,21 @@ never read from an argument or an environment variable.
 - **Workspace.** A paired Runtime's projects are listed in the explorer's folder picker (after connecting, **Open a
   project** opens it there). Choosing one makes that server project the workspace: the explorer lists its folders with
   each change's letter, a file opens in an editor tab named by its Runtime, quick open finds its files by name and text
-  search its lines, a markdown file previews with the project's pictures (a Runtime from before this shows each
-  picture's description instead), and the Git view shows its branch and what changed since the last commit, each diff
-  in a tab. A save
-  goes through the revision the file was read at: when the file changed on the server meanwhile, you choose to take the
-  server's text, overwrite it with yours, or cancel. A read-only pairing opens files read-only. When the link drops, what
-  was read stays on screen, editing stops until it is back, and the status bar says when the screen was last read. The
-  server project view does not create, rename, move or delete files, and does not stage or commit: use the server's
-  terminal or an agent for those.
+  search its lines, and the Git view shows its branch and what changed since the last commit, each diff in a tab. The
+  explorer moves with the arrow keys, Home, End and Page Up/Down; Enter opens a file, Right and Left open and close a
+  folder. A folder it could not read, or listed only in part, says so under its name.
+- **Markdown on a server.** A markdown file previews as a local one does, with the project's pictures read from the
+  Runtime (a Runtime from before this shows each picture's description instead, and so does a picture outside the
+  project or one asked for while the link is down). A link to another file of the project opens it in its own tab; a
+  link, or a link entry in the explorer, that points out of the project opens nothing and says so.
+- **Saving and the link.** A save goes through the revision the file was read at: when the file changed on the server
+  meanwhile, you choose to take the server's text, overwrite it with yours, or cancel. A read-only pairing opens files
+  read-only. When the link drops, what was read stays on screen, editing stops until it is back (your unsaved text and
+  undo history stay), and the status bar says when the screen was last read. A Runtime removed in Settings leaves its
+  tabs read-only, saying so, until it is paired again. The explorer's ✕ closes that server project: its file and diff
+  tabs close (asking once if one has unsaved text); agent sessions and this computer's tabs stay. The server project
+  view does not create, rename, move or delete files, and does not stage or commit: use the server's terminal or an
+  agent for those.
 - **Offline.** When the Runtime cannot be reached, its screens show the last state they read, marked as not current,
   and never as failed. Work on the Runtime goes on.
 
