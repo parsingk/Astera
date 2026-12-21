@@ -9,6 +9,15 @@ const box = (runtimeId = 'rt_box'): RemoteRoot => ({ kind: 'remote', runtimeId, 
 const reply = (status: number, body: unknown) => async () => ({ status, body })
 
 describe('serverSource', () => {
+  it('a call that never answers is a read the Runtime could not get, and a write whose outcome is unknown', async () => {
+    const call = vi.fn(async () => {
+      throw new Error('ipc gone')
+    })
+    const s = serverSource(box('rt_gone'), call)
+    expect(await s.read('a.ts')).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OFFLINE', offline: true } })
+    expect(serverLinkOf('rt_gone').down).toBe(true)
+    expect(await s.write('a.ts', 'y', { expect: 'r1' })).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OUTCOME_UNKNOWN', offline: false } })
+  })
   it('read sends the project id and the relative path to that Runtime', async () => {
     const call = vi.fn(async () => ({ status: 200, body: { content: 'x', revision: 'r1', size: 1, mtime: 'm', binary: false, utf8: true, truncated: false } }))
     const r = await serverSource(box(), call).read('src/a.ts')

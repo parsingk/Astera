@@ -30,6 +30,7 @@ import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
 import { serverSections } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
+import { bufferAfterRead, isServerDirty, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
 import { ServerExplorer } from './components/ServerExplorer'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
@@ -97,7 +98,7 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { noteServerList } from './lib/serverLinks'
+import { noteServerList, serverLinkOf, subscribeServerLinks } from './lib/serverLinks'
 import { dropKeys } from './lib/dropKeys'
 import { draftOf, forgetDraft, forgetDrafts, keepDraft } from './components/conversation/drafts'
 import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
@@ -1297,6 +1298,14 @@ export default function App(): React.JSX.Element {
     conflict: boolean
   }
   const [fileBuffers, setFileBuffers] = useState<Record<string, FileBuffer>>({}) // file buffers — editing, saving, external changes
+  /** A server project's file tabs (remote workspace screens design §2.5) and their buffers by tab id. The refs are moved at
+   *  once by every change, as fileTabsRef is by closeFileTab, so a close or a save in the same turn reads them fresh. */
+  const [serverFileTabs, setServerFileTabs] = useState<ServerFileTab[]>([])
+  const serverFileTabsRef = useRef(serverFileTabs)
+  serverFileTabsRef.current = serverFileTabs
+  const [serverBuffers, setServerBuffers] = useState<Record<string, ServerBuffer>>({})
+  const serverBuffersRef = useRef(serverBuffers)
+  serverBuffersRef.current = serverBuffers
   /** Per file tab, the line a console link asked to see (Task: run console). Consumed once by
    *  FileEditor; dropped when the user clicks or edits in that tab first, or when the tab closes. */
   const [pendingReveal, setPendingReveal] = useState<Record<string, { line: number; col?: number; nonce: number }>>({})
@@ -1381,7 +1390,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
+    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -1647,10 +1656,15 @@ export default function App(): React.JSX.Element {
           // opened while the restore waited) is not added twice
           const kept = leaves(root).flatMap((l) => l.tabIds)
           const held: string[] = []
+          const restoredServer: ServerFileTab[] = []
           for (const id of kept) {
             const kind = parseTab(id)?.kind
             const file = kind === 'file' ? saved.tabs.files[id] : undefined
             if (file && !fileTabsRef.current.some((t) => t.id === id)) loadFileTab(id, file.path, file.projectRoot)
+            // A server file comes back waiting for its Runtime (remote workspace screens design §2.5)
+            const server = kind === 'rfile' ? saved.tabs.remoteFiles?.[id] : undefined
+            const serverTab = server ? restoredServerTab(id, server) : null
+            if (serverTab && !serverFileTabsRef.current.some((t) => t.id === id)) restoredServer.push(serverTab)
             if (kind === 'browser' || kind === 'kube' || kind === 'plugin') held.push(id)
           }
           const records = kept.flatMap((id) => (saved.tabs.records[id] ? [{ id, ...saved.tabs.records[id] }] : []))
@@ -1679,6 +1693,12 @@ export default function App(): React.JSX.Element {
             seedRollState(a.sessionId)
           }
           if (held.length > 0) setHeldTabs(new Set(held))
+          if (restoredServer.length > 0) {
+            serverFileTabsRef.current = [...serverFileTabsRef.current, ...restoredServer]
+            setServerFileTabs(serverFileTabsRef.current)
+            setServerBuffers((prev) => ({ ...prev, ...Object.fromEntries(restoredServer.map((t) => [t.id, waitingBuffer()])) }))
+            for (const t of restoredServer) readServerFile(t)
+          }
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
         const unnamed = list.filter((s) => !named.has(sessionTab(s.id)))
@@ -2773,6 +2793,86 @@ export default function App(): React.JSX.Element {
     dropTabFromTree(id)
   }
 
+  /** One read of a server file tab into its buffer, one at a time per tab. The pairing's permission is the one known when
+   *  it answers. */
+  const serverReadsRef = useRef(new Set<string>())
+  const readServerFile = (tab: ServerFileTab): void => {
+    if (serverReadsRef.current.has(tab.id)) return
+    serverReadsRef.current.add(tab.id)
+    void serverSource(rootOfServerTab(tab))
+      .read(tab.rel)
+      .then((a) => {
+        serverReadsRef.current.delete(tab.id)
+        const permission = pairedRuntimesRef.current.find((r) => r.runtimeId === tab.runtimeId)?.permission
+        setServerBuffers((prev) => bufferAfterRead(prev, tab.id, a, permission, { outside: tab.outside }))
+      })
+  }
+  /** Opens a server project's file in a tab, or brings its open tab forward (remote workspace screens design §2.5). */
+  const openServerFile = (root: RemoteRoot, rel: string, at?: { line: number; col?: number }, o: { outside?: boolean } = {}): void => {
+    const platform = pairedRuntimesRef.current.find((r) => r.runtimeId === root.runtimeId)?.platform
+    const tab = serverFileTabOf(root, rel, platform, o.outside === true)
+    if (serverFileTabsRef.current.some((t) => t.id === tab.id)) {
+      selectWorkbenchTabRef.current(tab.id)
+      if (at) requestReveal(tab.id, at)
+      return
+    }
+    serverFileTabsRef.current = [...serverFileTabsRef.current, tab]
+    setServerFileTabs(serverFileTabsRef.current)
+    setServerBuffers((prev) => ({ ...prev, [tab.id]: { ...waitingBuffer(), lock: null } }))
+    if (at) requestReveal(tab.id, at)
+    readServerFile(tab)
+    const placed = placeTab(layoutRef.current, tab.id, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  const setServerContent = (id: string, content: string): void => {
+    setServerBuffers((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], content } } : prev))
+    // The ref too, at once: a close that flushed the editor reads it in the same turn, as setBufferContent does
+    const cur = serverBuffersRef.current[id]
+    if (cur) serverBuffersRef.current = { ...serverBuffersRef.current, [id]: { ...cur, content } }
+  }
+  /** A server file editor's state into the cache while its tab is open, keyed by the tab id (retireEditorState's rule). */
+  const retireServerEditorState = (id: string, state: EditorState, scroll: StateEffect<unknown> | null): void => {
+    if (!serverFileTabsRef.current.some((t) => t.id === id)) return
+    editorCacheRef.current.save(id, state, scroll)
+  }
+  /** Closes a server file tab, asking first when its text was not saved (closeFileTab's rule). */
+  const closeServerFileTab = async (id: string): Promise<void> => {
+    flushPendingEdits()
+    const buf = serverBuffersRef.current[id]
+    if (buf && isServerDirty(buf)) {
+      const title = serverFileTabsRef.current.find((t) => t.id === id)?.title
+      const ok = await confirmModal({
+        title: t('files.unsaved.title'),
+        body: title ? t('files.unsaved.bodyWithTitle', { title }) : t('files.unsaved.body'),
+        confirmLabel: t('common.close')
+      })
+      if (!ok) return
+    }
+    editorCacheRef.current.drop(id)
+    dropReveal(id)
+    serverFileTabsRef.current = serverFileTabsRef.current.filter((t) => t.id !== id)
+    setServerFileTabs(serverFileTabsRef.current)
+    setServerBuffers(({ [id]: _drop, ...rest }) => rest)
+    dropTabFromTree(id)
+  }
+  // A tab still waiting for its Runtime is read again when its link comes back, and every 10 s while it waits: a link
+  // that went down comes back only by an answer
+  const readServerFileRef = useRef(readServerFile)
+  readServerFileRef.current = readServerFile
+  useEffect(() => {
+    const readWaiting = (force: boolean): void => {
+      for (const t of serverFileTabsRef.current)
+        if (serverBuffersRef.current[t.id]?.lock === 'waiting' && (force || !serverLinkOf(t.runtimeId).down)) readServerFileRef.current(t)
+    }
+    const stopLinks = subscribeServerLinks(() => readWaiting(false))
+    const stopPoll = pollWhileVisible(() => readWaiting(true), 10_000)
+    return () => {
+      stopLinks()
+      stopPoll()
+    }
+  }, [])
+
   /** 탭 줄에서 탭을 골랐다. 종류에 상관없이 트리에서 그 탭을 활성으로 만들고 그 페인에 포커스를 준다 —
    *  다른 페인의 탭을 눌렀을 때 그 페인으로 옮겨 가는 것도 이 한 줄이 한다 */
   /** Opens a session on a paired Runtime in a tab, or brings its open tab forward. */
@@ -2994,6 +3094,10 @@ export default function App(): React.JSX.Element {
     if (!ref) return
     if (ref.kind === 'file') {
       void closeFileTab(tabId)
+      return
+    }
+    if (ref.kind === 'rfile') {
+      void closeServerFileTab(tabId)
       return
     }
     if (ref.kind === 'record') {
@@ -3688,6 +3792,7 @@ export default function App(): React.JSX.Element {
             .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
         ),
         plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, savedPluginTab(p)])),
+        remoteFiles: Object.fromEntries(serverFileTabs.map((f) => [f.id, { runtimeName: f.runtimeName, projectName: f.projectName, serverPath: f.serverPath }])),
         acp: savedAcpTabs(acpTabs),
         agentTerminals: savedAgentTerminalTabs(agentTabs)
       }
@@ -3703,7 +3808,7 @@ export default function App(): React.JSX.Element {
       if (workspaceFeaturesRef.current?.layoutMemory === true) writeLayout(layoutRecordRef.current())
     }, 300)
     return () => clearTimeout(timer)
-  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey])
+  }, [workspaceFeatures?.layoutMemory, layout, activePaneId, sidebarOpen, explorerOpen, jobsOpen, hiwOpen, pluginSidebar, runPanelOpen, bottomTab, fileTabs, serverFileTabs, recordTabs, browserTabs, pluginTabs, savedAgentKey])
   // ...and at once when the window goes, so a change in the last 300 ms is not lost
   useEffect(() => {
     const flush = (): void => {
@@ -3787,6 +3892,8 @@ export default function App(): React.JSX.Element {
   // with "This computer" selected every local path, call and push is what it was.
   const [jobsRuntime, setJobsRuntime] = useState<string>(LOCAL)
   const [pairedRuntimes, setPairedRuntimes] = useState<RemoteRuntimeInfo[]>([])
+  const pairedRuntimesRef = useRef(pairedRuntimes)
+  pairedRuntimesRef.current = pairedRuntimes
   /** Bumped when Settings pairs or removes a Runtime: the paired list is read again (review minor). */
   const [pairedChanged, setPairedChanged] = useState(0)
   /** Which Runtime `remoteProject` is a project of: the poll never asks one Runtime for another's (review minor). */
@@ -4000,7 +4107,11 @@ export default function App(): React.JSX.Element {
     const held = [heldRemote, explorerPinRemote].find((r) => r !== null && r.runtimeId === runtimeId && r.projectId === projectId)
     if (held) return held
     const row = serverProjects[runtimeId]?.find((p) => p.id === projectId)
-    if (!row || row.path === null) return null
+    if (!row || row.path === null) {
+      // A server file tab knows its project too, a restored one before the project list is read
+      const tab = serverFileTabs.find((t) => t.runtimeId === runtimeId && t.projectId === projectId)
+      return tab ? rootOfServerTab(tab) : null
+    }
     const runtimeName = pairedRuntimes.find((r) => r.runtimeId === runtimeId)?.name ?? runtimeId
     return { kind: 'remote', runtimeId, runtimeName, projectId, projectName: row.name ?? row.id, path: row.path }
   }
@@ -4072,7 +4183,7 @@ export default function App(): React.JSX.Element {
       return kept
     })
   }
-  const anyServerRoot = heldRemote !== null || explorerPinRemote !== null || activeWorkspaceRoot?.kind === 'remote'
+  const anyServerRoot = heldRemote !== null || explorerPinRemote !== null || activeWorkspaceRoot?.kind === 'remote' || serverFileTabs.length > 0
   useEffect(() => {
     if (!anyServerRoot) return
     // Every 10 s while a server root is in use and the window is shown: a Runtime pushes nothing to this app
@@ -4954,6 +5065,56 @@ export default function App(): React.JSX.Element {
             aside={renderOverlay !== null && <KustomizePreview overlayDir={renderOverlay} patchText={buf.content} refreshKey={buf.savedContent} />}
           />
           {buf.loading && <div className="file-overlay">{t('files.editor.loading')}</div>}
+          {!buf.loading && buf.error && <div className="file-overlay">{buf.error}</div>}
+        </div>
+      </div>
+    )
+  }
+
+  /** A server file tab's body (remote workspace screens design §2.5): where it is, why it is read-only when it is, and
+   *  the editor, keyed by the tab id so its language comes from the extension and its cache never meets a local path. */
+  const renderServerFile = (paneId: string, tabId: string, focused: boolean): React.ReactNode => {
+    const f = serverFileTabs.find((x) => x.id === tabId)
+    const buf = serverBuffers[tabId]
+    if (!f || !buf) return null
+    const lockLine =
+      buf.lock === 'pairing'
+        ? t('workspace.server.file.readOnlyPairing')
+        : buf.lock === 'binary'
+          ? t('files.editor.binaryUnsupported')
+          : buf.lock === 'large'
+            ? t('files.editor.readOnlyReason')
+            : buf.lock === 'outside'
+              ? t('workspace.server.file.outside')
+              : null
+    return (
+      <div className="workbench-body" data-pane={paneId}>
+        <div className="file-editor-wrap">
+          <div className="server-crumb" title={f.serverPath}>
+            <span>{f.runtimeName}</span>
+            <span className="server-crumb-sep">›</span>
+            <span>{f.projectName}</span>
+            <span className="server-crumb-sep">›</span>
+            <span className="server-crumb-path">{f.rel}</span>
+          </div>
+          {lockLine !== null && !buf.loading && <div className="file-truncated">{lockLine}</div>}
+          <FileEditor
+            path={f.id}
+            content={buf.content}
+            readOnly={buf.lock !== null || buf.loading || buf.error !== null}
+            cache={editorCacheRef.current}
+            focused={focused}
+            onRetire={retireServerEditorState}
+            onChange={(fromId, next) => {
+              dropReveal(fromId)
+              setServerContent(fromId, next)
+            }}
+            onSave={() => {}}
+            reveal={buf.loading || buf.error ? undefined : pendingReveal[f.id]}
+            onRevealed={() => dropReveal(f.id)}
+            onInteract={() => dropReveal(f.id)}
+          />
+          {buf.loading && <div className="file-overlay">{buf.lock === 'waiting' ? t('workspace.server.file.waiting') : t('files.editor.loading')}</div>}
           {!buf.loading && buf.error && <div className="file-overlay">{buf.error}</div>}
         </div>
       </div>
@@ -7458,7 +7619,7 @@ export default function App(): React.JSX.Element {
                 picker={explorerPicker}
                 pickerRequest={explorerPickerRequest}
                 refreshKey={serverRefreshKey}
-                onOpenFile={() => {}}
+                onOpenFile={(rel, o) => openServerFile(explorerServerRoot, rel, undefined, o)}
                 onClose={() => void closeExplorer()}
               />
             ) : sidebarPane === 'explorer' ? (
@@ -7775,6 +7936,14 @@ export default function App(): React.JSX.Element {
                 browserLoading={browserLoading}
                 agentBusy={agentBusy}
                 renderEditor={renderEditor}
+                serverFileTabs={serverFileTabs.map((f) => ({
+                  id: f.id,
+                  title: f.title,
+                  serverPath: f.serverPath,
+                  runtimeName: f.runtimeName,
+                  dirty: serverBuffers[f.id] !== undefined && isServerDirty(serverBuffers[f.id])
+                }))}
+                renderServerFile={renderServerFile}
                 renderRecord={renderRecord}
                 renderBrowser={renderBrowser}
                 held={heldTabs}

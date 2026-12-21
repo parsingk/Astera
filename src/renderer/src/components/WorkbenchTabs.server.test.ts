@@ -1,0 +1,43 @@
+// Remote workspace screens design §2.5: a server file's tab names its Runtime in a chip, and its tooltip gives the
+// Runtime and the server path.
+import { describe, expect, it, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { WorkbenchTabs } from './WorkbenchTabs'
+
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
+}))
+const noop = (): void => {}
+const draw = (tabs: unknown[]): string =>
+  renderToStaticMarkup(
+    React.createElement(WorkbenchTabs, {
+      tabs: tabs as never,
+      activeTabId: 'x',
+      focused: true,
+      onSelect: noop,
+      onClose: noop,
+      onNew: noop,
+      onContextMenu: noop,
+      onDragTabChange: noop,
+      draggingTabId: null,
+      onDropTabInBar: noop,
+      renamingTabId: null,
+      onRenameStart: noop,
+      onRenameEnd: noop,
+      activeSession: null
+    })
+  )
+
+describe('WorkbenchTabs server file tab', () => {
+  it("draws the file's name and its Runtime in a chip", () => {
+    const html = draw([{ tabId: 'rfile:rt:p1:src/a.ts', kind: 'file', path: '/srv/repo/src/a.ts', title: 'a.ts', hint: null, dirty: true, server: 'build-box' }])
+    expect(html).toContain('<span class="tab-title">a.ts</span>')
+    expect(html).toMatch(/<span class="tab-server"[^>]*>build-box<\/span>/)
+    expect(html).toContain('title="build-box\n/srv/repo/src/a.ts"')
+    expect(html).toContain('tab-dirty')
+  })
+  it('a local file tab has no chip', () => {
+    expect(draw([{ tabId: 'file:/a.ts', kind: 'file', path: '/a.ts', title: 'a.ts', hint: null, dirty: false }])).not.toContain('tab-server')
+  })
+})

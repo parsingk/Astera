@@ -45,7 +45,18 @@ function failureOf(status: number, body: unknown): ServerFailure {
 
 export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerSource {
   const ask = async <T>(cmd: string, args: Record<string, unknown>): Promise<ServerAnswer<T>> => {
-    const r = await call(root.runtimeId, cmd, { root: root.projectId, ...args })
+    let r: { status: number; body: unknown }
+    try {
+      r = await call(root.runtimeId, cmd, { root: root.projectId, ...args })
+    } catch (err) {
+      // No answer at all (the call to main failed): a read the Runtime could not get, and a write that may or may not
+      // have landed, never a rejection the screens would have to catch
+      noteServerAnswer(root.runtimeId, true)
+      const message = err instanceof Error ? err.message : String(err)
+      return cmd === 'files-write'
+        ? { ok: false, failure: { status: 409, code: 'RUNTIME_OUTCOME_UNKNOWN', message, offline: false } }
+        : { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message, offline: true } }
+    }
     if (r.status >= 200 && r.status < 300) {
       noteServerAnswer(root.runtimeId, false)
       return { ok: true, value: r.body as T }

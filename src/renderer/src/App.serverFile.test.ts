@@ -1,0 +1,38 @@
+// Remote workspace screens design §2.5: App's server file tabs, as source text (the App is not rendered in tests).
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
+const between = (from: string, to: string): string => {
+  const i = app.indexOf(from)
+  expect(i).toBeGreaterThanOrEqual(0)
+  return app.slice(i, app.indexOf(to, i + from.length))
+}
+
+describe('App and server file tabs', () => {
+  it('opens a file from the server explorer into a tab, or brings its open tab forward', () => {
+    expect(app).toContain('onOpenFile={(rel, o) => openServerFile(explorerServerRoot, rel, undefined, o)}')
+    const open = between('const openServerFile = ', '\n  }\n')
+    expect(open).toMatch(/selectWorkbenchTabRef\.current\(tab\.id\)/)
+    expect(open).toMatch(/readServerFile\(tab\)/)
+    expect(open).toMatch(/placeTab\(layoutRef\.current, tab\.id/)
+  })
+  it('closes a server tab through its own close, which asks first when its text was not saved', () => {
+    expect(between('const closeWorkbenchTab = ', "if (ref.kind === 'record')")).toMatch(/ref\.kind === 'rfile'\) \{\s*void closeServerFileTab\(tabId\)/)
+    const close = between('const closeServerFileTab = ', '\n  }\n')
+    expect(close).toMatch(/isServerDirty\(buf\)[\s\S]*confirmModal/)
+    expect(close).toContain('editorCacheRef.current.drop(id)')
+  })
+  it('keeps the open server tabs in the layout and brings them back waiting for their Runtime', () => {
+    expect(app).toMatch(/remoteFiles: Object\.fromEntries\(serverFileTabs\.map/)
+    expect(app).toMatch(/restoredServerTab\(id, server\)/)
+    expect(app).toMatch(/restoredServer\.map\(\(t\) => \[t\.id, waitingBuffer\(\)\]\)/)
+  })
+  it('draws the editor keyed by the tab id, read-only while locked, loading or failed', () => {
+    const body = between('const renderServerFile = ', '\n  }\n')
+    expect(body).toContain('path={f.id}')
+    expect(body).toContain('readOnly={buf.lock !== null || buf.loading || buf.error !== null}')
+    expect(body).toContain('onRetire={retireServerEditorState}')
+  })
+})

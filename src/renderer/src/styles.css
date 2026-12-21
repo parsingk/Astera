@@ -929,6 +929,12 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
    the name, and clipped rather than allowed to push the name out of a narrow pane: it gives up its room
    before the name gives up any */
 .tab-hint { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: var(--text-faint); }
+/* A server file's tab names its Runtime (remote workspace screens design §2.5) */
+.tab-server {
+  flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 5px; border-radius: 7px; font-size: 10px; line-height: 14px;
+  color: var(--text-dim); background: var(--bg-hover, rgba(127, 127, 127, .15));
+}
 /* A record tab's status glyph. Same rule as the sidebar's .hiw-g — shape says the status, colour only
    supports it. **The colour is not decided here** — it varies by status, and comes inline from one
    table (UnderstandingIcons' RECORD_GLYPH_COLOR) so the three places (here, .hiw-g, .hiw-st) do not
@@ -2973,6 +2979,14 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 
 /* ---------- file viewer ---------- */
 .file-truncated { padding: 4px 12px; font-size: 12px; color: var(--warn); background: var(--warn-bg); flex: none; }
+/* Where a server file is: Runtime › project › path, the server's own spelling in its tooltip */
+.server-crumb {
+  display: flex; gap: 6px; align-items: center; flex: none; min-width: 0;
+  padding: 3px 12px; font-size: 11.5px; color: var(--text-dim); border-bottom: 1px solid var(--border);
+  white-space: nowrap; overflow: hidden;
+}
+.server-crumb-sep { color: var(--text-faint); }
+.server-crumb-path { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .file-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 13px; background: var(--panel); z-index: 2; }
 /* 저장되지 않은 파일 표시. .tab-dot 과 같은 방식의 CSS 원이다 — ● 글리프였을 때는 크기가 테마
    서체를 탔고, 그 자리에 lucide Circle 을 넣으면 6px 에서 외곽선이 뭉개진다. */

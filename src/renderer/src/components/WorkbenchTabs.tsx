@@ -104,6 +104,8 @@ export type WorkbenchTab =
       dirty: boolean
       /** What the Kubernetes classifier says about this YAML file; absent until answered or for other files */
       kubeKind?: KubeFileKind
+      /** A server file's Runtime name, drawn as a chip (remote workspace screens design §2.5); absent for this computer's */
+      server?: string
     }
   | {
       tabId: string
@@ -390,7 +392,9 @@ export function WorkbenchTabs({
                 : undefined
           }}
           title={
-            tab.kind === 'file' || tab.kind === 'media'
+            tab.kind === 'file' && tab.server !== undefined
+              ? `${tab.server}\n${tab.path}`
+              : tab.kind === 'file' || tab.kind === 'media'
               ? tab.path
               : tab.kind === 'browser'
                 ? tab.url
@@ -535,6 +539,7 @@ ${tab.profileTooltip}`
           )}
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
+          {tab.kind === 'file' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.hint || tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}

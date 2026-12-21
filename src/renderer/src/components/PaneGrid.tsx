@@ -118,6 +118,8 @@ export function PaneGrid({
   onRenameStart,
   onRenameEnd,
   renderEditor,
+  serverFileTabs = [],
+  renderServerFile = () => null,
   renderRecord,
   renderBrowser,
   appTabInfo,
@@ -246,6 +248,11 @@ export function PaneGrid({
   /** focused = 이 페인이 활성이고 그 활성 탭이 이 파일일 때. 에디터가 커서를 가져갈 시점을 정한다 —
    *  TerminalView 가 active 프롭으로 같은 일을 한다 */
   renderEditor: (paneId: string, fileTabId: string, focused: boolean) => React.ReactNode
+  /** Every open server file tab (remote workspace screens design §2.5): its row's name, Runtime chip and dirty dot. */
+  serverFileTabs?: ReadonlyArray<{ id: string; title: string; serverPath: string; runtimeName: string; dirty: boolean }>
+  /** A server file tab's body, drawn only while active, as a record's: its editor keeps its undo history in App's
+   *  editor cache, keyed by the tab id. */
+  renderServerFile?: (paneId: string, tabId: string, focused: boolean) => React.ReactNode
   /** A record tab's body. Same split as renderEditor — App builds it, the grid only places it.
    *  It is handed the **tab id**, not the record id — which project's record it is is known by the
    *  tab record, and the tab id is the key that finds it. It does not take paneId because, unlike the
@@ -319,6 +326,7 @@ export function PaneGrid({
   const acpOf = new Map(acpSessions.map((a) => [a.id, a]))
   const agentOf = new Map(agentTerminals.map((a) => [a.sessionId, a]))
   const fileTabOf = new Map(fileTabs.map((f) => [f.id, f]))
+  const serverFileOf = new Map(serverFileTabs.map((f) => [f.id, f]))
   // Record tab id → that tab's record. Same shape as fileTabOf
   const recordTabOf = new Map(recordTabs.map((r) => [r.id, r]))
   // Browser tab id → that tab. Same shape as fileTabOf
@@ -676,6 +684,27 @@ export function PaneGrid({
             onMouseDown={() => onFocusPane(l.id)}
           >
             {renderRecord(l.activeTabId)}
+          </div>
+        )
+      })}
+      {/* A server file's slot: the record slot's rule, drawn only while active (remote workspace screens design §2.5) */}
+      {paneLeaves.map((l) => {
+        const rect = rects.get(l.id)
+        if (!rect || !serverFileOf.has(l.activeTabId)) return null
+        return (
+          <div
+            key={`rfile-${l.id}`}
+            className="terminal-slot"
+            style={{
+              display: 'flex',
+              left: `${rect.x}%`,
+              width: `${rect.w}%`,
+              top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+              height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+            }}
+            onMouseDown={() => onFocusPane(l.id)}
+          >
+            {renderServerFile(l.id, l.activeTabId, l.id === activePaneId)}
           </div>
         )
       })}
@@ -1045,6 +1074,9 @@ export function PaneGrid({
                 agentSandboxed: isSandboxPartition(b.partition)
               }
             }
+            const sf = ref?.kind === 'rfile' ? serverFileOf.get(tabId) : undefined
+            if (sf)
+              return { tabId, kind: 'file', path: sf.serverPath, title: sf.title, hint: null, dirty: sf.dirty, server: sf.runtimeName }
             const f = ref?.kind === 'file' ? fileTabOf.get(tabId) : undefined
             if (!f) return null
             return {
