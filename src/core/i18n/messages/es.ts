@@ -1010,7 +1010,7 @@ export const es: Catalog = {
   'settings.remote.connect.fail.retry': 'Reintentar',
   'settings.remote.connect.fail.ssh-auth.title': 'Se rechazó el inicio de sesión',
   'settings.remote.connect.fail.ssh-auth.body': 'Solo se inicia sesión con claves; no se piden contraseñas ni códigos de un solo uso. Añade la clave a ssh-agent y vuelve a intentarlo.',
-  'settings.remote.connect.fail.not-installed.title': 'Astera no está en el servidor',
+  'settings.remote.connect.fail.not-installed.title': 'No se encontró la línea de comandos de Astera en el servidor',
   'settings.remote.connect.fail.not-installed.body': 'Instala el paquete Host en el servidor. Si ya está instalado, indica su ubicación en Avanzado.',
   'settings.remote.connect.fail.install': 'Cómo instalar',
   'settings.remote.connect.fail.ssh-forwarding-refused.title': 'El servidor bloquea los túneles SSH',

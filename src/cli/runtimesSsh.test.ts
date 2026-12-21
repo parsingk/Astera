@@ -39,6 +39,8 @@ function server(o: {
   hostKeyAlias?: string
   protocol?: number
   missing?: boolean
+  /** Its `astera` is not the command line (the desktop app's, say): it ends with no JSON. */
+  notCli?: boolean
   checks?: typeof CHECKS
 } = {}) {
   const lines: string[][] = []
@@ -68,6 +70,7 @@ function server(o: {
         return new RemoteError(SSH_REASON_CODE[c.reason], c.message, { reason: c.reason })
       }
       const a = args.join(' ')
+      if (o.notCli) return { code: -1, stdout: '', stderr: 'Missing X server or $DISPLAY\n' }
       if (a === 'version --json') return ok({ cli: '1.5.11', app: null, protocol: o.protocol ?? CLI_PROTOCOL })
       if (a === 'runtime status --json')
         return ok({ enabled, listen: o.listen ?? '127.0.0.1', port: 47831, runtimeId: 'rt_office', fingerprint: FP, host: 'running', checks: o.checks ?? CHECKS })
@@ -285,6 +288,14 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     const r = await add({ ssh: 'build-box' }, deps(server({ missing: true })).d)
     expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_NOT_FOUND', details: { reason: 'not-installed' } } })
     expect((r as { error: { message: string } }).error.message).toContain('--remote-command')
+  })
+  // The real check (12-21): a server with the desktop app's deb has its `astera` on PATH, which is no command line.
+  it("an astera there that gives no answer at the first step is not-installed, with --remote-command as the next step", async () => {
+    const s = server({ notCli: true })
+    const r = await add({ ssh: 'build-box' }, deps(s).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_NOT_FOUND', details: { reason: 'not-installed' } } })
+    expect((r as { error: { message: string } }).error.message).toContain('--remote-command')
+    expect(s.lines).toEqual([['version', '--json']])
   })
   it('another CLI protocol there is refused with the side to update', async () => {
     const r = await add({ ssh: 'build-box' }, deps(server({ protocol: CLI_PROTOCOL + 1 })).d)
