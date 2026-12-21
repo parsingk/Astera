@@ -4697,6 +4697,8 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
   color: var(--text-dim); background: var(--bg-hover, rgba(127, 127, 127, .15));
 }
 .server-explorer .fx-tree { overflow: auto; }
+/* The header is a column: the chip hugs its name instead of stretching across it */
+.panel-header > .server-chip { align-self: flex-start; }
 .git-picker-forget { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; background: none; border: 0; color: var(--text-faint); }
 .git-picker-forget:hover { background: none; color: var(--text); }
 .git-picker-sep { height: 1px; margin: 4px 6px; background: var(--line-soft); }
