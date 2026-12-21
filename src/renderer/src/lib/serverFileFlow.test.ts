@@ -335,4 +335,29 @@ describe('server file flow', () => {
     expect(s2.toasts).toEqual(['workspace.server.overwrite.unreadable{"detail":"not a file"}'])
     expect(s2.buf(id2)).toMatchObject({ content: 'mine', savedContent: 'one' })
   })
+
+  it('closing a project asks once for its unsaved tabs and closes only its tabs', async () => {
+    const s = setup({ confirm: false })
+    const other: RemoteRoot = { ...root, projectId: 'p2', projectName: 'other', path: '/srv/other' }
+    s.src.reply('read', read())
+    s.src.reply('read', read())
+    s.src.reply('read', read())
+    const a = s.flow.open(root, 'a.ts').tab.id
+    const b = s.flow.open(root, 'b.ts').tab.id
+    const c = s.flow.open(other, 'c.ts').tab.id
+    await settle()
+    s.flow.setContent(a, 'x')
+    s.flow.setContent(b, 'y')
+    expect(await s.flow.closeProject(root)).toBeNull()
+    expect(s.confirmClose).toHaveBeenCalledTimes(1)
+    expect(s.flow.getState().tabs.map((t) => t.id)).toEqual([a, b, c])
+    s.confirmClose.mockResolvedValue(true)
+    expect(await s.flow.closeProject(root)).toEqual({ closed: [a, b] })
+    expect(s.confirmClose).toHaveBeenCalledTimes(2)
+    expect(s.flow.getState().tabs.map((t) => t.id)).toEqual([c])
+    expect(Object.keys(s.flow.getState().buffers)).toEqual([c])
+    // nothing unsaved: no question
+    expect(await s.flow.closeProject(other)).toEqual({ closed: [c] })
+    expect(s.confirmClose).toHaveBeenCalledTimes(2)
+  })
 })

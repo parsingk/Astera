@@ -4320,6 +4320,30 @@ export default function App(): React.JSX.Element {
     explorerPinStore.write(root)
     setExplorerPinRemote(root)
   }
+  /** The server explorer's ✕ (review M12): the local ✕ for the server project it shows. The panel closes, that project
+   *  stops being held or pinned, and its file and diff tabs close, asked once when one has unsaved text. Agent session
+   *  tabs (closing one ends work) and this computer's tabs are left alone. */
+  const closeServerExplorer = async (root: RemoteRoot): Promise<void> => {
+    const closed = await serverFlow.closeProject(root)
+    if (closed === null) return
+    for (const id of closed.closed) {
+      editorCacheRef.current.drop(id)
+      dropReveal(id)
+      dropTabFromTree(id)
+    }
+    for (const d of serverDiffTabs) if (sameRoot(d.root, root)) dropTabFromTree(d.id)
+    setServerDiffTabs((prev) => prev.filter((d) => !sameRoot(d.root, root)))
+    setExplorerOpen(false)
+    dropExplorerCheck()
+    if (sameRoot(heldRemote, root)) {
+      writeHeldRemote(null)
+      setHeldRemote(null)
+    }
+    if (sameRoot(explorerPinRemote, root)) {
+      explorerPinStore.clear()
+      setExplorerPinRemote(null)
+    }
+  }
   /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
    *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. 그 폴더를 목록에서 빼는 것(×)도 기다리던 확인을 버린다. */
   const explorerChooseSeqRef = useRef(0)
@@ -7705,7 +7729,7 @@ export default function App(): React.JSX.Element {
                 pickerRequest={explorerPickerRequest}
                 refreshKey={serverRefreshKey}
                 onOpenFile={(rel, o) => openServerFile(explorerServerRoot, rel, undefined, o)}
-                onClose={() => void closeExplorer()}
+                onClose={() => void closeServerExplorer(explorerServerRoot)}
                 onChanges={(c) => {
                   if (sameRoot(explorerServerRoot, workspaceServerRoot)) setWorkspaceServerBranch(c.git?.branch ?? null)
                 }}

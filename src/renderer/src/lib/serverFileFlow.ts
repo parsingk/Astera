@@ -57,6 +57,9 @@ export interface ServerFileFlow {
   setContent(id: string, content: string): void
   /** Closes the tab, asking first when its text was not saved (unless `confirmed`): whether it closed. */
   close(id: string, o?: { confirmed?: boolean }): Promise<boolean>
+  /** Closes every tab of one server project (review M12), asking once when any has unsaved text: the ids closed, or
+   *  null when the person kept them. */
+  closeProject(root: RemoteRoot): Promise<{ closed: string[] } | null>
   /** Writes the tab's text over the revision it was read at: false when text is still unsaved. */
   save(id: string, over?: { expect: string } | { create: true }): Promise<boolean>
   /** One poll or focus read of the open tab. */
@@ -205,6 +208,21 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       set({ ...state, tabs: state.tabs.filter((t) => t.id !== id), buffers: rest })
       saveAgain.delete(id)
       return true
+    },
+    closeProject: async (root) => {
+      deps.flush()
+      const ofProject = (t: ServerFileTab): boolean => t.runtimeId === root.runtimeId && t.projectId === root.projectId
+      const unsaved = state.tabs.some((t) => ofProject(t) && state.buffers[t.id] !== undefined && isServerDirty(state.buffers[t.id]))
+      if (unsaved && !(await deps.confirmClose(undefined))) return null
+      const closed = state.tabs.filter(ofProject).map((t) => t.id)
+      if (closed.length === 0) return { closed }
+      const buffers = { ...state.buffers }
+      for (const id of closed) {
+        delete buffers[id]
+        saveAgain.delete(id)
+      }
+      set({ ...state, tabs: state.tabs.filter((t) => !ofProject(t)), buffers })
+      return { closed }
     },
     save: (id, over) => save(id, over),
     checkActive: async (id) => {
