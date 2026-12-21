@@ -7,6 +7,9 @@ import { knownImageMime } from '../../../core/files/imageMime'
 import type { ServerSource } from './serverSource'
 import type { RemoteRoot } from './workspaceRoot'
 
+/** A failure the preview should not remember (MarkdownPreview's imageFailures): known without a request to the Runtime. */
+const passing = (code: string): Error => Object.assign(new Error(code), { passing: true })
+
 /** Every picture key of one server project starts with this: what a reload or a close drops. */
 export const serverImageKeyPrefix = (root: Pick<RemoteRoot, 'runtimeId' | 'projectId'>): string => `server:${root.runtimeId}:${root.projectId}:`
 
@@ -28,9 +31,10 @@ export function serverImages(
     load: async (abs) => {
       const rel = relOfServerPath(root, abs, platform)
       if (rel === null) throw new Error('OUTSIDE_ROOT')
-      if (linkOf(root.runtimeId).down) throw new Error('OFFLINE')
+      // The link being down passes: the preview does not remember it as a failure, and asks again once the link is back
+      if (linkOf(root.runtimeId).down) throw passing('OFFLINE')
       const a = await source.image(rel)
-      if (!a.ok) throw new Error(a.failure.code)
+      if (!a.ok) throw a.failure.offline ? passing(a.failure.code) : new Error(a.failure.code)
       // The Runtime's word for the type goes through the preview's own allowlist, as a local picture's extension does
       const mime = knownImageMime(a.value.mime)
       if (mime === undefined) throw new Error('UNSUPPORTED_TYPE')

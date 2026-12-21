@@ -100,10 +100,11 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
   const saveAgain = new Set<string>()
   /** Tabs waiting on the conflict choice: a save asked meanwhile is the choice's to make, not a second write. */
   const deciding = new Set<string>()
-  /** One conflict choice on screen at a time: a second tab's waits for the first to be answered. */
+  /** One conflict choice on screen at a time: a second tab's waits for the first to be answered, and is not shown at all
+   *  for a tab closed meanwhile (nothing is written for it then). */
   let asking: Promise<unknown> = Promise.resolve()
-  const askConflict = (name: string): Promise<ConflictChoice> => {
-    const p = asking.then(() => deps.askConflict(name))
+  const askConflict = (id: string, name: string): Promise<ConflictChoice> => {
+    const p = asking.then((): ConflictChoice | Promise<ConflictChoice> => (tabOf(id) ? deps.askConflict(name) : 'cancel'))
     asking = p.catch(() => undefined)
     return p
   }
@@ -168,7 +169,7 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       return false
     }
     deciding.add(id)
-    const choice = await askConflict(tab.title).finally(() => deciding.delete(id))
+    const choice = await askConflict(id, tab.title).finally(() => deciding.delete(id))
     if (choice === 'overwrite') return save(id, overwriteArgs(a.failure))
     if (choice === 'reload') {
       const r = await source.read(tab.rel)

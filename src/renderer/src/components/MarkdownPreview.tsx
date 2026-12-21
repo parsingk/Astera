@@ -188,7 +188,8 @@ const CodeBlock = memo(function CodeBlock({
 const IMAGE_CACHE_MAX = 64
 const imageDataUrlCache = new Map<string, string>()
 /** And a size budget in characters of data URL (deferred ruling, now fixed): 64 pictures of up to 5 MB each could hold
- *  about 430 MB, server pictures sharing the cache with local ones. The oldest go first until both limits hold. */
+ *  about 430 MB, server pictures sharing the cache with local ones. The least recently used go first until both limits
+ *  hold: a picture asked for again moves to the end (cachedImage), so a document over the budget keeps what it shows. */
 const IMAGE_CACHE_MAX_CHARS = 64 * 1024 * 1024
 let imageCacheMaxChars = IMAGE_CACHE_MAX_CHARS
 let imageCacheCharsNow = 0
@@ -208,6 +209,14 @@ function cacheImage(key: string, url: string): void {
     dropCachedImage(oldest)
   }
 }
+/** A cached picture, moved to the newest end when it is there (the Map keeps insertion order). */
+function cachedImage(key: string): string | undefined {
+  const url = imageDataUrlCache.get(key)
+  if (url === undefined) return undefined
+  imageDataUrlCache.delete(key)
+  imageDataUrlCache.set(key, url)
+  return url
+}
 function dropCachedImage(key: string): void {
   const old = imageDataUrlCache.get(key)
   if (old === undefined) return
@@ -216,7 +225,9 @@ function dropCachedImage(key: string): void {
 }
 /** Pictures that could not be had, by key, with when (deferred ruling, now fixed): the preview keys its elements by
  *  position, so an edit above a broken picture remounts it, and each remount asked again, over SSH for a server
- *  picture. A failure is drawn at once and not asked again for IMAGE_FAILURE_MS, or until its key is invalidated. */
+ *  picture. A failure is drawn at once and not asked again for IMAGE_FAILURE_MS, or until its key is invalidated.
+ *  A failure the loader marks `passing` (the link is down, known before any request) is not kept: asking again costs
+ *  nothing, and the picture should come back with the link (final review m4). */
 export const IMAGE_FAILURE_MS = 30_000
 const imageFailures = new Map<string, number>()
 const failedRecently = (key: string): boolean => {
@@ -270,7 +281,7 @@ const imagesInFlight = new Map<string, Promise<string>>()
  *  answer for a key dropped meanwhile (invalidateImagesWhere) is not kept. */
 export function loadPreviewImage(images: PreviewImages, absPath: string): Promise<string> {
   const key = images.key(absPath)
-  const cached = imageDataUrlCache.get(key)
+  const cached = cachedImage(key)
   if (cached !== undefined) return Promise.resolve(cached)
   if (failedRecently(key)) return Promise.reject(new Error('FAILED_RECENTLY'))
   const running = imagesInFlight.get(key)
@@ -287,7 +298,7 @@ export function loadPreviewImage(images: PreviewImages, absPath: string): Promis
     (err: unknown) => {
       if (imagesInFlight.get(key) === p) {
         imagesInFlight.delete(key)
-        imageFailures.set(key, Date.now())
+        if ((err as { passing?: unknown } | null)?.passing !== true) imageFailures.set(key, Date.now())
       }
       throw err
     }
@@ -376,8 +387,9 @@ function LocalImage({
       return
     }
     // invalidateImageCache already deleted the stale entry before bumping reloadTick, so a cache hit
-    // here only happens on a genuine remount (the abs-path-keyed lookup), never right after invalidation.
-    const cached = imageDataUrlCache.get(key)
+    // here only happens on a genuine remount (the abs-path-keyed lookup), never right after invalidation. A hit counts
+    // as a use, so a remounted picture is kept over ones no longer shown.
+    const cached = cachedImage(key)
     if (cached !== undefined) {
       setDataUrl(cached)
       setFailed(false)

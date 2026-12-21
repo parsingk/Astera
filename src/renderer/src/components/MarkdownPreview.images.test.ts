@@ -134,4 +134,32 @@ describe('preview pictures', () => {
     expect(key).toHaveBeenCalledWith('/srv/repo/img/b.png')
     expect(key).not.toHaveBeenCalledWith('/srv/repo/docs/img/a.png')
   })
+  // Final review m4: a failure that cost nothing to find (the link is down, checked before any request) is not remembered,
+  // so the picture comes back as soon as the link does
+  it('a failure the loader marks as passing is not remembered', async () => {
+    let down = true
+    const im = images('server:rt_8:p1:', async () => {
+      if (down) throw Object.assign(new Error('OFFLINE'), { passing: true })
+      return 'data:ok'
+    })
+    await expect(loadPreviewImage(im, '/d.png')).rejects.toThrow()
+    down = false
+    expect(await loadPreviewImage(im, '/d.png')).toBe('data:ok')
+  })
+
+  // Final review m5: eviction went by insertion order, so a document over the budget threw out the pictures it was showing
+  it('a picture asked again is kept over one not asked since', async () => {
+    setImageCacheMaxCharsForTest(100)
+    try {
+      const im = images('server:rt_9:p1:', async (p) => (p === '/c.png' ? 'z'.repeat(40) : 'w'.repeat(40)))
+      await loadPreviewImage(im, '/a.png')
+      await loadPreviewImage(im, '/b.png')
+      await loadPreviewImage(im, '/a.png')
+      await loadPreviewImage(im, '/c.png')
+      await loadPreviewImage(im, '/a.png')
+      expect(im.load.mock.calls.map((c) => c[0])).toEqual(['/a.png', '/b.png', '/c.png'])
+    } finally {
+      setImageCacheMaxCharsForTest(null)
+    }
+  })
 })

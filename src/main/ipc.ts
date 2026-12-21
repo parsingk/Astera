@@ -9283,7 +9283,9 @@ export function registerIpc(
   /** Starts the app again. The installer puts the CLI somewhere new on PATH, and a process that is
    *  already running cannot be told about it — its environment was taken at launch. The Host keeps the
    *  sessions, so this costs nothing but the window. */
-  ipcMain.handle('system.relaunch', () => {
+  ipcMain.handle('system.relaunch', async () => {
+    // Asked first: app.relaunch starts its helper at once, so a quit refused after it would restart the app at the next quit
+    if (!(await quitGuard.confirm())) return
     app.relaunch()
     app.quit()
   })
@@ -9321,6 +9323,7 @@ export function registerIpc(
   ipcMain.on('app.quit', () => app.quit())
   // How many open files are not saved, this computer's and a server's: what the quit guard asks about
   ipcMain.on('app.unsaved', (_e, n: unknown) => quitGuard.setUnsaved(typeof n === 'number' ? n : 0))
+  ipcMain.on('app.editing', (_e, busy: unknown) => quitGuard.setEditing(busy === true))
   // Quit *and* end what the Host is keeping. The tray's "Quit and end sessions" and the Linux close
   // confirmation's checkbox both land here (design §6). Retire first: `will-quit` skips every pty the
   // Host owns, by design, so this is the one path that reaches them. Awaited, and a failure is not

@@ -9,8 +9,16 @@
  * `again` does that quit once more. A path that can wait (an install, ending the Host's sessions) awaits `confirm`.
  *
  * One answer covers one quit: a quit passes before-quit, a window close and an install's own before-quit in a few
- * seconds, and none of them asks again. It lasts AGREED_MS, so a quit that never happened (an install refused) does not
- * carry the agreement to the next one. A question that fails to show keeps the app: losing files is the worse mistake.
+ * seconds, and none of them asks again. It lasts AGREED_MS, and ends sooner when something new is left unsaved (more
+ * files, or typing again), so a quit that never happened (an install refused) does not carry the agreement over to edits
+ * nobody was asked about. A question that fails to show keeps the app: losing files is the worse mistake.
+ *
+ * Typed text reaches the renderer's buffers up to a second late (editCoalescer.ts), so while an editor holds text back
+ * (`setEditing`) there is something unsaved even when the count says 0.
+ *
+ * When a path that waits (`confirm`: an install, ending the Host's sessions, a relaunch) shares the question with a
+ * stopped event, a yes is that path's to act on: the event is not done again, or it would quit before the install or the
+ * retire it is waiting for.
  *
  * `held` is true while the latest stop is in force: the other before-quit listeners (leaving.ts, the Host's replacement
  * rule, the Slack and log cleanup) stand aside then, so a stopped quit leaves the app as it was.
@@ -20,6 +28,8 @@ export const AGREED_MS = 30_000
 export type QuitGuard = {
   /** How many open files are not saved, as the renderer last said */
   setUnsaved(n: number): void
+  /** Whether an editor holds typed text back, as the renderer last said */
+  setEditing(busy: boolean): void
   /** How to ask: resolves true to quit. Until it is set (before the window exists) nothing is stopped. */
   setAsk(ask: (count: number) => Promise<boolean>): void
   /** For an event answered now: true lets it through; false stops it, the question is up, and `again` runs if the
@@ -33,28 +43,44 @@ export type QuitGuard = {
 
 export function createQuitGuard(now: () => number = Date.now): QuitGuard {
   let unsaved = 0
+  let editing = false
   let ask: ((count: number) => Promise<boolean>) | null = null
   let agreedAt: number | null = null
   let stopped = false
-  /** The question on screen: a second quit while it is open waits for the same answer instead of asking again */
-  let question: Promise<boolean> | null = null
-  const free = (): boolean => unsaved === 0 || ask === null || (agreedAt !== null && now() - agreedAt < AGREED_MS)
-  const askOnce = (asker: (count: number) => Promise<boolean>): Promise<boolean> => {
+  /** The question on screen: a second quit while it is open waits for the same answer instead of asking again. `waited`
+   *  says a path that acts on its own yes (`confirm`) is among those waiting. */
+  let question: { answer: Promise<boolean>; waited: boolean } | null = null
+  const nothing = (): boolean => unsaved === 0 && !editing
+  const free = (): boolean => nothing() || ask === null || (agreedAt !== null && now() - agreedAt < AGREED_MS)
+  const askOnce = (asker: (count: number) => Promise<boolean>): { answer: Promise<boolean>; waited: boolean } => {
     if (question) return question
-    const q: Promise<boolean> = asker(unsaved).then(
-      (yes) => yes === true,
-      () => false
-    )
-    question = q.then((yes) => {
-      question = null
-      agreedAt = yes ? now() : null
-      return yes
-    })
-    return question
+    const open = {
+      answer: asker(Math.max(unsaved, 1)).then(
+        (yes) => {
+          question = null
+          agreedAt = yes === true ? now() : null
+          return yes === true
+        },
+        () => {
+          question = null
+          agreedAt = null
+          return false
+        }
+      ),
+      waited: false
+    }
+    question = open
+    return open
   }
   return {
     setUnsaved(n) {
-      unsaved = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+      const next = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+      if (next > unsaved) agreedAt = null
+      unsaved = next
+    },
+    setEditing(busy) {
+      if (busy && !editing) agreedAt = null
+      editing = busy
     },
     setAsk(a) {
       ask = a
@@ -63,14 +89,17 @@ export function createQuitGuard(now: () => number = Date.now): QuitGuard {
       stopped = false
       if (free() || ask === null) return true
       stopped = true
-      void askOnce(ask).then((yes) => {
-        if (yes) again()
+      const open = askOnce(ask)
+      void open.answer.then((yes) => {
+        if (yes && !open.waited) again()
       })
       return false
     },
     confirm() {
       if (free() || ask === null) return Promise.resolve(true)
-      return askOnce(ask)
+      const open = askOnce(ask)
+      open.waited = true
+      return open.answer
     },
     held: () => stopped
   }

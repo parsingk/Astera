@@ -309,6 +309,33 @@ describe('server file flow', () => {
     expect(await pb).toBe(false)
   })
 
+  // Final review m6: the second tab's question waited behind the first and then opened for a tab already closed
+  it('a queued conflict choice for a tab closed meanwhile is never shown', async () => {
+    const s = setup()
+    const a = await opened(s)
+    s.src.reply('read', read())
+    const b = s.flow.open(root, 'src/b.ts').tab.id
+    await settle()
+    const asked: string[] = []
+    const answers: Array<(c: ConflictChoice) => void> = []
+    s.deps.askConflict = (name) => {
+      asked.push(name)
+      return new Promise((r) => answers.push(r))
+    }
+    s.flow.setContent(a, 'mine a')
+    s.flow.setContent(b, 'mine b')
+    s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+    s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+    const pa = s.flow.save(a)
+    const pb = s.flow.save(b)
+    await settle()
+    expect(await s.flow.close(b, { confirmed: true })).toBe(true)
+    answers[0]('cancel')
+    expect(await pa).toBe(false)
+    expect(await pb).toBe(false)
+    expect(asked).toEqual(['a.ts'])
+  })
+
   it('closing a tab or its project forgets its save count', () => {
     const src = readFileSync(join(__dirname, 'serverFileFlow.ts'), 'utf8')
     expect(src.match(/writes\.delete\(id\)/g)).toHaveLength(2)

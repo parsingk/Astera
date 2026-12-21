@@ -12,9 +12,23 @@ describe('the unsaved count the quit guard asks about', () => {
     expect(app).toMatch(
       /const unsavedCount =\s*dirtyIds\.size \+ serverFileTabs\.filter\(\(f\) => serverBuffers\[f\.id\] !== undefined && isServerDirty\(serverBuffers\[f\.id\]\)\)\.length/
     )
-    expect(app).toMatch(/useEffect\(\(\) => \{\s*window\.api\.app\.setUnsaved\(unsavedCount\)\s*\}, \[unsavedCount\]\)/)
+    // the count first, then whether an editor still holds text back: "no longer editing" never reaches main before the count
+    // that includes what was typed
+    expect(app).toMatch(
+      /useEffect\(\(\) => \{\s*window\.api\.app\.setUnsaved\(unsavedCount\)\s*window\.api\.app\.setEditing\(editsPending\)\s*\}, \[unsavedCount, editsPending\]\)/
+    )
   })
   it('the preload sends it to main on its own channel', () => {
     expect(preload).toContain("setUnsaved: (n: number) => ipcRenderer.send('app.unsaved', n)")
+    expect(preload).toContain("setEditing: (busy: boolean) => ipcRenderer.send('app.editing', busy)")
+  })
+  // Final review m3: typed text reaches the buffers up to a second late; while an editor holds some back, main hears it
+  it('says at once when an editor holds typed text back', () => {
+    expect(app).toContain('const [editsPending, setEditsPending] = useState(false)')
+    expect(app).toMatch(/useEffect\(\(\) => watchPendingEdits\(setEditsPending\), \[\]\)/)
+  })
+  // Final review m8: a slash link resolves from the project root only for a file inside that project
+  it("a local file outside its tab's project resolves a slash link from its own folder", () => {
+    expect(app).toContain('rootPath={isUnder(f.projectRoot, f.path) ? f.projectRoot : undefined}')
   })
 })

@@ -64,6 +64,16 @@ describe('offerCopyInstall', () => {
     expect(f.calls).toEqual(['confirm'])
   })
 
+  // The person kept their unsaved files when asked (main/quitGuard.ts): nothing to report, and no quit
+  it('keeps running quietly when the person keeps their unsaved files', async () => {
+    const f = fakes({ installCopy: async () => ({ ok: false, cancelled: true }) })
+    await offerCopyInstall(f.deps)
+    f.infos[0].onClick?.()
+    await settle()
+    expect(f.errors).toEqual([])
+    expect(f.calls).toEqual(['confirm'])
+  })
+
   it('treats a failed question to main as no copy', async () => {
     const f = fakes({ copyLocation: () => Promise.reject(new Error('No handler registered')) })
     await offerCopyInstall(f.deps)

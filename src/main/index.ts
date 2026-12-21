@@ -388,7 +388,10 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   })
   const indexFileUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html')).toString()
   // A renderer that died took its unsaved files with it: the quit guard has nothing left to ask about
-  win.webContents.on('render-process-gone', () => quitGuard.setUnsaved(0))
+  win.webContents.on('render-process-gone', () => {
+    quitGuard.setUnsaved(0)
+    quitGuard.setEditing(false)
+  })
   win.webContents.on('will-navigate', (e, url) => {
     // a reload of the app's own document (dev server or the production file://) — let it through
     if (isOwnDocument(url, process.env['ELECTRON_RENDERER_URL'], indexFileUrl)) return
@@ -1461,7 +1464,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:copyLocation', () => runningCopy)
   // Installs the copy and arranges the relaunch from /Applications; the renderer then quits, as on the manual install
   // path, and the relaunch happens when this process has exited (so the single-instance lock is free by then).
-  ipcMain.handle('update:installCopy', async (): Promise<{ ok: true } | { ok: false; message: string }> => {
+  ipcMain.handle('update:installCopy', async (): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }> => {
     const ulog = lineLog(path.join(app.getPath('userData'), 'updater.log'))
     if (runningCopy === null) return { ok: false, message: 'not running from a manual-install copy' }
     try {
@@ -1473,6 +1476,9 @@ app.whenReady().then(async () => {
           run: async (file, args) => void (await promisify(execFile)(file, args))
         }
       })
+      // The renderer quits next: asked here, before the relaunch is arranged (it starts its helper at once), and the
+      // agreement then covers that quit. Kept, the copy stays installed and this app goes on running.
+      if (!(await quitGuard.confirm())) return { ok: false, cancelled: true }
       app.relaunch({ execPath: path.join(installed, 'Contents', 'MacOS', path.basename(app.getPath('exe'))) })
       ulog(`manual-install copy installed: ${runningCopy} -> ${installed}`)
       return { ok: true }

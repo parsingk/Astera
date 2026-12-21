@@ -549,7 +549,8 @@ const api = {
     install: () => ipcRenderer.invoke('update:install'),
     /** The manual-install copy in the update cache this app runs from, or null (main: manualInstallCopyOf). */
     copyLocation: (): Promise<string | null> => ipcRenderer.invoke('update:copyLocation'),
-    installCopy: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('update:installCopy')
+    installCopy: (): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }> =>
+      ipcRenderer.invoke('update:installCopy')
   },
   rolling: {
     forceRoll: invoke('rolling.forceRoll'),
@@ -560,7 +561,9 @@ const api = {
     quit: () => ipcRenderer.send('app.quit'),
     quitEndingSessions: () => ipcRenderer.send('app.quitEndingSessions'),
     // How many open files are not saved, this computer's and a server's: main asks about them before it quits (quitGuard.ts)
-    setUnsaved: (n: number) => ipcRenderer.send('app.unsaved', n)
+    setUnsaved: (n: number) => ipcRenderer.send('app.unsaved', n),
+    // Whether an editor still holds typed text back: counted as unsaved until its text reaches the buffers
+    setEditing: (busy: boolean) => ipcRenderer.send('app.editing', busy)
   },
   keys: {
     get: invoke('keys.get'),

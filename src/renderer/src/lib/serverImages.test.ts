@@ -48,4 +48,12 @@ describe('server pictures', () => {
     const odd = setup({ ok: true, value: { mime: 'IMAGE/PNG', size: 2, base64: 'AA' } })
     expect(await odd.images.load('/srv/repo/a.png')).toBe('data:image/png;base64,AA')
   })
+  it('an answer the link is down for is marked as passing, so the preview asks again once the link is back', async () => {
+    const down = setup({ ok: true, value: { mime: 'image/png', size: 2, base64: 'AA' } }, true)
+    await expect(down.images.load('/srv/repo/a.png')).rejects.toMatchObject({ passing: true })
+    const off = setup(failure(0, 'OFFLINE', true))
+    await expect(off.images.load('/srv/repo/a.png')).rejects.toMatchObject({ passing: true })
+    const old = setup(failure(501, 'RUNTIME_CAPABILITY_MISSING'))
+    await expect(old.images.load('/srv/repo/a.png')).rejects.not.toMatchObject({ passing: true })
+  })
 })

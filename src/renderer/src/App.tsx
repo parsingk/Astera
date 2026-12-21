@@ -23,7 +23,7 @@ import type { EditorState, StateEffect } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { EditorStateCache } from './lib/editorStateCache'
 import { createSessionSizeReporters, mirrorsFromList, newlyOpened, openSessionIds, placeAppTabs, removeAppTab, type Mirrors } from './lib/workspaceMirror'
-import { flushPendingEdits } from './lib/editCoalescer'
+import { flushPendingEdits, watchPendingEdits } from './lib/editCoalescer'
 import { writeThrough } from './lib/writeThrough'
 import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
@@ -3788,12 +3788,17 @@ export default function App(): React.JSX.Element {
   const dirtyIds = new Set(
     fileTabs.filter((t) => { const b = fileBuffers[t.id]; return b && !b.readOnly && b.content !== b.savedContent }).map((t) => t.id)
   )
-  // What main asks about before the app quits (main/quitGuard.ts): this computer's files and a server's, not saved
+  // What main asks about before the app quits (main/quitGuard.ts): this computer's files and a server's, not saved, and
+  // whether an editor still holds typed text back (it reaches the buffers up to a second late: final review m3). Both go
+  // after the same render, the count first, so "no longer editing" never reaches main ahead of the count it ended in.
   const unsavedCount =
     dirtyIds.size + serverFileTabs.filter((f) => serverBuffers[f.id] !== undefined && isServerDirty(serverBuffers[f.id])).length
+  const [editsPending, setEditsPending] = useState(false)
+  useEffect(() => watchPendingEdits(setEditsPending), [])
   useEffect(() => {
     window.api.app.setUnsaved(unsavedCount)
-  }, [unsavedCount])
+    window.api.app.setEditing(editsPending)
+  }, [unsavedCount, editsPending])
 
   // Project Run/Stop: run configurations, the active run, the list of all active runs, and whether the panel is open
   const [runConfigs, setRunConfigs] = useState<RunConfig[]>([])
@@ -5206,7 +5211,7 @@ export default function App(): React.JSX.Element {
             onModeChange={(mode) => setMdMode(f.id, mode)}
             text={buf.content}
             docPath={f.path}
-            rootPath={f.projectRoot}
+            rootPath={isUnder(f.projectRoot, f.path) ? f.projectRoot : undefined}
             onOpenFile={openProjectFile}
             onSave={() => saveFile(f.id)}
             editor={editor}

@@ -2459,7 +2459,8 @@ export interface UpdateApi {
   /** The manual-install copy in the update cache this app runs from, or null (src/main/manualInstall.ts). */
   copyLocation(): Promise<string | null>
   /** Installs that copy into /Applications and arranges the relaunch from there; the caller then quits. */
-  installCopy(): Promise<{ ok: true } | { ok: false; message: string }>
+  /** `cancelled`: the person kept their unsaved files when asked, and nothing was arranged */
+  installCopy(): Promise<{ ok: true } | { ok: false; message: string } | { ok: false; cancelled: true }>
 }
 
 /** The rolling coordinators' renderer surface. `forceRoll` is development only — packaged builds do not
@@ -2505,6 +2506,8 @@ export interface AppControlApi {
   /** How many open files are not saved, this computer's and a server's. Main asks about them before the app quits
    *  (main/quitGuard.ts); 0 asks nothing. */
   setUnsaved(n: number): void
+  /** Whether an editor still holds typed text back; main counts that as at least one unsaved file. */
+  setEditing(busy: boolean): void
 }
 
 /**

@@ -19,6 +19,25 @@ export interface EditCoalescer {
 }
 
 const pending = new Set<EditCoalescer>()
+/** Who hears whether any editor holds text back (final review m3): main counts it as unsaved for the quit question. */
+const pendingWatchers = new Set<(busy: boolean) => void>()
+const hold = (c: EditCoalescer): void => {
+  const was = pending.size > 0
+  pending.add(c)
+  if (!was) for (const w of [...pendingWatchers]) w(true)
+}
+const release = (c: EditCoalescer): boolean => {
+  if (!pending.delete(c)) return false
+  if (pending.size === 0) for (const w of [...pendingWatchers]) w(false)
+  return true
+}
+
+/** Calls `onChange(true)` when an editor starts holding typed text back and `onChange(false)` when none does any more.
+ *  Returns the way to stop. */
+export function watchPendingEdits(onChange: (busy: boolean) => void): () => void {
+  pendingWatchers.add(onChange)
+  return () => void pendingWatchers.delete(onChange)
+}
 
 /** Sends every editor's pending text now. */
 export function flushPendingEdits(): void {
@@ -34,7 +53,7 @@ export function createEditCoalescer(o: { read: () => string; send: (text: string
     changed: () => {
       if (disposed) return
       if (!pending.has(self)) since = Date.now()
-      pending.add(self)
+      hold(self)
       if (timer !== null) clearTimeout(timer)
       const wait = Math.min(o.delayMs ?? EDIT_COALESCE_MS, Math.max(0, since + EDIT_MAX_WAIT_MS - Date.now()))
       timer = setTimeout(() => self.flush(), wait)
@@ -42,14 +61,14 @@ export function createEditCoalescer(o: { read: () => string; send: (text: string
     flush: () => {
       if (timer !== null) clearTimeout(timer)
       timer = null
-      if (!pending.delete(self) || disposed) return
+      if (!release(self) || disposed) return
       o.send(o.read())
     },
     dispose: () => {
       disposed = true
       if (timer !== null) clearTimeout(timer)
       timer = null
-      pending.delete(self)
+      release(self)
     }
   }
   return self
