@@ -144,6 +144,22 @@ jobs:
           npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/e2e.json"
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/e2e.json" "$E2E_EXPECT"
 
+      # Pairing with and reaching a Runtime through a real sshd (docs/remote-runtime.md, Connect over SSH). The test runs a
+      # user-level sshd on 127.0.0.1 and an ssh-agent of its own, with this build's CLI on both sides in profiles of its
+      # own; gated on ASTERA_SSH_E2E=1, so `npm test` skips it, and the JSON report must show all five passed.
+      - name: SSH Runtime e2e (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          ASTERA_SSH_E2E: '1'
+          E2E_FILE: src/cli/sshRuntime.e2e.test.ts
+          E2E_EXPECT: '5'
+        run: |
+          sudo apt-get install -y --no-install-recommends openssh-server openssh-client
+          npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ssh-e2e.json"
+          node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/ssh-e2e.json" "$E2E_EXPECT"
+
   # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on three OS, in this
   # commit's build and in the release its minimum names (plugin-compat.yml). Only in a run started by hand, never on a
   # pull request or a push to main, and not one of develop's required checks: before a release its tag cells fail by
