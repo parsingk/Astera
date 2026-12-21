@@ -61,6 +61,8 @@ export async function writeRemoteSettings(profileDir: string, patch: Partial<Rem
   if (why) throw new Error(why)
   const file = path.join(profileDir, FILE)
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+  // A profile never started has no folder yet: `runtime stop` there still says Remote is off
+  await fs.mkdir(profileDir, { recursive: true })
   await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   await fs.rename(tmp, file)
   return next

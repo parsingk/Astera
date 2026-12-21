@@ -21,6 +21,11 @@ describe('remote-runtime.json (remote runtime design §2.9, §4.6)', () => {
     expect(await readRemoteSettings(profile)).toEqual({ enabled: true, listen: '100.64.0.5', port: 50000 })
     expect((await fs.readdir(profile)).sort()).toEqual(['remote-runtime.json'])
   })
+  it('writing the settings into a profile folder that does not exist yet makes the folder', async () => {
+    const fresh = path.join(profile, 'new', 'profile')
+    expect((await writeRemoteSettings(fresh, { enabled: false })).enabled).toBe(false)
+    expect((await readRemoteSettings(fresh)).enabled).toBe(false)
+  })
   it('refuses a broken file by name rather than reading it as off', async () => {
     await fs.writeFile(path.join(profile, 'remote-runtime.json'), '{not json')
     await expect(readRemoteSettings(profile)).rejects.toMatchObject({ code: 'REMOTE_SETTINGS_UNREADABLE' })
