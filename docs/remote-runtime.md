@@ -41,9 +41,9 @@ Notifications for a Job on a Runtime follow the Runtime machine's own Slack sett
 ## Where it runs
 
 The Runtime is a machine with Astera installed: Windows, macOS, or Linux from the `.deb`. A Linux server with no desktop
-runs a Runtime from its shell, but the app is still what turns Astera's command line on (Settings › CLI), so it needs a
-desktop session once for that step. Everything after it works over SSH: accounts, settings, starting and pairing, and
-cleaning up (see [Set up a Runtime with no desktop](#set-up-a-runtime-with-no-desktop)). Once set up, the OS recipes
+installs the Host package instead: Astera's command line and Host with their own Node, and no app (see [Install on a
+server with no desktop](#install-on-a-server-with-no-desktop)). Everything then works over SSH: accounts, settings,
+starting and pairing, and cleaning up (see [Set up a Runtime with no desktop](#set-up-a-runtime-with-no-desktop)). Once set up, the OS recipes
 below keep it running across reboots without anyone logged in on Linux, and from your login on Windows and macOS. Any of
 the three can be a controller.
 
@@ -57,7 +57,7 @@ to accept connections on (this machine's LAN or Tailscale addresses, or this com
 offered) and turn it on. Once it is on, the same place makes a pairing string (read-only or full control, with a name;
 it shows the time left and a copy button), lists the paired controllers with an Unpair button each, and turns it off.
 
-Or from a shell, with Astera's command line turned on (Settings › CLI):
+Or from a shell, with Astera's command line turned on (Settings › CLI; the Host package has it on `PATH` already):
 
 ```text
 astera runtime start --listen 100.64.0.5     listen on that address (default 127.0.0.1, port 47831)
@@ -76,6 +76,56 @@ Runtime.
 
 **Accounts.** The Claude and Codex accounts a Runtime uses are signed in on the Runtime machine, in the Astera app or with `astera accounts add` on its shell, once.
 A controller picks among them; no credential ever travels to or from the controller.
+
+## Install on a server with no desktop
+
+A Linux server with no desktop (x64, with glibc 2.35 or later: Ubuntu 22.04 or later, Debian 12) runs the Host
+package: Astera's command line and Host with their own Node, without the app. Each release carries it two ways, with a
+`SHA256SUMS` file:
+
+- `astera-host_<version>_amd64.deb` installs to `/opt/astera-host`, puts `astera` on `PATH` as `/usr/bin/astera`, and
+  adds the systemd user unit `astera-runtime`. It starts nothing.
+- `astera-host-<version>-linux-x64.tar.gz` unpacks anywhere, for a machine without apt or a person without sudo.
+
+It is for a machine without the app. On one with the app, turn its command line on instead (Settings › CLI). The Host
+package has no Desk.
+
+Check the download in the folder that holds it and `SHA256SUMS`:
+
+```text
+sha256sum -c --ignore-missing SHA256SUMS
+gpg --verify SHA256SUMS.asc SHA256SUMS
+```
+
+`SHA256SUMS.asc` is the release's signature of `SHA256SUMS`, made with the key in this repository at
+`docs/keys/astera-linux-signing.asc` (`gpg --import` it once). Until a release carries `SHA256SUMS.asc`, the checksum is
+the check.
+
+Install the deb:
+
+```text
+sudo apt install ./astera-host_<version>_amd64.deb
+```
+
+It recommends `git`, `bubblewrap`, `socat` and `ripgrep`: git for projects and Runs, the other three for a sandboxed
+Claude Task's checks. apt adds them unless recommends are off. Or unpack the tarball and link its command:
+
+```text
+mkdir -p ~/.local/opt ~/.local/bin
+tar -xzf astera-host-<version>-linux-x64.tar.gz -C ~/.local/opt
+ln -s ~/.local/opt/astera-host-<version>-linux-x64/bin/astera ~/.local/bin/astera
+```
+
+Then ask what is still missing: `astera runtime status --human`. Its checks say whether the terminal module loads, the
+settings, the accounts and their folders, whether `claude`, `codex` and `git` are where the Runtime looks for them,
+the service, the sandbox, and whether the running Host is this install's version. Each `warn` and `fail` comes with the
+line that fixes it, and `--json` gives them as `checks`. Then set it up as below, and keep it running with the [Linux
+recipe](#linux).
+
+**Upgrading.** Stop the service (`systemctl --user stop astera-runtime`) and the Host (`astera host stop`), then install
+the newer deb, or unpack the newer tarball and point the link at it, and start it again (`systemctl --user start
+astera-runtime`, or `astera runtime start`). A Host left running keeps the old version until it stops, and `astera runtime
+status` warns that the running Host is of another version.
 
 ## Set up a Runtime with no desktop
 
@@ -448,7 +498,11 @@ This recipe has not been measured on a Mac yet; the Windows and Linux ones have.
 
 ### Linux
 
-A systemd user unit, `~/.config/systemd/user/astera-runtime.service`:
+The Host package's deb installs this unit at `/usr/lib/systemd/user/astera-runtime.service`, running `/usr/bin/astera
+runtime serve`: give its `PATH` the folders of `claude` and `codex` with `systemctl --user edit astera-runtime` (an
+`[Service]` section with its own `Environment=PATH=...` line), then enable it as below. The tarball carries it as
+`share/systemd/astera-runtime.service`, to copy into `~/.config/systemd/user/`. Otherwise, a systemd user unit,
+`~/.config/systemd/user/astera-runtime.service`:
 
 ```ini
 [Unit]
@@ -575,6 +629,9 @@ list the newest Jobs or runs on that Runtime before trying again.
 - **`RUNTIME_AUTH_FAILED`.** The Runtime revoked this controller, or its profile lost the pairing. Pair again.
 - **A pairing string is refused.** It works once, for 10 minutes, and five wrong tries burn it. Run
   `astera runtime pair` again, with `--full-control` if this controller is to change things there.
+- **Something is missing on a new Runtime.** `astera runtime status` there lists its checks, each `warn` and `fail` with
+  the line that fixes it: the terminal module, settings, accounts, where `claude`, `codex` and `git` are looked up, the
+  service, the sandbox, and the running Host's version.
 - **The Runtime does not come back after a reboot.** Check the OS recipe: the task, LaunchAgent or unit exists and
   runs `astera runtime serve`, and Remote is on (`astera runtime status`).
 - **Sessions or workers fail to start on the Runtime.** Sign the Runtime's accounts in there, in the Astera app or with

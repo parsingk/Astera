@@ -24,8 +24,8 @@ describe('docs/remote-runtime.md', () => {
     ['the crash promise', /crashed Host is back at once[^.]*astera runtime serve/],
     ['the skipped-schedule rule', /schedule time that passes while the Host is down is skipped, not fired late/],
     ['the Slack sentence', /follow the Runtime machine's own Slack settings/],
-    // Headless runtime design §7: a server with no desktop no longer waits for v1.1; the app is needed once, for the command line
-    ['the Linux support sentence', /Linux from the `\.deb`\. A Linux server with no desktop[^.]*command line/],
+    // Host package design §5: a server with no desktop installs the Host package, and never needs the app
+    ['the Linux support sentence', /Linux from the `\.deb`\. A Linux server with no desktop\s+installs the Host package/],
     ['pairing', /[Pp]air with the string the Runtime prints/],
     ['accounts', /signed in on the Runtime machine, in the Astera app or with `astera accounts add`/],
     ['MCP HTTP lan', /`lan`[^.]*not a secure (?:remote path|way)/],
@@ -46,6 +46,21 @@ describe('docs/remote-runtime.md', () => {
   ]
   for (const [what, re] of says) it(`says ${what}`, () => expect(doc).toMatch(re))
   it('no longer says a server with no desktop waits for v1.1', () => expect(doc).not.toMatch(/v1\.1/))
+  it('no longer says a server with no desktop needs a desktop session once', () => expect(doc).not.toMatch(/desktop\s+session\s+once/))
+
+  // Host package design §5: installing the Host package, checking it, and upgrading it, in its own section
+  const install = '## Install on a server with no desktop'
+  const installSays: Array<[string, RegExp]> = [
+    ['the checksum check', /sha256sum -c[^\n]*SHA256SUMS/],
+    ['the signature check', /gpg --verify SHA256SUMS\.asc SHA256SUMS/],
+    ['the deb install', /apt install \.\/astera-host_/],
+    ['the tarball and its link', /tar -xzf astera-host-[\s\S]{0,300}~\/\.local\/bin\/astera/],
+    ['what to read next', /astera runtime status/],
+    ['the upgrade order', /[Uu]pgrad[\s\S]{0,300}astera host stop[\s\S]{0,300}(?:install|unpack)/]
+  ]
+  for (const [what, re] of installSays) it(`says ${what}, under ${install.slice(3)}`, () => expect(section(doc, install)).toMatch(re))
+  it('the Linux recipe names the unit the deb installs', () => expect(section(doc, '### Linux')).toMatch(/\/usr\/lib\/systemd\/user\/astera-runtime\.service/))
+  it('troubleshooting points at the status checks', () => expect(section(doc, '## Troubleshooting')).toMatch(/`astera runtime status`[^.]*checks/))
 
   // Headless runtime design §7: what a person does on a Runtime where the app never runs, in its own section
   const headless = '## Set up a Runtime with no desktop'
@@ -98,6 +113,19 @@ describe('docs/remote-runtime.md', () => {
 })
 
 // Final review F9: `ping` exits as `get` does, for the link failures a retry does not mend
+describe('docs/cli.md: runtime status checks (Host package design §5)', () => {
+  const cli = read('docs/cli.md')
+  it('says what install and checks hold, with the eight ids in order, and that status still exits 0', () => {
+    const at = cli.indexOf('`runtime status` also answers `install`')
+    expect(at).toBeGreaterThan(0)
+    const para = cli.slice(at, at + 1500)
+    expect(para).toMatch(/`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`desk`/)
+    expect(para).toMatch(/exits 0/)
+  })
+  it('the Install section sends a server with no desktop to the Host package', () =>
+    expect(cli.slice(cli.indexOf('## Install'), cli.indexOf('### Uninstall'))).toMatch(/Host package[\s\S]{0,200}install-on-a-server-with-no-desktop/))
+})
+
 describe('runtimes ping exit', () => {
   it('docs/cli.md says it, with the three codes', () =>
     expect(read('docs/cli.md')).toMatch(

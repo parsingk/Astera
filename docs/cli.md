@@ -42,6 +42,9 @@ astera version
 Sessions that Astera itself starts already have the command on their `PATH`. The install button is
 for shells the app did not start.
 
+On a Linux server with no desktop, where the app does not run, install the Host package instead: it puts `astera` on
+`PATH` with its own Node ([remote-runtime.md](remote-runtime.md#install-on-a-server-with-no-desktop)).
+
 ### Uninstall
 
 Once the command is installed, the same panel has an **Uninstall** button. It removes only the files
@@ -619,6 +622,17 @@ app is running on (6), since the app owns these files then, and when the profile
 `accounts add` without `--config-dir` uses the provider's own folder (`~/.claude`, `~/.codex`) and refuses a folder that
 another account already has. Setting `skip` adds a `note`: a Claude account that has never accepted Claude's consent for
 skipping permissions stops at it.
+
+`runtime status` also answers `install` and `checks`. `install` says what runs this CLI: `kind` (`host-package` for the
+Linux Host package, `app`, or `source`), `version`, `node` and `arch`. `checks` is what a new server still needs, in
+this order, each `{ id, status, message, fix? }` with `status` `ok`, `warn`, `fail` or `skipped`: `terminal` (node-pty
+loads), `settings` (the file, the permission mode and Job Continuity), `accounts` (at least one, each folder there and
+owner-only), `agents` (`claude`, `codex` and `git` on the PATH the Runtime uses: the installed `astera-runtime` unit's,
+else the running Host's, else the shell's), `service` (the unit installed, enabled, running, and lingering), `sandbox`
+(bubblewrap there and user namespaces not restricted, on Linux), `version` (the running Host is this install's) and
+`desk`. A `warn` or `fail` carries `fix`, the line that mends it. `--human` prints a line per check after the Runtime's
+own lines. Status still exits 0 whatever the checks say: a script reads `checks`. Never a credential: `accounts` reads
+each folder's mode, not what is in it.
 
 `ping` exits 0 whether the Runtime answers or not, and `answers` says which, with the code when it does not. When the
 Runtime no longer accepts this pairing, a different computer answers at that address, or the two Astera versions
