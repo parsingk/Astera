@@ -5,8 +5,8 @@ import path from 'node:path'
 import { RemoteError } from '../core/remote/client'
 import { sshKnownHostsFile, type SshTarget } from '../core/remote/link'
 import { parsePairing } from '../core/remote/pairing'
-import { destinationError, knownHostsLine, parseKeyscan, type ScannedKey, type SshConfig } from '../core/remote/sshRoute'
-import { defaultSshRunner, keyscan, runOverSsh, sshConfigOf, type SshRunner } from '../core/remote/sshTransport'
+import { destinationError, knownHostsLine, type ScannedKey, type SshConfig } from '../core/remote/sshRoute'
+import { defaultSshRunner, runOverSsh, scanHostKeys, sshConfigOf, type SshRunner } from '../core/remote/sshTransport'
 import { CLI_ERROR_CODES, CLI_PROTOCOL, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
 import type { SshRoute } from '../core/runtimes/registry'
 import { openSecretStore } from '../core/secrets/secretStore'
@@ -20,7 +20,7 @@ export interface SshPairDeps {
   config(destination: string): Promise<SshConfig | RemoteError>
   /** The server's program with these arguments (sshTransport.ts `runOverSsh`). */
   run(t: SshTarget, args: readonly string[], o: { timeoutMs: number }): Promise<Ran | RemoteError>
-  /** The server's host keys, read with ssh-keyscan. */
+  /** The server's host keys, read with ssh-keyscan, or with ssh when that reads none (sshTransport.ts `scanHostKeys`). */
   scan(cfg: SshConfig, timeoutMs: number): Promise<ScannedKey[] | RemoteError>
   /** Writes one confirmed key to Astera's own known_hosts, in this profile's `runtimes` store. */
   pin(profileDir: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void>
@@ -29,10 +29,7 @@ export interface SshPairDeps {
 export const sshPairDeps = (r: SshRunner = defaultSshRunner): SshPairDeps => ({
   config: (destination) => sshConfigOf(r, destination),
   run: (t, args, o) => runOverSsh(r, t, args, o),
-  scan: async (cfg, ms) => {
-    const out = await keyscan(r, cfg.hostname, cfg.port, ms)
-    return out instanceof RemoteError ? out : parseKeyscan(out)
-  },
+  scan: (cfg, ms) => scanHostKeys(r, cfg, ms),
   pin: pinHostKey
 })
 
@@ -236,8 +233,8 @@ async function confirmHostKey(
     )
   const keys = await c.ssh.scan(cfg, c.ms)
   if (keys instanceof RemoteError)
-    return failure(code, `${destination}'s SSH host key is not known here, and reading it with ssh-keyscan failed: ${keys.message}`, { reason })
-  if (keys.length === 0) return failure(code, `${destination}'s SSH host key is not known here, and ssh-keyscan read no key from ${cfg.hostname}:${cfg.port}`, { reason })
+    return failure(code, `${destination}'s SSH host key is not known here, and reading its keys failed: ${keys.message}`, { reason })
+  if (keys.length === 0) return failure(code, `${destination}'s SSH host key is not known here, and neither ssh-keyscan nor ssh read a key from ${cfg.hostname}:${cfg.port}`, { reason })
   const fingerprints = keys.map((k) => ({ type: k.type, fingerprint: k.fingerprint }))
   const offered = fingerprints.map((f) => `${f.type} ${f.fingerprint}`).join(', ')
   if (hostKey === undefined)

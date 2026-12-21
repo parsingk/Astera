@@ -213,7 +213,8 @@ changed refuses, whatever the config says.
 ssh checks the server's host key. A key you confirmed in a terminal (in your own `known_hosts`) counts. When this
 computer knows no key for the server, the first `runtimes add --ssh` is refused with `RUNTIME_AUTH_FAILED`,
 `details.reason` `ssh-host-key-unknown`, and the fingerprints the server offers (`details.fingerprints`, read with
-`ssh-keyscan`). Ask the server's administrator which is right (on the server, `ssh-keygen -lf
+`ssh-keyscan`, or with `ssh` itself, offering no key or password, when `ssh-keyscan` reads none: Windows' own
+`ssh-keyscan` cannot agree on a key exchange with some servers, Ubuntu 22.04's among them). Ask the server's administrator which is right (on the server, `ssh-keygen -lf
 /etc/ssh/ssh_host_ed25519_key.pub` prints it), then confirm it:
 
 ```text

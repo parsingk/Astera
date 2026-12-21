@@ -6,7 +6,10 @@ import tls from 'node:tls'
 import { generateKeyPairSync } from 'node:crypto'
 import { buildCertificate, certificatePem, spkiSha256 } from './cert'
 import { connectRuntime, RemoteError } from './client'
-import { openSshForward, runOverSsh, sshConfigOf, type SshRunner } from './sshTransport'
+import { openSshForward, runOverSsh, scanHostKeys, sshConfigOf, type SshRunner } from './sshTransport'
+import type { SshConfig } from './sshRoute'
+import { existsSync, promises as fsp } from 'node:fs'
+import path from 'node:path'
 import type { SshTarget } from './link'
 
 const identity = (() => {
@@ -210,5 +213,45 @@ describe('runOverSsh (managed SSH design §3)', () => {
   it('sshConfigOf reads ssh -G, and no ssh is ssh-missing', async () => {
     expect(await sshConfigOf(runner(() => {}).r, 'build-box')).toMatchObject({ hostname: 'build-box', port: 22, proxyJump: null })
     expect(await sshConfigOf(runner(() => {}, { missing: true }).r, 'build-box')).toMatchObject({ code: 'RUNTIME_OFFLINE', reason: 'ssh-missing' })
+  })
+})
+
+describe('scanHostKeys (managed SSH design §2)', () => {
+  const cfg: SshConfig = { hostname: '127.0.0.1', user: 'u', port: 47822, proxyJump: null, knownHostsFiles: [] }
+  const KEY = 'AAAAC3NzaC1lZDI1NTE5AAAAINDrlqDOMrLWriT3/Oo3ItU+y25NB4MFwl6BR5+V739M'
+  const FPR = 'SHA256:gUvS73naWf3p4Jty+GiqqrdVJBhG7k2ZkbjUWeSAszY'
+  const optionValue = (argv: string[], name: string): string | undefined => argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1)
+  it("uses ssh-keyscan's keys when it reads some", async () => {
+    const h = runner((c) => {
+      c.stdout.write(`[127.0.0.1]:47822 ssh-ed25519 ${KEY}\n`)
+      c.finish(0)
+    })
+    expect(await scanHostKeys(h.r, cfg, 5000)).toEqual([{ type: 'ssh-ed25519', key: KEY, fingerprint: FPR }])
+    expect(h.calls.map((c) => c.cmd)).toEqual(['/usr/bin/ssh-keyscan'])
+  })
+  // Found by the real check (plan Task 9): Windows' OpenSSH 9.5 ssh-keyscan offers sntrup761x25519, which its build lacks,
+  // and Ubuntu 22.04's sshd picks it: "choose_kex: unsupported KEX method", and no key. ssh itself offers what it has.
+  it('reads the keys with ssh itself when ssh-keyscan reads none, offering no key, password or agent', async () => {
+    const h = runner((c, argv) => {
+      if (!argv.includes('-N')) {
+        c.stdout.write('# 127.0.0.1:47822 SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.16\n')
+        c.finish(1, 'choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com\r\n')
+        return
+      }
+      if (optionValue(argv, 'HostKeyAlgorithms') !== 'ssh-ed25519')
+        return c.finish(255, 'Unable to negotiate with 127.0.0.1 port 47822: no matching host key type found.\r\n')
+      const file = JSON.parse(optionValue(argv, 'UserKnownHostsFile') ?? '""') as string
+      void fsp.writeFile(file, `[127.0.0.1]:47822 ssh-ed25519 ${KEY}\n`).then(() => c.finish(255, 'u@127.0.0.1: Permission denied (publickey).\r\n'))
+    })
+    expect(await scanHostKeys(h.r, cfg, 5000)).toEqual([{ type: 'ssh-ed25519', key: KEY, fingerprint: FPR }])
+    const probes = h.calls.filter((c) => c.cmd === '/usr/bin/ssh')
+    expect(probes.map((p) => optionValue(p.argv, 'HostKeyAlgorithms'))).toEqual(['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'rsa-sha2-512'])
+    for (const p of probes) {
+      for (const o of ['BatchMode=yes', 'StrictHostKeyChecking=accept-new', 'PubkeyAuthentication=no', 'PasswordAuthentication=no', 'KbdInteractiveAuthentication=no', 'IdentityAgent=none', 'PreferredAuthentications=publickey', 'ControlMaster=no'])
+        expect(p.argv, o).toContain(o)
+      expect(p.argv.slice(-6)).toEqual(['-p', '47822', '-l', 'u', '--', '127.0.0.1'])
+    }
+    // The throwaway known_hosts goes with the scan
+    expect(existsSync(path.dirname(JSON.parse(optionValue(probes[0].argv, 'UserKnownHostsFile') ?? '""') as string))).toBe(false)
   })
 })

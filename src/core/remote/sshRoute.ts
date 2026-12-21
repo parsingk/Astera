@@ -96,7 +96,7 @@ export function parseSshG(stdout: string): SshConfig {
 
 /** One file in an ssh option's value, as ssh's own parser (argv_split) reads it back: in double quotes, with a backslash
  *  and a quote escaped. */
-const optionWord = (f: string): string => `"${f.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+export const optionWord = (f: string): string => `"${f.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 
 /** The options every ssh call carries (design §1): no terminal, no forwarding of any kind, no prompt, no key trusted or
  *  written behind the person's back, a dead link noticed, and the person's known_hosts files plus Astera's own. */

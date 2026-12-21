@@ -2,11 +2,13 @@
 // `ssh -W` whose stdio carries the pinned TLS link, and a command run on the server for pairing. Every failure is a
 // RemoteError with its §5 reason; nothing here prints or passes a secret.
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { Duplex } from 'node:stream'
 import { RemoteError } from './client'
 import type { SshTarget } from './link'
-import { classifySsh, parseSshG, remoteLine, SSH_REASON_CODE, sshOptions, sshProgram, type SshConfig, type SshReason } from './sshRoute'
+import { classifySsh, optionWord, parseKeyscan, parseSshG, remoteLine, SSH_REASON_CODE, sshOptions, sshProgram, type ScannedKey, type SshConfig, type SshReason } from './sshRoute'
 
 /** How ssh is found and started; a seam for the tests. */
 export interface SshRunner {
@@ -187,4 +189,71 @@ export async function keyscan(r: SshRunner, hostname: string, port: number, time
   if (ran.error) return sshError('ssh-network', `ssh-keyscan failed: ${ran.error.message}`)
   if (ran.timedOut) return new RemoteError('REMOTE_TIMEOUT', `ssh-keyscan ${hostname} did not finish in time`)
   return ran.stdout
+}
+
+/** The host key types the probe asks for, one connection each: what an OpenSSH server offers by default, and RSA. */
+const PROBE_KEY_TYPES = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'rsa-sha2-512'] as const
+
+/**
+ * The server's host keys (design §2): ssh-keyscan's, or when it reads none, ssh's own. Windows' OpenSSH 9.5 ssh-keyscan
+ * offers a key exchange its build lacks (sntrup761x25519) and reads nothing from a server that picks it, as Ubuntu 22.04's
+ * sshd does; ssh offers only what it has (found by the real check, plan Task 9).
+ */
+export async function scanHostKeys(r: SshRunner, cfg: SshConfig, timeoutMs: number): Promise<ScannedKey[] | RemoteError> {
+  const scanned = await keyscan(r, cfg.hostname, cfg.port, timeoutMs)
+  const keys = scanned instanceof RemoteError ? [] : parseKeyscan(scanned)
+  if (keys.length > 0) return keys
+  const probed = await probeHostKeys(r, cfg, timeoutMs)
+  if (probed instanceof RemoteError) return scanned instanceof RemoteError ? scanned : probed
+  return parseKeyscan(probed)
+}
+
+/**
+ * One ssh per key type that accepts the server's key into a throwaway known_hosts and then signs in with nothing: no key,
+ * password or agent is offered, so nothing is proven to the server and nothing runs there. The lines it wrote, as
+ * ssh-keyscan prints them.
+ */
+async function probeHostKeys(r: SshRunner, cfg: SshConfig, timeoutMs: number): Promise<string | RemoteError> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-hostkeys-'))
+  try {
+    const none = path.join(dir, 'none')
+    await fs.writeFile(none, '')
+    const runs = await Promise.all(
+      PROBE_KEY_TYPES.map(async (type) => {
+        const file = path.join(dir, type)
+        const set = [
+          'ClearAllForwardings=yes',
+          'PermitLocalCommand=no',
+          'BatchMode=yes',
+          'StrictHostKeyChecking=accept-new',
+          `UserKnownHostsFile=${optionWord(file)}`,
+          `GlobalKnownHostsFile=${optionWord(none)}`,
+          'HashKnownHosts=no',
+          'CheckHostIP=no',
+          'UpdateHostKeys=no',
+          `HostKeyAlgorithms=${type}`,
+          'PreferredAuthentications=publickey',
+          'PubkeyAuthentication=no',
+          'PasswordAuthentication=no',
+          'KbdInteractiveAuthentication=no',
+          'IdentityAgent=none',
+          'RemoteCommand=none',
+          'ControlMaster=no',
+          'ControlPath=none',
+          `ConnectTimeout=${Math.max(1, Math.round(timeoutMs / 1000))}`
+        ]
+        const argv = ['-T', '-a', '-x', '-N', ...set.flatMap((o) => ['-o', o]), '-p', String(cfg.port), '-l', cfg.user, '--', cfg.hostname]
+        return { ran: await runToEnd(r, 'ssh', argv, timeoutMs + 2000), file }
+      })
+    )
+    if (runs.some((x) => x.ran.error?.code === 'ENOENT')) return missing(r.program('ssh'))
+    const lines: string[] = []
+    for (const { file } of runs) {
+      const text = await fs.readFile(file, 'utf8').catch(() => '')
+      lines.push(...text.split(/\r?\n/).filter((l) => l.trim() !== ''))
+    }
+    return lines.join('\n')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 }
