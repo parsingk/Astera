@@ -84,6 +84,12 @@ jobs:
       - name: Verify the plugin SDK reference ships beside the guides
         run: cmp docs/plugin-api.md dist-installer/linux-unpacked/resources/skills/plugin-api.md
 
+      # The Linux Host package (docs/superpowers/specs/2026-12-21-headless-host-package-design.md): the CLI and the Host
+      # with their own Node, for a server with no desktop, as a tarball and a deb, with SHA256SUMS. After dist:linux, from
+      # the pty.node `npm ci` compiled above against this image's glibc. Its signature is made by release.yml alone, in a
+      # job that holds only the built files: nothing here ever sees the key.
+      - run: npm run host-package:linux
+
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:
@@ -92,6 +98,8 @@ jobs:
             dist-installer/*.AppImage
             dist-installer/*.deb
             dist-installer/latest-linux.yml
+            dist-installer/astera-host*
+            dist-installer/SHA256SUMS
           # A silent empty upload would read as a successful build that produced nothing.
           if-no-files-found: error
           retention-days: 1
@@ -103,6 +111,13 @@ jobs:
     # build and the check are two jobs instead of one.
     runs-on: ubuntu-latest
     steps:
+      # The Host package's smoke script, and nothing else: this job builds nothing. First, so the checkout's clean
+      # cannot touch the downloaded packages.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/host-package-smoke.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v8
         with:
           name: release-linux
@@ -138,7 +153,8 @@ jobs:
           cat > check-links.sh <<'SCRIPT'
           set -euo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends /artifacts/*.deb
+          # The app's deb alone: the Host package's deb sits beside it and has its own check below.
+          apt-get install -y --no-install-recommends /artifacts/astera-[0-9]*.deb
 
           # Assert the install path before testing it. `ldd <missing path>` writes to stderr and
           # exits non-zero, so the older `ldd … | grep "not found" || true` form produced an empty
@@ -184,4 +200,18 @@ jobs:
               -v "$PWD/dist-installer:/artifacts:ro" \
               -v "$PWD/check-links.sh:/check-links.sh:ro" \
               "$image" bash /check-links.sh
+          done
+
+      # The Host package as a person on a server installs it: the deb with apt, then its CLI as a user that is not root,
+      # through su (no user systemd bus, as over many SSH shells): version, runtime status, runtime start reaching a
+      # ready Gateway, runtime stop, host stop. Then the tarball, unpacked by another user under a folder with a space
+      # in its name and run through a link. Then the links of every ELF it installed. Both images, as the app's check.
+      - name: Install the Host package and start a Runtime from it, in clean containers
+        run: |
+          for image in ubuntu:22.04 ubuntu:24.04; do
+            echo "=== $image"
+            docker run --rm \
+              -v "$PWD/dist-installer:/artifacts:ro" \
+              -v "$PWD/scripts/host-package-smoke.sh:/host-package-smoke.sh:ro" \
+              "$image" bash /host-package-smoke.sh /artifacts
           done

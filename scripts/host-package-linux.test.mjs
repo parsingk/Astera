@@ -73,3 +73,56 @@ describe('the Linux Host package (Host package design §1, §2)', () => {
     expect(NODE_LINUX.sha256).toBe('472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6')
   })
 })
+
+const workflow = (file) => {
+  const text = readFileSync(join(root, '.github', 'workflows', file), 'utf8')
+  return { text, doc: parse(text) }
+}
+const runOf = (step) => (typeof step.run === 'string' ? step.run : '')
+
+describe('linux-package.yml builds the Host package and starts it in clean containers (design §6)', () => {
+  const { text, doc } = workflow('linux-package.yml')
+
+  it('the build job assembles it after the app packages, and uploads it with them', () => {
+    const steps = doc.jobs.build.steps
+    const app = steps.findIndex((s) => runOf(s).includes('npm run dist:linux'))
+    const host = steps.findIndex((s) => runOf(s).includes('npm run host-package:linux'))
+    expect(app).toBeGreaterThanOrEqual(0)
+    expect(host).toBeGreaterThan(app)
+    const upload = steps.find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact'))
+    expect(upload.with.path).toContain('dist-installer/astera-host*')
+    expect(upload.with.path).toContain('dist-installer/SHA256SUMS')
+  })
+
+  it('a rehearsal never sees the signing key', () => {
+    expect(text).not.toContain('LINUX_GPG')
+  })
+
+  it('the verify job runs the smoke script on Ubuntu 22.04 and 24.04, and the app check installs the app deb alone', () => {
+    const steps = doc.jobs.verify.steps
+    const smoke = steps.find((s) => runOf(s).includes('host-package-smoke.sh'))
+    expect(smoke).toBeDefined()
+    expect(runOf(smoke)).toContain('ubuntu:22.04')
+    expect(runOf(smoke)).toContain('ubuntu:24.04')
+    const links = steps.find((s) => runOf(s).includes('check-links.sh'))
+    expect(runOf(links)).not.toContain('/artifacts/*.deb')
+  })
+})
+
+describe('host-package-smoke.sh (design §6)', () => {
+  const sh = readFileSync(join(here, 'host-package-smoke.sh'), 'utf8')
+  it('checks the sums, installs with apt, and runs the CLI as a user through /usr/bin/astera', () => {
+    expect(sh).toContain('sha256sum -c SHA256SUMS')
+    expect(sh).toMatch(/apt-get install[^\n]*astera-host_\*\.deb/)
+    expect(sh).toContain('/usr/bin/astera')
+    for (const cmd of ['version', 'runtime status', 'runtime start', 'runtime stop', 'host stop']) expect(sh).toContain(cmd)
+  })
+  it('unpacks the tarball under a folder with a space in its name and runs it through a link', () => {
+    expect(sh).toContain('my tools')
+    expect(sh).toContain('.local/bin/astera')
+  })
+  it('links every ELF of the install', () => {
+    expect(sh).toContain('ldd')
+    expect(sh).toContain('/opt/astera-host')
+  })
+})
