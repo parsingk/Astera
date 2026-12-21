@@ -427,15 +427,16 @@ jobs:
   # **A job that holds only the built files**: no checkout, no npm, so no dependency's install script runs where the key
   # is, and linux-package.yml (which a branch rehearses) never sees it. Without LINUX_GPG_PRIVATE_KEY it says so and the
   # release ships SHA256SUMS alone; with it, any failure fails the release, as Windows' and macOS's signing do.
-  # Repository secrets, as theirs are. The passphrase goes in on stdin, never on a command line.
+  # Repository secrets, as theirs are, held by the signing step alone: the job knows only whether the key is set (as the
+  # macOS job's SIGNING), so the download and upload actions never run with it. The passphrase goes in on stdin, never
+  # on a command line.
   sign-linux:
     needs: linux
     runs-on: ubuntu-latest
     permissions:
       actions: read # the Linux build's artifact
     env:
-      LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
-      LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+      LINUX_SIGNING: ${{ secrets.LINUX_GPG_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -443,6 +444,9 @@ jobs:
           path: linux
 
       - name: Sign SHA256SUMS
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
           if [ -z "${LINUX_GPG_PRIVATE_KEY}" ]; then
@@ -461,7 +465,7 @@ jobs:
           gpg --batch --verify SHA256SUMS.asc SHA256SUMS
 
       - name: Upload the signature
-        if: env.LINUX_GPG_PRIVATE_KEY != ''
+        if: env.LINUX_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: release-linux-signature

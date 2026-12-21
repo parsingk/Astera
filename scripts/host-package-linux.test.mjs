@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
-import { NODE_LINUX, cliProtocol, debControl, hostManifest, maintainerOf, sha256sums, shimScript, unitFile } from './host-package-linux.mjs'
+import { NODE_LINUX, cliProtocol, debControl, hostManifest, hostProtocol, maintainerOf, sha256sums, shimScript, unitFile } from './host-package-linux.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -30,6 +30,16 @@ describe('the Linux Host package (Host package design §1, §2)', () => {
     expect(lines.some((l) => l.startsWith('#') && l.includes('claude') && l.includes('codex'))).toBe(true)
   })
 
+  // Final review: the deb's unit sits in /usr/lib/systemd/user, which an upgrade overwrites; an edit made there is lost.
+  it('the unit says to change its PATH with systemctl --user edit, not in this file', () => {
+    const comments = unitFile('/usr/bin/astera runtime serve')
+      .split('\n')
+      .filter((l) => l.startsWith('#'))
+      .join(' ')
+    expect(comments).toContain('systemctl --user edit astera-runtime')
+    expect(comments).toMatch(/upgrade/)
+  })
+
   it("the deb's control names the package, its floor, what the sandbox runs on, and the app deb's maintainer", () => {
     const maintainer = maintainerOf(readFileSync(join(root, 'electron-builder.yml'), 'utf8'))
     expect(maintainer).toBe(parse(readFileSync(join(root, 'electron-builder.yml'), 'utf8')).linux.maintainer)
@@ -46,15 +56,31 @@ describe('the Linux Host package (Host package design §1, §2)', () => {
     expect(control.endsWith('\n')).toBe(true)
   })
 
-  it('the manifest says what this install is', () => {
-    expect(hostManifest({ version: '1.5.11', node: '24.15.0', glibc: '2.35', protocol: 1 })).toEqual({
+  // Final review: the app's deb (Package: astera) makes /usr/bin/astera its own in its postinst, so the two would take
+  // the command, and the unit's ExecStart, from each other.
+  it('the deb conflicts with the app deb, which claims /usr/bin/astera too', () => {
+    const lines = debControl({ version: '1.5.11', installedSizeKb: 1, maintainer: 'm' }).split('\n')
+    expect(lines).toContain('Conflicts: astera')
+  })
+
+  // Final review: the design's manifest carries the Host protocol; `astera version`'s CLI protocol is another number.
+  // Both, each named, so a reader never takes one for the other.
+  it('the manifest says what this install is, with the Host protocol and the CLI protocol each named', () => {
+    expect(hostManifest({ version: '1.5.11', node: '24.15.0', glibc: '2.35', hostProtocol: 4, cliProtocol: 1 })).toEqual({
       kind: 'host-package',
       version: '1.5.11',
       node: '24.15.0',
       arch: 'x64',
       glibc: '2.35',
-      protocol: 1
+      hostProtocol: 4,
+      cliProtocol: 1
     })
+  })
+
+  it("the manifest's Host protocol is the SDK package's HOST_PROTOCOL", () => {
+    const src = readFileSync(join(root, 'packages', 'client', 'src', 'protocol.ts'), 'utf8')
+    expect(hostProtocol(src)).toBe(Number(/export const HOST_PROTOCOL = (\d+)/.exec(src)[1]))
+    expect(() => hostProtocol('nothing here')).toThrow(/HOST_PROTOCOL/)
   })
 
   it('SHA256SUMS is the sha256sum format, sorted by name', () => {
@@ -149,6 +175,16 @@ describe('release.yml signs SHA256SUMS in a job of its own (design §3)', () => 
     expect(script.indexOf('sha256sum -c SHA256SUMS')).toBeLessThan(script.indexOf('--detach-sign'))
     expect(script).toContain('--passphrase-fd 0')
     expect(script).toContain('gpg --batch --verify SHA256SUMS.asc SHA256SUMS')
+  })
+
+  // Final review: the key in the job's env reached the download and upload actions too. Only the step that signs holds it;
+  // the job carries a yes/no, as the macOS job's SIGNING does.
+  it('only the signing step holds the key and the passphrase; the job and the other steps never see them', () => {
+    // A yes/no made from a secret is not the secret; a value that is the secret itself is.
+    for (const v of Object.values(sign.env ?? {})) expect(String(v)).not.toMatch(/^\$\{\{\s*secrets\.\w+\s*\}\}$/)
+    const holders = sign.steps.filter((s) => JSON.stringify(s.env ?? {}).includes('secrets.LINUX_GPG'))
+    expect(holders.map((s) => s.name)).toEqual(['Sign SHA256SUMS'])
+    for (const s of sign.steps) if (s.uses) expect(JSON.stringify(s)).not.toContain('secrets.')
   })
 
   it('without the key it says it skipped; publish waits for it; no other job reads the key', () => {

@@ -10,7 +10,10 @@ export interface HostManifest {
   node: string
   arch: string
   glibc: string
-  protocol: number
+  /** HOST_PROTOCOL (packages/client/src/protocol.ts): what this install's Host speaks. */
+  hostProtocol: number
+  /** CLI_PROTOCOL: what `astera version` reports. */
+  cliProtocol: number
 }
 
 export interface InstallInfo {

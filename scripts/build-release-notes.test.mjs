@@ -42,4 +42,13 @@ describe('build-release-notes', () => {
     expect(r.stdout).toContain('https://github.com/o/r/compare/v1.0.0...v1.0.1')
     expect(r.stdout).toContain('Every change (1)')
   })
+
+  // Final review: the release page lists two debs now; the install note says which one a server with no desktop takes.
+  it("the Linux note tells the app's deb from the Host package's", () => {
+    const dir = repo()
+    const r = spawnSync(process.execPath, [script, 'v1.0.1'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: 'o/r' } })
+    expect(r.status).toBe(0)
+    expect(r.stdout).toMatch(/astera-host_[^ ]*\.deb/)
+    expect(r.stdout).toMatch(/no desktop/)
+  })
 })

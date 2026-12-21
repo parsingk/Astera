@@ -10,7 +10,7 @@ const base = { cliEntry, version: '1.5.11', nodeVersion: '24.15.0', arch: 'x64' 
 describe('installOf: what kind of install runs this CLI (Host package design §4)', () => {
   it('is the Host package when the tree root holds its manifest, at the manifest version', () => {
     const files: Record<string, string> = {
-      [manifestAt]: JSON.stringify({ kind: 'host-package', version: '1.5.12', node: '24.15.0', arch: 'x64', glibc: '2.35', protocol: 1 })
+      [manifestAt]: JSON.stringify({ kind: 'host-package', version: '1.5.12', node: '24.15.0', arch: 'x64', glibc: '2.35', hostProtocol: 4, cliProtocol: 1 })
     }
     expect(installOf({ ...base, electron: false, readFile: (p) => files[p] ?? null })).toEqual({
       kind: 'host-package',

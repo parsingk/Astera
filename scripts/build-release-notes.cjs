@@ -165,7 +165,10 @@ const LINUX_INSTALL =
   '**Linux** — the AppImage needs the executable bit before it will run: `chmod +x` the file you ' +
   'downloaded. The deb installs with `sudo apt install ./<file>.deb`, which pulls its dependencies; ' +
   '`dpkg -i` on its own does not. The supported floor is Ubuntu 22.04 / Debian 12, and the deb ' +
-  'declares it, so apt refuses an older system rather than installing something that cannot start.'
+  'declares it, so apt refuses an older system rather than installing something that cannot start. ' +
+  'On a server with no desktop, take `astera-host_<version>_amd64.deb` (or the `astera-host-<version>-linux-x64.tar.gz`) ' +
+  'instead: the CLI and the Host with their own Node, no app, as docs/remote-runtime.md says. The two debs conflict, ' +
+  'so a machine has one or the other.'
 
 // Windows builds up to and including v1.1.0 shipped without resources/app-update.yml, so on those
 // installs the update check, the update button and the campaign notice all fail — every in-app

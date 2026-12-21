@@ -68,9 +68,10 @@ export function unitFile(execStart) {
     `ExecStart=${execStart}`,
     'Restart=on-failure',
     'RestartSec=5',
-    "# The agents this Runtime starts are looked up on this PATH, not your shell's. Add the folders that hold claude and",
-    '# codex (`command -v claude`, `command -v codex`), then: systemctl --user daemon-reload && systemctl --user restart',
-    '# astera-runtime. `astera runtime status` says when one is missing here.',
+    "# The agents this Runtime starts are looked up on this PATH, not your shell's. To add the folders that hold claude and",
+    '# codex (`command -v claude`, `command -v codex`), run systemctl --user edit astera-runtime and set Environment=PATH=',
+    '# there, not in this file: an upgrade replaces this file. Then systemctl --user restart astera-runtime.',
+    '# `astera runtime status` says when one is missing here.',
     'Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin',
     '',
     '[Install]',
@@ -97,6 +98,9 @@ export function debControl({ version, installedSizeKb, maintainer }) {
     `Depends: libc6 (>= ${GLIBC}), libstdc++6`,
     // What a sandboxed Claude Task's checks run on (src/core/i18n/messages/en.ts session.spawn.sandbox.runtimeMissing).
     'Recommends: git, bubblewrap, socat, ripgrep',
+    // The app's deb (Package: astera) makes /usr/bin/astera its own in its postinst, and removing it deletes the link:
+    // with both, each would take the command (and this unit's ExecStart) from the other. dpkg holds a conflict both ways.
+    'Conflicts: astera',
     'Section: devel',
     'Priority: optional',
     'Homepage: https://github.com/parsingk/Astera',
@@ -107,8 +111,9 @@ export function debControl({ version, installedSizeKb, maintainer }) {
   ].join('\n')
 }
 
-export function hostManifest({ version, node, glibc, protocol }) {
-  return { kind: 'host-package', version, node, arch: 'x64', glibc, protocol }
+/** hostProtocol: what a Host of this install speaks to its CLIs and the app; cliProtocol: what `astera version` reports. */
+export function hostManifest({ version, node, glibc, hostProtocol, cliProtocol }) {
+  return { kind: 'host-package', version, node, arch: 'x64', glibc, hostProtocol, cliProtocol }
 }
 
 export function sha256sums(entries) {
@@ -122,6 +127,13 @@ export function sha256sums(entries) {
 export function cliProtocol(cliOutputSource) {
   const m = /export const CLI_PROTOCOL = (\d+)/.exec(cliOutputSource)
   if (!m) throw new Error('CLI_PROTOCOL not found in cliOutput.ts')
+  return Number(m[1])
+}
+
+/** `export const HOST_PROTOCOL = N` in packages/client/src/protocol.ts: the Host protocol the design's manifest names. */
+export function hostProtocol(protocolSource) {
+  const m = /export const HOST_PROTOCOL = (\d+)/.exec(protocolSource)
+  if (!m) throw new Error('HOST_PROTOCOL not found in packages/client/src/protocol.ts')
   return Number(m[1])
 }
 
@@ -212,8 +224,14 @@ async function main() {
     chmodSync(join(tree, 'bin', 'astera'), 0o755)
     mkdirSync(join(tree, 'share', 'systemd'), { recursive: true })
     writeFileSync(join(tree, 'share', 'systemd', 'astera-runtime.service'), unitFile('%h/.local/bin/astera runtime serve'))
-    const protocol = cliProtocol(readFileSync(join(ROOT, 'src', 'core', 'orchestration', 'cliOutput.ts'), 'utf8'))
-    writeFileSync(join(tree, 'host-manifest.json'), `${JSON.stringify(hostManifest({ version, node: NODE_LINUX.version, glibc: GLIBC, protocol }), null, 2)}\n`)
+    const manifest = hostManifest({
+      version,
+      node: NODE_LINUX.version,
+      glibc: GLIBC,
+      hostProtocol: hostProtocol(readFileSync(join(ROOT, 'packages', 'client', 'src', 'protocol.ts'), 'utf8')),
+      cliProtocol: cliProtocol(readFileSync(join(ROOT, 'src', 'core', 'orchestration', 'cliOutput.ts'), 'utf8'))
+    })
+    writeFileSync(join(tree, 'host-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 
     mkdirSync(OUT, { recursive: true })
     const tarName = `${name}.tar.gz`
