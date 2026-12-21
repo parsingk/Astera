@@ -40,4 +40,8 @@ describe('ServerGitPanel', () => {
     expect(draw({ ok: true, value: { git: null, reason: 'git-failed' } })).toContain('workspace.server.git.failed')
     expect(draw({ ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: 'down', offline: true } })).toContain('workspace.server.picker.offline')
   })
+  it("keeps the folder cell for a file at the top, so every row's counts and letter line up at the right", () => {
+    const html = draw({ ok: true, value: { git: { branch: 'main', head: 'abc1234def', files: [{ id: 'g', path: 'gone.txt', status: 'deleted', additions: 0, deletions: 1 }], total: 1 } } })
+    expect(html).toMatch(/<span class="server-git-name">gone\.txt<\/span><span class="server-git-dir"><\/span>/)
+  })
 })

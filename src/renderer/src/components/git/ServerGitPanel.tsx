@@ -97,7 +97,8 @@ export function ServerGitPanel({
             return (
               <li key={f.id} className="server-git-file" title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path} onClick={() => onOpenDiff(f)}>
                 <span className="server-git-name">{name}</span>
-                {dir && <span className="server-git-dir">{dir}</span>}
+                {/* Drawn when empty too: it is the cell that pushes the counts and the letter to the right */}
+                <span className="server-git-dir">{dir}</span>
                 {f.additions !== undefined && <span className="server-git-add">+{f.additions}</span>}
                 {f.deletions !== undefined && <span className="server-git-del">−{f.deletions}</span>}
                 <span className={`fx-git-mark ${LETTER_CLASS[f.status]}`}>{LETTER[f.status]}</span>
