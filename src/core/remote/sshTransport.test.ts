@@ -56,6 +56,8 @@ class FakeChild extends EventEmitter {
     this.exitCode = code
     for (const s of [this.stdout, this.stderr]) if (!s.writableEnded) s.end()
     setImmediate(() => {
+      // As node does when a child exits (child_process onexit): its stdin is destroyed, a writer's pipe gone
+      this.stdin.destroy()
       this.emit('exit', code, code === null ? 'SIGTERM' : null)
       this.emit('close', code, code === null ? 'SIGTERM' : null)
     })
@@ -135,6 +137,26 @@ describe('ssh -W (managed SSH design §4)', () => {
     expect(e).toBeInstanceOf(RemoteError)
     expect(e).toMatchObject({ code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-host-key-unknown' })
     expect((e as Error).message).toContain('build-box')
+  })
+  // As a real sshd answers (plan Task 7): the TLS hello is already in ssh's stdin when the server refuses the forward.
+  // The second TLS error that ended the CLI there needs real pipes to appear: pin.test.ts reproduces it.
+  it('a forward the server refuses after the TLS hello was sent is the classified failure, and nothing is thrown at the process', async () => {
+    const h = runner((c) => {
+      c.stdin.once('data', () =>
+        setTimeout(() => c.finish(255, 'channel 0: open failed: administratively prohibited: open failed\r\nstdio forwarding failed\r\n'), 20)
+      )
+    })
+    const thrown: unknown[] = []
+    const catchIt = (e: unknown): void => void thrown.push(e)
+    process.on('uncaughtException', catchIt)
+    try {
+      const e = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h.r }).catch((x: unknown) => x)
+      expect(e).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED', reason: 'ssh-forwarding-refused' })
+      await new Promise((r) => setTimeout(r, 100))
+      expect(thrown).toEqual([])
+    } finally {
+      process.off('uncaughtException', catchIt)
+    }
   })
   it('no ssh on this computer is ssh-missing', async () => {
     const h = runner(() => {}, { missing: true })

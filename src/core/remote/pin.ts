@@ -17,6 +17,9 @@ export function connectPinned(o: { host: string; port: number; pin: string; serv
       sock.destroy()
       reject(e)
     }
+    // Over another stream, tearing it down emits a second error (an AbortError) after the first was handled: never one
+    // with nobody listening, which would end the process. The caller's own listener comes after the resolve.
+    sock.on('error', () => {})
     sock.once('error', fail)
     sock.once('secureConnect', () => {
       const raw = sock.getPeerCertificate(false)?.raw
