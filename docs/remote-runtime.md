@@ -354,6 +354,15 @@ never read from an argument or an environment variable.
   with it, and a session that starts waiting for you notifies you here. A terminal session open on both machines has
   one size: the window of the side that typed last. The other side shows the whole screen at a smaller font and says
   so, until someone types there.
+- **Workspace.** A paired Runtime's projects are listed in the explorer's folder picker (after connecting, **Open a
+  project** opens it there). Choosing one makes that server project the workspace: the explorer lists its folders with
+  each change's letter, a file opens in an editor tab named by its Runtime, quick open finds its files by name and text
+  search its lines, and the Git view shows its branch and what changed since the last commit, each diff in a tab. A save
+  goes through the revision the file was read at: when the file changed on the server meanwhile, you choose to take the
+  server's text, overwrite it with yours, or cancel. A read-only pairing opens files read-only. When the link drops, what
+  was read stays on screen, editing stops until it is back, and the status bar says when the screen was last read. The
+  server project view does not create, rename, move or delete files, and does not stage or commit: use the server's
+  terminal or an agent for those.
 - **Offline.** When the Runtime cannot be reached, its screens show the last state they read, marked as not current,
   and never as failed. Work on the Runtime goes on.
 
