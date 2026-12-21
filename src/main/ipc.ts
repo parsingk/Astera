@@ -9326,9 +9326,9 @@ export function registerIpc(
   // Host owns, by design, so this is the one path that reaches them. Awaited, and a failure is not
   // one — a Host that never answered has nothing to end — and quit follows either way.
   ipcMain.on('app.quitEndingSessions', () => {
-    // Asked before the Host's sessions end (quitGuard.ts), not at before-quit after they already have
-    if (!quitGuard.confirm()) return
     void (async () => {
+      // Asked before the Host's sessions end (quitGuard.ts), not at before-quit after they already have
+      if (!(await quitGuard.confirm())) return
       try {
         await hostClient?.retire()
       } catch {

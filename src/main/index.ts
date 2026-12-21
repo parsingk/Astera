@@ -206,10 +206,10 @@ const resumeTextDep = (
       ? (tabResumeTextRef?.(sessionId, form) ?? Promise.resolve(null))
       : Promise.resolve(null)
 let tray: Tray | null = null
-// Asked first, before every other before-quit listener: a quit with files not saved waits for the person (quitGuard.ts).
-// Refused, it is no quit at all, and the listeners below stand aside.
+// Asked first, before every other before-quit listener: a quit with files not saved is stopped while the person is asked
+// (quitGuard.ts), the listeners below stand aside, and a yes quits again.
 app.prependListener('before-quit', (e) => {
-  if (!quitGuard.confirm()) e.preventDefault()
+  if (!quitGuard.pass(() => app.quit())) e.preventDefault()
 })
 // On its way out: a quit, or an update's install, which on macOS closes the windows before before-quit (leaving.ts)
 const isLeaving = watchLeaving(app, squirrel, quitGuard.held)
@@ -429,7 +429,12 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   win.on('close', (e) => {
     // Linux's close is the quit itself, so its question is asked here, before the window is gone
     if (process.platform === 'linux') {
-      if (!quitGuard.confirm()) e.preventDefault()
+      if (
+        !quitGuard.pass(() => {
+          if (!win.isDestroyed()) win.close()
+        })
+      )
+        e.preventDefault()
       return
     }
     if (!isLeaving()) {
@@ -453,9 +458,9 @@ function trayMenuTemplate(win: BrowserWindow): Electron.MenuItemConstructorOptio
     {
       label: t(core!.lang, 'common.trayQuitEnding'),
       click: () => {
-        // Asked before the Host's sessions end: a quit refused afterwards would have ended them for nothing
-        if (!quitGuard.confirm()) return
         void (async () => {
+          // Asked before the Host's sessions end: a quit refused afterwards would have ended them for nothing
+          if (!(await quitGuard.confirm())) return
           try {
             await hostClientRetireRef?.()
           } catch {
@@ -502,13 +507,14 @@ function focusMainWindow(): void {
   mainWindow.focus()
 }
 
-// How the quit guard asks: the window comes forward (a tray quit finds it hidden), and the native box waits for the
-// answer, so every quit path can ask in its own step. Cancel is the default: Enter or Esc keeps the files.
-quitGuard.setAsk((count) => {
+// How the quit guard asks: the window comes forward (a tray quit finds it hidden) and a native box asks without holding
+// the main process (quitGuard.ts). Cancel is the default: Enter or Esc keeps the files.
+quitGuard.setAsk(async (count) => {
   focusMainWindow()
   const lang = core?.lang ?? 'en'
-  const options: Electron.MessageBoxSyncOptions = {
+  const options: Electron.MessageBoxOptions = {
     type: 'warning',
+    title: t(lang, 'files.unsaved.title'),
     buttons: [t(lang, 'common.quitUnsaved.quit'), t(lang, 'common.cancel')],
     defaultId: 1,
     cancelId: 1,
@@ -517,7 +523,8 @@ quitGuard.setAsk((count) => {
     detail: t(lang, 'common.quitUnsaved.detail')
   }
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
-  return (win ? dialog.showMessageBoxSync(win, options) : dialog.showMessageBoxSync(options)) === 0
+  const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+  return response === 0
 })
 
 app.on('second-instance', () => {
@@ -1665,7 +1672,7 @@ app.whenReady().then(async () => {
           }
 
           // The app quits from here on: files not saved are asked about first, and a refusal touches nothing
-          if (!quitGuard.confirm()) return { mode: 'cancelled' }
+          if (!(await quitGuard.confirm())) return { mode: 'cancelled' }
 
           // **The Host is left running wherever it can be.** That is the point of having one: its
           // sessions carry on through the install and the new version takes them back. macOS and
