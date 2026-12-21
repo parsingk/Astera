@@ -999,6 +999,7 @@ export const es: Catalog = {
   'workspace.server.picker.update': 'Actualiza Astera en este servidor para abrir sus proyectos',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': 'Directa',
+  'workspace.server.menu.open': 'Abrir',
   'settings.remote.connect.done.next': 'Ejecútalo una vez en el servidor para que encuentre tus agentes',
   'settings.remote.connect.check.agents': 'Agentes',
   'settings.remote.connect.check.service': 'Inicio automático',

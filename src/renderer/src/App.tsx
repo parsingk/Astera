@@ -29,6 +29,8 @@ import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
 import { serverSections } from './lib/serverPicker'
+import { serverSource } from './lib/serverSource'
+import { ServerExplorer } from './components/ServerExplorer'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
 import { UnderstandingView } from './components/UnderstandingView'
@@ -4043,6 +4045,17 @@ export default function App(): React.JSX.Element {
   /** What the explorer shows: its pin, local or a server project, else the workspace root. */
   const explorerWorkspaceRoot: WorkspaceRoot | null =
     explorerPin !== null ? { kind: 'local', path: explorerPin } : (explorerPinRemote ?? workspaceRoot)
+  /** The explorer's server project and its source, made again only when the project changes. */
+  const explorerServerRoot = explorerWorkspaceRoot?.kind === 'remote' ? explorerWorkspaceRoot : null
+  const explorerServerKey = explorerServerRoot ? JSON.stringify(explorerServerRoot) : ''
+  const explorerServerSource = useMemo(
+    () => (explorerServerRoot ? serverSource(explorerServerRoot) : null),
+    // Keyed on the root's content: the object is made again every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [explorerServerKey]
+  )
+  /** Moved after the person's own save to a server file: the server explorer and Git view read again. */
+  const [serverRefreshKey, setServerRefreshKey] = useState(0)
   /** The paired list as the server views read it: each Runtime's reach for the link store, and a held root or a pin
    *  whose Runtime is gone dropped. Only a list that was read does this: a failed read drops nothing. */
   const takeWorkspacePaired = (list: RemoteRuntimeInfo[]): void => {
@@ -7437,7 +7450,18 @@ export default function App(): React.JSX.Element {
         </nav>
         {sidebarOpen && (
           <aside className="sidebar" ref={sidebarRef} style={{ width: sidebarWidth }}>
-            {sidebarPane === 'explorer' ? (
+            {sidebarPane === 'explorer' && explorerServerRoot !== null && explorerServerSource !== null ? (
+              <ServerExplorer
+                root={explorerServerRoot}
+                source={explorerServerSource}
+                platform={pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId)?.platform}
+                picker={explorerPicker}
+                pickerRequest={explorerPickerRequest}
+                refreshKey={serverRefreshKey}
+                onOpenFile={() => {}}
+                onClose={() => void closeExplorer()}
+              />
+            ) : sidebarPane === 'explorer' ? (
               <FileExplorer
                 root={explorerRoot}
                 project={currentProject}

@@ -995,6 +995,7 @@ export const ja: Catalog = {
   'workspace.server.picker.update': 'このサーバーの Astera を更新するとプロジェクトを開けます',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': '直接',
+  'workspace.server.menu.open': '開く',
   'settings.remote.connect.done.next': 'エージェントを見つけられるよう、サーバーで一度実行してください',
   'settings.remote.connect.check.agents': 'エージェント',
   'settings.remote.connect.check.service': '自動起動',

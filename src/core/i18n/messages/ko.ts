@@ -1012,6 +1012,7 @@ export const ko = {
   'workspace.server.picker.update': '이 서버의 Astera 를 업데이트하면 프로젝트를 열 수 있습니다',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': '직접',
+  'workspace.server.menu.open': '열기',
   'settings.remote.connect.done.next': '에이전트를 찾게 하려면 서버에서 한 번 실행하세요',
   'settings.remote.connect.check.agents': '에이전트',
   'settings.remote.connect.check.service': '자동 시작',

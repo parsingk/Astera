@@ -1005,6 +1005,7 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.picker.update': 'Update Astera on this server to open its projects',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': 'Direct',
+  'workspace.server.menu.open': 'Open',
   'settings.remote.connect.done.next': 'Run this once on the server so it finds your agents',
   'settings.remote.connect.check.agents': 'Agents',
   'settings.remote.connect.check.service': 'Start on boot',

@@ -1,0 +1,207 @@
+// The explorer on a server project (remote workspace screens design §2.4): its folders listed one at a time from the
+// Runtime, its changes' letters from `files-changes`, and a menu that opens and copies and never changes the server.
+// It reads again when a folder opens, when the window gets focus, after the person's own save (`refreshKey`), from its
+// button, and every 10 s while the window has focus and the link is up: the server has no watch.
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, RefreshCw, X } from 'lucide-react'
+import type { ChangedFile } from '../../../core/git/changedFile'
+import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
+import { FileIcon } from './FileIcon'
+import { ContextMenu, type MenuItem } from './ContextMenu'
+import { ExplorerFolderPicker, type ExplorerPicker, type PickerRequest } from './ExplorerFolderPicker'
+import { useI18n } from '../i18n/I18nProvider'
+import { pollWhileVisible } from '../lib/visiblePoll'
+import { serverPathOf } from '../lib/serverPath'
+import { useServerLink } from '../lib/serverLinks'
+import type { ServerSource } from '../lib/serverSource'
+import { changeMarks, emptyServerTree, foldersToRefresh, rowsOf, toggled, withListing, type ServerRow, type ServerTree } from '../lib/serverTree'
+import type { RemoteRoot } from '../lib/workspaceRoot'
+
+/** How often the open folders are read again while the window has focus and the link is up. */
+export const SERVER_TREE_POLL_MS = 10_000
+
+const MARK_CLASS = { A: 'git-new', M: 'git-modified', D: 'git-deleted', R: 'git-modified' } as const
+
+/** A row's menu: open for a file, then the server path and the relative path to copy. Nothing that changes the server. */
+export function serverMenuItems(
+  row: ServerRow,
+  root: RemoteRoot,
+  platform: string | undefined,
+  a: { open(): void; copy(text: string): void },
+  t: (key: 'workspace.server.menu.open' | 'explorer.menu.copyPath' | 'explorer.menu.copyRelativePath') => string
+): MenuItem[] {
+  return [
+    ...(row.kind === 'file' ? [{ label: t('workspace.server.menu.open'), onSelect: a.open }] : []),
+    { label: t('explorer.menu.copyPath'), onSelect: () => a.copy(serverPathOf(root, row.rel, platform)) },
+    { label: t('explorer.menu.copyRelativePath'), onSelect: () => a.copy(row.rel) }
+  ]
+}
+
+export function ServerExplorer({
+  root,
+  source,
+  platform,
+  picker,
+  pickerRequest,
+  refreshKey,
+  onOpenFile,
+  onClose,
+  initial
+}: {
+  root: RemoteRoot
+  source: ServerSource
+  /** The Runtime's platform (`remote.list`), for the server path a copy gives. */
+  platform: string | undefined
+  picker: ExplorerPicker
+  pickerRequest?: PickerRequest | null
+  /** Moved by the App after the person's own save: the open folders and the changes are read again. */
+  refreshKey: number
+  onOpenFile(rel: string, o: { outside: boolean }): void
+  onClose(): void
+  /** What is drawn before the first answers: the tests' tree and changes. */
+  initial?: { tree: ServerTree; files: ChangedFile[] }
+}): React.JSX.Element {
+  const { t } = useI18n()
+  const link = useServerLink(root.runtimeId)
+  const [tree, setTree] = useState<ServerTree>(() => initial?.tree ?? emptyServerTree())
+  const [files, setFiles] = useState<ChangedFile[]>(() => initial?.files ?? [])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; row: ServerRow } | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const treeRef = useRef(tree)
+  treeRef.current = tree
+  const linkRef = useRef(link)
+  linkRef.current = link
+  /** The root these answers are for: one that lands after the explorer moved to another project changes nothing. */
+  const rootKey = `${root.runtimeId}:${root.projectId}`
+  const current = useRef(rootKey)
+  current.current = rootKey
+
+  const listDir = async (dir: string): Promise<void> => {
+    const asked = rootKey
+    const a = await source.list(dir)
+    if (current.current === asked) setTree((tr) => withListing(tr, dir, a))
+  }
+  const readChanges = async (): Promise<void> => {
+    const asked = rootKey
+    const a = await source.changes()
+    if (current.current === asked && a.ok) setFiles(a.value.git?.files ?? [])
+  }
+  const refresh = async (): Promise<void> => {
+    setRefreshing(true)
+    await Promise.all([...foldersToRefresh(treeRef.current).map(listDir), readChanges()])
+    if (current.current === rootKey) setRefreshing(false)
+  }
+
+  // Another project: nothing of the last one stays
+  useEffect(() => {
+    if (initial) return
+    setTree(emptyServerTree())
+    setFiles([])
+    setSelected(null)
+    setRefreshing(false)
+    void listDir('')
+    void readChanges()
+    // A new root is the whole reason to read
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootKey])
+  useEffect(() => {
+    if (refreshKey > 0) void refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey])
+  useEffect(() => {
+    const onFocus = (): void => void refresh()
+    window.addEventListener('focus', onFocus)
+    const stop = pollWhileVisible(() => {
+      if (document.hasFocus() && !linkRef.current.down) void refresh()
+    }, SERVER_TREE_POLL_MS)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      stop()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootKey])
+
+  const toggle = (row: ServerRow): void => {
+    const opening = !tree.expanded.has(row.rel)
+    setTree((tr) => toggled(tr, row.rel))
+    if (opening) void listDir(row.rel)
+  }
+  const open = (row: ServerRow): void => {
+    if (row.kind === 'dir') toggle(row)
+    else onOpenFile(row.rel, { outside: row.outside })
+  }
+  const copy = (text: string): void => window.api.clipboard.writeText(text)
+
+  const marks = changeMarks(files)
+  const rows = rowsOf(tree)
+  const top = tree.dirs['']
+  return (
+    <section className="file-explorer server-explorer">
+      <header className="panel-header">
+        <ExplorerFolderPicker root={root.path} label={root.projectName} picker={picker} request={pickerRequest ?? null} />
+        <span className="server-chip" title={root.runtimeName}>
+          {root.runtimeName}
+        </span>
+        <div className="panel-actions">
+          <button className="icon-btn" aria-label={t('explorer.refresh')} title={t('explorer.refresh')} onClick={() => void refresh()}>
+            <RefreshCw size={14} className={refreshing ? 'fx-refreshing' : undefined} />
+          </button>
+          <button className="icon-btn" aria-label={t('common.close')} title={t('common.close')} onClick={onClose}>
+            <X size={14} />
+          </button>
+        </div>
+      </header>
+      {top?.error && rows.length === 0 && (
+        <div className="fx-note" role="status">
+          {top.error.offline ? t('workspace.server.picker.offline') : top.error.message}
+        </div>
+      )}
+      <div className="fx-tree" role="tree" tabIndex={0}>
+        {rows.map((row) => {
+          const letter = row.kind === 'file' ? marks.files[row.rel] : undefined
+          const count = row.kind === 'dir' ? (marks.folders[row.rel] ?? 0) : 0
+          const opened = tree.expanded.has(row.rel)
+          return (
+            <div
+              key={row.rel}
+              role="treeitem"
+              aria-expanded={row.kind === 'dir' ? opened : undefined}
+              className={`fx-row${row.kind === 'file' ? ' file' : ''}${selected === row.rel ? ' selected' : ''}`}
+              style={{ paddingLeft: row.depth * 14 + 8 }}
+              title={row.rel}
+              onClick={() => {
+                setSelected(row.rel)
+                if (row.kind === 'dir') toggle(row)
+              }}
+              onDoubleClick={() => row.kind === 'file' && open(row)}
+              onContextMenu={(ev) => {
+                ev.preventDefault()
+                setSelected(row.rel)
+                setMenu({ x: ev.clientX, y: ev.clientY, row })
+              }}
+            >
+              <span className="fx-caret">{row.kind === 'dir' ? opened ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}</span>
+              <FileIcon {...(row.kind === 'dir' ? resolveFolderIcon(row.name, opened) : resolveFileIcon(row.name))} />
+              <span className={`fx-name${letter ? ` ${MARK_CLASS[letter]}` : ''}`}>{row.name}</span>
+              {letter && <span className={`fx-git-mark ${MARK_CLASS[letter]}`}>{letter}</span>}
+              {count > 0 && (
+                <span className="fx-git-count" title={t('explorer.git.folderCount', { count })}>
+                  {count}
+                </span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={serverMenuItems(menu.row, root, platform, { open: () => open(menu.row), copy }, (k) => t(k))}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </section>
+  )
+}

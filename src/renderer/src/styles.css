@@ -4651,6 +4651,13 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .server-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--text-faint); }
 .server-dot.is-up { background: var(--ok); }
 .server-dot.is-down { background: var(--danger); }
+/* The explorer on a server project names its Runtime beside the project (remote workspace screens design §2.4) */
+.server-chip {
+  flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 6px; border-radius: 8px; font-size: 10.5px; line-height: 16px;
+  color: var(--text-dim); background: var(--bg-hover, rgba(127, 127, 127, .15));
+}
+.server-explorer .fx-tree { overflow: auto; }
 .git-picker-forget { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; background: none; border: 0; color: var(--text-faint); }
 .git-picker-forget:hover { background: none; color: var(--text); }
 .git-picker-sep { height: 1px; margin: 4px 6px; background: var(--line-soft); }
