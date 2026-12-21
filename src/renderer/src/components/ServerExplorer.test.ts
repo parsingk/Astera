@@ -102,6 +102,28 @@ describe('ServerExplorer', () => {
     expect(html).toMatch(/fx-git-count[^>]*>1</)
     expect(html).not.toMatch(/explorer\.menu\.(newFile|newFolder|rename|delete)/)
   })
+  // Server file operations design: the header's buttons, the delete question and the undo key
+  it('the header has new file, new folder and deleted items for a full-control pairing', async () => {
+    const { ServerExplorer } = await load()
+    const props = { root: box, source, platform: 'linux', picker, refreshKey: 0, onOpenFile: () => {}, onClose: () => {}, onOutside: () => {}, initial: { tree: (await import('../lib/serverTree')).emptyServerTree(), files: [] } }
+    const caps = { ops: true, watch: true, chunk: true }
+    const full = renderToStaticMarkup(React.createElement(ServerExplorer, { ...props, caps, permission: 'full-control' as const }))
+    for (const k of ['explorer.menu.newFile', 'explorer.menu.newFolder', 'workspace.server.menu.history']) expect(full, k).toContain(`aria-label="${k}"`)
+    const ro = renderToStaticMarkup(React.createElement(ServerExplorer, { ...props, caps, permission: 'read-only' as const }))
+    expect(ro).not.toContain('aria-label="explorer.menu.newFile"')
+    expect(ro).toContain('aria-label="workspace.server.menu.history"')
+  })
+  it('the delete confirm uses the local keys and the undo hint', () => {
+    const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+    expect(src).toContain("t('files.delete.undoHint', { mod: modKey() })")
+    expect(src).toMatch(/row\.kind === 'dir' \? t\('files\.delete\.confirmDirAll', \{ name: row\.name, undoHint \}\) : t\('files\.delete\.confirmOne', \{ name: row\.name, undoHint \}\)/)
+    expect(src).toContain("snapshotSkipNotices(skipped, 'delete')")
+  })
+  it('Ctrl+Z pops this project\'s undo', () => {
+    const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+    expect(src).toMatch(/\(ev\.ctrlKey \|\| ev\.metaKey\) && !ev\.shiftKey && !ev\.altKey && ev\.key\.toLowerCase\(\) === 'z'/)
+    expect(src).toContain('popServerUndo(undoKey)')
+  })
   it('says the top folder cannot be read, offline in its own words', async () => {
     const { ServerExplorer } = await load()
     const { emptyServerTree, withListing } = await import('../lib/serverTree')

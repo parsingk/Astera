@@ -28,7 +28,7 @@ import { writeThrough } from './lib/writeThrough'
 import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
-import { serverSections, servesFiles } from './lib/serverPicker'
+import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
@@ -2875,6 +2875,33 @@ export default function App(): React.JSX.Element {
     // Its project's pictures go once no tab of that project is left to show them
     if (tab && !serverFlow.getState().tabs.some((x) => x.runtimeId === tab.runtimeId && x.projectId === tab.projectId))
       dropServerImages(rootOfServerTab(tab))
+  }
+  /** A rename in the server explorer, by the person or an undo (server file operations design): the project's tabs at
+   *  and under it take their new ids in place, their text, unsaved or not, and their markdown mode kept. */
+  const handleServerRenamed = (root: RemoteRoot, from: string, to: string): void => {
+    const moved = serverFlow.retarget(root, from, to)
+    if (moved.size === 0) return
+    // The editor is drawn again from the buffer under its new id: what was kept for the old one goes
+    for (const oldId of moved.keys()) {
+      editorCacheRef.current.drop(oldId)
+      dropReveal(oldId)
+    }
+    setMdModes((prev) => {
+      const next: typeof prev = {}
+      for (const [k, v] of Object.entries(prev)) next[moved.get(k) ?? k] = v
+      return next
+    })
+    setLayout((cur) => {
+      if (!cur) return cur
+      let next = cur
+      for (const [oldId, newId] of moved) if (groupOfTab(next, oldId)) next = replaceTabId(next, oldId, newId)
+      return next
+    })
+  }
+  /** A delete in the server explorer: each tab at or under it closes in turn, asking first for unsaved text (a tab kept
+   *  shows the file gone at its next read). */
+  const handleServerDeleted = async (root: RemoteRoot, rel: string): Promise<void> => {
+    for (const id of serverFlow.tabsUnder(root, rel)) await closeServerFileTab(id)
   }
   /** The Runtime's platform, from the paired list: how its paths are compared. */
   const runtimePlatformOf = (runtimeId: string): string | undefined => pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)?.platform
@@ -7810,6 +7837,11 @@ export default function App(): React.JSX.Element {
                   if (sameRoot(explorerServerRoot, workspaceServerRoot)) setWorkspaceServerBranch(c.git?.branch ?? null)
                 }}
                 onOutside={() => toast.info(t('workspace.server.outsideLink'))}
+                caps={serverCaps(pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId))}
+                permission={pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId)?.permission}
+                onRenamed={(from, to) => handleServerRenamed(explorerServerRoot, from, to)}
+                onDeleted={(rel) => void handleServerDeleted(explorerServerRoot, rel)}
+                onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}
               />
             ) : sidebarPane === 'explorer' ? (
               <FileExplorer

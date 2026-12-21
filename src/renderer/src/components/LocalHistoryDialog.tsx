@@ -39,24 +39,41 @@ function baseName(p: string): string {
  *  conventions follow ResumeDialog (the null-while-loading pattern, outside click / stopPropagation) and
  *  AccountPanel's detect dialog (the .detect-list style layout), and the Escape handling follows
  *  ContextMenu's "register once at mount, read the latest value through a ref" convention. */
+/** Where the entries come from and go back to (server file operations design): this computer's Local History by default,
+ *  or a server project's history. `canRestore` false (a read-only pairing) shows the list with restore disabled. */
+export type HistorySource = { list(): Promise<LocalHistoryEntry[]>; restore(id: string): Promise<string>; canRestore: boolean }
+
 export function LocalHistoryDialog({
   projectPath,
+  source,
+  title,
   onRestored,
-  onClose
+  onClose,
+  initial
 }: {
   projectPath: string
+  source?: HistorySource
+  /** The heading: Local History by default. */
+  title?: string
   onRestored: (path: string) => void
   onClose: () => void
+  /** What is drawn before the list answers: the tests' entries. */
+  initial?: LocalHistoryEntry[]
 }): React.JSX.Element {
   const { t } = useI18n()
-  const [entries, setEntries] = useState<LocalHistoryEntry[] | null>(null) // null = still loading
+  const [entries, setEntries] = useState<LocalHistoryEntry[] | null>(() => initial ?? null) // null = still loading
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const from: HistorySource = source ?? {
+    list: () => window.api.localHistory.list(projectPath),
+    restore: (id) => window.api.localHistory.restore(projectPath, id),
+    canRestore: true
+  }
 
   useEffect(() => {
     let cancelled = false
-    window.api.localHistory
-      .list(projectPath)
+    from
+      .list()
       .then((list) => {
         if (cancelled) return
         // Descending by deletion time — the most recently deleted goes on top
@@ -88,10 +105,10 @@ export function LocalHistoryDialog({
   }, [])
 
   const doRestore = async (): Promise<void> => {
-    if (!selectedId || restoring) return
+    if (!selectedId || restoring || !from.canRestore) return
     setRestoring(true)
     try {
-      const restoredPath = await window.api.localHistory.restore(projectPath, selectedId)
+      const restoredPath = await from.restore(selectedId)
       // On a name collision the store uses the name it fell back to, so it can differ from the name the
       // user picked — showing the actual return value verbatim is what keeps this from lying.
       toast.success(t('localHistory.restored', { path: restoredPath }))
@@ -110,7 +127,7 @@ export function LocalHistoryDialog({
   return (
     <div className="modal-backdrop" {...backdropProps(onClose)}>
       <div className="modal local-history" onClick={(e) => e.stopPropagation()}>
-        <h2>Local History</h2>
+        <h2>{title ?? 'Local History'}</h2>
         {entries === null ? (
           <p className="empty">{t('localHistory.loading')}</p>
         ) : entries.length === 0 ? (
@@ -146,7 +163,8 @@ export function LocalHistoryDialog({
           <button
             className="primary"
             type="button"
-            disabled={!selectedId || restoring}
+            disabled={!selectedId || restoring || !from.canRestore}
+            {...(from.canRestore ? {} : { title: t('workspace.server.history.readOnly') })}
             onClick={() => void doRestore()}
           >
             {restoring ? t('localHistory.restoring') : t('localHistory.restore')}

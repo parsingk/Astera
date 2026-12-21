@@ -11,6 +11,22 @@ const between = (from: string, to: string): string => {
 }
 
 describe('App and server file tabs', () => {
+  // Server file operations design: the explorer's changes reach the open tabs
+  it('a server rename replaces the tab ids in the layout', () => {
+    const body = between('const handleServerRenamed = ', '\n  }\n')
+    expect(body).toContain('serverFlow.retarget(root, from, to)')
+    expect(body).toMatch(/replaceTabId\(next, oldId, newId\)/)
+    expect(body).toMatch(/setMdModes\(/)
+    expect(app).toContain('onRenamed={(from, to) => handleServerRenamed(explorerServerRoot, from, to)}')
+  })
+  it('a server delete closes the tabs under it one at a time', () => {
+    const body = between('const handleServerDeleted = ', '\n  }\n')
+    expect(body).toMatch(/for \(const id of serverFlow\.tabsUnder\(root, rel\)\) await closeServerFileTab\(id\)/)
+    expect(app).toContain('onDeleted={(rel) => void handleServerDeleted(explorerServerRoot, rel)}')
+  })
+  it('a created server file opens in a tab', () => {
+    expect(app).toContain('onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}')
+  })
   it('opens a file from the server explorer into a tab, or brings its open tab forward', () => {
     expect(app).toContain('onOpenFile={(rel, o) => openServerFile(explorerServerRoot, rel, undefined, o)}')
     const open = between('const openServerFile = ', '\n  }\n')

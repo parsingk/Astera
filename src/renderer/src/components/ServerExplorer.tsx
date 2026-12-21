@@ -1,9 +1,22 @@
 // The explorer on a server project (remote workspace screens design §2.4): its folders listed one at a time from the
-// Runtime, its changes' letters from `files-changes`, and a menu that opens and copies and never changes the server.
+// Runtime, its changes' letters from `files-changes`, and a menu that opens and copies.
 // It reads again when a folder opens, when the window gets focus, after the person's own save (`refreshKey`), from its
 // button, and every 10 s while the window has focus and the link is up: the server has no watch.
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, RefreshCw, X } from 'lucide-react'
+//
+// Server file operations design: a full-control pairing makes files and folders, renames and deletes them (a copy kept
+// first) and undoes that with Ctrl+Z, from the menu, the header and F2 and Delete, by the server's own name rules. The
+// deleted items window lists what can be put back. A Runtime from before these commands shows them disabled.
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, FilePlus, FolderPlus, History, RefreshCw, X } from 'lucide-react'
+import { snapshotSkipNotices } from '../../../core/files/localHistory'
+import type { LocalHistoryEntry } from '../../../core/types'
+import { LocalHistoryDialog, type HistorySource } from './LocalHistoryDialog'
+import { FileOpStatusLine } from './ExplorerLoading'
+import { confirmModal } from '../lib/confirm'
+import { toast } from '../lib/toast'
+import { deleteKey, isMac, modKey } from '../lib/platformKeys'
+import { describeServerFailure } from '../lib/serverFailure'
+import { serverPathOf } from '../lib/serverPath'
 import type { ChangedFile } from '../../../core/git/changedFile'
 import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
@@ -11,7 +24,7 @@ import { ContextMenu } from './ContextMenu'
 import { ExplorerFolderPicker, type ExplorerPicker, type PickerRequest } from './ExplorerFolderPicker'
 import { useI18n } from '../i18n/I18nProvider'
 import { pollWhileVisible } from '../lib/visiblePoll'
-import { serverMenuItems } from '../lib/serverOps'
+import { popServerUndo, pushServerUndo, rebaseRel, serverMenuItems, undoServerOp, validateServerName, type ServerUndo } from '../lib/serverOps'
 import { useServerLink } from '../lib/serverLinks'
 import type { ServerChanges, ServerSource } from '../lib/serverSource'
 import {
@@ -76,6 +89,29 @@ export function explorerReads(
   return prev.refreshKey !== next.refreshKey ? 'refresh' : 'none'
 }
 
+/** The folder a path is in, `''` for the project's top. */
+const parentOf = (rel: string): string => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '')
+const joinRel = (dir: string, name: string): string => (dir === '' ? name : `${dir}/${name}`)
+const baseOf = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1)
+
+/** The tree with what was at `from` now at `to`: its listings and its opened folders keep their place. */
+function rekeyed(tr: ServerTree, from: string, to: string): ServerTree {
+  return {
+    dirs: Object.fromEntries(Object.entries(tr.dirs).map(([k, v]) => [rebaseRel(k, from, to) ?? k, v])),
+    expanded: new Set([...tr.expanded].map((r) => rebaseRel(r, from, to) ?? r))
+  }
+}
+/** The tree with nothing left at `rel` or under it. */
+function withoutUnder(tr: ServerTree, rel: string): ServerTree {
+  return {
+    dirs: Object.fromEntries(Object.entries(tr.dirs).filter(([k]) => rebaseRel(k, rel, rel) === null)),
+    expanded: new Set([...tr.expanded].filter((r) => rebaseRel(r, rel, rel) === null))
+  }
+}
+
+/** The name row being typed: a new file or folder in `dir`, or a rename of `rel`. */
+type Editing = { kind: 'newFile' | 'newFolder'; dir: string } | { kind: 'rename'; rel: string; isDir: boolean }
+
 export function ServerExplorer({
   root,
   source,
@@ -87,7 +123,13 @@ export function ServerExplorer({
   onClose,
   onChanges,
   onOutside,
-  initial
+  initial,
+  caps,
+  permission,
+  onRenamed,
+  onDeleted,
+  onCreatedFile,
+  onDownload
 }: {
   root: RemoteRoot
   source: ServerSource
@@ -105,13 +147,30 @@ export function ServerExplorer({
   onOutside(): void
   /** What is drawn before the first answers: the tests' tree and changes. */
   initial?: { tree: ServerTree; files: ChangedFile[] }
+  /** What the Runtime's last hello said it serves (serverCaps): none until it is heard. */
+  caps?: { ops: boolean; watch: boolean; chunk: boolean }
+  /** The pairing's permission: only full control changes the server. */
+  permission?: 'read-only' | 'full-control'
+  /** An entry renamed or moved, by the person or an undo: the App moves its open tabs. */
+  onRenamed?: (from: string, to: string) => void
+  /** An entry deleted: the App closes its open tabs. */
+  onDeleted?: (rel: string) => void
+  /** A file made here: the App opens it. */
+  onCreatedFile?: (rel: string) => void
+  onDownload?: (rel: string) => void
 }): React.JSX.Element {
-  const { t } = useI18n()
+  const { t, tm } = useI18n()
+  const ops = caps?.ops === true
+  const write = permission === 'full-control'
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const [editValue, setEditValue] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const link = useServerLink(root.runtimeId)
   const [tree, setTree] = useState<ServerTree>(() => initial?.tree ?? emptyServerTree())
   const [files, setFiles] = useState<ChangedFile[]>(() => initial?.files ?? [])
   const [selected, setSelected] = useState<string | null>(null)
-  const [menu, setMenu] = useState<{ x: number; y: number; row: ServerRow } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; row: ServerRow | null } | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const treeRef = useRef(tree)
   treeRef.current = tree
@@ -193,12 +252,161 @@ export function ServerExplorer({
   const [revealTick, setRevealTick] = useState(0)
   const copy = (text: string): void => window.api.clipboard.writeText(text)
 
+  /** The project's undo stack: each Runtime's project its own. */
+  const undoKey = `${root.runtimeId}\u0000${root.projectId}`
+  const failed = (action: string, f: { code: string; message: string; status: number; offline: boolean }): void =>
+    void toast.error(t('workspace.server.ops.failed', { action, detail: describeServerFailure(f, t) }))
+
+  /** Opens a folder whose new entry is being typed, so the name row shows inside it. */
+  const reveal = (dir: string): void => {
+    if (dir === '' || treeRef.current.expanded.has(dir)) return
+    setTree((tr) => toggled(tr, dir))
+    void listDir(dir)
+  }
+  /** Where a new entry goes from a row: into a folder, or beside a file. */
+  const dirFor = (row: ServerRow | null): string => (row === null ? '' : row.kind === 'dir' ? row.rel : parentOf(row.rel))
+  const startNew = (kind: 'newFile' | 'newFolder', row: ServerRow | null): void => {
+    if (!write || !ops) return
+    const dir = dirFor(row)
+    reveal(dir)
+    setEditValue('')
+    setEditing({ kind, dir })
+  }
+  const startRename = (row: ServerRow): void => {
+    if (!write || !ops || row.kind === 'note') return
+    setEditValue(row.name)
+    setEditing({ kind: 'rename', rel: row.rel, isDir: row.kind === 'dir' })
+  }
+  const cancelEdit = (): void => setEditing(null)
+  const committing = useRef(false)
+  const commitEdit = async (how: 'enter' | 'blur'): Promise<void> => {
+    const e = editing
+    if (!e || committing.current) return
+    const name = editValue
+    // A blur with nothing typed, or the same name, is a cancel; Enter on a name the server refuses keeps the row
+    if (name === '' || (e.kind === 'rename' && name === baseOf(e.rel))) return cancelEdit()
+    if (validateServerName(name, platform)) {
+      if (how === 'blur') cancelEdit()
+      return
+    }
+    committing.current = true
+    try {
+      if (e.kind === 'rename') {
+        const to = joinRel(parentOf(e.rel), name)
+        const r = await source.rename(e.rel, to)
+        if (!r.ok) return failed(t('files.action.rename'), r.failure)
+        pushServerUndo(undoKey, { kind: 'renamed', from: e.rel, to })
+        setTree((tr) => rekeyed(tr, e.rel, to))
+        setSelected(to)
+        onRenamed?.(e.rel, to)
+        void listDir(parentOf(to))
+      } else {
+        const rel = joinRel(e.dir, name)
+        const r = e.kind === 'newFile' ? await source.write(rel, '', { create: true }) : await source.mkdir(rel)
+        if (!r.ok) return failed(t('files.action.create'), r.failure)
+        pushServerUndo(undoKey, { kind: 'created', rel })
+        setSelected(rel)
+        void listDir(e.dir)
+        if (e.kind === 'newFile') onCreatedFile?.(rel)
+      }
+    } finally {
+      committing.current = false
+      setEditing(null)
+    }
+  }
+
+  const remove = async (row: ServerRow): Promise<void> => {
+    if (!write || !ops || row.kind === 'note' || deleting) return
+    const undoHint = t('files.delete.undoHint', { mod: modKey() })
+    const body = row.kind === 'dir' ? t('files.delete.confirmDirAll', { name: row.name, undoHint }) : t('files.delete.confirmOne', { name: row.name, undoHint })
+    if (!(await confirmModal({ title: t('files.action.delete'), body, confirmLabel: t('files.action.delete') }))) return
+    setDeleting(true)
+    const r = await source.rm(row.rel).finally(() => setDeleting(false))
+    if (!r.ok) {
+      // A delete whose answer was lost may have happened: the folder is read again to show which
+      if (r.failure.code === 'RUNTIME_OUTCOME_UNKNOWN') {
+        toast.info(t('workspace.server.ops.unknown'))
+        void listDir(parentOf(row.rel))
+        return
+      }
+      return failed(t('files.action.delete'), r.failure)
+    }
+    const h = r.value.history
+    const skipped = { tooLarge: 'skipped' in h && h.skipped === 'too-large', failed: 'skipped' in h && h.skipped === 'failed' }
+    for (const n of snapshotSkipNotices(skipped, 'delete')) toast[n.level](t(n.message.key, n.message.params))
+    if ('id' in h) pushServerUndo(undoKey, { kind: 'deleted', id: h.id, rel: row.rel })
+    setTree((tr) => withoutUnder(tr, row.rel))
+    setSelected(null)
+    onDeleted?.(row.rel)
+    void listDir(parentOf(row.rel))
+  }
+
+  const describeUndo = (e: ServerUndo): string =>
+    e.kind === 'renamed'
+      ? t('files.undo.desc.renamed', { from: baseOf(e.from), to: baseOf(e.to) })
+      : t(e.kind === 'created' ? 'files.undo.desc.createdOne' : 'files.undo.desc.deletedOne', { name: baseOf(e.rel) })
+  const undo = async (): Promise<void> => {
+    if (!write || !ops) return
+    const e = popServerUndo(undoKey)
+    if (!e) return void toast.info(t('files.undo.empty'))
+    const desc = describeUndo(e)
+    const r = await undoServerOp(source, e)
+    if (!r.ok) return void toast.error(t('files.undo.blocked', { desc, detail: describeServerFailure(r.failure, t) }))
+    for (const n of r.notices) toast.error(t(n.key, n.params))
+    toast.success(t('files.undo.done', { desc }))
+    if (e.kind === 'renamed') {
+      setTree((tr) => rekeyed(tr, e.to, e.from))
+      onRenamed?.(e.to, e.from)
+      void listDir(parentOf(e.from))
+    } else if (e.kind === 'created') {
+      setTree((tr) => withoutUnder(tr, e.rel))
+      onDeleted?.(e.rel)
+      void listDir(parentOf(e.rel))
+    } else void listDir(parentOf(e.rel))
+  }
+
+  /** The deleted items window's source: the server project's history, restored there; read-only pairings only look. */
+  const historySource: HistorySource = {
+    canRestore: write && ops,
+    list: async () => {
+      const r = await source.history()
+      if (!r.ok) throw new Error(describeServerFailure(r.failure, t))
+      return r.value.entries.map(
+        (e): LocalHistoryEntry => ({ id: e.id, originalPath: serverPathOf(root, e.path, platform), deletedAt: e.deletedAt, size: e.size, isDir: e.isDir })
+      )
+    },
+    restore: async (id) => {
+      const r = await source.restore(id)
+      if (!r.ok) throw new Error(describeServerFailure(r.failure, t))
+      void listDir(parentOf(r.value.path))
+      return serverPathOf(root, r.value.path, platform)
+    }
+  }
+
   const marks = changeMarks(files)
   const rows = rowsOf(tree)
   const top = tree.dirs['']
   // A selected row a read took away is no selection: the next key starts at the top
   const selectedRow = selected !== null && rows.some((r) => r.rel === selected && r.kind !== 'note') ? selected : null
   const onKey = (ev: React.KeyboardEvent): void => {
+    if (editing || menu || historyOpen) return
+    // The changes' keys: F2 renames the selected row, Delete (Cmd+Backspace on a Mac) deletes it, Ctrl+Z undoes
+    const row = rows.find((r) => r.rel === selectedRow)
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'z') {
+      ev.preventDefault()
+      void undo()
+      return
+    }
+    if (ev.key === 'F2' && row) {
+      ev.preventDefault()
+      startRename(row)
+      return
+    }
+    if (row && (ev.key === 'Delete' || (isMac() && ev.metaKey && ev.key === 'Backspace'))) {
+      ev.preventDefault()
+      void remove(row)
+      return
+    }
     const key = TREE_KEYS[ev.key]
     if (!key || ev.ctrlKey || ev.metaKey || ev.altKey || menu) return
     ev.preventDefault() // the tree's own scrolling is replaced by moving the selection
@@ -220,6 +428,38 @@ export function ServerExplorer({
     // Only a key's move scrolls; a click is on a row already in view
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealTick])
+  /** The name row: typed in place, checked by the server's rules as it is typed (the local explorer's fx-edit). */
+  const editRow = (key: string, depth: number, isDir: boolean): React.JSX.Element => {
+    const reason = tm(validateServerName(editValue, platform))
+    return (
+      <div key={key} className="fx-row fx-edit" style={{ paddingLeft: depth * 14 + 8 }}>
+        <span className="fx-caret" />
+        <FileIcon {...(isDir ? resolveFolderIcon(editValue || 'folder', false) : resolveFileIcon(editValue || 'file'))} />
+        <div className="fx-edit-box">
+          <input
+            autoFocus
+            className={reason && editValue !== '' ? 'invalid' : ''}
+            value={editValue}
+            onChange={(ev) => setEditValue(ev.target.value)}
+            onFocus={(ev) => {
+              // A rename selects the name before its extension
+              if (editing?.kind === 'rename' && !isDir) {
+                const dot = editValue.lastIndexOf('.')
+                ev.target.setSelectionRange(0, dot > 0 ? dot : editValue.length)
+              }
+            }}
+            onKeyDown={(ev) => {
+              ev.stopPropagation()
+              if (ev.key === 'Enter') void commitEdit('enter')
+              else if (ev.key === 'Escape') cancelEdit()
+            }}
+            onBlur={() => void commitEdit('blur')}
+          />
+          {reason && editValue !== '' && <span className="fx-edit-reason">{reason}</span>}
+        </div>
+      </div>
+    )
+  }
   return (
     <section className="file-explorer server-explorer">
       <header className="panel-header">
@@ -228,6 +468,39 @@ export function ServerExplorer({
           {root.runtimeName}
         </span>
         <div className="panel-actions">
+          {write && (
+            <>
+              <button
+                className="icon-btn"
+                aria-label={t('explorer.menu.newFile')}
+                title={ops ? t('explorer.menu.newFile') : t('workspace.server.ops.update')}
+                disabled={!ops}
+                onClick={() => startNew('newFile', rows.find((r) => r.rel === selectedRow) ?? null)}
+              >
+                <FilePlus size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                aria-label={t('explorer.menu.newFolder')}
+                title={ops ? t('explorer.menu.newFolder') : t('workspace.server.ops.update')}
+                disabled={!ops}
+                onClick={() => startNew('newFolder', rows.find((r) => r.rel === selectedRow) ?? null)}
+              >
+                <FolderPlus size={14} />
+              </button>
+            </>
+          )}
+          {permission !== undefined && (
+            <button
+              className="icon-btn"
+              aria-label={t('workspace.server.menu.history')}
+              title={ops ? t('workspace.server.menu.history') : t('workspace.server.ops.update')}
+              disabled={!ops}
+              onClick={() => setHistoryOpen(true)}
+            >
+              <History size={14} />
+            </button>
+          )}
           <button className="icon-btn" aria-label={t('explorer.refresh')} title={t('explorer.refresh')} onClick={() => void refresh()}>
             <RefreshCw size={14} className={refreshing ? 'fx-refreshing' : undefined} />
           </button>
@@ -241,8 +514,26 @@ export function ServerExplorer({
           {top.error.offline ? t('workspace.server.picker.offline') : top.error.message}
         </div>
       )}
-      <div className="fx-tree" role="tree" tabIndex={0} ref={treeEl} onKeyDown={onKey}>
+      <FileOpStatusLine status={deleting ? { kind: 'delete', stage: null, count: null } : null} />
+      <div
+        className="fx-tree"
+        role="tree"
+        tabIndex={0}
+        ref={treeEl}
+        onKeyDown={onKey}
+        onContextMenu={(ev) => {
+          // The empty space under the rows: new entries at the top, and the deleted items
+          ev.preventDefault()
+          setMenu({ x: ev.clientX, y: ev.clientY, row: null })
+        }}
+      >
+        {editing && editing.kind !== 'rename' && editing.dir === '' && editRow('new:', 0, editing.kind === 'newFolder')}
         {rows.map((row) => {
+          if (editing?.kind === 'rename' && editing.rel === row.rel) return editRow(row.rel, row.depth, editing.isDir)
+          const newHere =
+            editing && editing.kind !== 'rename' && editing.dir === row.rel && row.kind === 'dir'
+              ? editRow(`new:${row.rel}`, row.depth + 1, editing.kind === 'newFolder')
+              : null
           if (row.kind === 'note')
             return (
               <div key={row.rel} className="fx-row fx-row-note" style={{ paddingLeft: row.depth * 14 + 8 + 14 }} role="note">
@@ -252,7 +543,7 @@ export function ServerExplorer({
           const letter = row.kind === 'file' ? marks.files[row.rel] : undefined
           const count = row.kind === 'dir' ? (marks.folders[row.rel] ?? 0) : 0
           const opened = tree.expanded.has(row.rel)
-          return (
+          const rowEl = (
             <div
               key={row.rel}
               role="treeitem"
@@ -269,6 +560,7 @@ export function ServerExplorer({
               onDoubleClick={() => row.kind === 'file' && open(row)}
               onContextMenu={(ev) => {
                 ev.preventDefault()
+                ev.stopPropagation()
                 setSelected(row.rel)
                 setMenu({ x: ev.clientX, y: ev.clientY, row })
               }}
@@ -284,8 +576,25 @@ export function ServerExplorer({
               )}
             </div>
           )
+          return newHere ? (
+            <Fragment key={row.rel}>
+              {rowEl}
+              {newHere}
+            </Fragment>
+          ) : (
+            rowEl
+          )
         })}
       </div>
+      {historyOpen && (
+        <LocalHistoryDialog
+          projectPath={root.path}
+          title={t('workspace.server.menu.history')}
+          source={historySource}
+          onRestored={() => setHistoryOpen(false)}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -295,17 +604,17 @@ export function ServerExplorer({
             root,
             platform,
             {
-              open: () => open(menu.row),
+              open: () => menu.row && open(menu.row),
               copy,
-              newFile: () => {},
-              newFolder: () => {},
-              rename: () => {},
-              remove: () => {},
-              download: () => {},
-              history: () => {}
+              newFile: () => startNew('newFile', menu.row),
+              newFolder: () => startNew('newFolder', menu.row),
+              rename: () => menu.row && startRename(menu.row),
+              remove: () => void (menu.row && remove(menu.row)),
+              download: () => menu.row && onDownload?.(menu.row.rel),
+              history: () => setHistoryOpen(true)
             },
-            { ops: false, chunk: false, write: false },
-            (k) => t(k)
+            { ops, chunk: caps?.chunk === true, write },
+            (k) => (k === 'explorer.menu.delete' ? t(k, { del: deleteKey() }) : t(k))
           )}
           onClose={() => setMenu(null)}
         />

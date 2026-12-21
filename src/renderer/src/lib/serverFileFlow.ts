@@ -24,6 +24,7 @@ import {
   type ServerFileTab
 } from './serverFile'
 import type { ServerLink } from './serverLinks'
+import { rebaseRel } from './serverOps'
 import type { ServerFailure, ServerSource } from './serverSource'
 import type { RemoteRoot } from './workspaceRoot'
 
@@ -72,6 +73,11 @@ export interface ServerFileFlow {
   /** A paired list that was read (review M7, M8): a tab whose Runtime it lacks is gone, its text kept; one whose
    *  Runtime is back is lifted and, unless its text is unsaved, read again; each permission lock follows the list. */
   takePaired(list: ReadonlyArray<{ runtimeId: string; permission: Permission }>): void
+  /** A rename in the explorer (server file operations design): the project's tabs at `from` or under it take their new
+   *  path and id, in place, with their text, unsaved or not. The old id to the new, for the layout. */
+  retarget(root: RemoteRoot, from: string, to: string): Map<string, string>
+  /** The project's tabs at `rel` or under it: what a delete there closes. */
+  tabsUnder(root: RemoteRoot, rel: string): string[]
 }
 
 export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
@@ -239,6 +245,28 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       return { closed }
     },
     save: (id, over) => save(id, over),
+    retarget: (root, from, to) => {
+      // The pending text goes in first: it moves with the buffer
+      deps.flush()
+      const moved = new Map<string, string>()
+      const tabs = state.tabs.map((t) => {
+        if (t.runtimeId !== root.runtimeId || t.projectId !== root.projectId) return t
+        const rel = rebaseRel(t.rel, from, to)
+        if (rel === null) return t
+        const next = serverFileTabOf(rootOfServerTab(t), rel, deps.platformOf(t.runtimeId), t.outside)
+        moved.set(t.id, next.id)
+        return next
+      })
+      if (moved.size === 0) return moved
+      const buffers: Record<string, ServerBuffer> = {}
+      for (const [k, v] of Object.entries(state.buffers)) buffers[moved.get(k) ?? k] = v
+      // A read or a write still out for the old path stays on the old id: it ends there, its answer finding no buffer
+      // to change, and the moved tab is read again by its next poll
+      set({ ...state, tabs, buffers })
+      return moved
+    },
+    tabsUnder: (root, rel) =>
+      state.tabs.filter((t) => t.runtimeId === root.runtimeId && t.projectId === root.projectId && rebaseRel(t.rel, rel, rel) !== null).map((t) => t.id),
     checkActive: async (id) => {
       const tab = tabOf(id)
       const buf = state.buffers[id]

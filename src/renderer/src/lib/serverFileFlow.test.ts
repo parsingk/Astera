@@ -429,6 +429,43 @@ describe('server file flow', () => {
     expect(s2.buf(id2)).toMatchObject({ content: 'mine', savedContent: 'one' })
   })
 
+  // Server file operations design: a rename in the explorer moves the tabs at and under it, and a delete closes them
+  it("retarget moves a tab at and under the path, keeps its buffer and dirty text, and leaves other projects' tabs", async () => {
+    const s = setup()
+    s.src.reply('read', read())
+    const a = s.flow.open(root, 'src/a.ts').tab
+    s.src.reply('read', read())
+    const b = s.flow.open(root, 'src2/b.ts').tab
+    const other: RemoteRoot = { ...root, projectId: 'p2' }
+    s.src.reply('read', read())
+    const c = s.flow.open(other, 'src/a.ts').tab
+    await settle()
+    s.flow.setContent(a.id, 'typed')
+    const moved = s.flow.retarget(root, 'src', 'lib')
+    expect([...moved.keys()]).toEqual([a.id])
+    const id = moved.get(a.id)!
+    expect(id).not.toBe(a.id)
+    expect(s.flow.getState().tabs.map((x) => x.id)).toEqual([id, b.id, c.id])
+    expect(s.flow.getState().tabs[0]).toMatchObject({ rel: 'lib/a.ts', serverPath: '/srv/repo/lib/a.ts', title: 'a.ts' })
+    expect(s.buf(id)).toMatchObject({ content: 'typed', revision: 'r1' })
+    expect(s.buf(a.id)).toBeUndefined()
+    expect(s.flow.retarget(root, 'nothing', 'else').size).toBe(0)
+  })
+
+  it('tabsUnder lists the tabs at or under a path of one project', async () => {
+    const s = setup()
+    for (const rel of ['src/a.ts', 'src/deep/b.ts', 'src2/c.ts']) {
+      s.src.reply('read', read())
+      s.flow.open(root, rel)
+    }
+    s.src.reply('read', read())
+    s.flow.open({ ...root, projectId: 'p2' }, 'src/a.ts')
+    await settle()
+    const rels = (ids: string[]): string[] => ids.map((id) => s.flow.getState().tabs.find((x) => x.id === id)!.rel)
+    expect(rels(s.flow.tabsUnder(root, 'src'))).toEqual(['src/a.ts', 'src/deep/b.ts'])
+    expect(rels(s.flow.tabsUnder(root, 'src2/c.ts'))).toEqual(['src2/c.ts'])
+  })
+
   it('closing a project asks once for its unsaved tabs and closes only its tabs', async () => {
     const s = setup({ confirm: false })
     const other: RemoteRoot = { ...root, projectId: 'p2', projectName: 'other', path: '/srv/other' }
