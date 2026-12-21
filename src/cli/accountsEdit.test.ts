@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -72,6 +72,28 @@ describe('astera accounts add and remove (headless runtime design §3)', () => {
     const dir = path.join(root, 'new', 'claude')
     expect(await runAccountsEdit('accounts-add', { provider: 'claude', label: 'n', configDir: dir }, rig())).toMatchObject({ ok: true })
     expect((await fs.stat(dir)).isDirectory()).toBe(true)
+  })
+
+  it('add asks for an owner-only folder when it creates one', async () => {
+    const mkdir = vi.spyOn(fs, 'mkdir')
+    try {
+      const dir = path.join(root, 'new', 'claude')
+      expect(await runAccountsEdit('accounts-add', { provider: 'claude', label: 'n', configDir: dir }, rig())).toMatchObject({ ok: true })
+      expect(mkdir).toHaveBeenCalledWith(dir, { recursive: true, mode: 0o700 })
+    } finally {
+      mkdir.mockRestore()
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('the folder it creates is owner-only, an existing one is left as it is', async () => {
+    const made = path.join(root, 'made', 'claude')
+    expect(await runAccountsEdit('accounts-add', { provider: 'claude', label: 'made', configDir: made }, rig())).toMatchObject({ ok: true })
+    expect((await fs.stat(made)).mode & 0o777).toBe(0o700)
+    const kept = path.join(root, 'kept')
+    await fs.mkdir(kept)
+    await fs.chmod(kept, 0o755)
+    expect(await runAccountsEdit('accounts-add', { provider: 'claude', label: 'kept', configDir: kept }, rig())).toMatchObject({ ok: true })
+    expect((await fs.stat(kept)).mode & 0o777).toBe(0o755)
   })
 
   it('add refuses a folder already registered, with the existing id', async () => {

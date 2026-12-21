@@ -65,7 +65,9 @@ export async function runAccountsEdit(cmd: string, args: Record<string, unknown>
     const taken = entries.list.find((a) => comparablePath(a.configDir) === comparablePath(dir))
     if (taken) return failure('CONFLICT', `that folder is already the account ${taken.label} (${taken.id})`, { id: taken.id })
     try {
-      await fs.mkdir(dir, { recursive: true })
+      // A folder made here holds a sign-in, so it is owner-only (Host package design §4, the accounts check). A
+      // recursive mkdir leaves a folder that is already there as it is, mode included.
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 })
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
       if (code === 'EEXIST' || code === 'ENOTDIR') return failure('INVALID_ARGUMENTS', `--config-dir names a file, not a folder: ${dir}`)
