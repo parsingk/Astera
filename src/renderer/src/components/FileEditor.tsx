@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { EditorState, Prec, type Extension, type StateEffect } from '@codemirror/state'
+import { Compartment, EditorState, Prec, type Extension, type StateEffect, type TransactionSpec } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { closeSearchPanel, search } from '@codemirror/search'
 import { basicSetup } from 'codemirror'
@@ -152,24 +152,25 @@ const sharedBase: Extension[] = [
 /** A file's state as a tab would build it, for a plugin panel's save into a tab whose state is not cached. */
 export const buildEditorState = (path: string, content: string, readOnly: boolean): EditorState => makeState(sharedBase, content, path, readOnly)
 
-// Builds the per-file EditorState — the editable/readOnly facets are baked straight into the state so
-// each file's editability is reflected exactly (a switch replaces the whole thing via setState).
+/** Where a state keeps its editability: a lock that moves (a dropped link, a pairing's permission, review M2) is a
+ *  reconfiguration of this compartment, so the document, the cursor and the undo history stay. */
+export const readOnlyCompartment = new Compartment()
+const readOnlyFacets = (readOnly: boolean): Extension => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]
+/** The transaction that moves a state's lock and nothing else. */
+export const readOnlyChange = (readOnly: boolean): TransactionSpec => ({ effects: readOnlyCompartment.reconfigure(readOnlyFacets(readOnly)) })
+
+// Builds the per-file EditorState, its editability in readOnlyCompartment.
 function makeState(base: Extension[], doc: string, path: string, readOnly: boolean): EditorState {
   return EditorState.create({
     doc,
-    extensions: [
-      ...base,
-      langExt(languageForExt(path)),
-      EditorState.readOnly.of(readOnly),
-      EditorView.editable.of(!readOnly)
-    ]
+    extensions: [...base, langExt(languageForExt(path)), readOnlyCompartment.of(readOnlyFacets(readOnly))]
   })
 }
 
-/** 캐시에 쓸 수 있는 상태가 있으면 그것을, 없으면 새로 만든 상태를 돌려준다. 문서와 편집 가능 여부가
- *  지금 프롭과 같을 때만 재사용한다 — 파일이 디스크에서 바뀌었거나 읽기 전용 여부가 달라졌으면 옛
- *  상태는 화면에 맞지 않는다. 마운트와 파일 전환이 같은 규칙을 써야 해서 함수로 뽑았다. */
-function restoreOrBuild(
+/** 캐시에 쓸 수 있는 상태가 있으면 그것을, 없으면 새로 만든 상태를 돌려준다. 문서가 지금 프롭과 같을 때만
+ *  재사용한다 — 파일이 디스크에서 바뀌었으면 옛 상태는 화면에 맞지 않는다. 읽기 전용 여부만 다르면 그 상태를
+ *  잠금만 바꿔 쓴다(review M2: 되돌리기와 커서가 남는다). 마운트와 파일 전환이 같은 규칙을 써야 해서 함수로 뽑았다. */
+export function restoreOrBuild(
   cache: EditorStateCache,
   base: Extension[],
   path: string,
@@ -177,12 +178,11 @@ function restoreOrBuild(
   readOnly: boolean
 ): { state: EditorState; scroll: StateEffect<unknown> | null } {
   const cached = cache.get(path)
-  const usable =
-    cached && sameDocument(cached.state.doc.toString(), content) && cached.state.readOnly === readOnly
+  const usable = cached && sameDocument(cached.state.doc.toString(), content)
   // 상태를 재사용할 때만 스크롤도 되돌린다. 문서가 달라졌다면 그 위치는 더 이상 같은 곳을 가리키지 않는다
-  return usable
-    ? { state: cached.state, scroll: cached.scroll }
-    : { state: makeState(base, content, path, readOnly), scroll: null }
+  if (!usable) return { state: makeState(base, content, path, readOnly), scroll: null }
+  const state = cached.state.readOnly === readOnly ? cached.state : cached.state.update(readOnlyChange(readOnly)).state
+  return { state, scroll: cached.scroll }
 }
 
 /** CM6 file editor (a controlled component). The buffer, the dirty flag and the save policy are owned by
@@ -359,7 +359,8 @@ export function FileEditor({
   // Handling path/content/readOnly changes:
   //  - switching to a different file: save the previous state and scroll, then either restore the target
   //    file's state (only when the cache matches the current content) or build a new one
-  //  - an external change to the same file (different content), or a readOnly change: apply a new state
+  //  - an external change to the same file (different content): apply a new state
+  //  - a readOnly change alone: move the lock in place, keeping undo and the cursor (review M2)
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
@@ -395,8 +396,7 @@ export function FileEditor({
       view.setState(makeState(sharedBase, content, path, readOnly))
       bumpStateEpoch()
     } else if (view.state.readOnly !== readOnly) {
-      view.setState(makeState(sharedBase, content, path, readOnly))
-      bumpStateEpoch()
+      view.dispatch(readOnlyChange(readOnly))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, content, readOnly])
