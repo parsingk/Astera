@@ -1006,6 +1006,7 @@ export const es: Catalog = {
   'workspace.server.file.outside': 'Este archivo está fuera del proyecto, así que es de solo lectura',
   'workspace.server.file.waiting': 'Se abrirá cuando el servidor esté disponible',
   'workspace.server.file.changed': 'Este archivo cambió en el servidor. Elegirás al guardar',
+  'workspace.server.file.gone': 'Se eliminó esta conexión al servidor',
   'workspace.server.conflict.title': 'Este archivo cambió en el servidor',
   'workspace.server.conflict.reload': 'Usar la versión del servidor',
   'workspace.server.conflict.overwrite': 'Sobrescribir con la mía',

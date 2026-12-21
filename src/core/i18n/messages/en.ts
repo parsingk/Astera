@@ -1012,6 +1012,7 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.file.outside': 'This file is outside the project, so it is read-only',
   'workspace.server.file.waiting': 'Opens when the server is reachable',
   'workspace.server.file.changed': 'This file changed on the server. You choose when you save',
+  'workspace.server.file.gone': 'This server connection was removed',
   'workspace.server.conflict.title': 'This file changed on the server',
   'workspace.server.conflict.reload': "Use the server's version",
   'workspace.server.conflict.overwrite': 'Overwrite with mine',

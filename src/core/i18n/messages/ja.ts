@@ -1002,6 +1002,7 @@ export const ja: Catalog = {
   'workspace.server.file.outside': 'プロジェクト外のファイルなので読み取りのみです',
   'workspace.server.file.waiting': '接続できたら開きます',
   'workspace.server.file.changed': 'サーバーでこのファイルが変わりました。保存するときに選びます',
+  'workspace.server.file.gone': 'このサーバー接続は削除されました',
   'workspace.server.conflict.title': 'サーバーでこのファイルが変わりました',
   'workspace.server.conflict.reload': 'サーバーの内容にする',
   'workspace.server.conflict.overwrite': '自分の内容で上書き',

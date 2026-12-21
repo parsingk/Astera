@@ -5266,7 +5266,9 @@ export default function App(): React.JSX.Element {
               ? t('workspace.server.file.outside')
               : buf.lock === 'offline'
                 ? t('workspace.server.link.stale')
-                : null
+                : buf.lock === 'gone'
+                  ? t('workspace.server.file.gone')
+                  : null
     return (
       <div className="workbench-body" data-pane={paneId}>
         <div className="file-editor-wrap">

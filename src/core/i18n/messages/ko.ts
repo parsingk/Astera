@@ -1019,6 +1019,7 @@ export const ko = {
   'workspace.server.file.outside': '프로젝트 밖의 파일이라 읽기만 합니다',
   'workspace.server.file.waiting': '연결되면 엽니다',
   'workspace.server.file.changed': '서버에서 이 파일이 바뀌었습니다. 저장할 때 고릅니다',
+  'workspace.server.file.gone': '이 서버 연결이 지워졌습니다',
   'workspace.server.conflict.title': '서버에서 이 파일이 바뀌었습니다',
   'workspace.server.conflict.reload': '서버 내용으로 바꾸기',
   'workspace.server.conflict.overwrite': '내 내용으로 덮어쓰기',

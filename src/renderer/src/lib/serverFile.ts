@@ -8,9 +8,10 @@ import { parseRemoteFileTab, remoteFileTab } from '../../../core/panes/tabId'
 import { baseName, serverPathOf } from './serverPath'
 import type { RemoteRoot } from './workspaceRoot'
 
-/** Why a buffer cannot be edited: a read-only pairing, a file the editor cannot show whole, one outside the project,
- *  a dropped link (Task 13), or a restored tab whose Runtime has not answered yet. */
-export type ServerLock = 'pairing' | 'outside' | 'binary' | 'large' | 'offline' | 'waiting' | null
+/** Why a buffer cannot be edited: a read-only pairing (or one not known yet), a file the editor cannot show whole, one
+ *  outside the project, a dropped link, a restored tab whose Runtime has not answered yet, or a Runtime no longer
+ *  paired (`gone`, review M7: its text is kept until it is paired again). */
+export type ServerLock = 'pairing' | 'outside' | 'binary' | 'large' | 'offline' | 'waiting' | 'gone' | null
 export type ServerBuffer = {
   content: string
   savedContent: string
@@ -35,30 +36,53 @@ export const waitingBuffer = (): ServerBuffer => ({
   changedOnServer: false
 })
 
-/** The buffer a read gives. */
+/** The buffer a read gives. A permission not known yet opens read-only until the paired list says otherwise (review
+ *  M8, withPairing). */
 export function bufferOfRead(read: ServerRead, permission: Permission | undefined, o: { outside?: boolean } = {}): ServerBuffer {
   const raw = read.content ?? ''
   const text = toLf(raw)
   const lock: ServerLock =
-    read.binary || !read.utf8 ? 'binary' : read.truncated ? 'large' : o.outside ? 'outside' : permission === 'read-only' ? 'pairing' : null
+    read.binary || !read.utf8 ? 'binary' : read.truncated ? 'large' : o.outside ? 'outside' : permission !== 'full-control' ? 'pairing' : null
   return { content: text, savedContent: text, eol: detectEol(raw), revision: read.revision, lock, loading: false, error: null, changedOnServer: false }
 }
 
-/** The buffers after `id`'s read answered. A tab closed meanwhile is not brought back; an offline answer leaves a tab
- *  still waiting as it is; another failure shows the Host's message. */
+/** The buffers after `id`'s read answered. A tab closed meanwhile is not brought back and an offline answer leaves a
+ *  tab still waiting as it is, both the same object so nothing redraws (review M14); an offline answer to a tab never
+ *  read waits for its link (T9); another failure shows the Host's message, or `describe`'s words for it. */
 export function bufferAfterRead(
   buffers: Readonly<Record<string, ServerBuffer>>,
   id: string,
   a: ServerAnswer<ServerRead>,
   permission: Permission | undefined,
-  o: { outside?: boolean } = {}
-): Record<string, ServerBuffer> {
+  o: { outside?: boolean; describe?: (f: ServerFailure) => string } = {}
+): Readonly<Record<string, ServerBuffer>> {
   const prev = buffers[id]
-  if (!prev) return { ...buffers }
+  if (!prev) return buffers
   if (a.ok) return { ...buffers, [id]: bufferOfRead(a.value, permission, o) }
-  if (a.failure.offline && prev.lock === 'waiting') return { ...buffers }
+  if (a.failure.offline && prev.lock === 'waiting') return buffers
+  if (a.failure.offline && prev.revision === null && prev.lock === null && prev.loading)
+    return { ...buffers, [id]: { ...prev, lock: 'waiting', error: null } }
   // A refusal ends a wait: the tab says why and is not read again on every answer from its Runtime
-  return { ...buffers, [id]: { ...prev, lock: prev.lock === 'waiting' ? null : prev.lock, loading: false, error: a.failure.message || a.failure.code } }
+  const error = o.describe ? o.describe(a.failure) : a.failure.message || a.failure.code
+  return { ...buffers, [id]: { ...prev, lock: prev.lock === 'waiting' ? null : prev.lock, loading: false, error } }
+}
+
+/** A buffer as the paired list says its permission (review M8): only the permission's own lock moves, `null` to
+ *  `pairing` for a read-only or unknown pairing and back for full control; every other lock stays, and the same buffer
+ *  comes back when nothing moves. */
+export function withPairing(b: ServerBuffer, permission: Permission | undefined): ServerBuffer {
+  if (b.lock === null && permission !== 'full-control') return { ...b, lock: 'pairing' }
+  if (b.lock === 'pairing' && permission === 'full-control') return { ...b, lock: null }
+  return b
+}
+
+/** A buffer as the paired list says whether its Runtime is still paired (review M7): one no longer paired is `gone`, its
+ *  text kept (a tab still waiting keeps waiting), and pairing it again lifts only that; withPairing then puts the
+ *  permission's lock back. The same buffer when nothing moves. */
+export function goneFor(b: ServerBuffer, present: boolean): ServerBuffer {
+  if (!present && b.lock !== 'gone' && b.lock !== 'waiting') return { ...b, lock: 'gone' }
+  if (present && b.lock === 'gone') return { ...b, lock: null }
+  return b
 }
 
 /** Unsaved text the person could lose: a buffer that can be saved (or could once its link is back) whose text moved. */

@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.5: a server file's tab, its buffer, and why it is read-only when it is.
 import { describe, expect, it } from 'vitest'
-import { afterWrite, bufferAfterRead, bufferOfRead, canSaveServer, isServerDirty, lockedForLink, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer } from './serverFile'
+import { afterWrite, bufferAfterRead, bufferOfRead, canSaveServer, goneFor, isServerDirty, lockedForLink, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, withPairing, type ServerBuffer } from './serverFile'
 import type { RemoteRoot } from './workspaceRoot'
 import type { ServerAnswer, ServerRead } from './serverSource'
 
@@ -122,5 +122,46 @@ describe('serverFile', () => {
     expect(b).toMatchObject({ lock: null, loading: false, error: 'outside the project' })
     expect(isServerDirty(b)).toBe(false)
     expect(canSaveServer({ ...b, content: 'x' }, { down: false, lastReadAt: 1 })).toBe(false)
+  })
+
+  it('an answer for a closed tab or an offline answer while waiting returns the same buffers', () => {
+    const none = {}
+    expect(bufferAfterRead(none, ID, okRead, 'full-control')).toBe(none)
+    const waiting = { [ID]: waitingBuffer() }
+    expect(bufferAfterRead(waiting, ID, offline, 'full-control')).toBe(waiting)
+  })
+  it('a tab opened offline waits for its link instead of showing the failure', () => {
+    const b = bufferAfterRead({ [ID]: { ...waitingBuffer(), lock: null } }, ID, offline, 'full-control')[ID]
+    expect(b).toMatchObject({ lock: 'waiting', error: null, loading: true })
+  })
+  it('an unknown permission opens read-only until the paired list says otherwise', () => {
+    const b = bufferAfterRead({ [ID]: waitingBuffer() }, ID, okRead, undefined)[ID]
+    expect(b.lock).toBe('pairing')
+    expect(withPairing(b, 'full-control').lock).toBeNull()
+    const open = bufferOfRead(read({ content: 'x' }), 'full-control')
+    expect(withPairing(open, 'full-control')).toBe(open)
+    expect(withPairing(open, 'read-only').lock).toBe('pairing')
+    expect(withPairing(open, undefined).lock).toBe('pairing')
+    const binary = bufferOfRead(read({ binary: true, content: undefined }), undefined)
+    expect(withPairing(binary, 'full-control')).toBe(binary)
+    const off = { ...open, lock: 'offline' as const }
+    expect(withPairing(off, 'read-only')).toBe(off)
+  })
+  it("a removed Runtime's tab is gone with its text kept, and pairing it again lifts only that", () => {
+    const dirty = { ...bufferOfRead(read({ content: 'a' }), 'full-control'), content: 'typed' }
+    const gone = goneFor(dirty, false)
+    expect(gone).toMatchObject({ lock: 'gone', content: 'typed' })
+    expect(isServerDirty(gone)).toBe(true)
+    expect(canSaveServer(gone, { down: false, lastReadAt: 1 })).toBe(false)
+    expect(goneFor(gone, false)).toBe(gone)
+    expect(goneFor(gone, true).lock).toBeNull()
+    const off = { ...dirty, lock: 'offline' as const }
+    expect(goneFor(off, true)).toBe(off)
+    const waiting = waitingBuffer()
+    expect(goneFor(waiting, false)).toBe(waiting)
+  })
+  it("describe gives a failure's words", () => {
+    const b = bufferAfterRead({ [ID]: waitingBuffer() }, ID, refused, 'full-control', { describe: () => 'X' })[ID]
+    expect(b.error).toBe('X')
   })
 })
