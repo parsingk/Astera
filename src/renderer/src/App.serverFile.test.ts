@@ -38,6 +38,12 @@ describe('App and server file tabs', () => {
     const body = between('const activeServerTabId = ', '}, [activeServerTabId])')
     expect(body).toMatch(/document\.hasFocus\(\) && !watchOf\(id\)/)
   })
+  it("a large or binary server tab's read-only line offers the download on a Runtime that serves pieces, and so does the explorer", () => {
+    const body = between('const renderServerFile = ', '<MarkdownSplit')
+    expect(body).toMatch(/\(buf\.lock === 'large' \|\| buf\.lock === 'binary'\) && serverCaps\(pairedRuntimes\.find\(\(r\) => r\.runtimeId === f\.runtimeId\)\)\.chunk/)
+    expect(body).toContain("startServerDownload(f, f.rel, t('workspace.server.download.failed'))")
+    expect(app).toContain("onDownload={(rel) => void startServerDownload(explorerServerRoot, rel, t('workspace.server.download.failed'))}")
+  })
   it('a created server file opens in a tab', () => {
     expect(app).toContain('onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}')
   })

@@ -2979,6 +2979,20 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 
 /* ---------- file viewer ---------- */
 .file-truncated { padding: 4px 12px; font-size: 12px; color: var(--warn); background: var(--warn-bg); flex: none; }
+/* A server file's download from its read-only line (server file operations design) */
+.file-truncated-action { margin-left: 8px; padding: 0 6px; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--radius); cursor: pointer; }
+.file-truncated-action:hover { background: var(--elevated); }
+/* The downloads strip at the bottom of the server explorer: a row per download, its name, how far it is and ✕ */
+.server-downloads { flex: none; border-top: 1px solid var(--border); padding: 4px 0; font-size: 12px; }
+.server-download { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 6px; padding: 0 4px 0 12px; min-height: 26px; }
+.server-download-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.server-download-state { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.server-download-failed .server-download-state { color: var(--warn); }
+.server-download-bar { grid-column: 1 / -1; grid-row: 2; height: 2px; background: var(--elevated); border-radius: 1px; overflow: hidden; margin-bottom: 3px; }
+.server-download-bar > span { display: block; height: 100%; background: var(--accent); transition: width var(--ease); }
+.server-download .link-btn { padding: 0; font: inherit; color: var(--accent); background: transparent; border: 0; cursor: pointer; white-space: nowrap; }
+.server-download .link-btn:hover { text-decoration: underline; }
+.server-download .icon-btn { width: 22px; height: 22px; }
 /* Where a server file is: Runtime › project › path, the server's own spelling in its tooltip */
 .server-crumb {
   display: flex; gap: 6px; align-items: center; flex: none; min-width: 0;

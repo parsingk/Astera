@@ -38,6 +38,7 @@ import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf,
 import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
+import { startServerDownload } from './components/ServerDownloads'
 import { ServerGitPanel } from './components/git/ServerGitPanel'
 import { ServerDiffTab } from './components/git/ServerDiffTab'
 import type { ChangedFile } from '../../core/git/changedFile'
@@ -5289,7 +5290,16 @@ export default function App(): React.JSX.Element {
             <span className="server-crumb-sep">›</span>
             <span className="server-crumb-path">{f.rel}</span>
           </div>
-          {lockLine !== null && !buf.loading && <div className="file-truncated">{lockLine}</div>}
+          {lockLine !== null && !buf.loading && (
+            <div className="file-truncated">
+              {lockLine}
+              {(buf.lock === 'large' || buf.lock === 'binary') && serverCaps(pairedRuntimes.find((r) => r.runtimeId === f.runtimeId)).chunk && (
+                <button type="button" className="file-truncated-action" onClick={() => void startServerDownload(f, f.rel, t('workspace.server.download.failed'))}>
+                  {t('workspace.server.download.start')}
+                </button>
+              )}
+            </div>
+          )}
           {buf.changedOnServer && <div className="file-conflict">{t('workspace.server.file.changed')}</div>}
           {/* Always the split, whatever the file (renderEditor's rule): the editor's place never changes element type */}
           <MarkdownSplit
@@ -7883,6 +7893,7 @@ export default function App(): React.JSX.Element {
                 onRenamed={(from, to) => handleServerRenamed(explorerServerRoot, from, to)}
                 onDeleted={(rel) => void handleServerDeleted(explorerServerRoot, rel)}
                 onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}
+                onDownload={(rel) => void startServerDownload(explorerServerRoot, rel, t('workspace.server.download.failed'))}
               />
             ) : sidebarPane === 'explorer' ? (
               <FileExplorer

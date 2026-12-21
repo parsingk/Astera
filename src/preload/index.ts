@@ -3,6 +3,7 @@ import type {
   RendererApi,
   CoreEventChannel,
   CoreEvents,
+  DownloadRow,
   HostStatus,
   HostRuntimeInstallState,
   UpdateCampaignInfo,
@@ -691,6 +692,18 @@ const api = {
     items: invoke('sources.items'),
     show: invoke('sources.show'),
     create: invoke('sources.create')
+  },
+  serverFiles: {
+    download: invoke('serverFiles.download'),
+    cancel: invoke('serverFiles.cancel'),
+    reveal: invoke('serverFiles.reveal'),
+    onProgress: (cb: (row: DownloadRow) => void) => {
+      const l = (_e: unknown, row: DownloadRow): void => cb(row)
+      ipcRenderer.on('serverFiles:progress', l)
+      return (): void => {
+        ipcRenderer.removeListener('serverFiles:progress', l)
+      }
+    }
   },
   remote: {
     list: invoke('remote.list'),

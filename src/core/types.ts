@@ -2843,6 +2843,27 @@ export interface FindingsApi {
   unignore(key: string): Promise<PluginsCallAnswer>
 }
 
+/** One server file download as the strip at the bottom of the server explorer shows it (server file operations design,
+ *  Download). `reason` is why a stopped one stopped: changed, offline, failed or cancelled. */
+export type DownloadRow = {
+  id: string
+  name: string
+  done: number
+  total: number
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  dest?: string
+  reason?: string
+  message?: string
+}
+/** Server file downloads: main asks where, downloads in checked pieces and tells the strip how each goes. */
+export interface ServerFilesApi {
+  download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  cancel(id: string): Promise<void>
+  /** Shows a finished download in its folder. */
+  reveal(id: string): Promise<void>
+  onProgress(fn: (row: DownloadRow) => void): () => void
+}
+
 export interface RemoteApi {
   list(): Promise<RemoteRuntimeInfo[]>
   /** Pairs from the string `astera runtime pair` printed on the Runtime, or over SSH (`runtimes add --ssh`). The token
@@ -2994,6 +3015,8 @@ export type RendererApi = CoreApi & {
   orch: OrchApi
   /** Remote Runtimes (remote runtime design Phase 6): Settings › Remote Runtimes and the Jobs view's selectors. */
   remote: RemoteApi
+  /** Server file downloads (server file operations design). */
+  serverFiles: ServerFilesApi
   plugins: PluginsApi & PluginPanelsApi
   extensions: ExtensionsApi
   /** Settings › Agent profiles and the profile pickers: the Host's agent profiles, as the app. */

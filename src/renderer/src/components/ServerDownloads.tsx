@@ -1,0 +1,121 @@
+// The downloads strip at the bottom of the server explorer (server file operations design, Download): toasts cannot
+// update in place and only five show, so each download gets a row with its name, how far it is and ✕ (cancel while it
+// runs, dismiss once it stopped). A finished row offers to show the file in its folder; a stopped one says why.
+import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
+import type { DownloadRow } from '../../../core/types'
+import { useI18n } from '../i18n/I18nProvider'
+import { toast } from '../lib/toast'
+
+/** The rows with `row` in its place (one per id, in the order they started); a cancelled one leaves: the person asked. */
+export function withDownloadRow(rows: ReadonlyArray<DownloadRow>, row: DownloadRow): DownloadRow[] {
+  if (row.state === 'cancelled') return rows.filter((r) => r.id !== row.id)
+  const i = rows.findIndex((r) => r.id === row.id)
+  return i < 0 ? [...rows, row] : rows.map((r, j) => (j === i ? row : r))
+}
+export const withoutDownloadRow = (rows: ReadonlyArray<DownloadRow>, id: string): DownloadRow[] => rows.filter((r) => r.id !== id)
+
+// The app's downloads, heard once for every explorer that shows the strip
+let shared: DownloadRow[] = []
+const listeners = new Set<(rows: DownloadRow[]) => void>()
+let heard = false
+const publish = (rows: DownloadRow[]): void => {
+  shared = rows
+  for (const fn of [...listeners]) fn(rows)
+}
+export function dismissDownload(id: string): void {
+  publish(withoutDownloadRow(shared, id))
+}
+export function useServerDownloads(): DownloadRow[] {
+  const [rows, setRows] = useState(shared)
+  useEffect(() => {
+    if (!heard && window.api?.serverFiles) {
+      heard = true
+      window.api.serverFiles.onProgress((row) => publish(withDownloadRow(shared, row)))
+    }
+    listeners.add(setRows)
+    setRows(shared)
+    return () => void listeners.delete(setRows)
+  }, [])
+  return rows
+}
+
+/** Asks main to download a server file: the save dialog is main's, and the strip shows how it goes. */
+export async function startServerDownload(root: { runtimeId: string; projectId: string }, rel: string, failed: string): Promise<void> {
+  try {
+    await window.api.serverFiles.download({ runtimeId: root.runtimeId, projectId: root.projectId, rel })
+  } catch {
+    toast.error(failed)
+  }
+}
+
+/** The strip as an explorer shows it: the app's downloads, each with its buttons wired to main. */
+export function ServerDownloadsStrip(): React.JSX.Element | null {
+  const rows = useServerDownloads()
+  return (
+    <ServerDownloads
+      rows={rows}
+      onCancel={(id) => void window.api.serverFiles.cancel(id)}
+      onDismiss={dismissDownload}
+      onOpenFolder={(id) => void window.api.serverFiles.reveal(id)}
+    />
+  )
+}
+
+const REASON_KEY: Record<string, 'workspace.server.download.changed' | 'workspace.server.download.offline' | 'workspace.server.download.failed'> = {
+  changed: 'workspace.server.download.changed',
+  offline: 'workspace.server.download.offline',
+  failed: 'workspace.server.download.failed'
+}
+
+export function ServerDownloads(p: {
+  rows: ReadonlyArray<DownloadRow>
+  onCancel(id: string): void
+  onDismiss(id: string): void
+  onOpenFolder(id: string): void
+}): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (p.rows.length === 0) return null
+  return (
+    <div className="server-downloads">
+      {p.rows.map((r) => {
+        const running = r.state === 'running'
+        const pct = r.total > 0 ? Math.floor((r.done / r.total) * 100) : 0
+        const state = running
+          ? `${pct}%`
+          : r.state === 'done'
+            ? t('workspace.server.download.done')
+            : t(REASON_KEY[r.reason ?? 'failed'] ?? 'workspace.server.download.failed')
+        return (
+          <div key={r.id} className={`server-download server-download-${r.state}`}>
+            <span className="server-download-name" title={r.dest ?? r.name}>
+              {r.name}
+            </span>
+            <span className="server-download-state" {...(r.message ? { title: r.message } : {})}>
+              {state}
+            </span>
+            {running && (
+              <span className="server-download-bar" aria-hidden="true">
+                <span style={{ width: `${pct}%` }} />
+              </span>
+            )}
+            {r.state === 'done' && (
+              <button type="button" className="link-btn" onClick={() => p.onOpenFolder(r.id)}>
+                {t('workspace.server.download.openFolder')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={running ? t('common.cancel') : t('common.close')}
+              title={running ? t('common.cancel') : t('common.close')}
+              onClick={() => (running ? p.onCancel(r.id) : p.onDismiss(r.id))}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

@@ -1,0 +1,111 @@
+// Server file downloads on this computer (server file operations design, Download): the person picks where in the
+// save dialog, main runs the checked-piece loop (core/files/download.ts) over the Runtime's link and sends the strip its
+// rows. The renderer never sees the bytes, and names a finished download only by its id to show it in its folder.
+// Quitting cancels every running download and removes its part file: nothing of the person's is lost.
+import { rmSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { downloadInChunks, partPathOf } from '../../core/files/download'
+import type { DownloadRow } from '../../core/types'
+
+/** The strip is told at most this often while a download runs (its last row always goes). */
+export const PROGRESS_EVERY_MS = 250
+
+/** The save dialog's default: the Downloads folder and the file's own name. */
+export const defaultSavePath = (downloadsDir: string, rel: string): string => join(downloadsDir, rel.slice(rel.lastIndexOf('/') + 1) || 'download')
+
+const abortableSleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const t = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(t)
+        resolve()
+      },
+      { once: true }
+    )
+  })
+
+export type ServerDownloads = {
+  download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  cancel(id: string): void
+  cancelAll(): void
+  reveal(id: string): void
+}
+
+export function createServerDownloads(d: {
+  call(runtimeId: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
+  /** The save dialog: the path picked, or null when the person closed it. */
+  askDest(defaultPath: string): Promise<string | null>
+  downloadsDir(): string
+  send(row: DownloadRow): void
+  reveal(path: string): void
+}): ServerDownloads {
+  const running = new Map<string, { ac: AbortController; dest: string }>()
+  const finished = new Map<string, string>()
+  let n = 0
+  return {
+    async download(a) {
+      if (typeof a !== 'object' || a === null || typeof a.runtimeId !== 'string' || typeof a.projectId !== 'string' || typeof a.rel !== 'string' || a.rel === '')
+        throw new Error('a download names a runtime, a project and a file')
+      const dest = await d.askDest(defaultSavePath(d.downloadsDir(), a.rel))
+      if (!dest) return { cancelled: true }
+      const id = `dl-${Date.now().toString(36)}-${++n}`
+      const name = basename(dest)
+      const ac = new AbortController()
+      running.set(id, { ac, dest })
+      const row = (r: Partial<DownloadRow>): void => d.send({ id, name, done: 0, total: 0, state: 'running', ...r })
+      row({})
+      let last = 0
+      void downloadInChunks({
+        call: (cmd, args) => d.call(a.runtimeId, cmd, args),
+        root: a.projectId,
+        rel: a.rel,
+        dest,
+        signal: ac.signal,
+        onProgress: (done, total) => {
+          const now = Date.now()
+          if (done < total && now - last < PROGRESS_EVERY_MS) return
+          last = now
+          row({ done, total })
+        },
+        sleep: (ms) => abortableSleep(ms, ac.signal),
+        now: () => Date.now()
+      }).then((r) => {
+        running.delete(id)
+        if (r.ok) {
+          finished.set(id, dest)
+          row({ done: r.size, total: r.size, state: 'done', dest })
+        } else row({ state: r.reason === 'cancelled' ? 'cancelled' : 'failed', reason: r.reason, ...(r.message ? { message: r.message } : {}) })
+      })
+      return { id }
+    },
+    cancel(id) {
+      running.get(id)?.ac.abort()
+    },
+    cancelAll() {
+      // At quit there is no turn left for the loop's own cleanup: the part files go now (an open one is removed when its
+      // handle closes)
+      for (const { ac, dest } of running.values()) {
+        ac.abort()
+        try {
+          rmSync(partPathOf(dest), { force: true })
+        } catch {
+          /* the loop removes it if it still can */
+        }
+      }
+    },
+    reveal(id) {
+      const p = finished.get(id)
+      if (p !== undefined) d.reveal(p)
+    }
+  }
+}
+
+// The one set of downloads, for the quit handler in index.ts (registered by ipc.ts)
+let current: ServerDownloads | null = null
+export const registerServerDownloads = (s: ServerDownloads): void => {
+  current = s
+}
+export const cancelAllServerDownloads = (): void => current?.cancelAll()

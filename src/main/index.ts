@@ -31,6 +31,7 @@ import { flushAllLogsSync, lineLog } from '../core/log/logWriter'
 import { createHeldNotifications } from './heldNotifications'
 import { watchLeaving } from './leaving'
 import { quitGuard } from './quitGuard'
+import { cancelAllServerDownloads } from './remote/serverDownloads'
 import { applyLoginPath } from './loginPath'
 import { startUp, startingPageUrl, loadInto, storedTheme } from './startup'
 import type { Theme } from '../core/theme/themes'
@@ -1751,6 +1752,8 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   if (quitGuard.held()) return
+  // Server file downloads stop and leave no part file (server file operations design): nothing of the person's is lost
+  cancelAllServerDownloads()
   slackOwnershipRef?.dispose() // no hand-back may open a socket while quitting
   slackOwnershipRef = null
   void slackInboxControllerRef?.stop() // Slack inbound socket cleanup — a failure must not block quit

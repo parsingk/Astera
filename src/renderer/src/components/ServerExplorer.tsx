@@ -26,6 +26,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { pollWhileVisible } from '../lib/visiblePoll'
 import { popServerUndo, pushServerUndo, rebaseRel, serverMenuItems, undoServerOp, validateServerName, type ServerUndo } from '../lib/serverOps'
 import { setWatchedDirs, subscribeWatch, watchActive, watchKeyOf } from '../lib/serverWatch'
+import { ServerDownloadsStrip } from './ServerDownloads'
 import { useServerLink } from '../lib/serverLinks'
 import type { ServerChanges, ServerSource } from '../lib/serverSource'
 import {
@@ -624,6 +625,7 @@ export function ServerExplorer({
           )
         })}
       </div>
+      <ServerDownloadsStrip />
       {historyOpen && (
         <LocalHistoryDialog
           projectPath={root.path}

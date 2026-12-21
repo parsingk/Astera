@@ -185,6 +185,7 @@ import { createRecoveryOwner } from './host/recoveryOwner'
 import { createRemoteRuntimes } from './remote/runtimes'
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
 import { createOrchRouter } from './remote/orchRouter'
+import { createServerDownloads, registerServerDownloads } from './remote/serverDownloads'
 import type { Handoff } from '../core/handoff/types'
 import { WorkUnitCollector, type CollectorSession } from '../core/workUnit/collector'
 import { readGitRef, isAncestorOf, readChangedFiles } from '../core/workUnit/gitProbe'
@@ -5828,6 +5829,26 @@ export function registerIpc(
   ipcMain.handle('orch.command', (_e, projectPath: string, cmd: string, args: Record<string, unknown>, runtimeId?: string) =>
     orchRouter.command(projectPath, cmd, args, runtimeId)
   )
+  // Server file downloads (server file operations design): main asks where, downloads in checked pieces over the
+  // Runtime's link and sends the strip its rows; quitting cancels them (index.ts)
+  const serverDownloads = createServerDownloads({
+    call: (runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId),
+    askDest: async (p) => {
+      const r = await dialog.showSaveDialog(win, { defaultPath: p })
+      return r.canceled || !r.filePath ? null : r.filePath
+    },
+    downloadsDir: () => app.getPath('downloads'),
+    send: (r) => send('serverFiles:progress', r),
+    reveal: (p) => shell.showItemInFolder(p)
+  })
+  registerServerDownloads(serverDownloads)
+  ipcMain.handle('serverFiles.download', (_e, a: unknown) => serverDownloads.download(a as Parameters<typeof serverDownloads.download>[0]))
+  ipcMain.handle('serverFiles.cancel', (_e, id: unknown) => {
+    if (typeof id === 'string') serverDownloads.cancel(id)
+  })
+  ipcMain.handle('serverFiles.reveal', (_e, id: unknown) => {
+    if (typeof id === 'string') serverDownloads.reveal(id)
+  })
   // The way out, the same as files.unwatch and git.unwatch: the Jobs view unmounts on a rail toggle,
   // and without this main goes on folding a snapshot and sending it to nobody on every orchestration
   // write. The bump is what makes this win against a list that is still awaiting its path check —

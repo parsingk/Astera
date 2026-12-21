@@ -1,0 +1,116 @@
+// A server file downloaded in checked pieces (server file operations design, Download). Node only: main runs it with
+// the Runtime's link as `call`, and a CLI `files download` can later run it the same way. Only one piece is ever held:
+// each is checked against its SHA-256 and written at its offset in `<dest>.astera-part`, which is renamed over the
+// destination only once the last piece is in. A file that grows while it comes down is taken up to the size its first
+// piece gave; one replaced or cut short stops the download. A dropped link is waited for, up to RESUME_WINDOW_MS, and
+// the download goes on from the last good piece. Whatever stops it removes the part file.
+import { createHash } from 'node:crypto'
+import { open, rename, rm, type FileHandle } from 'node:fs/promises'
+import { CHUNK_MAX_BYTES } from './remoteChunk'
+
+export const RESUME_WINDOW_MS = 300_000
+/** One piece: well under the 4 MiB a Runtime gives (CHUNK_MAX_BYTES), so a slow link answers a call within its time. */
+export const DOWNLOAD_PIECE_BYTES = Math.min(1024 * 1024, CHUNK_MAX_BYTES)
+/** How long a dropped link is left before the piece is asked for again. */
+export const OFFLINE_RETRY_MS = 3_000
+
+export type DownloadCall = (cmd: 'files-chunk', args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
+export type DownloadResult = { ok: true; size: number } | { ok: false; reason: 'changed' | 'cancelled' | 'offline' | 'failed'; message?: string }
+
+export const partPathOf = (dest: string): string => `${dest}.astera-part`
+
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
+const CHANGED_CODES = new Set(['FILE_REPLACED', 'FILE_SHRANK'])
+
+type Piece = { identity: string; size: number; offset: number; base64: string; sha256: string }
+const pieceOf = (b: unknown): Piece | null => {
+  if (typeof b !== 'object' || b === null) return null
+  const p = b as Record<string, unknown>
+  return typeof p.identity === 'string' &&
+    typeof p.size === 'number' &&
+    Number.isSafeInteger(p.size) &&
+    p.size >= 0 &&
+    typeof p.offset === 'number' &&
+    typeof p.base64 === 'string' &&
+    typeof p.sha256 === 'string'
+    ? (p as Piece)
+    : null
+}
+const fieldOf = (b: unknown, k: 'code' | 'error'): string => {
+  const v = typeof b === 'object' && b !== null ? (b as Record<string, unknown>)[k] : undefined
+  return typeof v === 'string' ? v : ''
+}
+
+export async function downloadInChunks(o: {
+  call: DownloadCall
+  /** The project's id on the Runtime (the command's `root`). */
+  root: string
+  rel: string
+  dest: string
+  signal: AbortSignal
+  onProgress(done: number, total: number): void
+  sleep(ms: number): Promise<void>
+  now(): number
+  /** The piece asked for; DOWNLOAD_PIECE_BYTES unless a test says otherwise. */
+  pieceBytes?: number
+}): Promise<DownloadResult> {
+  const part = partPathOf(o.dest)
+  const pieceBytes = o.pieceBytes ?? DOWNLOAD_PIECE_BYTES
+  let handle: FileHandle | null = null
+  const stop = async (r: DownloadResult): Promise<DownloadResult> => {
+    await handle?.close().catch(() => {})
+    handle = null
+    await rm(part, { force: true }).catch(() => {})
+    return r
+  }
+  const cancelled: DownloadResult = { ok: false, reason: 'cancelled' }
+  try {
+    handle = await open(part, 'w')
+    let since: { identity: string; size: number } | null = null
+    let offset = 0
+    let offlineSince: number | null = null
+    while (since === null || offset < since.size) {
+      if (o.signal.aborted) return await stop(cancelled)
+      const length = since === null ? pieceBytes : Math.min(pieceBytes, since.size - offset)
+      let r: { status: number; body: unknown }
+      try {
+        r = await o.call('files-chunk', { root: o.root, path: o.rel, offset, length, ...(since !== null ? { since } : {}) })
+      } catch (e) {
+        // A call the link dropped is the same as one it answered offline
+        r = { status: 503, body: { code: 'RUNTIME_OFFLINE', error: e instanceof Error ? e.message : String(e) } }
+      }
+      if (o.signal.aborted) return await stop(cancelled)
+      if (r.status !== 200) {
+        const code = fieldOf(r.body, 'code')
+        if (OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504))) {
+          offlineSince ??= o.now()
+          if (o.now() - offlineSince >= RESUME_WINDOW_MS) return await stop({ ok: false, reason: 'offline' })
+          await o.sleep(OFFLINE_RETRY_MS)
+          continue
+        }
+        if (CHANGED_CODES.has(code)) return await stop({ ok: false, reason: 'changed' })
+        return await stop({ ok: false, reason: 'failed', message: fieldOf(r.body, 'error') || code || `status ${r.status}` })
+      }
+      offlineSince = null
+      const p = pieceOf(r.body)
+      if (p === null || p.offset !== offset) return await stop({ ok: false, reason: 'failed', message: 'the server answered something other than the piece asked for' })
+      const bytes = Buffer.from(p.base64, 'base64')
+      if (createHash('sha256').update(bytes).digest('hex') !== p.sha256) return await stop({ ok: false, reason: 'failed', message: 'a piece did not match its checksum' })
+      since ??= { identity: p.identity, size: p.size }
+      // A file that grew is taken up to the size its first piece gave
+      const keep = bytes.subarray(0, Math.max(0, since.size - offset))
+      if (keep.length === 0 && offset < since.size) return await stop({ ok: false, reason: 'failed', message: 'the server answered an empty piece before the end' })
+      if (keep.length > 0) await handle.write(keep, 0, keep.length, offset)
+      offset += keep.length
+      o.onProgress(offset, since.size)
+    }
+    if (o.signal.aborted) return await stop(cancelled)
+    await handle.sync()
+    await handle.close()
+    handle = null
+    await rename(part, o.dest)
+    return { ok: true, size: offset }
+  } catch (e) {
+    return await stop({ ok: false, reason: 'failed', message: e instanceof Error ? e.message : String(e) })
+  }
+}

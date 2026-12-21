@@ -126,6 +126,10 @@ describe('ServerExplorer', () => {
     expect(src).toMatch(/document\.hasFocus\(\) && !linkRef\.current\.down && !watchActive\(watchKey\)/)
     expect(src).toContain('CHANGES_EVERY_MS = 5_000')
   })
+  it('shows the downloads strip below the tree', () => {
+    const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+    expect(src.indexOf('<ServerDownloadsStrip />')).toBeGreaterThan(src.indexOf('className="fx-tree'))
+  })
   it('Ctrl+Z pops this project\'s undo', () => {
     const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
     expect(src).toMatch(/\(ev\.ctrlKey \|\| ev\.metaKey\) && !ev\.shiftKey && !ev\.altKey && ev\.key\.toLowerCase\(\) === 'z'/)
