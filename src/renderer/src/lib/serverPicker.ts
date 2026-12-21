@@ -19,6 +19,14 @@ export type ServerPickerSection = {
 export const servesFiles = (r: RemoteRuntimeInfo | undefined): boolean =>
   r !== undefined && (r.capabilities === undefined || r.capabilities.includes('remote.files'))
 
+/** What the explorer may offer for a Runtime's project (server file operations design): make, rename, delete and restore
+ *  (`ops`), the waiting watch (`watch`, else the old poll) and downloads in pieces (`chunk`). Unlike servesFiles, a
+ *  Runtime whose hello was never heard offers none of them until it is: the actions appear once it answers. */
+export const serverCaps = (r: RemoteRuntimeInfo | undefined): { ops: boolean; watch: boolean; chunk: boolean } => {
+  const c = r?.capabilities
+  return { ops: c?.includes('remote.files-ops') === true, watch: c?.includes('remote.files-watch') === true, chunk: c?.includes('remote.files-chunk') === true }
+}
+
 export function serverSections(
   runtimes: ReadonlyArray<RemoteRuntimeInfo>,
   projects: Readonly<Record<string, ReadonlyArray<ServerProjectRow> | null | undefined>>

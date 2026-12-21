@@ -43,6 +43,12 @@ function fake() {
     changes: never,
     diff: never,
     image: never,
+    mkdir: never,
+    rename: never,
+    rm: never,
+    history: never,
+    restore: never,
+    watch: never,
     read: (rel) => {
       sent.push({ op: 'read', rel })
       return next('read')

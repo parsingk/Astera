@@ -14,7 +14,13 @@ const src: ServerSource = {
   search: never,
   changes: never,
   diff: never,
-  image: never
+  image: never,
+  mkdir: never,
+  rename: never,
+  rm: never,
+  history: never,
+  restore: never,
+  watch: never
 }
 
 describe('findAsk', () => {

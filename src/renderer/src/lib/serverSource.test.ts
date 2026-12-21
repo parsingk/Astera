@@ -44,6 +44,46 @@ describe('serverSource', () => {
       ['rt_box', 'files-diff', { root: 'p1', file: 'f1' }]
     ])
   })
+  // Server file operations design: the tree's changes, the history and the watch
+  it('make, rename, delete, history, restore and watch send their own arguments', async () => {
+    const call = vi.fn(async () => ({ status: 200, body: {} }))
+    const s = serverSource(box(), call)
+    await s.mkdir('docs')
+    await s.rename('a.ts', 'b.ts')
+    await s.rm('b.ts')
+    await s.history()
+    await s.restore('h1')
+    await s.watch({ watch: 'w1', dirs: [{ path: '', stamp: 's1' }], files: [{ path: 'a.ts', revision: null }], wait: 25_000 })
+    expect(call.mock.calls).toEqual([
+      ['rt_box', 'files-mkdir', { root: 'p1', path: 'docs' }],
+      ['rt_box', 'files-rename', { root: 'p1', path: 'a.ts', to: 'b.ts' }],
+      ['rt_box', 'files-rm', { root: 'p1', path: 'b.ts' }],
+      ['rt_box', 'files-history', { root: 'p1' }],
+      ['rt_box', 'files-restore', { root: 'p1', id: 'h1' }],
+      ['rt_box', 'files-watch', { root: 'p1', watch: 'w1', dirs: [{ path: '', stamp: 's1' }], files: [{ path: 'a.ts', revision: null }], wait: 25_000 }]
+    ])
+  })
+  it('a mutation whose call fails is RUNTIME_OUTCOME_UNKNOWN, a read\'s is RUNTIME_OFFLINE', async () => {
+    const s = serverSource(box('rt_lost'), async () => {
+      throw new Error('ipc gone')
+    })
+    for (const r of [await s.mkdir('d'), await s.rename('a', 'b'), await s.rm('a'), await s.restore('h1')])
+      expect(r).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OUTCOME_UNKNOWN', offline: false } })
+    for (const r of [await s.history(), await s.watch({ watch: 'w', dirs: [], files: [], wait: 1 })])
+      expect(r).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OFFLINE', offline: true } })
+  })
+  it('a watch answer without dirs is BAD_ANSWER', async () => {
+    const s = serverSource(box(), reply(200, { files: [], timedOut: true }))
+    expect(await s.watch({ watch: 'w', dirs: [], files: [], wait: 1 })).toMatchObject({ ok: false, failure: { code: 'BAD_ANSWER' } })
+    const t = serverSource(box(), reply(200, { dirs: [''], files: [], timedOut: false }))
+    expect(await t.watch({ watch: 'w', dirs: [], files: [], wait: 1 })).toEqual({ ok: true, value: { dirs: [''], files: [], timedOut: false } })
+  })
+  it('a delete answer without history, a history without entries and a restore without a path are BAD_ANSWER', async () => {
+    expect(await serverSource(box(), reply(200, {})).rm('a')).toMatchObject({ ok: false, failure: { code: 'BAD_ANSWER' } })
+    expect(await serverSource(box(), reply(200, {})).history()).toMatchObject({ ok: false, failure: { code: 'BAD_ANSWER' } })
+    expect(await serverSource(box(), reply(200, {})).restore('h')).toMatchObject({ ok: false, failure: { code: 'BAD_ANSWER' } })
+    expect(await serverSource(box(), reply(200, {})).mkdir('d')).toEqual({ ok: true, value: {} })
+  })
   it('a revision conflict keeps the revision it names', async () => {
     const call = reply(409, { error: 'changed', code: 'REVISION_CONFLICT', current: 'r2' })
     expect(await serverSource(box(), call).write('a.ts', 'y', { expect: 'r1' })).toEqual({

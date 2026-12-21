@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.1, §2.3: the folder picker's server sections, one per paired Runtime.
 import { describe, expect, it } from 'vitest'
-import { serverSections, servesFiles } from './serverPicker'
+import { serverCaps, serverSections, servesFiles } from './serverPicker'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 
 const rt = (runtimeId: string, over: Partial<RemoteRuntimeInfo> = {}): RemoteRuntimeInfo => ({
@@ -12,6 +12,17 @@ const rt = (runtimeId: string, over: Partial<RemoteRuntimeInfo> = {}): RemoteRun
   lastSeenAt: null,
   offline: null,
   ...over
+})
+
+// Server file operations design: the explorer offers make, rename, delete, the watch and downloads by what the Runtime's
+// last hello said it serves
+describe('serverCaps', () => {
+  it('serverCaps reads the three capabilities and says no for an offline Runtime never heard', () => {
+    expect(serverCaps(rt('rt_new', { capabilities: ['remote.files', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk'] }))).toEqual({ ops: true, watch: true, chunk: true })
+    expect(serverCaps(rt('rt_mid', { capabilities: ['remote.files', 'remote.files-watch'] }))).toEqual({ ops: false, watch: true, chunk: false })
+    expect(serverCaps(rt('rt_never', { offline: true }))).toEqual({ ops: false, watch: false, chunk: false })
+    expect(serverCaps(undefined)).toEqual({ ops: false, watch: false, chunk: false })
+  })
 })
 
 describe('serverSections', () => {

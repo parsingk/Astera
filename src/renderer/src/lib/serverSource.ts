@@ -19,10 +19,17 @@ export type ServerChanges = { git: { branch: string | null; head: string | null;
 export type ServerDiff = { file: ChangedFile; diff: string; truncated: boolean }
 /** One picture for the markdown preview (`files-image`). */
 export type ServerImage = { mime: string; size: number; base64: string }
+/** One deleted entry (`files-history`), as the Host's remoteFileOps answers it: the renderer does not import node code. */
+export type HistoryRow = { id: string; path: string; deletedAt: number; size: number; isDir: boolean }
+export type ServerRemoved = { history: { id: string } | { skipped: 'too-large' | 'failed' } }
+/** What a watch is sent: the folders and files the explorer shows, with what it last read of each (`null`: missing). */
+export type WatchAsk = { watch: string; dirs: Array<{ path: string; stamp: string | null }>; files: Array<{ path: string; revision: string | null }>; wait: number }
+export type WatchHeard = { dirs: string[]; files: string[]; timedOut: boolean }
 
 export interface ServerSource {
   root: RemoteRoot
-  list(rel: string): Promise<ServerAnswer<{ entries: ServerEntry[]; truncated: boolean }>>
+  /** `stamp` is the listing's fingerprint a watch compares (a Runtime from before server file operations sends none). */
+  list(rel: string): Promise<ServerAnswer<{ entries: ServerEntry[]; truncated: boolean; stamp?: string }>>
   read(rel: string): Promise<ServerAnswer<ServerRead>>
   write(rel: string, text: string, o: { expect: string } | { create: true }): Promise<ServerAnswer<{ revision: string; size: number }>>
   find(query: string, refresh: boolean): Promise<ServerAnswer<ServerFind>>
@@ -30,7 +37,17 @@ export interface ServerSource {
   changes(): Promise<ServerAnswer<ServerChanges>>
   diff(fileId: string): Promise<ServerAnswer<ServerDiff>>
   image(rel: string): Promise<ServerAnswer<ServerImage>>
+  mkdir(rel: string): Promise<ServerAnswer<Record<string, never>>>
+  rename(rel: string, to: string): Promise<ServerAnswer<Record<string, never>>>
+  rm(rel: string): Promise<ServerAnswer<ServerRemoved>>
+  history(): Promise<ServerAnswer<{ entries: HistoryRow[] }>>
+  restore(id: string): Promise<ServerAnswer<{ path: string }>>
+  watch(a: WatchAsk): Promise<ServerAnswer<WatchHeard>>
 }
+
+/** The commands that change the server's files: a call to one that never answered may have landed, so it is said as
+ *  RUNTIME_OUTCOME_UNKNOWN and never as a read the Runtime could not get. */
+const MUTATIONS: ReadonlySet<string> = new Set(['files-write', 'files-mkdir', 'files-rename', 'files-rm', 'files-restore'])
 
 type Call = (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
 
@@ -58,7 +75,12 @@ const SHAPES = {
   search: (b) => Array.isArray(b.matches),
   changes: (b) => 'git' in b && (b.git === null || (typeof b.git === 'object' && Array.isArray((b.git as Record<string, unknown>).files))),
   diff: (b) => isString(b.diff),
-  image: (b) => isString(b.mime) && isString(b.base64)
+  image: (b) => isString(b.mime) && isString(b.base64),
+  done: () => true,
+  rm: (b) => typeof b.history === 'object' && b.history !== null,
+  history: (b) => Array.isArray(b.entries),
+  restore: (b) => isString(b.path),
+  watch: (b) => Array.isArray(b.dirs) && Array.isArray(b.files) && typeof b.timedOut === 'boolean'
 } satisfies Record<string, Shape>
 const BAD_ANSWER: ServerFailure = { status: 502, code: 'BAD_ANSWER', message: '', offline: false }
 
@@ -72,7 +94,7 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
       // have landed, never a rejection the screens would have to catch
       noteServerAnswer(root.runtimeId, true)
       const message = err instanceof Error ? err.message : String(err)
-      return cmd === 'files-write'
+      return MUTATIONS.has(cmd)
         ? { ok: false, failure: { status: 409, code: 'RUNTIME_OUTCOME_UNKNOWN', message, offline: false } }
         : { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message, offline: true } }
     }
@@ -95,6 +117,12 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
     search: (query) => ask('files-search', { query }, SHAPES.search),
     changes: () => ask('files-changes', {}, SHAPES.changes),
     diff: (fileId) => ask('files-diff', { file: fileId }, SHAPES.diff),
-    image: (rel) => ask('files-image', { path: rel }, SHAPES.image)
+    image: (rel) => ask('files-image', { path: rel }, SHAPES.image),
+    mkdir: (rel) => ask('files-mkdir', { path: rel }, SHAPES.done),
+    rename: (rel, to) => ask('files-rename', { path: rel, to }, SHAPES.done),
+    rm: (rel) => ask('files-rm', { path: rel }, SHAPES.rm),
+    history: () => ask('files-history', {}, SHAPES.history),
+    restore: (id) => ask('files-restore', { id }, SHAPES.restore),
+    watch: (a) => ask('files-watch', { ...a }, SHAPES.watch)
   }
 }
