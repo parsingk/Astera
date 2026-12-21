@@ -115,6 +115,9 @@ export function keepSavedTab(saved: SavedLayout | null, checked: ReadonlySet<str
         return parseKubeTab(ref.id) !== null
       case 'plugin':
         return checked.has(tabId)
+      // A server file: not asked about here, since its Runtime may be down at start; the tab says it opens once connected
+      case 'rfile':
+        return saved?.tabs.remoteFiles?.[tabId] !== undefined
       default:
         return false
     }

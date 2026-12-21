@@ -179,6 +179,20 @@ describe('saved layout', () => {
     expect(toSaved(null, null, panels, noTabs)).toMatchObject({ v: 1, tree: null, active: -1 })
   })
 
+  // Remote workspace screens design §2.5, §2.7: a server file tab comes back, a server diff tab does not
+  it('saves a server file tab with its names, and no server diff tab', () => {
+    const g = createGroup('rfile:rt_box:p1:src/a.ts')
+    const root = addTab(g, g.id, 'rdiff:rt_box:p1:f1')
+    const remoteFiles = {
+      'rfile:rt_box:p1:src/a.ts': { runtimeName: 'build-box', projectName: 'repo', serverPath: '/srv/repo/src/a.ts' },
+      'rfile:rt_box:p1:gone.ts': { runtimeName: 'build-box', projectName: 'repo', serverPath: '/srv/repo/gone.ts' }
+    }
+    const saved = readSaved(JSON.stringify(toSaved(root, g.id, panels, { ...noTabs, remoteFiles })))!
+    expect(saved.tree).toEqual({ kind: 'leaf', tabs: ['rfile:rt_box:p1:src/a.ts'], active: 'rfile:rt_box:p1:src/a.ts' })
+    expect(saved.tabs.remoteFiles).toEqual({ 'rfile:rt_box:p1:src/a.ts': remoteFiles['rfile:rt_box:p1:src/a.ts'] })
+    expect(readSaved(stored(leaf(['session:s1']), { tabs: { files: {}, records: {}, browsers: {} } }))!.tabs.remoteFiles).toBeUndefined()
+  })
+
   // Phase 2 step 3: a plugin panel tab keeps its title, its plugin's name and its project beside its id
   it('keeps a plugin panel tab’s record, and reads a record an older app wrote without plugins', () => {
     const g = createGroup('session:s1')

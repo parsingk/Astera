@@ -48,6 +48,10 @@ export type SavedTabs = {
    *  session, ended or not (an ended one is resumed from its tab). Optional: absent in a record written before, and when
    *  no such tab is open. `customTitle` as an ACP tab's. */
   agentTerminals?: Record<string, { route: string; cwd: string; title: string; name: string; preset: string; plugin?: string; customTitle?: string }>
+  /** A server file's tab (remote workspace screens design §2.5): its Runtime's and project's names and the server's own
+   *  path, drawn while the Runtime cannot be reached; what it opens is its id (tabId.ts remoteFileTab). Optional: absent
+   *  in a record written before, and when no such tab is open. */
+  remoteFiles?: Record<string, { runtimeName: string; projectName: string; serverPath: string }>
 }
 
 export type SavedLayout = {
@@ -66,10 +70,11 @@ const BOTTOM_TABS: readonly BottomTab[] = ['run', 'kube', 'git', 'problems']
 export const asBottomTab = (tab: unknown): BottomTab => (BOTTOM_TABS.includes(tab as BottomTab) ? (tab as BottomTab) : 'run')
 
 /** Whether a tab is kept in the record: not an app mirror (its workspace places it again), not a paired Runtime's
- *  session (the Runtime is asked again on its own terms), not an id nobody can read. */
+ *  session (the Runtime is asked again on its own terms), not a server change's diff (its file id lasts only while the
+ *  change does), not an id nobody can read. */
 function saves(tabId: string): boolean {
   const ref = parseTab(tabId)
-  if (!ref || ref.kind === 'app') return false
+  if (!ref || ref.kind === 'app' || ref.kind === 'rdiff') return false
   return !(ref.kind === 'session' && isRemoteSessionKey(ref.id))
 }
 
@@ -108,7 +113,8 @@ export function toSaved(root: PaneNode | null, activePaneId: string | null, pane
       browsers: pick(tabs.browsers),
       plugins: pick(tabs.plugins),
       ...(tabs.acp ? { acp: pick(tabs.acp) } : {}),
-      ...(tabs.agentTerminals ? { agentTerminals: pick(tabs.agentTerminals) } : {})
+      ...(tabs.agentTerminals ? { agentTerminals: pick(tabs.agentTerminals) } : {}),
+      ...(tabs.remoteFiles ? { remoteFiles: pick(tabs.remoteFiles) } : {})
     }
   }
 }
@@ -187,8 +193,11 @@ function readTabs(v: unknown): SavedTabs | null {
   const agentTerminals =
     v.agentTerminals === undefined ? undefined : readMap(v.agentTerminals, ['route', 'cwd', 'title', 'name', 'preset'] as const, ['customTitle', 'plugin'] as const)
   if (agentTerminals === null) return null
+  // Absent in a record written before server file tabs, or with none open
+  const remoteFiles = v.remoteFiles === undefined ? undefined : readMap(v.remoteFiles, ['runtimeName', 'projectName', 'serverPath'] as const)
+  if (remoteFiles === null) return null
   return files && records && browsers && plugins
-    ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}) }
+    ? { files, records, browsers, plugins, ...(acp ? { acp } : {}), ...(agentTerminals ? { agentTerminals } : {}), ...(remoteFiles ? { remoteFiles } : {}) }
     : null
 }
 

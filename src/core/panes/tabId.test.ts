@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteDiffTab, parseRemoteDiffTab } from './tabId'
 import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
@@ -106,6 +106,33 @@ describe('tabId', () => {
     const id = pluginTab('db', 'explorer', 'table:p1/shop.orders 한')
     expect(id).toBe(`plugin:db:explorer:${encodeURIComponent('table:p1/shop.orders 한')}`)
     expect(parsePluginTab(parseTab(id)!.id)).toEqual({ pluginId: 'db', panelId: 'explorer', key: 'table:p1/shop.orders 한' })
+  })
+})
+
+// Remote workspace screens design §2.5, §2.7: a server's file and a server change's diff, kept apart from local ids
+describe('server file and diff tabs', () => {
+  it('a server file tab keeps its path exact, colons and backslashes included', () => {
+    const t = { runtimeId: 'rt_box', projectId: 'p1', path: 'src/Dir/a\\b:c.ts' }
+    expect(remoteFileTab(t)).toBe('rfile:rt_box:p1:src/Dir/a\\b:c.ts')
+    expect(parseTab(remoteFileTab(t))).toEqual({ kind: 'rfile', id: 'rt_box:p1:src/Dir/a\\b:c.ts' })
+    expect(parseRemoteFileTab('rt_box:p1:src/Dir/a\\b:c.ts')).toEqual(t)
+  })
+  it('the same relative path on two Runtimes or projects is two tabs, and case is kept', () => {
+    expect(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'a.ts' })).not.toBe(remoteFileTab({ runtimeId: 'rt_b', projectId: 'p1', path: 'a.ts' }))
+    expect(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'a.ts' })).not.toBe(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p2', path: 'a.ts' }))
+    expect(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'A.ts' })).not.toBe(remoteFileTab({ runtimeId: 'rt_a', projectId: 'p1', path: 'a.ts' }))
+  })
+  it('an rfile or rdiff id with an empty part is no tab', () => {
+    for (const rest of ['', 'rt', 'rt:', 'rt:p1', 'rt:p1:', ':p1:a.ts', 'rt::a.ts']) {
+      expect(parseRemoteFileTab(rest), rest).toBeNull()
+      expect(parseRemoteDiffTab(rest), rest).toBeNull()
+    }
+  })
+  it('a server diff tab names its Runtime, project and file id', () => {
+    const t = { runtimeId: 'rt_box', projectId: 'p1', fileId: 'f:1' }
+    expect(remoteDiffTab(t)).toBe('rdiff:rt_box:p1:f:1')
+    expect(parseTab(remoteDiffTab(t))).toEqual({ kind: 'rdiff', id: 'rt_box:p1:f:1' })
+    expect(parseRemoteDiffTab('rt_box:p1:f:1')).toEqual(t)
   })
 })
 

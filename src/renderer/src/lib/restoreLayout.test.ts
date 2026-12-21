@@ -81,6 +81,18 @@ describe('what a saved layout can bring back', () => {
   })
 })
 
+// Remote workspace screens design §2.5: a server file tab comes back with no check here, its Runtime may be down at start
+describe('server file tabs in a saved layout', () => {
+  it('keeps a server file tab whose record was saved, and drops one without', () => {
+    const saved = layout([])
+    saved.tabs.remoteFiles = { 'rfile:rt:p1:a.ts': { runtimeName: 'box', projectName: 'repo', serverPath: '/srv/repo/a.ts' } }
+    const keep = keepSavedTab(saved, new Set(), new Set())
+    expect(keep('rfile:rt:p1:a.ts')).toBe(true)
+    expect(keep('rfile:rt:p1:b.ts')).toBe(false)
+    expect(keep('rdiff:rt:p1:f1')).toBe(false)
+  })
+})
+
 // Phase 2 step 3: a plugin's panel tab comes back while its plugin is installed and still contributes that panel, held
 // until loaded; turned off, it still comes back and says so when loaded. The Host is asked once for all of them.
 describe('plugin panel tabs in a saved layout', () => {

@@ -7,7 +7,7 @@ import type { ObjectRef } from '../kube/cluster/types'
 import type { GitBlameTarget, GitDiffSide, GitDiffTarget } from '../git/panelTypes'
 import { contributionKey } from '../plugins/manifest'
 
-export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git'
+export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git' | 'rfile' | 'rdiff'
 export type TabRef = { kind: TabKind; id: string }
 
 export const sessionTab = (sessionId: string): string => `session:${sessionId}`
@@ -131,6 +131,36 @@ export function parsePluginTab(id: string): { pluginId: string; panelId: string;
   }
 }
 
+/** A file of a project on a paired Runtime (remote workspace screens design §2.5): `path` is relative to the project,
+ *  written with `/`, exactly as the server spells it. */
+export type RemoteFileTarget = { runtimeId: string; projectId: string; path: string }
+/** One changed file's diff in a server project (§2.7): `fileId` is the id `files-changes` gave. */
+export type RemoteDiffTarget = { runtimeId: string; projectId: string; fileId: string }
+
+/** The three parts after `rfile:` or `rdiff:`: a Runtime's id and a project's id hold no colon, so the first two colons
+ *  split them off and the rest, colons and backslashes included, is the path or the file id as it is. */
+function remoteParts(rest: string): [string, string, string] | null {
+  const a = rest.indexOf(':')
+  const b = a < 0 ? -1 : rest.indexOf(':', a + 1)
+  if (a <= 0 || b <= a + 1 || b === rest.length - 1) return null
+  return [rest.slice(0, a), rest.slice(a + 1, b), rest.slice(b + 1)]
+}
+
+/** A server file's tab: `rfile:<runtimeId>:<projectId>:<path>`. The same path on two Runtimes or projects is two tabs. */
+export const remoteFileTab = (t: RemoteFileTarget): string => `rfile:${t.runtimeId}:${t.projectId}:${t.path}`
+/** The file a server file tab's id (the part after `rfile:`) names; null for anything remoteFileTab did not make. */
+export function parseRemoteFileTab(rest: string): RemoteFileTarget | null {
+  const p = remoteParts(rest)
+  return p ? { runtimeId: p[0], projectId: p[1], path: p[2] } : null
+}
+/** A server change's diff tab: `rdiff:<runtimeId>:<projectId>:<fileId>`, found again by a second open (place.ts). */
+export const remoteDiffTab = (t: RemoteDiffTarget): string => `rdiff:${t.runtimeId}:${t.projectId}:${t.fileId}`
+/** The diff a server diff tab's id (the part after `rdiff:`) names; null for anything remoteDiffTab did not make. */
+export function parseRemoteDiffTab(rest: string): RemoteDiffTarget | null {
+  const p = remoteParts(rest)
+  return p ? { runtimeId: p[0], projectId: p[1], fileId: p[2] } : null
+}
+
 /** 탭 id가 아닌 문자열은 null — 던지지 않는다. 저장된 옛 상태나 다른 종류의 id를 만나도 화면이 죽지
  *  않아야 한다. Windows 경로의 드라이브 콜론 때문에 쪼개기는 첫 콜론에서만 한다. */
 export function parseTab(tabId: string): TabRef | null {
@@ -139,7 +169,7 @@ export function parseTab(tabId: string): TabRef | null {
   const kind = tabId.slice(0, i)
   const id = tabId.slice(i + 1)
   if (id === '') return null
-  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git'
+  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git' || kind === 'rfile' || kind === 'rdiff'
     ? { kind, id }
     : null
 }
