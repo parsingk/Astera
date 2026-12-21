@@ -109,6 +109,9 @@ describe('ServerExplorer reads (review M4, M13, M11)', () => {
     expect(src).toMatch(/treeRef\.current = empty\s*setTree\(empty\)/)
     expect(src).not.toMatch(/\}, \[refreshKey\]\)/)
   })
+  it('a new root reads its top and its changes once: the poll does not read them again at once (final review m4)', () => {
+    expect(src).toMatch(/pollWhileVisible\([\s\S]*?SERVER_TREE_POLL_MS,\s*document,\s*\{ immediate: false \}\s*\)/)
+  })
   it('each changes answer reaches onChanges', () => {
     expect(src).toContain('onChangesRef.current?.(a.value)')
   })
@@ -142,5 +145,31 @@ describe('ServerExplorer notes and outside rows (review M10, M9)', () => {
     openServerRow({ rel: '#note', name: '', depth: 0, kind: 'note', outside: false, note: 'cut', count: 1 }, a)
     expect(a.openFile).toHaveBeenCalledTimes(1)
     expect(a.toggle).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ServerExplorer keyboard view and outside folders (final review I3, m10)', () => {
+  const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+  it('a row the keys moved to out of sight is scrolled into view, by the least move', async () => {
+    const { rowScrollTop } = await load()
+    // below the view: its bottom meets the view's bottom
+    expect(rowScrollTop(500, 22, 0, 200)).toBe(322)
+    // above it: its top meets the view's top
+    expect(rowScrollTop(10, 22, 100, 200)).toBe(10)
+    // in view: nothing moves
+    expect(rowScrollTop(120, 22, 100, 200)).toBe(100)
+    // a key that moves the selection asks for it, and the row is found by its path
+    expect(src).toMatch(/setSelected\(r\.selected\)\s*setRevealTick\(\(n\) => n \+ 1\)/)
+    expect(src).toContain('data-rel={row.rel}')
+    expect(src).toContain("aria-selected={selectedRow === row.rel}")
+  })
+  it('opening an outside folder says why and lists nothing', async () => {
+    const { openServerRow } = await load()
+    const a = { toggle: vi.fn(), openFile: vi.fn(), outside: vi.fn() }
+    openServerRow({ rel: 'away', name: 'away', depth: 0, kind: 'dir', outside: true }, a)
+    expect(a.outside).toHaveBeenCalledTimes(1)
+    expect(a.toggle).not.toHaveBeenCalled()
+    // a click on a folder goes the same way
+    expect(src).toMatch(/if \(row\.kind === 'dir'\) open\(row\)/)
   })
 })

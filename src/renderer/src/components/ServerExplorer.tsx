@@ -26,7 +26,7 @@ import {
   type ServerRow,
   type ServerTree
 } from '../lib/serverTree'
-import { ROW_H } from './explorerRows'
+import { revealScrollTop, ROW_H } from './explorerRows'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
 /** How often the open folders are read again while the window has focus and the link is up. */
@@ -51,11 +51,16 @@ const TREE_KEYS: Record<string, ServerKey> = {
 /** What opening a row does: a folder opens or closes, a file opens in a tab, and a link out of the project opens nothing
  *  and says why (review M9). A note does nothing. */
 export function openServerRow(row: ServerRow, a: { toggle(row: ServerRow): void; openFile(rel: string): void; outside(): void }): void {
-  if (row.kind === 'dir') a.toggle(row)
-  else if (row.kind === 'file') {
-    if (row.outside) a.outside()
-    else a.openFile(row.rel)
-  }
+  if (row.kind === 'note') return
+  if (row.outside) a.outside()
+  else if (row.kind === 'dir') a.toggle(row)
+  else a.openFile(row.rel)
+}
+
+/** The tree's scroll that shows a row (final review I3): the least move that brings its top and bottom into the view,
+ *  the local tree's rule (revealScrollTop). */
+export function rowScrollTop(rowTop: number, rowHeight: number, scrollTop: number, viewportH: number): number {
+  return revealScrollTop([rowTop, rowTop + rowHeight], 0, scrollTop, viewportH)
 }
 
 /** A row's menu: open for a file, then the server path and the relative path to copy. Nothing that changes the server. */
@@ -173,9 +178,15 @@ export function ServerExplorer({
   useEffect(() => {
     const onFocus = (): void => void refresh()
     window.addEventListener('focus', onFocus)
-    const stop = pollWhileVisible(() => {
-      if (document.hasFocus() && !linkRef.current.down) void refresh()
-    }, SERVER_TREE_POLL_MS)
+    // Not at once: the root's own effect has just read its top and changes
+    const stop = pollWhileVisible(
+      () => {
+        if (document.hasFocus() && !linkRef.current.down) void refresh()
+      },
+      SERVER_TREE_POLL_MS,
+      document,
+      { immediate: false }
+    )
     return () => {
       window.removeEventListener('focus', onFocus)
       stop()
@@ -190,6 +201,8 @@ export function ServerExplorer({
   }
   const open = (row: ServerRow): void => openServerRow(row, { toggle, openFile: (rel) => onOpenFile(rel, { outside: false }), outside: onOutside })
   const treeEl = useRef<HTMLDivElement>(null)
+  /** Bumped by a key that moved the selection: once drawn, the selected row is scrolled into view. */
+  const [revealTick, setRevealTick] = useState(0)
   const copy = (text: string): void => window.api.clipboard.writeText(text)
 
   const marks = changeMarks(files)
@@ -204,9 +217,21 @@ export function ServerExplorer({
     const page = Math.max(1, Math.floor((treeEl.current?.clientHeight ?? 0) / ROW_H) - 1)
     const r = moveServerSelection(rows, selectedRow, key, tree.expanded, page)
     setSelected(r.selected)
+    setRevealTick((n) => n + 1)
     const target = rows.find((x) => x.rel === (r.toggle ?? r.open))
     if (target) open(target)
   }
+  useEffect(() => {
+    const el = treeEl.current
+    if (revealTick === 0 || !el || selected === null) return
+    const row = [...el.querySelectorAll<HTMLElement>('[data-rel]')].find((x) => x.dataset.rel === selected)
+    if (!row) return
+    const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    const next = rowScrollTop(top, row.offsetHeight, el.scrollTop, el.clientHeight)
+    if (next !== el.scrollTop) el.scrollTop = next
+    // Only a key's move scrolls; a click is on a row already in view
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealTick])
   return (
     <section className="file-explorer server-explorer">
       <header className="panel-header">
@@ -243,13 +268,15 @@ export function ServerExplorer({
             <div
               key={row.rel}
               role="treeitem"
+              data-rel={row.rel}
+              aria-selected={selectedRow === row.rel}
               aria-expanded={row.kind === 'dir' ? opened : undefined}
               className={`fx-row${row.kind === 'file' ? ' file' : ''}${selectedRow === row.rel ? ' selected' : ''}${row.outside ? ' fx-row-outside' : ''}`}
               style={{ paddingLeft: row.depth * 14 + 8 }}
               title={row.rel}
               onClick={() => {
                 setSelected(row.rel)
-                if (row.kind === 'dir') toggle(row)
+                if (row.kind === 'dir') open(row)
               }}
               onDoubleClick={() => row.kind === 'file' && open(row)}
               onContextMenu={(ev) => {

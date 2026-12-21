@@ -34,4 +34,18 @@ describe('pollWhileVisible', () => {
       vi.useRealTimers()
     }
   })
+  it('asks nothing at once when told so: a caller that has just read waits for the first interval', () => {
+    vi.useFakeTimers()
+    try {
+      const doc = fakeDoc()
+      let n = 0
+      const stop = pollWhileVisible(() => void n++, 3_000, doc, { immediate: false })
+      expect(n).toBe(0)
+      vi.advanceTimersByTime(3_000)
+      expect(n).toBe(1)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
