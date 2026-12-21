@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+// Assembles the Linux Host package: Astera's CLI and Host with their own Node, for a server with no desktop, as
+// dist-installer/astera-host-<version>-linux-x64.tar.gz, dist-installer/astera-host_<version>_amd64.deb and
+// dist-installer/SHA256SUMS (docs/superpowers/specs/2026-12-21-headless-host-package-design.md §1–§3).
+//
+// Runs after `electron-vite build`, in the same ubuntu:22.04 job that builds the app's own Linux packages
+// (.github/workflows/linux-package.yml): node-pty has no Linux prebuild and `npm ci` compiles it there, against that
+// image's glibc, which is the floor this package declares. node-pty is an N-API module, so the pty.node built for the
+// app loads under this package's plain Node too.
+//
+//   node scripts/host-package-linux.mjs            # skips unless on Linux
+//   node scripts/host-package-linux.mjs --force    # assemble anyway
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
+import { isMain } from './build-packages.mjs'
+import { fetchPinned } from './fetch-pinned.mjs'
+import { bundlePackages, dependencyClosure } from './host-runtime-scan.mjs'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const CACHE = join(ROOT, 'build', '.cache')
+const OUT = join(ROOT, 'dist-installer')
+const STAGE = join(ROOT, 'build', 'host-package')
+
+/** The Windows Host runtime's Node (scripts/host-runtime.mjs `NODE`), for Linux: both Hosts run one Node. The hash is
+ *  nodejs.org's SHASUMS256.txt line for this file, pinned here, whose win-x64/node.exe line is the Windows pin. */
+export const NODE_LINUX = {
+  version: '24.15.0',
+  url: 'https://nodejs.org/dist/v24.15.0/node-v24.15.0-linux-x64.tar.xz',
+  sha256: '472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6',
+  cache: 'node-v24.15.0-linux-x64.tar.xz'
+}
+
+/** The glibc of the ubuntu:22.04 build image: the floor of node-pty's pty.node and of Node's own binary. */
+const GLIBC = '2.35'
+
+/** What the package runs from out/main: the CLI, the Host it starts, and what the Host starts from beside host.js. */
+const ENTRIES = ['cli.js', 'host.js', 'plugin-host.js', 'sandbox-check.js', 'pi-acp.js']
+/** Loaded by a variable name (src/core/sandbox/srtCheck.ts `loadSrt`), so the scan cannot see it: named here, and shipped
+ *  as the app's deb ships it (electron-builder.yml), whole but the Windows helper. */
+const SANDBOX = '@anthropic-ai/sandbox-runtime'
+/** Names the scan reads that nothing loads: node-pty is copied apart below, and the plugin SDK is only named inside the
+ *  CLI's plugin templates (src/cli/pluginTemplates.ts), text it writes for a plugin author. */
+const NOT_LOADED = new Set(['node-pty', '@astera-app/plugin-sdk'])
+
+export function shimScript() {
+  return [
+    '#!/bin/sh',
+    "# Astera's CLI from the Host package: its own Node on its own cli.js, found from where this file really is,",
+    '# through any symlink (/usr/bin/astera, ~/.local/bin/astera).',
+    'set -e',
+    'SELF=$(readlink -f "$0")',
+    'ROOT=$(dirname "$(dirname "$SELF")")',
+    'exec "$ROOT/node/bin/node" "$ROOT/app/out/main/cli.js" "$@"',
+    ''
+  ].join('\n')
+}
+
+export function unitFile(execStart) {
+  return [
+    '[Unit]',
+    'Description=Astera Runtime',
+    '',
+    '[Service]',
+    `ExecStart=${execStart}`,
+    'Restart=on-failure',
+    'RestartSec=5',
+    "# The agents this Runtime starts are looked up on this PATH, not your shell's. Add the folders that hold claude and",
+    '# codex (`command -v claude`, `command -v codex`), then: systemctl --user daemon-reload && systemctl --user restart',
+    '# astera-runtime. `astera runtime status` says when one is missing here.',
+    'Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    ''
+  ].join('\n')
+}
+
+/** The app deb's maintainer (electron-builder.yml `linux.maintainer`): one name for both packages. */
+export function maintainerOf(builderYml) {
+  const m = parse(builderYml)?.linux?.maintainer
+  if (typeof m !== 'string' || m === '') throw new Error('electron-builder.yml has no linux.maintainer')
+  return m
+}
+
+export function debControl({ version, installedSizeKb, maintainer }) {
+  return [
+    'Package: astera-host',
+    `Version: ${version}`,
+    'Architecture: amd64',
+    `Maintainer: ${maintainer}`,
+    `Installed-Size: ${installedSizeKb}`,
+    // libstdc++6: pty.node links it (the app deb's ELF check found it); every Ubuntu has it, the package says so anyway.
+    `Depends: libc6 (>= ${GLIBC}), libstdc++6`,
+    // What a sandboxed Claude Task's checks run on (src/core/i18n/messages/en.ts session.spawn.sandbox.runtimeMissing).
+    'Recommends: git, bubblewrap, socat, ripgrep',
+    'Section: devel',
+    'Priority: optional',
+    'Homepage: https://github.com/parsingk/Astera',
+    'Description: Astera Runtime for a server with no desktop',
+    ' The Astera CLI and Host with their own Node: run Astera agent Jobs on this',
+    ' machine for an Astera app elsewhere, through the Remote Runtime.',
+    ''
+  ].join('\n')
+}
+
+export function hostManifest({ version, node, glibc, protocol }) {
+  return { kind: 'host-package', version, node, arch: 'x64', glibc, protocol }
+}
+
+export function sha256sums(entries) {
+  return [...entries]
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map((e) => `${e.sha256}  ${e.name}\n`)
+    .join('')
+}
+
+/** `export const CLI_PROTOCOL = N` in src/core/orchestration/cliOutput.ts: what `astera version` reports. */
+export function cliProtocol(cliOutputSource) {
+  const m = /export const CLI_PROTOCOL = (\d+)/.exec(cliOutputSource)
+  if (!m) throw new Error('CLI_PROTOCOL not found in cliOutput.ts')
+  return Number(m[1])
+}
+
+const sha256Of = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
+
+/** Bytes under `dir`, symlinks not followed. */
+const sizeOf = (dir) => {
+  let n = 0
+  const walk = (p) => {
+    const s = statSync(p, { throwIfNoEntry: false })
+    if (!s) return
+    if (!s.isDirectory()) return void (n += s.size)
+    for (const e of readdirSync(p)) walk(join(p, e))
+  }
+  walk(dir)
+  return n
+}
+
+async function main() {
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  const version = pkg.version
+  const built = join(ROOT, 'out', 'main')
+  // Failing here rather than shipping a package whose Host cannot start (host-runtime.mjs's rule).
+  for (const f of ENTRIES) {
+    if (!existsSync(join(built, f))) throw new Error(`out/main/${f} is missing — run \`electron-vite build\` before this script`)
+  }
+  const pty = join(ROOT, 'node_modules', 'node-pty')
+  const ptyNode = join(pty, 'build', 'Release', 'pty.node')
+  if (!existsSync(ptyNode)) throw new Error(`node-pty was not compiled here (${ptyNode} is missing) — run npm ci on Linux`)
+
+  return fetchPinned(NODE_LINUX, CACHE, 'host-package').then(() => {
+    rmSync(STAGE, { recursive: true, force: true })
+    const name = `astera-host-${version}-linux-x64`
+    const tree = join(STAGE, name)
+    mkdirSync(tree, { recursive: true })
+
+    // Node: the binary and its licence, from the pinned archive.
+    const unpacked = join(STAGE, 'node')
+    mkdirSync(unpacked, { recursive: true })
+    const top = `node-v${NODE_LINUX.version}-linux-x64`
+    execFileSync('tar', ['-xJf', join(CACHE, NODE_LINUX.cache), '-C', unpacked, `${top}/bin/node`, `${top}/LICENSE`], { stdio: 'inherit' })
+    mkdirSync(join(tree, 'node', 'bin'), { recursive: true })
+    cpSync(join(unpacked, top, 'bin', 'node'), join(tree, 'node', 'bin', 'node'))
+    chmodSync(join(tree, 'node', 'bin', 'node'), 0o755)
+    cpSync(join(unpacked, top, 'LICENSE'), join(tree, 'LICENSE.node.txt'))
+    rmSync(unpacked, { recursive: true, force: true })
+
+    // The bundles, and the chunks they share (their names carry build hashes; host-runtime.mjs copies the folder too).
+    const main = join(tree, 'app', 'out', 'main')
+    mkdirSync(main, { recursive: true })
+    for (const f of ENTRIES) cpSync(join(built, f), join(main, f))
+    if (existsSync(join(built, 'chunks'))) cpSync(join(built, 'chunks'), join(main, 'chunks'), { recursive: true })
+
+    // node-pty: its entry, its JavaScript, and the pty.node compiled in this job.
+    const modules = join(tree, 'app', 'node_modules')
+    const ptyOut = join(modules, 'node-pty')
+    mkdirSync(join(ptyOut, 'build', 'Release'), { recursive: true })
+    cpSync(join(pty, 'package.json'), join(ptyOut, 'package.json'))
+    cpSync(join(pty, 'lib'), join(ptyOut, 'lib'), { recursive: true })
+    cpSync(ptyNode, join(ptyOut, 'build', 'Release', 'pty.node'))
+
+    // Every package the bundles load, with its resolved closure, each at the path npm put it (host-runtime.mjs's rule).
+    const scanned = new Set(ENTRIES.flatMap((f) => bundlePackages(join(built, f))))
+    const packages = [...scanned].filter((n) => !NOT_LOADED.has(n))
+    for (const rel of dependencyClosure(ROOT, [...packages, SANDBOX])) {
+      const from = join(ROOT, ...rel.split('/'))
+      const srtWin = rel === `node_modules/${SANDBOX}` ? join(from, 'vendor', 'srt-win') : null
+      cpSync(from, join(tree, 'app', ...rel.split('/')), {
+        recursive: true,
+        filter: (src) =>
+          (src === from || !src.slice(from.length + 1).split(/[\\/]/).includes('node_modules')) && (srtWin === null || !src.startsWith(srtWin))
+      })
+      console.log(`host-package: shipped ${rel.slice('node_modules/'.length)}`)
+    }
+
+    // The skills `astera help` reads (resolveSkillsDir: <cli.js>/../../resources/skills), with the plugin SDK reference
+    // the app's package puts beside them (electron-builder.yml extraResources).
+    cpSync(join(ROOT, 'resources', 'skills'), join(tree, 'app', 'resources', 'skills'), { recursive: true })
+    cpSync(join(ROOT, 'docs', 'plugin-api.md'), join(tree, 'app', 'resources', 'skills', 'plugin-api.md'))
+
+    // Licences: Astera's, Node's (above), and what pi-acp.js bundles (electron-builder.yml ships the same).
+    cpSync(join(ROOT, 'LICENSE'), join(tree, 'LICENSE'))
+    mkdirSync(join(tree, 'licenses'), { recursive: true })
+    cpSync(join(ROOT, 'node_modules', 'pi-acp', 'LICENSE'), join(tree, 'licenses', 'pi-acp.txt'))
+
+    mkdirSync(join(tree, 'bin'), { recursive: true })
+    writeFileSync(join(tree, 'bin', 'astera'), shimScript())
+    chmodSync(join(tree, 'bin', 'astera'), 0o755)
+    mkdirSync(join(tree, 'share', 'systemd'), { recursive: true })
+    writeFileSync(join(tree, 'share', 'systemd', 'astera-runtime.service'), unitFile('%h/.local/bin/astera runtime serve'))
+    const protocol = cliProtocol(readFileSync(join(ROOT, 'src', 'core', 'orchestration', 'cliOutput.ts'), 'utf8'))
+    writeFileSync(join(tree, 'host-manifest.json'), `${JSON.stringify(hostManifest({ version, node: NODE_LINUX.version, glibc: GLIBC, protocol }), null, 2)}\n`)
+
+    mkdirSync(OUT, { recursive: true })
+    const tarName = `${name}.tar.gz`
+    execFileSync('tar', ['--owner=0', '--group=0', '--numeric-owner', '-czf', join(OUT, tarName), '-C', STAGE, name], { stdio: 'inherit' })
+
+    // The deb: the same tree at /opt/astera-host, the CLI on PATH, and the unit with the /usr/bin path.
+    const debRoot = join(STAGE, 'deb')
+    cpSync(tree, join(debRoot, 'opt', 'astera-host'), { recursive: true })
+    mkdirSync(join(debRoot, 'usr', 'bin'), { recursive: true })
+    symlinkSync('/opt/astera-host/bin/astera', join(debRoot, 'usr', 'bin', 'astera'))
+    mkdirSync(join(debRoot, 'usr', 'lib', 'systemd', 'user'), { recursive: true })
+    writeFileSync(join(debRoot, 'usr', 'lib', 'systemd', 'user', 'astera-runtime.service'), unitFile('/usr/bin/astera runtime serve'))
+    const installedSizeKb = Math.ceil(sizeOf(join(debRoot, 'opt')) / 1024) + Math.ceil(sizeOf(join(debRoot, 'usr')) / 1024)
+    mkdirSync(join(debRoot, 'DEBIAN'), { recursive: true })
+    writeFileSync(
+      join(debRoot, 'DEBIAN', 'control'),
+      debControl({ version, installedSizeKb, maintainer: maintainerOf(readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8')) })
+    )
+    const debName = `astera-host_${version}_amd64.deb`
+    execFileSync('dpkg-deb', ['--root-owner-group', '--build', debRoot, join(OUT, debName)], { stdio: 'inherit' })
+
+    writeFileSync(
+      join(OUT, 'SHA256SUMS'),
+      sha256sums([tarName, debName].map((n) => ({ name: n, sha256: sha256Of(join(OUT, n)) })))
+    )
+    console.log(`host-package: ${tarName}, ${debName} and SHA256SUMS in dist-installer/ (${(sizeOf(tree) / 1048576).toFixed(1)} MB unpacked)`)
+  })
+}
+
+if (isMain(process.argv[1], import.meta.url)) {
+  if (process.platform !== 'linux' && !process.argv.includes('--force')) {
+    // node-pty's pty.node is compiled for the machine that runs npm ci: only a Linux build has one to ship.
+    console.log('host-package: not building on Linux — skipped (--force to assemble anyway)')
+  } else {
+    main().catch((err) => {
+      console.error(`host-package: ${err.message}`)
+      process.exit(1)
+    })
+  }
+}

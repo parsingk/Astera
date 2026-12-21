@@ -13,10 +13,10 @@
 //
 //   node scripts/host-runtime.mjs            # skips unless building for Windows
 //   node scripts/host-runtime.mjs --force    # assemble anyway (inspecting the payload elsewhere)
-import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fetchPinned as fetchPinnedTo } from './fetch-pinned.mjs'
 import { bundlePackages, dependencyClosure, pruneUnshipped } from './host-runtime-scan.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -75,28 +75,8 @@ if (process.platform !== 'win32' && !force) {
 
 const mb = (n) => `${(n / 1048576).toFixed(1)} MB`
 
-/** Downloads once and keeps it under build/.cache, so a rebuild does not refetch 87 MB. The hash is
- *  verified on the cached copy too — a truncated download must not survive as a "cache hit". */
-async function fetchPinned({ url, sha256, cache }) {
-  const cached = join(CACHE, cache)
-  if (existsSync(cached)) {
-    const have = createHash('sha256').update(readFileSync(cached)).digest('hex')
-    if (have === sha256) return readFileSync(cached)
-    console.log(`host-runtime: cached ${cache} does not match its pin — refetching`)
-    rmSync(cached, { force: true })
-  }
-  console.log(`host-runtime: fetching ${url}`)
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`${url} answered ${res.status}`)
-  const buf = Buffer.from(await res.arrayBuffer())
-  const have = createHash('sha256').update(buf).digest('hex')
-  if (have !== sha256) {
-    throw new Error(`${url} does not match its pinned hash.\n  expected ${sha256}\n  got      ${have}`)
-  }
-  mkdirSync(CACHE, { recursive: true })
-  writeFileSync(cached, buf)
-  return buf
-}
+/** Node's binary and licence, pinned (scripts/fetch-pinned.mjs). */
+const fetchPinned = (pin) => fetchPinnedTo(pin, CACHE, 'host-runtime')
 
 async function main() {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))

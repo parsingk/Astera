@@ -29,6 +29,7 @@
     "dist:win": "electron-vite build && npm run host-runtime && electron-builder --win --publish never",
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never",
+    "host-package:linux": "node scripts/host-package-linux.mjs",
     "postinstall": "patch-package && electron-builder install-app-deps && install-electron",
     "host-runtime": "node scripts/host-runtime.mjs"
   },
