@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Account, AgentTerminalHeld, AgentTerminalState, CliInstallStatus, CliStatus, HistoryEntry, HostDriverReport, HostHoldings, HostStatus, HostRuntimeInstallState, RollStateEvent, SchedStateEvent, ScheduleConfig, SessionInfo, SessionKind, SessionUsage, UpdateStatus, UpdateCampaignInfo, InstallOutcome } from '../../core/types'
+import type { Account, AgentTerminalHeld, AgentTerminalState, CliInstallStatus, CliStatus, HistoryEntry, HostDriverReport, HostHoldings, HostStatus, HostRuntimeInstallState, RollStateEvent, SchedStateEvent, ScheduleConfig, SessionInfo, SessionKind, SessionUsage, UpdateStatus, UpdateCampaignInfo, InstallOutcome, RemoteRuntimeInfo } from '../../core/types'
 import type { UnattendedPermission } from '../../core/chat/types'
 import type { Lang, MessageKey } from '../../core/i18n'
 import { CATALOGS, LANGS } from '../../core/i18n'
@@ -83,6 +83,18 @@ import { createReplyGate } from './lib/replyGate'
 import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
 import { startSerialPoll } from './lib/serialPoll'
 import { pollWhileVisible } from './lib/visiblePoll'
+import {
+  heldRemoteAfter,
+  readHeldRemote,
+  serverProjectOfCwd,
+  stillPaired,
+  workspaceRootOf,
+  writeHeldRemote,
+  type RemoteRoot,
+  type ServerProjectRow,
+  type WorkspaceRoot
+} from './lib/workspaceRoot'
+import { noteServerList } from './lib/serverLinks'
 import { dropKeys } from './lib/dropKeys'
 import { draftOf, forgetDraft, forgetDrafts, keepDraft } from './components/conversation/drafts'
 import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
@@ -184,7 +196,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseTab, pluginTab, recordTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseTab, pluginTab, recordTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
@@ -3771,7 +3783,7 @@ export default function App(): React.JSX.Element {
   // the remote project never becomes `currentProject`, and the remote snapshot never mixes with `orchSnapshot`, so
   // with "This computer" selected every local path, call and push is what it was.
   const [jobsRuntime, setJobsRuntime] = useState<string>(LOCAL)
-  const [pairedRuntimes, setPairedRuntimes] = useState<Array<{ runtimeId: string; name: string; lastSeenAt: string | null; offline: boolean | null; permission: string }>>([])
+  const [pairedRuntimes, setPairedRuntimes] = useState<RemoteRuntimeInfo[]>([])
   /** Bumped when Settings pairs or removes a Runtime: the paired list is read again (review minor). */
   const [pairedChanged, setPairedChanged] = useState(0)
   /** Which Runtime `remoteProject` is a project of: the poll never asks one Runtime for another's (review minor). */
@@ -3969,6 +3981,91 @@ export default function App(): React.JSX.Element {
   const explorerRoot = explorerRootOf(explorerPin, currentProject)
   const explorerRootRef = useRef(explorerRoot)
   explorerRootRef.current = explorerRoot
+  /** The explorer pinned to a server project (remote workspace screens design §2.2), beside a local pin and never with
+   *  one: pinning either clears the other. Read at once, since a server project is not probed on this computer. */
+  const [explorerPinRemote, setExplorerPinRemote] = useState<RemoteRoot | null>(() => explorerPinStore.readRemote())
+
+  // **The workspace root** (remote workspace screens design §2.2): what the views that read files show, a folder here or
+  // a project on a paired Runtime. currentProject above stays this computer's: sessions, Jobs, agents and run seeds read it.
+  /** Each paired Runtime's projects as `remote.projects` gave them: a server session tab's folder is matched against them. */
+  const [serverProjects, setServerProjects] = useState<Record<string, ServerProjectRow[]>>({})
+  /** The last server root a tab gave, kept while no tab gives one, across restarts, until a local tab becomes active. */
+  const [heldRemote, setHeldRemote] = useState<RemoteRoot | null>(() => readHeldRemote())
+  const activeRemoteSession = activeTab?.kind === 'session' ? remoteSessions.find((r) => r.key === activeTab.id) : undefined
+  /** The root of a server project this app already knows by its ids: held, pinned, or in its Runtime's project list. */
+  const knownRemoteRoot = (runtimeId: string, projectId: string): RemoteRoot | null => {
+    const held = [heldRemote, explorerPinRemote].find((r) => r !== null && r.runtimeId === runtimeId && r.projectId === projectId)
+    if (held) return held
+    const row = serverProjects[runtimeId]?.find((p) => p.id === projectId)
+    if (!row || row.path === null) return null
+    const runtimeName = pairedRuntimes.find((r) => r.runtimeId === runtimeId)?.name ?? runtimeId
+    return { kind: 'remote', runtimeId, runtimeName, projectId, projectName: row.name ?? row.id, path: row.path }
+  }
+  /** The active tab's root: a local tab's as activeTabRoot gives it, a server file or diff tab's project, and a server
+   *  session tab's project by its folder (none when no project holds it). */
+  const activeWorkspaceRoot: WorkspaceRoot | null = (() => {
+    if (activeTabRoot) return { kind: 'local', path: activeTabRoot }
+    if (activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff') {
+      const t = activeTab.kind === 'rfile' ? parseRemoteFileTab(activeTab.id) : parseRemoteDiffTab(activeTab.id)
+      return t ? knownRemoteRoot(t.runtimeId, t.projectId) : null
+    }
+    if (activeRemoteSession?.cwd) {
+      const { runtimeId, cwd } = activeRemoteSession
+      const runtime = pairedRuntimes.find((r) => r.runtimeId === runtimeId)
+      const p = serverProjectOfCwd(cwd, serverProjects[runtimeId] ?? [], runtime?.platform)
+      return p ? { kind: 'remote', runtimeId, runtimeName: runtime?.name ?? runtimeId, projectId: p.id, projectName: p.name, path: p.path } : null
+    }
+    return null
+  })()
+  const activeRootKey = activeWorkspaceRoot ? JSON.stringify(activeWorkspaceRoot) : ''
+  useEffect(() => {
+    const next = heldRemoteAfter(heldRemote, activeWorkspaceRoot)
+    if (JSON.stringify(next) === JSON.stringify(heldRemote)) return
+    writeHeldRemote(next)
+    setHeldRemote(next)
+    // Keyed on the root's content: the object is made again every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRootKey])
+  /** A Runtime's projects, asked and kept; null when it cannot be asked now. */
+  const readServerProjects = async (runtimeId: string): Promise<ServerProjectRow[] | null> => {
+    const list = await window.api.remote.projects(runtimeId).catch(() => null)
+    if (list) setServerProjects((m) => (JSON.stringify(m[runtimeId]) === JSON.stringify(list) ? m : { ...m, [runtimeId]: list }))
+    return list
+  }
+  const remoteSessionRuntime = activeRemoteSession?.cwd ? activeRemoteSession.runtimeId : null
+  useEffect(() => {
+    if (remoteSessionRuntime !== null && serverProjects[remoteSessionRuntime] === undefined) void readServerProjects(remoteSessionRuntime)
+    // readServerProjects is an IPC call and a setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteSessionRuntime])
+  const workspaceRoot = workspaceRootOf(activeWorkspaceRoot, heldRemote, stickyRoot)
+  /** What the explorer shows: its pin, local or a server project, else the workspace root. */
+  const explorerWorkspaceRoot: WorkspaceRoot | null =
+    explorerPin !== null ? { kind: 'local', path: explorerPin } : (explorerPinRemote ?? workspaceRoot)
+  /** The paired list as the server views read it: each Runtime's reach for the link store, and a held root or a pin
+   *  whose Runtime is gone dropped. Only a list that was read does this: a failed read drops nothing. */
+  const takeWorkspacePaired = (list: RemoteRuntimeInfo[]): void => {
+    setPairedRuntimes((prev) => sameOrNext(prev, list))
+    noteServerList(list)
+    setHeldRemote((h) => {
+      const kept = stillPaired(h, list)
+      if (kept !== h) writeHeldRemote(kept)
+      return kept
+    })
+    setExplorerPinRemote((p) => {
+      const kept = stillPaired(p, list)
+      if (kept !== p) explorerPinStore.clear()
+      return kept
+    })
+  }
+  const anyServerRoot = heldRemote !== null || explorerPinRemote !== null || activeWorkspaceRoot?.kind === 'remote'
+  useEffect(() => {
+    if (!anyServerRoot) return
+    // Every 10 s while a server root is in use and the window is shown: a Runtime pushes nothing to this app
+    return pollWhileVisible(() => void window.api.remote.list().then(takeWorkspacePaired, () => {}), 10_000)
+    // takeWorkspacePaired holds only setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anyServerRoot])
   /** 탐색기 메뉴의 '예전에 연 폴더'(main 의 목록과 지금 있는지). 탐색기가 보일 때, 메뉴를 열 때, 목록을 바꾼 뒤에만
    *  읽는다 — 있는지 묻는 일이 잠든 공유 폴더에서는 느릴 수 있어 주기적으로 묻지 않는다. */
   const [explorerOpened, setExplorerOpened] = useState<ExplorerFolder[]>([])
@@ -3995,10 +4092,12 @@ export default function App(): React.JSX.Element {
   const pinExplorer = (path: string): void => {
     explorerPinStore.write(path)
     setExplorerPin(path)
+    setExplorerPinRemote(null)
   }
   const followExplorerTab = (): void => {
     explorerPinStore.clear()
     setExplorerPin(null)
+    setExplorerPinRemote(null)
   }
   /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
    *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. 그 폴더를 목록에서 빼는 것(×)도 기다리던 확인을 버린다. */
