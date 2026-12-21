@@ -187,6 +187,45 @@ const CodeBlock = memo(function CodeBlock({
  *  unlink chokidar reports for the watched project. */
 const IMAGE_CACHE_MAX = 64
 const imageDataUrlCache = new Map<string, string>()
+/** And a size budget in characters of data URL (deferred ruling, now fixed): 64 pictures of up to 5 MB each could hold
+ *  about 430 MB, server pictures sharing the cache with local ones. The oldest go first until both limits hold. */
+const IMAGE_CACHE_MAX_CHARS = 64 * 1024 * 1024
+let imageCacheMaxChars = IMAGE_CACHE_MAX_CHARS
+let imageCacheCharsNow = 0
+/** The characters the cache holds now: for its test. */
+export const imageCacheChars = (): number => imageCacheCharsNow
+/** Test seam: a small budget so a test need not hold 64 MB of strings; null puts the real one back. */
+export function setImageCacheMaxCharsForTest(n: number | null): void {
+  imageCacheMaxChars = n ?? IMAGE_CACHE_MAX_CHARS
+}
+function cacheImage(key: string, url: string): void {
+  dropCachedImage(key)
+  imageDataUrlCache.set(key, url)
+  imageCacheCharsNow += url.length
+  while (imageDataUrlCache.size > 1 && (imageDataUrlCache.size > IMAGE_CACHE_MAX || imageCacheCharsNow > imageCacheMaxChars)) {
+    const oldest = imageDataUrlCache.keys().next().value
+    if (oldest === undefined) break
+    dropCachedImage(oldest)
+  }
+}
+function dropCachedImage(key: string): void {
+  const old = imageDataUrlCache.get(key)
+  if (old === undefined) return
+  imageDataUrlCache.delete(key)
+  imageCacheCharsNow -= old.length
+}
+/** Pictures that could not be had, by key, with when (deferred ruling, now fixed): the preview keys its elements by
+ *  position, so an edit above a broken picture remounts it, and each remount asked again, over SSH for a server
+ *  picture. A failure is drawn at once and not asked again for IMAGE_FAILURE_MS, or until its key is invalidated. */
+export const IMAGE_FAILURE_MS = 30_000
+const imageFailures = new Map<string, number>()
+const failedRecently = (key: string): boolean => {
+  const at = imageFailures.get(key)
+  if (at === undefined) return false
+  if (Date.now() - at < IMAGE_FAILURE_MS) return true
+  imageFailures.delete(key)
+  return false
+}
 
 /** Case-insensitive equality for two resolveImageSrc outputs. Exists because the cache key is never
  *  canonicalised to on-disk casing — resolveImageSrc (below) builds it by string surgery on the literal
@@ -233,22 +272,23 @@ export function loadPreviewImage(images: PreviewImages, absPath: string): Promis
   const key = images.key(absPath)
   const cached = imageDataUrlCache.get(key)
   if (cached !== undefined) return Promise.resolve(cached)
+  if (failedRecently(key)) return Promise.reject(new Error('FAILED_RECENTLY'))
   const running = imagesInFlight.get(key)
   if (running) return running
   const p = images.load(absPath).then(
     (url) => {
       if (imagesInFlight.get(key) === p) {
         imagesInFlight.delete(key)
-        imageDataUrlCache.set(key, url)
-        if (imageDataUrlCache.size > IMAGE_CACHE_MAX) {
-          const oldest = imageDataUrlCache.keys().next().value
-          if (oldest !== undefined) imageDataUrlCache.delete(oldest)
-        }
+        imageFailures.delete(key)
+        cacheImage(key, url)
       }
       return url
     },
     (err: unknown) => {
-      if (imagesInFlight.get(key) === p) imagesInFlight.delete(key)
+      if (imagesInFlight.get(key) === p) {
+        imagesInFlight.delete(key)
+        imageFailures.set(key, Date.now())
+      }
       throw err
     }
   )
@@ -259,8 +299,9 @@ export function loadPreviewImage(images: PreviewImages, absPath: string): Promis
 /** Drops every cached or loading picture whose key matches and tells the mounted ones to ask again: a server file that
  *  took the server's text, or closed, drops its project's pictures. */
 export function invalidateImagesWhere(match: (key: string) => boolean): void {
-  for (const key of [...imageDataUrlCache.keys()]) if (match(key)) imageDataUrlCache.delete(key)
+  for (const key of [...imageDataUrlCache.keys()]) if (match(key)) dropCachedImage(key)
   for (const key of [...imagesInFlight.keys()]) if (match(key)) imagesInFlight.delete(key)
+  for (const key of [...imageFailures.keys()]) if (match(key)) imageFailures.delete(key)
   for (const listener of imageInvalidationListeners) listener(match)
 }
 
@@ -308,7 +349,7 @@ function LocalImage({
   // Lazy initializers so a cache hit shows the image on the very first render of a remount — without
   // this, a remount always paints the loading placeholder for one frame even for a path already cached.
   const [dataUrl, setDataUrl] = useState<string | null>(() => (key ? imageDataUrlCache.get(key) ?? null : null))
-  const [failed, setFailed] = useState(() => !abs)
+  const [failed, setFailed] = useState(() => !abs || (key !== '' && imageDataUrlCache.get(key) === undefined && failedRecently(key)))
   // Bumped by the invalidation listener below to force the fetch effect to re-run even though `abs`
   // itself has not changed — the effect's own dependency array cannot see a change to module-scope
   // cache state.
@@ -339,6 +380,12 @@ function LocalImage({
     if (cached !== undefined) {
       setDataUrl(cached)
       setFailed(false)
+      return
+    }
+    // A picture that failed a moment ago stays failed without a loading frame in between
+    if (failedRecently(key)) {
+      setDataUrl(null)
+      setFailed(true)
       return
     }
     let cancelled = false

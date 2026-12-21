@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MarkdownPreview, invalidateImagesWhere, loadPreviewImage, type PreviewImages } from './MarkdownPreview'
+import { IMAGE_FAILURE_MS, MarkdownPreview, imageCacheChars, invalidateImagesWhere, loadPreviewImage, setImageCacheMaxCharsForTest, type PreviewImages } from './MarkdownPreview'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: unknown) => String(m) })
@@ -70,5 +70,49 @@ describe('preview pictures', () => {
     expect(key).toHaveBeenCalledWith('/srv/repo/docs/img/a b.png')
     expect(html).toContain('md-img-loading')
     expect(im.load).not.toHaveBeenCalled()
+  })
+  // Deferred ruling, now fixed: the preview keys its elements by position, so an edit above a broken picture remounts it,
+  // and every remount asked again (over SSH for a server picture). A failure is remembered for a while
+  it('a picture that failed is drawn as failed at once and not asked again for a while; invalidation or time asks again', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      const im = images('server:rt_5:p1:', async () => {
+        throw new Error('gone')
+      })
+      await expect(loadPreviewImage(im, '/c.png')).rejects.toThrow()
+      await expect(loadPreviewImage(im, '/c.png')).rejects.toThrow()
+      expect(im.load).toHaveBeenCalledTimes(1)
+      const html = renderToStaticMarkup(
+        React.createElement(MarkdownPreview, { text: '![c](c.png)', docPath: '/c.md', onOpenFile: () => {}, onSave: () => {}, scrollRef: null, images: im })
+      )
+      expect(html).toContain('md-img-failed')
+      invalidateImagesWhere((k) => k.startsWith('server:rt_5:'))
+      await expect(loadPreviewImage(im, '/c.png')).rejects.toThrow()
+      expect(im.load).toHaveBeenCalledTimes(2)
+      now.mockReturnValue(1_000_000 + IMAGE_FAILURE_MS + 1)
+      await expect(loadPreviewImage(im, '/c.png')).rejects.toThrow()
+      expect(im.load).toHaveBeenCalledTimes(3)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  // Deferred ruling, now fixed: 64 entries of up to 5 MB each could hold about 430 MB; the cache now has a size budget too
+  it('the cache keeps its pictures within a size budget, letting the oldest go first', async () => {
+    setImageCacheMaxCharsForTest(100)
+    try {
+      const im = images('server:rt_6:p1:', async (p) => (p === '/big.png' ? 'x'.repeat(60) : 'y'.repeat(30)))
+      await loadPreviewImage(im, '/one.png')
+      await loadPreviewImage(im, '/two.png')
+      expect(imageCacheChars()).toBeLessThanOrEqual(100)
+      await loadPreviewImage(im, '/big.png')
+      expect(imageCacheChars()).toBeLessThanOrEqual(100)
+      // the oldest went, the newest stayed
+      await loadPreviewImage(im, '/big.png')
+      await loadPreviewImage(im, '/one.png')
+      expect(im.load.mock.calls.map((c) => c[0])).toEqual(['/one.png', '/two.png', '/big.png', '/one.png'])
+    } finally {
+      setImageCacheMaxCharsForTest(null)
+    }
   })
 })
