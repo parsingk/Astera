@@ -3,6 +3,7 @@
 // rows. The renderer never sees the bytes, and names a finished download only by its id to show it in its folder.
 // Quitting cancels every running download and removes its part file: nothing of the person's is lost.
 import { rmSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { downloadInChunks, partPathOf } from '../../core/files/download'
 import type { DownloadRow } from '../../core/types'
@@ -54,6 +55,9 @@ export function createServerDownloads(d: {
   reveal(path: string): void
 }): ServerDownloads {
   const running = new Map<string, { ac: AbortController; dest: string }>()
+  // One download per destination (final review I1): the same name on a disk that ignores case is the same file
+  const destKey = (p: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p)
+  const busy = (dest: string): boolean => [...running.values()].some((r) => destKey(r.dest) === destKey(dest))
   const finished = new Map<string, string>()
   let n = 0
   return {
@@ -65,10 +69,16 @@ export function createServerDownloads(d: {
       if (!dest) return { cancelled: true }
       const id = `dl-${Date.now().toString(36)}-${++n}`
       const name = basename(dest)
+      const row = (r: Partial<DownloadRow>): void => d.send({ id, name, done: 0, total: 0, state: 'running', ...r })
+      if (busy(dest)) {
+        row({ state: 'failed', reason: 'busy' })
+        return { id }
+      }
       const ac = new AbortController()
       running.set(id, { ac, dest })
-      const row = (r: Partial<DownloadRow>): void => d.send({ id, name, done: 0, total: 0, state: 'running', ...r })
       row({})
+      // A part file no running download writes is one a crash left: the app runs once, so it is replaced
+      await rm(partPathOf(dest), { force: true }).catch(() => {})
       let last = 0
       void downloadInChunks({
         call: (cmd, args) => d.call(a.runtimeId, cmd, args),

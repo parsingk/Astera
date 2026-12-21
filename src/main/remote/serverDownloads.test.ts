@@ -1,7 +1,7 @@
 // Server file operations design, Download (main): the save dialog, the rows the strip shows, and quitting.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServerDownloads, defaultSavePath } from './serverDownloads'
@@ -112,6 +112,33 @@ describe('serverDownloads', () => {
     await until(() => h.rows[h.rows.length - 1]?.state === 'cancelled')
   })
 
+  it('a second download to a destination still downloading is refused, and the first finishes intact (final review I1)', async () => {
+    const h = harness({ hold: true })
+    const first = (await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'a/notes.txt' })) as { id: string }
+    await until(() => existsSync(partPathOf(join(dir, 'notes.txt'))) && h.calls.length > 0)
+    const second = (await h.d.download({ runtimeId: 'rt', projectId: 'p2', rel: 'b/notes.txt' })) as { id: string }
+    expect(second.id).not.toBe(first.id)
+    expect(h.rows.find((r) => r.id === second.id && r.state === 'failed')).toMatchObject({ reason: 'busy' })
+    expect(h.calls.filter((c) => c.args.root === 'p2')).toEqual([])
+    h.release()
+    await until(() => h.rows.some((r) => r.id === first.id && r.state === 'done'))
+    expect(readFileSync(join(dir, 'notes.txt')).toString()).toBe('server text')
+  })
+
+  it('a part file a crash left beside the destination is replaced', async () => {
+    writeFileSync(partPathOf(join(dir, 'notes.txt')), 'left by a crash')
+    const h = harness()
+    await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'notes.txt' })
+    await until(() => h.rows[h.rows.length - 1]?.state === 'done')
+    expect(readFileSync(join(dir, 'notes.txt')).toString()).toBe('server text')
+    expect(existsSync(partPathOf(join(dir, 'notes.txt')))).toBe(false)
+  })
+
+  it('the save dialog asks before replacing, on Linux too (final review)', () => {
+    const ipc = read('../ipc.ts')
+    expect(ipc).toMatch(/showSaveDialog\(win, \{ defaultPath: p, properties: \['showOverwriteConfirmation'\] \}\)/)
+  })
+
   it('refuses arguments that are not strings', async () => {
     const h = harness()
     await expect(h.d.download({ runtimeId: 1, projectId: 'p1', rel: 'a' } as never)).rejects.toThrow()
@@ -128,6 +155,6 @@ describe('serverDownloads', () => {
     expect(ipc).toContain("ipcMain.handle('serverFiles.cancel'")
     expect(ipc).toContain("ipcMain.handle('serverFiles.reveal'")
     expect(ipc).toMatch(/send\('serverFiles:progress', r\)/)
-    expect(ipc).toMatch(/defaultPath: p,?\s*\}\)/)
+    expect(ipc).toContain('defaultPath: p')
   })
 })

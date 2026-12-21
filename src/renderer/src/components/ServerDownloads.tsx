@@ -26,13 +26,17 @@ const publish = (rows: DownloadRow[]): void => {
 export function dismissDownload(id: string): void {
   publish(withoutDownloadRow(shared, id))
 }
+/** Hears main's download rows, once for the app (App calls it at start, final review): a download begun before any server
+ *  explorer showed keeps its rows for the strip that shows later. */
+export function listenServerDownloads(): void {
+  if (heard || !window.api?.serverFiles) return
+  heard = true
+  window.api.serverFiles.onProgress((row) => publish(withDownloadRow(shared, row)))
+}
 export function useServerDownloads(): DownloadRow[] {
   const [rows, setRows] = useState(shared)
   useEffect(() => {
-    if (!heard && window.api?.serverFiles) {
-      heard = true
-      window.api.serverFiles.onProgress((row) => publish(withDownloadRow(shared, row)))
-    }
+    listenServerDownloads()
     listeners.add(setRows)
     setRows(shared)
     return () => void listeners.delete(setRows)
@@ -62,7 +66,11 @@ export function ServerDownloadsStrip(): React.JSX.Element | null {
   )
 }
 
-const REASON_KEY: Record<string, 'workspace.server.download.changed' | 'workspace.server.download.offline' | 'workspace.server.download.failed'> = {
+const REASON_KEY: Record<
+  string,
+  'workspace.server.download.changed' | 'workspace.server.download.offline' | 'workspace.server.download.failed' | 'workspace.server.download.busy'
+> = {
+  busy: 'workspace.server.download.busy',
   changed: 'workspace.server.download.changed',
   offline: 'workspace.server.download.offline',
   failed: 'workspace.server.download.failed'

@@ -1013,6 +1013,7 @@ export const es: Catalog = {
   'workspace.server.download.changed': 'Detenido: el archivo cambió en el servidor',
   'workspace.server.download.offline': 'Detenido: no se pudo conectar con el servidor',
   'workspace.server.download.failed': 'No se pudo descargar',
+  'workspace.server.download.busy': 'Ya se está descargando en el mismo lugar',
   'workspace.server.download.start': 'Descargar',
   'workspace.server.delete.undoHint': 'Puedes recuperarlo con {mod}+Z o desde Elementos eliminados (se guarda hasta 30 días · se excluye lo que supere 50MB o 5.000 elementos).',
   'workspace.server.explorer.listFailed': 'No se pudo leer esta carpeta',

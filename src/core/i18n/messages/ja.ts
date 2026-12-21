@@ -1009,6 +1009,7 @@ export const ja: Catalog = {
   'workspace.server.download.changed': 'サーバーでファイルが変わったため停止しました',
   'workspace.server.download.offline': 'サーバーに接続できないため停止しました',
   'workspace.server.download.failed': 'ダウンロードできませんでした',
+  'workspace.server.download.busy': '同じ場所にダウンロード中です',
   'workspace.server.download.start': 'ダウンロード',
   'workspace.server.delete.undoHint': '{mod}+Z または「削除した項目」から元に戻せます (最大30日間保管 · 50MB または 5,000 項目を超えるものは除く)。',
   'workspace.server.explorer.listFailed': 'このフォルダーを読み取れませんでした',

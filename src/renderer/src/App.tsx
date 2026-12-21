@@ -34,11 +34,11 @@ import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab }
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
-import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf, watchFiles, watchKeyOf } from './lib/serverWatch'
+import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf, watchesTab, watchFiles, watchKeyOf } from './lib/serverWatch'
 import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
-import { startServerDownload } from './components/ServerDownloads'
+import { listenServerDownloads, startServerDownload } from './components/ServerDownloads'
 import { ServerGitPanel } from './components/git/ServerGitPanel'
 import { ServerDiffTab } from './components/git/ServerDiffTab'
 import type { ChangedFile } from '../../core/git/changedFile'
@@ -2943,7 +2943,7 @@ export default function App(): React.JSX.Element {
     // While its project's waiting watch runs, the watch reads the tab when its file changes (server file operations)
     const watchOf = (tabId: string): boolean => {
       const tab = serverFlow.getState().tabs.find((x) => x.id === tabId)
-      return tab !== undefined && watchActive(watchKeyOf(tab))
+      return tab !== undefined && watchActive(watchKeyOf(tab)) && watchesTab(serverFlow.getState().buffers[tabId])
     }
     const stop = pollWhileVisible(() => {
       if (document.hasFocus() && !watchOf(id)) void serverFlow.checkActive(id)
@@ -5795,6 +5795,11 @@ export default function App(): React.JSX.Element {
   // Runtime whose hello says it serves the watch. Its answers read the folders they name again (the explorer hears
   // them) and the tabs of the files they name (checkActive)
   const watchIdBase = useRef(`w-${Math.random().toString(36).slice(2)}`)
+  // Main's download rows, heard from the start (final review): a download begun from a tab before any server explorer
+  // showed keeps its rows for the strip
+  useEffect(() => {
+    listenServerDownloads()
+  }, [])
   const watchRoots = useMemo(() => {
     const roots = new Map<string, RemoteRoot>()
     if (sidebarPane === 'explorer' && explorerServerRoot) roots.set(watchKeyOf(explorerServerRoot), explorerServerRoot)
@@ -5815,6 +5820,7 @@ export default function App(): React.JSX.Element {
           for (const tab of serverFlow.getState().tabs) if (watchKeyOf(tab) === key && c.files.includes(tab.rel)) void serverFlow.checkActive(tab.id)
         },
         linkUp: () => !serverLinkOf(root.runtimeId).down,
+        paused: () => document.hidden,
         onActive: (on) => setWatchActive(key, on),
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         now: () => Date.now()

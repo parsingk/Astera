@@ -5834,7 +5834,8 @@ export function registerIpc(
   const serverDownloads = createServerDownloads({
     call: (runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId),
     askDest: async (p) => {
-      const r = await dialog.showSaveDialog(win, { defaultPath: p })
+      // Linux's dialog asks before replacing only when told to; the others always ask
+      const r = await dialog.showSaveDialog(win, { defaultPath: p, properties: ['showOverwriteConfirmation'] })
       return r.canceled || !r.filePath ? null : r.filePath
     },
     downloadsDir: () => app.getPath('downloads'),

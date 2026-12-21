@@ -12,6 +12,7 @@ import {
   watchActive,
   watchedDirsOf,
   watchFiles,
+  watchesTab,
   WATCH_BACKOFF_MS,
   WATCH_ROUND_MS,
   WATCH_WAIT_MS
@@ -26,7 +27,7 @@ const flush = async (): Promise<void> => {
 
 /** A loop on a fake clock: each answer is taken in order; past the last, the call never answers. `at` moves the clock
  *  when an answer lands (a timed-out wait). */
-function harness(answers: Array<Answer | { answer: Answer; at: number } | (() => Promise<Answer>)>, o: { link?: () => boolean } = {}) {
+function harness(answers: Array<Answer | { answer: Answer; at: number } | (() => Promise<Answer>)>, o: { link?: () => boolean; paused?: () => boolean } = {}) {
   let clock = 0
   const slept: number[] = []
   const sent: Array<{ ask: WatchAsk; at: number }> = []
@@ -49,6 +50,7 @@ function harness(answers: Array<Answer | { answer: Answer; at: number } | (() =>
     targets: () => ({ dirs: [{ path: '', stamp: 's0' }], files: [{ path: 'a.ts', revision: 'r1' }] }),
     onChanged: (c) => void changed.push(c),
     linkUp: o.link ?? (() => true),
+    ...(o.paused ? { paused: o.paused } : {}),
     onActive: (a) => void active.push(a),
     // Each sleep yields a turn, as a real timer does: a loop waiting for its link does not hold the test's turns
     sleep: async (ms) => {
@@ -119,6 +121,20 @@ describe('createWatchLoop', () => {
     h.loop.stop()
   })
 
+  it('a hidden window sends nothing and says inactive; it sends again once shown (final review I2)', async () => {
+    let hidden = true
+    const h = harness([{ answer: heard([], [], true), at: 30_000 }], { paused: () => hidden })
+    await flush()
+    expect(h.sent).toHaveLength(0)
+    expect(h.active).toEqual([false])
+    expect(h.slept.length).toBeGreaterThan(0)
+    hidden = false
+    await flush()
+    expect(h.sent.length).toBeGreaterThanOrEqual(1)
+    expect(h.active).toEqual([false, true])
+    h.loop.stop()
+  })
+
   it('stop ends the loop after the call in flight', async () => {
     let land: (a: Answer) => void = () => {}
     const h = harness([() => new Promise<Answer>((r) => (land = r))])
@@ -165,6 +181,21 @@ describe('watchFiles', () => {
       { path: 'b.ts', revision: null },
       { path: 'c.ts', revision: 'r9' }
     ])
+  })
+})
+
+describe('watchesTab', () => {
+  it('a large or binary tab is left to the 10 s reads (final review I2)', () => {
+    // A growing log over 1 MiB changes its revision on every write: watching it would read its head every 1.5 s
+    expect(watchesTab(buffer({ lock: 'large' }))).toBe(false)
+    expect(watchesTab(buffer({ lock: 'binary' }))).toBe(false)
+    expect(watchesTab(buffer())).toBe(true)
+    const tabs = [
+      { id: 'a', rel: 'a.ts', outside: false },
+      { id: 'big', rel: 'logs/app.log', outside: false },
+      { id: 'bin', rel: 'img.bin', outside: false }
+    ]
+    expect(watchFiles(tabs, { a: buffer(), big: buffer({ lock: 'large' }), bin: buffer({ lock: 'binary' }) })).toEqual([{ path: 'a.ts', revision: 'r1' }])
   })
 })
 

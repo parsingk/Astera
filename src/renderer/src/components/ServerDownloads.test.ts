@@ -38,6 +38,25 @@ describe('ServerDownloads', () => {
     expect(renderToStaticMarkup(React.createElement(ServerDownloads, { rows: [], onCancel: () => {}, onDismiss: () => {}, onOpenFolder: () => {} }))).toBe('')
   })
 
+  it('rows heard before any strip mounted are on the strip when it mounts, and the app listens once (final review)', async () => {
+    let heard: (row: DownloadRow) => void = () => {}
+    const onProgress = vi.fn((fn: (row: DownloadRow) => void) => {
+      heard = fn
+      return () => {}
+    })
+    vi.stubGlobal('window', { api: { serverFiles: { onProgress, cancel: vi.fn(), reveal: vi.fn(), download: vi.fn() } } })
+    vi.resetModules()
+    const m = await import('./ServerDownloads')
+    m.listenServerDownloads()
+    m.listenServerDownloads()
+    expect(onProgress).toHaveBeenCalledTimes(1)
+    heard(row({ id: 'early', name: 'early.log', state: 'done', done: 3, total: 3 }))
+    const html = renderToStaticMarkup(React.createElement(m.ServerDownloadsStrip))
+    expect(html).toContain('early.log')
+    expect(html).toContain('workspace.server.download.done')
+    vi.unstubAllGlobals()
+  })
+
   it('keeps one row per id, drops a cancelled one, and dismisses', async () => {
     const { withDownloadRow, withoutDownloadRow } = await import('./ServerDownloads')
     let rows: DownloadRow[] = []

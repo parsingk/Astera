@@ -31,18 +31,25 @@ describe('App and server file tabs', () => {
     const loop = between('createWatchLoop({', '\n      })')
     expect(loop).toContain('targets: () => ({ dirs: watchedDirsOf(key), files: watchFiles(')
     expect(loop).toContain('onActive: (on) => setWatchActive(key, on)')
+    // A hidden window pauses the watch (final review I2)
+    expect(loop).toContain('paused: () => document.hidden')
     expect(loop).toMatch(/onChanged: \(c\) => \{\s*emitWatch\(key, c\.dirs\)/)
     expect(loop).toMatch(/void serverFlow\.checkActive\(tab\.id\)/)
   })
   it("the active server tab's 10 s poll skips while its project's watch is active", () => {
     const body = between('const activeServerTabId = ', '}, [activeServerTabId])')
     expect(body).toMatch(/document\.hasFocus\(\) && !watchOf\(id\)/)
+    // A large or binary tab is not watched, so its 10 s read stays (final review I2)
+    expect(body).toMatch(/watchActive\(watchKeyOf\(tab\)\) && watchesTab\(serverFlow\.getState\(\)\.buffers\[tabId\]\)/)
   })
   it("a large or binary server tab's read-only line offers the download on a Runtime that serves pieces, and so does the explorer", () => {
     const body = between('const renderServerFile = ', '<MarkdownSplit')
     expect(body).toMatch(/\(buf\.lock === 'large' \|\| buf\.lock === 'binary'\) && serverCaps\(pairedRuntimes\.find\(\(r\) => r\.runtimeId === f\.runtimeId\)\)\.chunk/)
     expect(body).toContain("startServerDownload(f, f.rel, t('workspace.server.download.failed'))")
     expect(app).toContain("onDownload={(rel) => void startServerDownload(explorerServerRoot, rel, t('workspace.server.download.failed'))}")
+  })
+  it('hears the downloads from the start, so a download begun before any server explorer showed keeps its rows (final review)', () => {
+    expect(app).toMatch(/useEffect\(\(\) => \{\s*listenServerDownloads\(\)\s*\}, \[\]\)/)
   })
   it('a created server file opens in a tab', () => {
     expect(app).toContain('onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}')

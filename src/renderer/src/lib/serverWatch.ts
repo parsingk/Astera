@@ -18,6 +18,8 @@ export function createWatchLoop(o: {
   targets(): { dirs: Dirs; files: Files }
   onChanged(c: { dirs: string[]; files: string[] }): void
   linkUp(): boolean
+  /** True while nobody can see the window (final review I2): the loop sends nothing, and focus reads everything again. */
+  paused?(): boolean
   onActive(active: boolean): void
   sleep(ms: number): Promise<void>
   now(): number
@@ -35,7 +37,7 @@ export function createWatchLoop(o: {
     let lastStart = Number.NEGATIVE_INFINITY
     while (!stopped) {
       // A link that is down comes back by another read's answer: the loop looks again each round
-      if (!o.linkUp()) {
+      if (!o.linkUp() || o.paused?.() === true) {
         say(false)
         await o.sleep(WATCH_ROUND_MS)
         continue
@@ -78,11 +80,15 @@ export function createWatchLoop(o: {
  * server does not answer again for the change the tab already shows. A tab not read yet, and a link out of the project,
  * are not watched.
  */
+/** Whether the watch follows a tab's file. A large or binary one is left to the active tab's 10 s reads (final review I2):
+ *  a log past 1 MiB changes its revision on every write, and each answer would read its 1 MiB head again. */
+export const watchesTab = (b: ServerBuffer | undefined): boolean => b !== undefined && b.lock !== 'large' && b.lock !== 'binary'
+
 export function watchFiles(tabs: ReadonlyArray<{ id: string; rel: string; outside: boolean }>, buffers: Readonly<Record<string, ServerBuffer>>): Files {
   const out: Files = []
   for (const t of tabs) {
     const b = buffers[t.id]
-    if (!b || t.outside || b.loading || b.lock === 'waiting' || b.lock === 'gone') continue
+    if (!b || !watchesTab(b) || t.outside || b.loading || b.lock === 'waiting' || b.lock === 'gone') continue
     const revision = b.changedOnServer && b.serverRevision !== undefined ? b.serverRevision : b.revision
     if (revision === null && !b.changedOnServer) continue
     out.push({ path: t.rel, revision })

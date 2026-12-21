@@ -65,7 +65,13 @@ export async function downloadInChunks(o: {
   }
   const cancelled: DownloadResult = { ok: false, reason: 'cancelled' }
   try {
-    handle = await open(part, 'w')
+    // Never another download's part file (final review I1): two writers to one part file would rename a mix of both
+    try {
+      handle = await open(part, 'wx')
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { ok: false, reason: 'failed', message: `another download is writing ${part}` }
+      throw e
+    }
     let since: { identity: string; size: number } | null = null
     let offset = 0
     let offlineSince: number | null = null

@@ -1019,6 +1019,7 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.download.changed': 'Stopped: the file changed on the server',
   'workspace.server.download.offline': 'Stopped: the server could not be reached',
   'workspace.server.download.failed': 'Could not download',
+  'workspace.server.download.busy': 'Already downloading to the same place',
   'workspace.server.download.start': 'Download',
   'workspace.server.delete.undoHint': 'You can bring it back with {mod}+Z or from Deleted items (kept for up to 30 days · anything over 50MB or 5,000 items is excluded).',
   'workspace.server.explorer.listFailed': 'Could not read this folder',

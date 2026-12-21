@@ -147,6 +147,17 @@ describe('downloadInChunks', () => {
     expect(existsSync(r.dest)).toBe(false)
   })
 
+  it('a part file another download is writing stops this one before any call and is left alone (final review I1)', async () => {
+    const s = server(() => Buffer.from('0123456789'))
+    const dest = join(dir, 'out.bin')
+    writeFileSync(partPathOf(dest), 'theirs')
+    const r = run(s.call)
+    expect(await r.done).toMatchObject({ ok: false, reason: 'failed' })
+    expect(s.asked).toHaveLength(0)
+    expect(readFileSync(partPathOf(dest)).toString()).toBe('theirs')
+    expect(existsSync(dest)).toBe(false)
+  })
+
   it('an empty file downloads as an empty file', async () => {
     const s = server(() => Buffer.alloc(0))
     const r = run(s.call)
