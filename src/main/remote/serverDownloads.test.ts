@@ -20,7 +20,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-function harness(o: { dest?: string | null; hold?: boolean } = {}) {
+function harness(o: { dest?: string | null; hold?: boolean; noDownloads?: boolean } = {}) {
   const rows: DownloadRow[] = []
   const asked: string[] = []
   const revealed: string[] = []
@@ -40,7 +40,11 @@ function harness(o: { dest?: string | null; hold?: boolean } = {}) {
       asked.push(p)
       return o.dest === undefined ? join(dir, 'notes.txt') : o.dest
     },
-    downloadsDir: () => join(dir, 'Downloads'),
+    downloadsDir: () => {
+      // Electron throws when the OS cannot say where Downloads is (a profile without one)
+      if (o.noDownloads) throw new Error("Failed to get 'downloads' path")
+      return join(dir, 'Downloads')
+    },
     send: (r) => void rows.push(r),
     reveal: (p) => void revealed.push(p)
   })
@@ -54,6 +58,15 @@ describe('serverDownloads', () => {
     expect(await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'logs/notes.txt' })).toEqual({ cancelled: true })
     expect(h.asked).toEqual([join(dir, 'Downloads', 'notes.txt')])
     expect(h.calls).toEqual([])
+  })
+
+  it('a computer whose Downloads folder cannot be found still downloads: the dialog starts from the bare file name', async () => {
+    const h = harness({ noDownloads: true })
+    const r = await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'logs/notes.txt' })
+    expect(r).toMatchObject({ id: expect.any(String) })
+    expect(h.asked).toEqual(['notes.txt'])
+    await flush()
+    expect(readFileSync(join(dir, 'notes.txt')).toString()).toBe('server text')
   })
 
   it('a download sends its rows and the done row can open its folder', async () => {

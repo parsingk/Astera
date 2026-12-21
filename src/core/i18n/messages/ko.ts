@@ -1027,6 +1027,7 @@ export const ko = {
   'workspace.server.download.offline': '서버에 연결되지 않아 멈췄습니다',
   'workspace.server.download.failed': '내려받지 못했습니다',
   'workspace.server.download.start': '내려받기',
+  'workspace.server.delete.undoHint': '{mod}+Z 또는 지운 항목에서 되살릴 수 있습니다 (최대 30일 보관 · 50MB 또는 5,000개 항목 초과는 제외).',
   'workspace.server.explorer.listFailed': '이 폴더를 읽지 못했습니다',
   'workspace.server.explorer.listCut': '처음 {count}개만 보입니다',
   'workspace.server.file.readOnlyPairing': '읽기 전용으로 연결한 서버입니다',

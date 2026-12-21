@@ -356,7 +356,8 @@ export function ServerExplorer({
 
   const remove = async (row: ServerRow): Promise<void> => {
     if (!write || !ops || row.kind === 'note' || deleting) return
-    const undoHint = t('files.delete.undoHint', { mod: modKey() })
+    // The server's deleted items window, not this computer's Local History (real check)
+    const undoHint = t('workspace.server.delete.undoHint', { mod: modKey() })
     const body = row.kind === 'dir' ? t('files.delete.confirmDirAll', { name: row.name, undoHint }) : t('files.delete.confirmOne', { name: row.name, undoHint })
     if (!(await confirmModal({ title: t('files.action.delete'), body, confirmLabel: t('files.action.delete') }))) return
     setDeleting(true)

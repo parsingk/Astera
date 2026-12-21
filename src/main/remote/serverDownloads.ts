@@ -10,8 +10,19 @@ import type { DownloadRow } from '../../core/types'
 /** The strip is told at most this often while a download runs (its last row always goes). */
 export const PROGRESS_EVERY_MS = 250
 
-/** The save dialog's default: the Downloads folder and the file's own name. */
-export const defaultSavePath = (downloadsDir: string, rel: string): string => join(downloadsDir, rel.slice(rel.lastIndexOf('/') + 1) || 'download')
+/** The save dialog's default: the Downloads folder and the file's own name, or the bare name when this computer cannot
+ *  say where Downloads is (the dialog then opens where it last was). */
+export const defaultSavePath = (downloadsDir: string | null, rel: string): string => {
+  const name = rel.slice(rel.lastIndexOf('/') + 1) || 'download'
+  return downloadsDir === null ? name : join(downloadsDir, name)
+}
+const tried = (fn: () => string): string | null => {
+  try {
+    return fn()
+  } catch {
+    return null
+  }
+}
 
 const abortableSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
@@ -49,7 +60,8 @@ export function createServerDownloads(d: {
     async download(a) {
       if (typeof a !== 'object' || a === null || typeof a.runtimeId !== 'string' || typeof a.projectId !== 'string' || typeof a.rel !== 'string' || a.rel === '')
         throw new Error('a download names a runtime, a project and a file')
-      const dest = await d.askDest(defaultSavePath(d.downloadsDir(), a.rel))
+      // Electron throws when the OS cannot say where Downloads is (a profile without one): the download goes on
+      const dest = await d.askDest(defaultSavePath(tried(d.downloadsDir), a.rel))
       if (!dest) return { cancelled: true }
       const id = `dl-${Date.now().toString(36)}-${++n}`
       const name = basename(dest)

@@ -113,9 +113,10 @@ describe('ServerExplorer', () => {
     expect(ro).not.toContain('aria-label="explorer.menu.newFile"')
     expect(ro).toContain('aria-label="workspace.server.menu.history"')
   })
-  it('the delete confirm uses the local keys and the undo hint', () => {
+  it('the delete confirm uses the local keys, with an undo hint that names the deleted items window (real check)', () => {
     const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
-    expect(src).toContain("t('files.delete.undoHint', { mod: modKey() })")
+    expect(src).toContain("t('workspace.server.delete.undoHint', { mod: modKey() })")
+    expect(src).not.toContain("t('files.delete.undoHint'")
     expect(src).toMatch(/row\.kind === 'dir' \? t\('files\.delete\.confirmDirAll', \{ name: row\.name, undoHint \}\) : t\('files\.delete\.confirmOne', \{ name: row\.name, undoHint \}\)/)
     expect(src).toContain("snapshotSkipNotices(skipped, 'delete')")
   })
