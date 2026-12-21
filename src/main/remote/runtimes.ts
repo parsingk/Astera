@@ -10,7 +10,8 @@ import type { HelloFrame } from '../../core/remote/frames'
 import os from 'node:os'
 import { controllerRegistry, editExpected, resolveRuntime, runRuntimesCommand } from '../../cli/runtimes'
 import { connectRuntime, RemoteError } from '../../core/remote/client'
-import type { RemoteRuntimeInfo, RuntimeDetail } from '../../core/types'
+import type { RemoteAddAnswer, RemoteRuntimeInfo, RuntimeDetail } from '../../core/types'
+import { addAnswer, addArgs, refusedAdd } from './addRequest'
 import type { RuntimeProfile } from '../../core/runtimes/registry'
 import { readRuntimeReport, type ReportRead } from '../../core/controlPlane/read'
 import { runtimeDetail, runtimeIsOlder } from '../../core/controlPlane/detail'
@@ -39,8 +40,9 @@ export interface RemoteRuntimes {
   client(runtimeId: string): Promise<RemoteRuntimeClient | { code: string; message: string }>
   /** The paired Runtimes, never with their tokens (Settings › Remote Runtimes). */
   list(): Promise<RemoteRuntimeInfo[]>
-  /** Pairs from the string `astera runtime pair` printed there (the CLI's own `runtimes add`). */
-  add(pairing: string, name?: string): Promise<{ ok: true; runtime: Record<string, unknown> } | { ok: false; code: string; message: string }>
+  /** Pairs from the string `astera runtime pair` printed there, or over SSH: the CLI's own `runtimes add`, given what
+   *  the connect card asked (remote workspace screens design §1.1). The request is the renderer's, so it is checked. */
+  add(req: unknown): Promise<RemoteAddAnswer>
   /** Forgets a Runtime here; it does not revoke the pairing there (§4.5). */
   remove(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
   /** One Runtime's detail (§10.1): its report read anew when `refresh` asks or the kept one is REPORT_EVERY_MS old or
@@ -220,7 +222,9 @@ export function createRemoteRuntimes(a: {
           // Unknown until this app asked it something; then whether the last call was answered.
           offline: c ? c.status().offline : null,
           // What its last hello said, by any surface (remote governance design §4.1).
-          ...(p.facts && { asteraVersion: p.facts.asteraVersion, platform: p.facts.platform, older: runtimeIsOlder(p.facts.asteraVersion, a.version) })
+          ...(p.facts && { asteraVersion: p.facts.asteraVersion, platform: p.facts.platform, older: runtimeIsOlder(p.facts.asteraVersion, a.version) }),
+          // The destination only: the remote command and the host key stay in main (§1.1)
+          ...(p.ssh && { ssh: { destination: p.ssh.destination } })
         }
       })
     },
@@ -271,8 +275,10 @@ export function createRemoteRuntimes(a: {
       if (e.store) await r.setExpected(runtimeId, e.store)
       return { ok: true, expected: e.expected }
     },
-    add: async (pairing, name) => {
-      const done = await runRuntimesCommand('runtimes-add', { pair: pairing, ...(name ? { name } : {}) }, {
+    add: async (req) => {
+      const args = addArgs(req)
+      if (refusedAdd(args)) return { ok: false, code: args.code, message: args.message }
+      const done = await runRuntimesCommand('runtimes-add', args, {
         registry: reg,
         profileDir: a.profileDir,
         connect: (o) => connectRuntime(o),
@@ -282,7 +288,7 @@ export function createRemoteRuntimes(a: {
         surface: 'app',
         agent: false
       })
-      return done.ok ? { ok: true, runtime: done.body as Record<string, unknown> } : { ok: false, code: done.error.code, message: done.error.message }
+      return addAnswer(done)
     },
     remove: async (runtimeId) => {
       const r = await reg()

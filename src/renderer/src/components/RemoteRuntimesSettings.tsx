@@ -281,7 +281,7 @@ export function RemoteRuntimesSettings({
   const pair = async (): Promise<void> => {
     setBusy(true)
     try {
-      const done = await window.api.remote.add(pairing.trim(), name.trim() || undefined)
+      const done = await window.api.remote.add({ pair: pairing.trim(), ...(name.trim() ? { name: name.trim() } : {}) })
       if (!done.ok) {
         toast.error(failureLine(done, t as never))
         return

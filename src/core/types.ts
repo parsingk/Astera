@@ -995,7 +995,23 @@ export interface RemoteRuntimeInfo {
   platform?: string
   /** Whether that version is older than this app's (§4.3); absent with it. */
   older?: boolean
+  /** Paired over SSH (managed SSH design §4): the destination its links go through, and nothing else of the route. */
+  ssh?: { destination: string }
 }
+
+/** What Settings › Remote's connect card asks (remote workspace screens design §1.1): a pairing string, or an SSH
+ *  destination with what the card has a control for. `newHostKey` re-confirms a changed SSH host key and nothing else. */
+export interface RemoteAddRequest {
+  pair?: string
+  name?: string
+  ssh?: { destination: string; hostKey?: string; newHostKey?: boolean; start?: boolean; remoteCommand?: string; fullControl?: boolean }
+}
+
+/** The added Runtime as `runtimes add` prints it, or why not: of the refusal's details, the SSH reason, the host keys the
+ *  server offers and the address saved there. */
+export type RemoteAddAnswer =
+  | { ok: true; runtime: Record<string, unknown> }
+  | { ok: false; code: string; message: string; reason?: string; fingerprints?: Array<{ type: string; fingerprint: string }>; listen?: string }
 
 /** A paired Runtime's detail (remote governance design §10.1, §10.2): its pairing, what its hello said, its last report
  *  and this computer's extensions against it. `astera runtimes get --json` prints it, and Settings shows it. */
@@ -2818,8 +2834,9 @@ export interface FindingsApi {
 
 export interface RemoteApi {
   list(): Promise<RemoteRuntimeInfo[]>
-  /** Pairs from the string `astera runtime pair` printed on the Runtime. The token is kept in main, never returned. */
-  add(pairing: string, name?: string): Promise<{ ok: true; runtime: Record<string, unknown> } | { ok: false; code: string; message: string }>
+  /** Pairs from the string `astera runtime pair` printed on the Runtime, or over SSH (`runtimes add --ssh`). The token
+   *  is kept in main, never returned. */
+  add(req: RemoteAddRequest): Promise<RemoteAddAnswer>
   /** Forgets a Runtime on this computer; it does not revoke the pairing there. */
   remove(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
   ping(runtimeId: string): Promise<{ ok: true; hello: { runtimeId: string; displayName: string; asteraVersion: string; platform: string; bootId: string } | null } | { ok: false; code: string; message: string }>
