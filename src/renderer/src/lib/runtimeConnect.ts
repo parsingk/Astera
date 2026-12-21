@@ -65,7 +65,9 @@ export function failureKind(answer: { reason?: string; listen?: string }): Failu
 export function nextStep(current: ConnectStep, id: number, answer: RemoteAddAnswer, now: number): ConnectStep {
   if (current.kind !== 'connecting' || current.id !== id) return current
   if (answer.ok) return { kind: 'done', runtime: answer.runtime, seconds: Math.floor((now - current.startedAt) / 1000) }
-  const fingerprints = answer.fingerprints !== undefined && answer.fingerprints.length > 0 ? answer.fingerprints : null
+  // ed25519 first, the rest as the server offers them (§1.3): the command to check on the server reads the ed25519 key
+  const offered = answer.fingerprints ?? []
+  const fingerprints = offered.length > 0 ? [...offered.filter((f) => f.type === 'ssh-ed25519'), ...offered.filter((f) => f.type !== 'ssh-ed25519')] : null
   if (answer.reason === 'ssh-host-key-unknown' && fingerprints) return { kind: 'hostKey', changed: false, fingerprints, chosen: null }
   if (answer.reason === 'ssh-host-key-changed') {
     if (fingerprints) return { kind: 'hostKey', changed: true, fingerprints, chosen: null }

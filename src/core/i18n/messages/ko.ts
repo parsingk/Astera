@@ -1024,7 +1024,7 @@ export const ko = {
   'settings.remote.connect.fail.ssh-auth.title': '로그인이 거부되었습니다',
   'settings.remote.connect.fail.ssh-auth.body': '키로만 로그인합니다. 비밀번호나 일회용 코드는 묻지 않습니다. 키를 ssh-agent 에 넣고 다시 해 보세요.',
   'settings.remote.connect.fail.not-installed.title': '서버에서 Astera 명령줄을 찾지 못했습니다',
-  'settings.remote.connect.fail.not-installed.body': '서버에 Host 패키지를 설치하세요. 설치했다면 고급에서 위치를 적으세요.',
+  'settings.remote.connect.fail.not-installed.body': 'Host 패키지를 설치하거나, 앱이 있는 서버면 설정 › CLI 에서 명령줄을 켜세요. 그 위치를 고급에 적으세요.',
   'settings.remote.connect.fail.install': '설치 방법',
   'settings.remote.connect.fail.ssh-forwarding-refused.title': '서버가 SSH 터널을 막습니다',
   'settings.remote.connect.fail.ssh-forwarding-refused.body': '서버의 sshd 설정에서 AllowTcpForwarding 이 꺼져 있습니다. 관리자에게 켜 달라고 하세요.',

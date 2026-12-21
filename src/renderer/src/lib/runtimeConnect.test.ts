@@ -33,6 +33,16 @@ describe('nextStep', () => {
       chosen: null
     })
   })
+  // Final review M5, spec §1.3: ed25519 first, the rest as the server offers them; the command to check reads ed25519.
+  it('the offered keys come ed25519 first, the rest in the order offered', () => {
+    const offered = [
+      { type: 'ecdsa-sha2-nistp256', fingerprint: 'SHA256:e' },
+      { type: 'rsa-sha2-512', fingerprint: 'SHA256:r' },
+      { type: 'ssh-ed25519', fingerprint: 'SHA256:d' }
+    ]
+    const next = nextStep(connecting(), 3, { ok: false, code: 'RUNTIME_AUTH_FAILED', message: '', reason: 'ssh-host-key-unknown', fingerprints: offered }, 2000)
+    expect(next).toMatchObject({ kind: 'hostKey', fingerprints: [offered[2], offered[0], offered[1]] })
+  })
   it('a changed key first asks to review it, then lists the new keys', () => {
     expect(nextStep(connecting(), 3, { ok: false, code: 'RUNTIME_IDENTITY_CHANGED', message: '', reason: 'ssh-host-key-changed' }, 2000)).toEqual({
       kind: 'hostKey',

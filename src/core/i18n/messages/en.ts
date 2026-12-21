@@ -1017,7 +1017,7 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.remote.connect.fail.ssh-auth.title': 'Sign-in was refused',
   'settings.remote.connect.fail.ssh-auth.body': 'Only keys sign in; no password or one-time code is asked. Add the key to ssh-agent and try again.',
   'settings.remote.connect.fail.not-installed.title': "Astera's command line was not found on the server",
-  'settings.remote.connect.fail.not-installed.body': 'Install the Host package on the server. If it is installed, give its location under Advanced.',
+  'settings.remote.connect.fail.not-installed.body': 'Install the Host package, or on a server with the app, turn on its command line in Settings › CLI. Then give its location under Advanced.',
   'settings.remote.connect.fail.install': 'How to install',
   'settings.remote.connect.fail.ssh-forwarding-refused.title': 'The server blocks SSH tunnels',
   'settings.remote.connect.fail.ssh-forwarding-refused.body': 'AllowTcpForwarding is off in the server\'s sshd settings. Ask its administrator to turn it on.',

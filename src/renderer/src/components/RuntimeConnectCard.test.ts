@@ -55,6 +55,15 @@ describe('RuntimeConnectView', () => {
     expect(h).not.toContain('settings.remote.connect.serverInvalid')
     expect(h).toMatch(/<button[^>]*disabled[^>]*>settings\.remote\.connect\.button/)
   })
+  // Final review I1: a field changed while the request is out would be what the next step (a key, 켜고 연결) sends.
+  it('connecting locks every field of the form, on both sides', () => {
+    for (const method of ['ssh', 'pair'] as const) {
+      const h = html({ kind: 'connecting', id: 1, startedAt: 0, sent: {} }, { ...FORM, method, destination: 'box', pairing: 'astera-pair:v1:x' })
+      const inputs = h.match(/<input[^>]*>/g) ?? []
+      expect(inputs.length).toBeGreaterThan(1)
+      for (const i of inputs) expect(i).toContain('disabled=""')
+    }
+  })
   it('connecting disables the button and says so', () => {
     const h = html({ kind: 'connecting', id: 1, startedAt: 0, sent: {} }, { ...FORM, destination: 'box' })
     expect(h).toMatch(/<button[^>]*disabled[^>]*>settings\.remote\.connect\.connecting/)
@@ -107,5 +116,10 @@ describe('RuntimeConnectView', () => {
     expect(h).toContain(`settings.remote.connect.fail.${failure}.title`)
     if (action) expect(h).toContain(action)
     expect(h).toContain('settings.remote.connect.button')
+  })
+  // Final review I3: the name that could not be found is the server's, whatever the person called it.
+  it('the ssh-dns card names the server typed, not the name given', () => {
+    const h = html({ kind: 'failed', failure: 'ssh-dns', code: 'RUNTIME_OFFLINE', message: 'm' }, { ...FORM, destination: 'dev@nohost.invalid', name: 'Office' })
+    expect(h).toContain('settings.remote.connect.fail.ssh-dns.body{&quot;name&quot;:&quot;nohost.invalid&quot;}')
   })
 })

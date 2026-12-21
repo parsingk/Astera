@@ -1011,7 +1011,7 @@ export const es: Catalog = {
   'settings.remote.connect.fail.ssh-auth.title': 'Se rechazó el inicio de sesión',
   'settings.remote.connect.fail.ssh-auth.body': 'Solo se inicia sesión con claves; no se piden contraseñas ni códigos de un solo uso. Añade la clave a ssh-agent y vuelve a intentarlo.',
   'settings.remote.connect.fail.not-installed.title': 'No se encontró la línea de comandos de Astera en el servidor',
-  'settings.remote.connect.fail.not-installed.body': 'Instala el paquete Host en el servidor. Si ya está instalado, indica su ubicación en Avanzado.',
+  'settings.remote.connect.fail.not-installed.body': 'Instala el paquete Host o, en un servidor con la app, activa su línea de comandos en Configuración › CLI. Luego indica su ubicación en Avanzado.',
   'settings.remote.connect.fail.install': 'Cómo instalar',
   'settings.remote.connect.fail.ssh-forwarding-refused.title': 'El servidor bloquea los túneles SSH',
   'settings.remote.connect.fail.ssh-forwarding-refused.body': 'AllowTcpForwarding está desactivado en la configuración de sshd del servidor. Pide al administrador que lo active.',

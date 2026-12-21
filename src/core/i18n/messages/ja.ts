@@ -1007,7 +1007,7 @@ export const ja: Catalog = {
   'settings.remote.connect.fail.ssh-auth.title': 'ログインが拒否されました',
   'settings.remote.connect.fail.ssh-auth.body': '鍵でのみログインします。パスワードやワンタイムコードは聞きません。鍵を ssh-agent に入れてもう一度試してください。',
   'settings.remote.connect.fail.not-installed.title': 'サーバーで Astera のコマンドラインが見つかりません',
-  'settings.remote.connect.fail.not-installed.body': 'サーバーに Host パッケージをインストールしてください。インストール済みなら、詳細で場所を入力してください。',
+  'settings.remote.connect.fail.not-installed.body': 'Host パッケージをインストールするか、アプリのあるサーバーでは 設定 › CLI でコマンドラインをオンにしてください。その場所を詳細に入力してください。',
   'settings.remote.connect.fail.install': 'インストール方法',
   'settings.remote.connect.fail.ssh-forwarding-refused.title': 'サーバーが SSH トンネルを禁止しています',
   'settings.remote.connect.fail.ssh-forwarding-refused.body': 'サーバーの sshd 設定で AllowTcpForwarding がオフです。管理者にオンにしてもらってください。',

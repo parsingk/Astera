@@ -162,7 +162,7 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
   return (
     <div className="settings-group remote-connect">
       <div className="settings-field-label">{tt('settings.remote.connect.title')}</div>
-      {step.kind === 'failed' && <FailureCard step={step} name={name} onRetry={p.onRetry} onOpenDocs={p.onOpenDocs} />}
+      {step.kind === 'failed' && <FailureCard step={step} host={destinationHost(dest)} onRetry={p.onRetry} onOpenDocs={p.onOpenDocs} />}
       <div className="kind-segmented" role="group" aria-label={tt('settings.remote.connect.title')}>
         <button className={form.method === 'ssh' ? 'segmented active' : 'segmented'} aria-pressed={form.method === 'ssh'} disabled={connecting} onClick={() => set({ method: 'ssh' })}>
           {tt('settings.remote.connect.method.ssh')}
@@ -182,6 +182,7 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
               spellCheck={false}
               autoComplete="off"
               aria-invalid={destError}
+              disabled={connecting}
               onChange={(e) => set({ destination: e.target.value })}
             />
             <span className={destError ? 'settings-hint is-warning' : 'settings-hint'}>
@@ -190,18 +191,18 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
           </label>
           <label className="remote-connect-field">
             <span className="settings-field-label">{tt('settings.remote.connect.name')}</span>
-            <input className="settings-gen-input" value={form.name} placeholder={dest !== '' ? destinationHost(dest) : ''} onChange={(e) => set({ name: e.target.value })} />
+            <input className="settings-gen-input" value={form.name} placeholder={dest !== '' ? destinationHost(dest) : ''} disabled={connecting} onChange={(e) => set({ name: e.target.value })} />
             <span className="settings-hint">{tt('settings.remote.connect.nameHint')}</span>
           </label>
-          <fieldset className="remote-connect-permission">
+          <fieldset className="remote-connect-permission" disabled={connecting}>
             <legend className="settings-field-label">{tt('settings.remote.connect.permission')}</legend>
             <label>
-              <input type="radio" name="remote-connect-permission" value="read-only" checked={!form.fullControl} onChange={() => set({ fullControl: false })} />
+              <input type="radio" name="remote-connect-permission" value="read-only" checked={!form.fullControl} disabled={connecting} onChange={() => set({ fullControl: false })} />
               <span>{tt('settings.remote.connect.readOnly')}</span>
               <span className="settings-hint">{tt('settings.remote.connect.readOnlyHint')}</span>
             </label>
             <label>
-              <input type="radio" name="remote-connect-permission" value="full-control" checked={form.fullControl} onChange={() => set({ fullControl: true })} />
+              <input type="radio" name="remote-connect-permission" value="full-control" checked={form.fullControl} disabled={connecting} onChange={() => set({ fullControl: true })} />
               <span>{tt('settings.remote.connect.fullControl')}</span>
               <span className="settings-hint">{tt('settings.remote.connect.fullControlHint')}</span>
             </label>
@@ -210,7 +211,7 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
             <summary className="settings-field-label">{tt('settings.remote.connect.advanced')}</summary>
             <label className="remote-connect-field">
               <span className="settings-field-label">{tt('settings.remote.connect.remoteCommand')}</span>
-              <input className="settings-gen-input" value={form.remoteCommand} placeholder="~/.local/bin/astera" spellCheck={false} onChange={(e) => set({ remoteCommand: e.target.value })} />
+              <input className="settings-gen-input" value={form.remoteCommand} placeholder="~/.local/bin/astera" spellCheck={false} disabled={connecting} onChange={(e) => set({ remoteCommand: e.target.value })} />
             </label>
           </details>
           <p className="settings-hint">{tt('settings.remote.connect.noPort')}</p>
@@ -228,11 +229,12 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
             aria-label={tt('settings.remote.pair.title')}
             placeholder="astera-pair:v1:…"
             value={form.pairing}
+            disabled={connecting}
             onChange={(e) => set({ pairing: e.target.value })}
             spellCheck={false}
             autoComplete="off"
           />
-          <input className="settings-gen-input" aria-label={tt('settings.remote.pair.name')} placeholder={tt('settings.remote.pair.name')} value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          <input className="settings-gen-input" aria-label={tt('settings.remote.pair.name')} placeholder={tt('settings.remote.pair.name')} value={form.name} disabled={connecting} onChange={(e) => set({ name: e.target.value })} />
           <div className="remote-actions is-end">
             <button className="primary" disabled={connecting || !pairReady} onClick={p.onConnect}>
               {connecting ? tt('settings.remote.connect.connecting') : tt('settings.remote.pair.button')}
@@ -258,12 +260,12 @@ const CHECK_LINES: Record<string, MessageKey> = {
 }
 
 /** One line and one action per failure (artboard 4); the general card carries the CLI's own message. */
-function FailureCard(p: { step: Extract<ConnectStep, { kind: 'failed' }>; name: string; onRetry(): void; onOpenDocs(): void }): React.JSX.Element {
+function FailureCard(p: { step: Extract<ConnectStep, { kind: 'failed' }>; host: string; onRetry(): void; onOpenDocs(): void }): React.JSX.Element {
   const { t } = useI18n()
   const tt = t as (k: MessageKey, params?: Record<string, string | number>) => string
   const f: FailureKind = p.step.failure
   const params: Record<string, string> =
-    f === 'ssh-dns' ? { name: p.name } : f === 'remote-elsewhere' ? { listen: p.step.listen ?? '' } : f === 'general' ? { code: p.step.code, message: p.step.message } : {}
+    f === 'ssh-dns' ? { name: p.host } : f === 'remote-elsewhere' ? { listen: p.step.listen ?? '' } : f === 'general' ? { code: p.step.code, message: p.step.message } : {}
   const body = `settings.remote.connect.fail.${f}.body` as MessageKey
   return (
     <div className="remote-connect-card is-warning" role="alert">
