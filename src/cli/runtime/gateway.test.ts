@@ -7,7 +7,7 @@ import { buildCertificate, certificatePem, spkiSha256 } from '../../core/remote/
 import { connectRuntime, type RuntimeLink } from '../../core/remote/client'
 import { sha256Base64url } from '../../host/controllers'
 import { chunksOf } from '../../core/remote/chunks'
-import { bindCode, startGateway, type GatewayHandle, type GatewayLimits } from './gateway'
+import { bindCode, isLoopbackPeer, startGateway, type GatewayHandle, type GatewayLimits } from './gateway'
 
 const identity = (() => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -41,7 +41,12 @@ afterEach(async () => {
 })
 
 /** A Gateway on 127.0.0.1:0 whose link is two in-memory streams, with a fake Host that records what reaches it. */
-const start = async (limits: Partial<GatewayLimits> = {}, host?: (f: Record<string, unknown>, reply: (m: unknown) => void) => void, now?: () => number) => {
+const start = async (
+  limits: Partial<GatewayLimits> = {},
+  host?: (f: Record<string, unknown>, reply: (m: unknown) => void) => void,
+  now?: () => number,
+  localPeer?: (address: string) => boolean
+) => {
   const toHost = new PassThrough()
   const fromHost = new PassThrough()
   const seen: Array<Record<string, unknown>> = []
@@ -61,7 +66,7 @@ const start = async (limits: Partial<GatewayLimits> = {}, host?: (f: Record<stri
       else if (f.t === 'call') reply({ t: 'result', conn: f.conn, id: f.id, status: 200, body: { cmd: f.cmd } })
     }
   })
-  const gw = await startGateway({ identity, listen: '127.0.0.1', port: 0, link: { input: fromHost, output: toHost }, limits, ...(now ? { now } : {}) })
+  const gw = await startGateway({ identity, listen: '127.0.0.1', port: 0, link: { input: fromHost, output: toHost }, limits, ...(now ? { now } : {}), ...(localPeer ? { localPeer } : {}) })
   if ('error' in gw) throw new Error(gw.error.message)
   const entry = { gw, links: [] as RuntimeLink[] }
   open.push(entry)
@@ -149,7 +154,7 @@ describe('startGateway (remote runtime design §2.3, §3.1, §3.2)', () => {
     expect(idle).toHaveLength(3)
   })
   it('an address holds at most unauthedPerAddress connections that have not signed in', async () => {
-    const g = await start({})
+    const g = await start({}, undefined, undefined, () => false)
     await g.connect()
     await g.connect()
     const third = await g.connect()
@@ -370,7 +375,7 @@ describe('the Gateway before the handshake (Phase 3 review)', () => {
     expect(closedAt).toBeLessThan(2000)
   })
   it('an address holds at most perAddress open sockets, the handshake not yet done', async () => {
-    const g = await start({ perAddress: 3 })
+    const g = await start({ perAddress: 3 }, undefined, undefined, () => false)
     const raws = Array.from({ length: 4 }, () => {
       const s = net.connect(g.gw.port, '127.0.0.1')
       s.on('error', () => {})
@@ -571,4 +576,27 @@ describe('the Gateway and pty subscriptions (Phase 8)', () => {
     slow.sock.destroy()
     fast.sock.destroy()
   }, 30_000)
+})
+
+// Managed SSH design §4b: every SSH controller reaches the Gateway from the server's own loopback
+describe('gateway — loopback peers', () => {
+  it('loopback peers are held to the overall limits, not the per-address ones', async () => {
+    const g = await start({ unauthed: 8, perAddress: 2 })
+    const a = await g.connect()
+    const b = await g.connect()
+    const c = await g.connect()
+    await expect(c.auth('good-token', {})).resolves.toMatchObject({ runtimeId: 'rt_test' })
+    await expect(a.auth('good-token', {})).resolves.toMatchObject({ runtimeId: 'rt_test' })
+    await expect(b.auth('good-token', {})).resolves.toMatchObject({ runtimeId: 'rt_test' })
+  })
+  it('a peer on another computer is still held to the per-address limits', async () => {
+    const g = await start({}, undefined, undefined, () => false)
+    await g.connect()
+    await g.connect()
+    expect(await (await g.connect()).closed).toMatchObject({ code: 'RUNTIME_BUSY' })
+  })
+  it('knows a loopback address in every form a socket reports it', () => {
+    for (const a of ['127.0.0.1', '127.5.6.7', '::1', '::ffff:127.0.0.1', '::FFFF:127.9.0.1']) expect(isLoopbackPeer(a), a).toBe(true)
+    for (const a of ['10.0.0.2', '128.0.0.1', '::ffff:10.0.0.2', '::2', 'fe80::1', '1270.0.0.1', '?', '']) expect(isLoopbackPeer(a), a).toBe(false)
+  })
 })

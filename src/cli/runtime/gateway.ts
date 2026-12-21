@@ -56,6 +56,16 @@ export const GATEWAY_LIMITS: GatewayLimits = {
   redeemPerMinute: 10
 }
 
+/** A peer on this computer: 127.0.0.0/8, ::1, or either as an IPv4-mapped IPv6 address. Every controller that
+ *  comes over SSH reaches the Gateway from here (`ssh -W` on the server), so the per-address limits would let two
+ *  handshakes in at a time across every computer paired that way (managed SSH design §4b). */
+export function isLoopbackPeer(address: string): boolean {
+  const a = address.toLowerCase()
+  if (a === '::1') return true
+  const v4 = a.startsWith('::ffff:') ? a.slice(7) : a
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v4)
+}
+
 export interface GatewayHandle {
   address: string
   port: number
@@ -106,11 +116,15 @@ export async function startGateway(o: {
   link: { input: Readable; output: Writable }
   limits?: Partial<GatewayLimits>
   now?(): number
+  /** Whether a peer is on this computer, so held to the overall limits only. `isLoopbackPeer` unless a test stands
+   *  a loopback socket in for one on another computer. */
+  localPeer?(address: string): boolean
   /** The link can no longer be read (an over-cap line). The command exits non-zero; the supervisor restarts it. */
   onLinkBroken?(): void
 }): Promise<GatewayHandle | { error: { code: string; message: string } }> {
   const lim = { ...GATEWAY_LIMITS, ...o.limits }
   const now = o.now ?? Date.now
+  const localPeer = o.localPeer ?? isLoopbackPeer
   const conns = new Map<string, Conn>()
   const redeems = new Map<string, number[]>()
   let seq = 0
@@ -365,7 +379,8 @@ export async function startGateway(o: {
     // Not signed in yet: its own budget, in all and per address (security audit SEC-2), not the signed-in one.
     const from = sock.remoteAddress ?? '?'
     const unauthed = [...conns.values()].filter((x) => x.state !== 'ready' && x.state !== 'closing')
-    if (unauthed.length >= lim.unauthed || unauthed.filter((x) => (x.sock.remoteAddress ?? '?') === from).length >= lim.unauthedPerAddress) {
+    const perAddressFull = !localPeer(from) && unauthed.filter((x) => (x.sock.remoteAddress ?? '?') === from).length >= lim.unauthedPerAddress
+    if (unauthed.length >= lim.unauthed || perAddressFull) {
       c.out.control(`${JSON.stringify({ t: 'error', code: 'RUNTIME_BUSY', message: 'too many connections are signing in at once; try again shortly' })}\n`)
       sock.end()
       setTimeout(() => sock.destroy(), 2000).unref()
@@ -413,7 +428,7 @@ export async function startGateway(o: {
   const perAddress = new Map<string, number>()
   server.on('connection', (raw) => {
     const addr = raw.remoteAddress ?? '?'
-    if ((perAddress.get(addr) ?? 0) >= lim.perAddress) {
+    if (!localPeer(addr) && (perAddress.get(addr) ?? 0) >= lim.perAddress) {
       raw.destroy()
       return
     }
