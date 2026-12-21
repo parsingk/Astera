@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.1, §2.3: the folder picker's server sections, one per paired Runtime.
 import { describe, expect, it } from 'vitest'
-import { serverSections } from './serverPicker'
+import { serverSections, servesFiles } from './serverPicker'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 
 const rt = (runtimeId: string, over: Partial<RemoteRuntimeInfo> = {}): RemoteRuntimeInfo => ({
@@ -42,5 +42,11 @@ describe('serverSections', () => {
   })
   it('a Runtime whose projects were not read yet lists none, without a note', () => {
     expect(serverSections([rt('rt_a')], {})[0]).toMatchObject({ note: null, projects: [] })
+  })
+  it('a Runtime serves files unless its last hello was heard without remote.files', () => {
+    expect(servesFiles(rt('rt_a'))).toBe(true)
+    expect(servesFiles(rt('rt_a', { capabilities: ['remote.files'] }))).toBe(true)
+    expect(servesFiles(rt('rt_a', { capabilities: [] }))).toBe(false)
+    expect(servesFiles(undefined)).toBe(false)
   })
 })

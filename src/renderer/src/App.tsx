@@ -28,7 +28,7 @@ import { writeThrough } from './lib/writeThrough'
 import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
-import { serverSections } from './lib/serverPicker'
+import { serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { afterWrite, bufferAfterRead, canSaveServer, isServerDirty, lockedForLink, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
@@ -2881,6 +2881,8 @@ export default function App(): React.JSX.Element {
    *  taken over it (its revision would be older than the one the save gave). */
   const serverWritesRef = useRef(new Map<string, number>())
   const serverWritingRef = useRef(new Set<string>())
+  /** Tabs whose save was asked while a write of theirs was on its way: saved once more when it is answered. */
+  const serverSaveAgainRef = useRef(new Set<string>())
   /** Writes a server file tab's text over the revision it was read at (remote workspace screens design §2.5). A newer
    *  revision there asks which text wins; nothing is ever written over it unseen. Resolves false when nothing was saved
    *  and text is still unsaved. */
@@ -2889,6 +2891,12 @@ export default function App(): React.JSX.Element {
     const tab = serverFileTabsRef.current.find((x) => x.id === id)
     const buf = serverBuffersRef.current[id]
     if (!tab || !buf) return true
+    // One write per tab at a time: a second one would carry the revision the first is replacing and meet a conflict
+    // that is not one. It goes out once the first is answered, against the revision that brought
+    if (serverWritingRef.current.has(id)) {
+      serverSaveAgainRef.current.add(id)
+      return false
+    }
     if (!canSaveServer(buf, serverLinkOf(tab.runtimeId))) return !isServerDirty(buf)
     const sent = buf.content
     const source = serverSource(rootOfServerTab(tab))
@@ -2903,8 +2911,11 @@ export default function App(): React.JSX.Element {
     setServerBuffers((prev) => (prev[id] ? { ...prev, [id]: afterWrite(prev[id], sent, a).buffer } : prev))
     if (outcome === 'saved') {
       setServerRefreshKey((n) => n + 1)
+      if (serverSaveAgainRef.current.delete(id)) return saveServerFile(id)
       return true
     }
+    // A save asked meanwhile is the choice's to make now (the conflict dialog) or nothing's (a failure)
+    serverSaveAgainRef.current.delete(id)
     if (a.ok) return true
     if (outcome === 'failed') {
       toast.error(t('files.save.failed', { detail: a.failure.message || a.failure.code }))
@@ -2942,10 +2953,13 @@ export default function App(): React.JSX.Element {
         .read(tab.rel)
         .then((a) => {
           if ((serverWritesRef.current.get(id) ?? 0) !== writes || serverWritingRef.current.has(id)) return
+          // What is typed but not yet in App counts as edited: a reload must not take it (second pass R2-1)
+          flushPendingEdits()
+          const permission = pairedRuntimesRef.current.find((r) => r.runtimeId === tab.runtimeId)?.permission
           setServerBuffers((prev) => {
             const b = prev[id]
             if (!b) return prev
-            const r = onServerRevision(b, a)
+            const r = onServerRevision(b, a, permission, { outside: tab.outside })
             return r.action === 'ignore' ? prev : { ...prev, [id]: r.buffer }
           })
         })
@@ -2982,6 +2996,8 @@ export default function App(): React.JSX.Element {
         return next ?? prev
       })
     const stopLinks = subscribeServerLinks(() => {
+      // What is typed but not yet in App goes in first: a lock redraws the editor from App's text (second pass R2-1)
+      flushPendingEdits()
       lockForLinks()
       readWaiting(false)
     })
@@ -4251,6 +4267,8 @@ export default function App(): React.JSX.Element {
     if (activeRemoteSession?.cwd) {
       const { runtimeId, cwd } = activeRemoteSession
       const runtime = pairedRuntimes.find((r) => r.runtimeId === runtimeId)
+      // An older Runtime serves no files: its session keeps the workspace where it was
+      if (!servesFiles(runtime)) return null
       const p = serverProjectOfCwd(cwd, serverProjects[runtimeId] ?? [], runtime?.platform)
       return p ? { kind: 'remote', runtimeId, runtimeName: runtime?.name ?? runtimeId, projectId: p.id, projectName: p.name, path: p.path } : null
     }

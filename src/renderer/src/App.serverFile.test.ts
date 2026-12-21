@@ -48,7 +48,7 @@ describe('App and server file tabs', () => {
     expect(poll).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(document\.hasFocus\(\)\) check\(\)\s*\}, 10_000\)/)
     expect(poll).toContain("window.addEventListener('focus', onFocus)")
     expect(poll).toMatch(/serverWritesRef\.current\.get\(id\) \?\? 0\) !== writes/)
-    expect(poll).toContain('onServerRevision(b, a)')
+    expect(poll).toContain('onServerRevision(b, a, permission')
   })
   it('hands the palette the workspace root\'s server project, whose rows open server tabs, and names it in the title bar', () => {
     expect(app).toMatch(/const workspaceServerRoot = workspaceRoot\?\.kind === 'remote' \? workspaceRoot : null/)
@@ -65,7 +65,7 @@ describe('App and server file tabs', () => {
   })
   it('locks the open tabs of a Runtime whose link dropped, lifts only that lock when it is back, and asks it every 10 s while down', () => {
     expect(app).toMatch(/const moved = lockedForLink\(b, serverLinkOf\(t\.runtimeId\)\.down\)/)
-    expect(app).toMatch(/subscribeServerLinks\(\(\) => \{\s*lockForLinks\(\)\s*readWaiting\(false\)/)
+    expect(app).toMatch(/subscribeServerLinks\(\(\) => \{\s*(\/\/[^\n]*\n\s*)?flushPendingEdits\(\)\s*lockForLinks\(\)\s*readWaiting\(false\)/)
     expect(app).toMatch(/return pollWhileVisible\(\(\) => void pingServer\(runtimeId\), 10_000\)/)
   })
   it('shows the banner over the workspace while its server is down, and the server line in place of the Git item', () => {
@@ -74,5 +74,17 @@ describe('App and server file tabs', () => {
   })
   it('spends a 프로젝트 열기 request when the menu opens, so an explorer drawn after a choice does not open it again', () => {
     expect(app).toMatch(/onMenuOpen: \(\) => \{[^}]*setExplorerPickerRequest\(null\)/)
+  })
+  it('sends what is typed but not yet in App before a server answer changes the buffer, so a reload or a lock never drops it', () => {
+    expect(app).toMatch(/subscribeServerLinks\(\(\) => \{\s*(\/\/[^\n]*\n\s*)?flushPendingEdits\(\)\s*lockForLinks\(\)/)
+    expect(app).toMatch(/\.then\(\(a\) => \{\s*if \(\(serverWritesRef[^\n]*\n\s*(\/\/[^\n]*\n\s*)?flushPendingEdits\(\)/)
+    expect(app).toContain('const r = onServerRevision(b, a, permission, { outside: tab.outside })')
+  })
+  it('a save asked while one is on its way waits for it and goes out once after, against the revision it brought', () => {
+    expect(between('const saveServerFile = ', 'const saveServerFileRef')).toMatch(/if \(serverWritingRef\.current\.has\(id\)\) \{\s*serverSaveAgainRef\.current\.add\(id\)/)
+    expect(between('const saveServerFile = ', 'const saveServerFileRef')).toMatch(/serverSaveAgainRef\.current\.delete\(id\)\) return saveServerFile\(id\)/)
+  })
+  it('a remote session on a Runtime that serves no files does not make its server project the workspace', () => {
+    expect(between('const activeWorkspaceRoot', 'const activeRootKey')).toMatch(/if \(!servesFiles\(runtime\)\) return null/)
   })
 })

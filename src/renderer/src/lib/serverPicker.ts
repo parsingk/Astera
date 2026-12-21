@@ -13,6 +13,12 @@ export type ServerPickerSection = {
   projects: Array<{ id: string; name: string; path: string }>
 }
 
+/** Whether a paired Runtime serves its files to this app: not one whose last hello was heard without `remote.files`
+ *  (every released build), and not one this app does not know. Unheard capabilities are let through: the first call
+ *  then says what is missing. */
+export const servesFiles = (r: RemoteRuntimeInfo | undefined): boolean =>
+  r !== undefined && (r.capabilities === undefined || r.capabilities.includes('remote.files'))
+
 export function serverSections(
   runtimes: ReadonlyArray<RemoteRuntimeInfo>,
   projects: Readonly<Record<string, ReadonlyArray<ServerProjectRow> | null | undefined>>
@@ -21,7 +27,7 @@ export function serverSections(
     // The list has not heard from a Runtime just connected; its projects answering this run says it is up
     const answered = projects[r.runtimeId] !== undefined && projects[r.runtimeId] !== null
     const state = r.offline === true ? 'down' : r.offline === false || answered ? 'up' : 'unknown'
-    const note = r.offline === true ? 'offline' : r.capabilities !== undefined && !r.capabilities.includes('remote.files') ? 'update' : null
+    const note = r.offline === true ? 'offline' : !servesFiles(r) ? 'update' : null
     const rows = note === null ? (projects[r.runtimeId] ?? []) : []
     return {
       runtimeId: r.runtimeId,
