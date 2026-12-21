@@ -214,15 +214,18 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   }
 }
 
-/** Design §2: an unknown key confirmed against what ssh-keyscan reads, and a changed one only with --replace. The
- *  confirmed fingerprint, or the refusal. Only the key that matched is written, to Astera's file. */
+/** Design §2: an unknown key confirmed against what ssh-keyscan reads, and a changed one only with --replace or the
+ *  app's `replaceHostKey`, which lets the host key change and nothing else: the registry's own --replace (another TLS key
+ *  under a paired Runtime's id) stays `replace` only (remote workspace screens design §1.2). Without --host-key either
+ *  one lists the keys the server now offers. The confirmed fingerprint, or the refusal. Only the key that matched is
+ *  written, to Astera's file. */
 async function confirmHostKey(
   failed: RemoteError,
   c: { args: Record<string, unknown>; cfg: SshConfig; destination: string; hostKey: string | undefined; ssh: SshPairDeps; target: SshTarget; ms: number; profileDir: string }
 ): Promise<string | Result> {
   const { cfg, destination, hostKey } = c
   const changed = failed.reason === 'ssh-host-key-changed'
-  if (changed && (hostKey === undefined || c.args.replace !== true)) return refusal(failed)
+  if (changed && c.args.replace !== true && c.args.replaceHostKey !== true) return refusal(failed)
   const reason = changed ? 'ssh-host-key-changed' : 'ssh-host-key-unknown'
   const code = changed ? 'RUNTIME_IDENTITY_CHANGED' : 'RUNTIME_AUTH_FAILED'
   // ssh-keyscan cannot pass a jump host or a ProxyCommand (it would dial the address behind it directly, maybe another
@@ -243,7 +246,9 @@ async function confirmHostKey(
   if (hostKey === undefined)
     return failure(
       code,
-      `${destination}'s SSH host key is not known on this computer. It offers ${offered}. Ask the server's administrator which is right (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, on the server), then run this again with --host-key <that SHA256:…>`,
+      changed
+        ? `${destination}'s SSH host key has changed. It now offers ${offered}. If the server was reinstalled, ask its administrator which is right (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, on the server), then run this again with --host-key <that SHA256:…> --replace`
+        : `${destination}'s SSH host key is not known on this computer. It offers ${offered}. Ask the server's administrator which is right (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, on the server), then run this again with --host-key <that SHA256:…>`,
       { reason, fingerprints }
     )
   const match = keys.find((k) => k.fingerprint === hostKey)

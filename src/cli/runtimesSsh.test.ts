@@ -225,6 +225,30 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     expect(await add({ ssh: 'build-box', hostKey: ED_FP, replace: true }, deps(s).d)).toMatchObject({ ok: true })
     expect(s.pins).toMatchObject([{ replace: true }])
   })
+  it('a changed host key with --replace and no --host-key answers the fingerprints and pins nothing', async () => {
+    const s = server({ key: 'changed' })
+    expect(await add({ ssh: 'build-box', replace: true }, deps(s).d)).toMatchObject({
+      ok: false,
+      error: { code: 'RUNTIME_IDENTITY_CHANGED', details: { reason: 'ssh-host-key-changed', fingerprints: [{ type: 'ssh-ed25519', fingerprint: ED_FP }] } }
+    })
+    expect(s.pins).toEqual([])
+  })
+  it('replaceHostKey re-confirms a changed host key the way --replace does', async () => {
+    const s = server({ key: 'changed' })
+    expect(await add({ ssh: 'build-box', replaceHostKey: true }, deps(s).d)).toMatchObject({ ok: false, error: { details: { fingerprints: [{ fingerprint: ED_FP }] } } })
+    expect(await add({ ssh: 'build-box', replaceHostKey: true, hostKey: ED_FP }, deps(s).d)).toMatchObject({ ok: true })
+    expect(s.pins).toMatchObject([{ replace: true }])
+  })
+  it('replaceHostKey does not let the registry take another key under the same Runtime id', async () => {
+    // rt_office is what deps()'s hello names; the server's pairing carries FP, the saved profile another key
+    await (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_office', name: 'old', address: '127.0.0.1', port: 47831, fingerprint: 'B'.repeat(43), permission: 'full-control', createdAt: 'x', lastSeenAt: null },
+      'tok-old'
+    )
+    const s = server({ key: 'changed' })
+    expect(await add({ ssh: 'build-box', replaceHostKey: true, hostKey: ED_FP }, deps(s).d)).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
+    expect((await (await controllerRegistry(dir)).list()).map((p) => p.fingerprint)).toEqual(['B'.repeat(43)])
+  })
   it('Remote off: refused without --start; with --start it starts on 127.0.0.1 and says so', async () => {
     const off = server({ enabled: false })
     expect(await add({ ssh: 'build-box' }, deps(off).d)).toMatchObject({ ok: false, error: { code: 'RUNTIME_OFFLINE', details: { reason: 'remote-off' } } })
