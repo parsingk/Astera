@@ -1014,6 +1014,7 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.conflict.reload': "Use the server's version",
   'workspace.server.conflict.overwrite': 'Overwrite with mine',
   'workspace.server.conflict.cancel': 'Cancel',
+  'workspace.server.quickOpen.update': 'Update Astera on this server to find files by name',
   'settings.remote.connect.done.next': 'Run this once on the server so it finds your agents',
   'settings.remote.connect.check.agents': 'Agents',
   'settings.remote.connect.check.service': 'Start on boot',

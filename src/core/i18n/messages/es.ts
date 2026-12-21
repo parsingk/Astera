@@ -1008,6 +1008,7 @@ export const es: Catalog = {
   'workspace.server.conflict.reload': 'Usar la versión del servidor',
   'workspace.server.conflict.overwrite': 'Sobrescribir con la mía',
   'workspace.server.conflict.cancel': 'Cancelar',
+  'workspace.server.quickOpen.update': 'Actualiza Astera en este servidor para buscar archivos por nombre',
   'settings.remote.connect.done.next': 'Ejecútalo una vez en el servidor para que encuentre tus agentes',
   'settings.remote.connect.check.agents': 'Agentes',
   'settings.remote.connect.check.service': 'Inicio automático',

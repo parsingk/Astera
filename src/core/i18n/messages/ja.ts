@@ -1004,6 +1004,7 @@ export const ja: Catalog = {
   'workspace.server.conflict.reload': 'サーバーの内容にする',
   'workspace.server.conflict.overwrite': '自分の内容で上書き',
   'workspace.server.conflict.cancel': 'キャンセル',
+  'workspace.server.quickOpen.update': 'このサーバーの Astera を更新するとファイル名で探せます',
   'settings.remote.connect.done.next': 'エージェントを見つけられるよう、サーバーで一度実行してください',
   'settings.remote.connect.check.agents': 'エージェント',
   'settings.remote.connect.check.service': '自動起動',

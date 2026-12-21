@@ -4252,6 +4252,16 @@ export default function App(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [explorerServerKey]
   )
+  /** The workspace root's server project and its source, for quick open and text search (remote workspace screens
+   *  design §2.6), made again only when the project changes. */
+  const workspaceServerRoot = workspaceRoot?.kind === 'remote' ? workspaceRoot : null
+  const workspaceServerKey = workspaceServerRoot ? JSON.stringify(workspaceServerRoot) : ''
+  const workspaceServerSource = useMemo(
+    () => (workspaceServerRoot ? serverSource(workspaceServerRoot) : null),
+    // Keyed on the root's content: the object is made again every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workspaceServerKey]
+  )
   /** Moved after the person's own save to a server file: the server explorer and Git view read again. */
   const [serverRefreshKey, setServerRefreshKey] = useState(0)
   /** The paired list as the server views read it: each Runtime's reach for the link store, and a held root or a pin
@@ -7363,7 +7373,9 @@ export default function App(): React.JSX.Element {
     return chord ? formatChord(chord) : undefined
   }
   // The title bar's search box (components/TitlebarSearch.tsx): the list its key would open, named with that key
-  const searchTarget = titlebarSearchTarget(currentProject !== null)
+  const searchTarget = titlebarSearchTarget(currentProject !== null || workspaceServerRoot !== null)
+  // A server project names itself and its Runtime (remote workspace screens design §2.6, artboard 5)
+  const searchLabel = workspaceServerRoot !== null ? `${workspaceServerRoot.projectName} · ${workspaceServerRoot.runtimeName}` : t(searchTarget.labelKey)
   const searchChord = bindingsRef.current[searchTarget.action]?.[0]
   /** The box opens the palette as its key does: through the registry, and not while a dialog is open. A modal's backdrop
    *  covers the title bar anyway, but a confirm dialog is asked for rather than drawn here, as the key's guard knows. */
@@ -7387,7 +7399,7 @@ export default function App(): React.JSX.Element {
         searchSlot={
           campaign?.mode === 'block' ? null : (
             <TitlebarSearch
-              label={t(searchTarget.labelKey)}
+              label={searchLabel}
               chord={searchChord ? formatChord(searchChord) : undefined}
               onOpen={openFromTitlebar}
             />
@@ -9523,6 +9535,23 @@ export default function App(): React.JSX.Element {
             // A line that matched: the editor at the match, an SVG too, since its text is what matched
             openFile(path, at)
           }}
+          {...(workspaceServerRoot !== null && workspaceServerSource !== null
+            ? {
+                // A server project as the workspace root: its Runtime finds and searches, and a row opens a server tab
+                server: {
+                  label: `${workspaceServerRoot.projectName} · ${workspaceServerRoot.runtimeName}`,
+                  source: workspaceServerSource,
+                  onOpen: (rel: string) => {
+                    setPaletteOpen(null)
+                    openServerFile(workspaceServerRoot, rel)
+                  },
+                  onOpenAt: (rel: string, at: { line: number; col: number }) => {
+                    setPaletteOpen(null)
+                    openServerFile(workspaceServerRoot, rel, at)
+                  }
+                }
+              }
+            : {})}
           onClose={() => setPaletteOpen(null)}
         />
       )}

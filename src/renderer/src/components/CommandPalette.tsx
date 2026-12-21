@@ -11,6 +11,10 @@ import { displayPath, enterAction, markSegments, paletteMode, rowsWaiting, settl
 import { readRecentActions, rememberAction } from '../lib/recentActions'
 import { toast } from '../lib/toast'
 import { useQuickOpenFiles } from '../hooks/useQuickOpenFiles'
+import { useServerQuickOpen } from '../hooks/useServerQuickOpen'
+import { useServerTextSearch } from '../hooks/useServerTextSearch'
+import type { ServerSource } from '../lib/serverSource'
+import { baseName, parentRel } from '../lib/serverPath'
 import { useTextSearch } from '../hooks/useTextSearch'
 import { TEXT_SEARCH_LINES_PER_FILE, TEXT_SEARCH_MAX_QUERY } from '../../../core/files/textMatch'
 
@@ -66,9 +70,18 @@ export function CommandPalette({
   restoreTo,
   actionIds,
   actionsChord,
-  textChord
+  textChord,
+  server
 }: {
   entries: readonly PaletteEntry[]
+  /** A server project as the workspace root (remote workspace screens design §2.6): the file and text rows come from its
+   *  Runtime through `source`, relative with `/`, and the scope line reads `label` (the project and the Runtime). */
+  server?: {
+    label: string
+    source: ServerSource
+    onOpen(rel: string): void
+    onOpenAt(rel: string, at: { line: number; col: number }): void
+  }
   /** The keys that open the box on actions and on text, already formatted, offered while it is empty on files
    *  (PaletteHints); absent when the person took one away. */
   actionsChord?: string
@@ -102,9 +115,18 @@ export function CommandPalette({
    *  opened. */
   const pendingEnter = useRef(false)
   const { mode, text } = paletteMode(query)
-  const files = useQuickOpenFiles(projectRoot, text, mode === 'files')
-  const found = useTextSearch(projectRoot, text, mode === 'text')
-  const projectName = projectRoot ? projectRoot.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || projectRoot : ''
+  // Both local hooks always run, so the hook order never changes; they ask nothing while a server project is searched
+  const localFiles = useQuickOpenFiles(projectRoot, text, mode === 'files' && !server)
+  const localFound = useTextSearch(projectRoot, text, mode === 'text' && !server)
+  const serverQuick = useServerQuickOpen(server?.source ?? null, text, mode === 'files' && server !== undefined)
+  const serverFound = useServerTextSearch(server?.source ?? null, text, mode === 'text' && server !== undefined)
+  const files = server ? serverQuick : localFiles
+  const found = server ? serverFound : localFound
+  const projectName = server ? server.label : projectRoot ? projectRoot.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || projectRoot : ''
+  /** Whether there is a project to search: this computer's, or a server's. */
+  const hasRoot = projectRoot !== null || server !== undefined
+  /** A row's name and folder: a server path is relative with `/`, a local one is absolute under the project. */
+  const shown = (p: string): { name: string; folder: string } => (server ? { name: baseName(p), folder: parentRel(p) } : displayPath(projectRoot ?? '', p))
 
   useEffect(() => {
     const box = inputRef.current
@@ -138,18 +160,18 @@ export function CommandPalette({
         }))
       : mode === 'files'
         ? files.paths.map((p) => {
-            const { name, folder } = displayPath(projectRoot ?? '', p)
-            return { key: p, title: name, detail: folder, blocked: null, pick: () => onOpenFile(p) }
+            const { name, folder } = shown(p)
+            return { key: p, title: name, detail: folder, blocked: null, pick: () => (server ? server.onOpen(p) : onOpenFile(p)) }
           })
         : found.matches.map((m) => {
-            const { name, folder } = displayPath(projectRoot ?? '', m.path)
+            const { name, folder } = shown(m.path)
             return {
               key: `${m.path}\n${m.line}`,
               title: m.preview,
               marks: m.ranges,
               detail: `${folder ? `${folder}/` : ''}${name}:${m.line}`,
               blocked: null,
-              pick: () => onOpenAt(m.path, { line: m.line, col: m.col })
+              pick: () => (server ? server.onOpenAt(m.path, { line: m.line, col: m.col }) : onOpenAt(m.path, { line: m.line, col: m.col }))
             }
           })
   const at = rows.length === 0 ? -1 : Math.min(selected, rows.length - 1)
@@ -213,9 +235,13 @@ export function CommandPalette({
   const fileNote =
     mode !== 'files'
       ? null
-      : !projectRoot
+      : !hasRoot
         ? t('action.blocked.noProject')
-        : files.unavailable
+        : server && serverQuick.update
+          ? t('workspace.server.quickOpen.update')
+          : server && text.trim() === ''
+            ? null
+            : files.unavailable
           ? t('quickOpen.unavailable')
           : files.indexing
             ? t('quickOpen.indexing')
@@ -226,7 +252,7 @@ export function CommandPalette({
   const textNote =
     mode !== 'text'
       ? null
-      : !projectRoot
+      : !hasRoot
         ? t('action.blocked.noProject')
         : text === ''
           ? t('textSearch.hint')
@@ -293,14 +319,14 @@ export function CommandPalette({
             }}
           />
         )}
-        {mode === 'files' && projectRoot && (
+        {mode === 'files' && hasRoot && (
           // Spec W2's search scope: which project is searched, and whether a large one is searched only in part
           <div className="palette-scope">
             {t('quickOpen.scope', { name: projectName })}
             {files.truncated && ` · ${t('quickOpen.truncated')}`}
           </div>
         )}
-        {mode === 'text' && projectRoot && (
+        {mode === 'text' && hasRoot && (
           // The same for text: whether the rows or the files were cut, which project, and what is never read
           <div className="palette-scope" title={textScope}>
             {textScope}

@@ -50,4 +50,10 @@ describe('App and server file tabs', () => {
     expect(poll).toMatch(/serverWritesRef\.current\.get\(id\) \?\? 0\) !== writes/)
     expect(poll).toContain('onServerRevision(b, a)')
   })
+  it('hands the palette the workspace root\'s server project, whose rows open server tabs, and names it in the title bar', () => {
+    expect(app).toMatch(/const workspaceServerRoot = workspaceRoot\?\.kind === 'remote' \? workspaceRoot : null/)
+    expect(app).toMatch(/server: \{\s*label: `\$\{workspaceServerRoot\.projectName\} · \$\{workspaceServerRoot\.runtimeName\}`,\s*source: workspaceServerSource,/)
+    expect(app).toContain('openServerFile(workspaceServerRoot, rel, at)')
+    expect(app).toContain('titlebarSearchTarget(currentProject !== null || workspaceServerRoot !== null)')
+  })
 })

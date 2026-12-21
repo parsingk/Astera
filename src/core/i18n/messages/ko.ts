@@ -1021,6 +1021,7 @@ export const ko = {
   'workspace.server.conflict.reload': '서버 내용으로 바꾸기',
   'workspace.server.conflict.overwrite': '내 내용으로 덮어쓰기',
   'workspace.server.conflict.cancel': '취소',
+  'workspace.server.quickOpen.update': '이 서버의 Astera 를 업데이트하면 파일 이름으로 찾을 수 있습니다',
   'settings.remote.connect.done.next': '에이전트를 찾게 하려면 서버에서 한 번 실행하세요',
   'settings.remote.connect.check.agents': '에이전트',
   'settings.remote.connect.check.service': '자동 시작',
