@@ -81,6 +81,9 @@ describe('App and server file tabs', () => {
     expect(app).toMatch(/pollWhileVisible\(\(\) => void window\.api\.remote\.list\(\)\.then\(takeWorkspacePaired, \(\) => \{\}\), 10_000\)[\s\S]{0,200}\}, \[anyServerRoot, pairedChanged\]\)/)
     expect(between('const knownRemoteRoot = ', '\n  }\n')).toMatch(/^[^\n]*\n\s*if \(runtimeGone\(runtimeId\)\) return null/)
     expect(app).toContain('gone={runtimeGone(d.root.runtimeId)}')
+    // Deferred ruling, now fixed: a diff tab left alone (no file tab, no explorer) still reads the list, so its gone
+    // mark does not outlive the Runtime's return
+    expect(between('const anyServerRoot =', 'useEffect')).toContain('serverDiffTabs.length > 0')
   })
   it("the server explorer's changes answer keeps the status bar's branch fresh when it shows the workspace project", () => {
     expect(between('<ServerExplorer', '/>')).toMatch(/onChanges=\{\(c\) => \{\s*if \(sameRoot\(explorerServerRoot, workspaceServerRoot\)\) setWorkspaceServerBranch\(c\.git\?\.branch \?\? null\)\s*\}\}/)
@@ -95,8 +98,12 @@ describe('App and server file tabs', () => {
     expect(close).toContain('const closed = await serverFlow.closeProject(root)')
     expect(close).toMatch(/if \(closed === null\) return/)
     expect(close).toContain('setServerDiffTabs((prev) => prev.filter((d) => !sameRoot(d.root, root)))')
-    expect(close).toMatch(/if \(sameRoot\(heldRemote, root\)\) \{\s*writeHeldRemote\(null\)\s*setHeldRemote\(null\)/)
-    expect(close).toMatch(/if \(sameRoot\(explorerPinRemote, root\)\) \{\s*explorerPinStore\.clear\(\)\s*setExplorerPinRemote\(null\)/)
+    // Deferred ruling, now fixed: after the unsaved-changes question this reads the state as it is then, not as it was
+    // when the close was clicked
+    expect(close).toMatch(/setHeldRemote\(\(h\) => \{\s*if \(!sameRoot\(h, root\)\) return h\s*writeHeldRemote\(null\)\s*return null/)
+    expect(close).toMatch(/setExplorerPinRemote\(\(p\) => \{\s*if \(!sameRoot\(p, root\)\) return p\s*explorerPinStore\.clear\(\)\s*return null/)
+    expect(close).toContain('for (const d of serverDiffTabsRef.current) if (sameRoot(d.root, root)) dropTabFromTree(d.id)')
+    expect(close).not.toMatch(/sameRoot\((heldRemote|explorerPinRemote), root\)|of serverDiffTabs\)/)
     expect(close).toContain('setExplorerOpen(false)')
     expect(close).not.toMatch(/fileTabsRef|setFileTabs|remoteSessions|closeSession/)
   })

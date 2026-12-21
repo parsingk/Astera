@@ -1346,6 +1346,9 @@ export default function App(): React.JSX.Element {
   const { tabs: serverFileTabs, buffers: serverBuffers } = useServerFileFlow(serverFlow)
   /** A server change's diff tabs (remote workspace screens design §2.7): the project and the file each shows. */
   const [serverDiffTabs, setServerDiffTabs] = useState<Array<{ id: string; root: RemoteRoot; path: string; title: string }>>([])
+  /** The diff tabs as they are now, for a step that runs after an await (closeServerExplorer's unsaved-changes question) */
+  const serverDiffTabsRef = useRef(serverDiffTabs)
+  serverDiffTabsRef.current = serverDiffTabs
   /** Per file tab, the line a console link asked to see (Task: run console). Consumed once by
    *  FileEditor; dropped when the user clicks or edits in that tab first, or when the tab closes. */
   const [pendingReveal, setPendingReveal] = useState<Record<string, { line: number; col?: number; nonce: number }>>({})
@@ -4288,7 +4291,9 @@ export default function App(): React.JSX.Element {
       return kept
     })
   }
-  const anyServerRoot = heldRemote !== null || explorerPinRemote !== null || activeWorkspaceRoot?.kind === 'remote' || serverFileTabs.length > 0
+  // A diff tab counts too: its gone mark comes from this list, and with no other server root open it would never clear
+  const anyServerRoot =
+    heldRemote !== null || explorerPinRemote !== null || activeWorkspaceRoot?.kind === 'remote' || serverFileTabs.length > 0 || serverDiffTabs.length > 0
   useEffect(() => {
     if (!anyServerRoot) return
     // Every 10 s while a server root is in use and the window is shown: a Runtime pushes nothing to this app
@@ -4371,18 +4376,21 @@ export default function App(): React.JSX.Element {
     }
     setMdModes((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !closed.closed.includes(id))))
     dropServerImages(root)
-    for (const d of serverDiffTabs) if (sameRoot(d.root, root)) dropTabFromTree(d.id)
+    // The question above can stay open a while: what follows reads the state as it is now, not as the click saw it
+    for (const d of serverDiffTabsRef.current) if (sameRoot(d.root, root)) dropTabFromTree(d.id)
     setServerDiffTabs((prev) => prev.filter((d) => !sameRoot(d.root, root)))
     setExplorerOpen(false)
     dropExplorerCheck()
-    if (sameRoot(heldRemote, root)) {
+    setHeldRemote((h) => {
+      if (!sameRoot(h, root)) return h
       writeHeldRemote(null)
-      setHeldRemote(null)
-    }
-    if (sameRoot(explorerPinRemote, root)) {
+      return null
+    })
+    setExplorerPinRemote((p) => {
+      if (!sameRoot(p, root)) return p
       explorerPinStore.clear()
-      setExplorerPinRemote(null)
-    }
+      return null
+    })
   }
   /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
    *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. 그 폴더를 목록에서 빼는 것(×)도 기다리던 확인을 버린다. */
