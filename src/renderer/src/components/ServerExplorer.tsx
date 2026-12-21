@@ -14,13 +14,49 @@ import { pollWhileVisible } from '../lib/visiblePoll'
 import { serverPathOf } from '../lib/serverPath'
 import { useServerLink } from '../lib/serverLinks'
 import type { ServerChanges, ServerSource } from '../lib/serverSource'
-import { changeMarks, emptyServerTree, foldersToRefresh, rowsOf, toggled, withListing, type ServerRow, type ServerTree } from '../lib/serverTree'
+import {
+  changeMarks,
+  emptyServerTree,
+  foldersToRefresh,
+  moveServerSelection,
+  rowsOf,
+  toggled,
+  withListing,
+  type ServerKey,
+  type ServerRow,
+  type ServerTree
+} from '../lib/serverTree'
+import { ROW_H } from './explorerRows'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
 /** How often the open folders are read again while the window has focus and the link is up. */
 export const SERVER_TREE_POLL_MS = 10_000
 
 const MARK_CLASS = { A: 'git-new', M: 'git-modified', D: 'git-deleted', R: 'git-modified' } as const
+
+/** The keys the tree takes (review M10): the local tree's cursor keys, and Enter, Right and Left, the server tree's only
+ *  keyboard way to open. */
+const TREE_KEYS: Record<string, ServerKey> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  Home: 'home',
+  End: 'end',
+  PageUp: 'pageUp',
+  PageDown: 'pageDown',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  Enter: 'enter'
+}
+
+/** What opening a row does: a folder opens or closes, a file opens in a tab, and a link out of the project opens nothing
+ *  and says why (review M9). A note does nothing. */
+export function openServerRow(row: ServerRow, a: { toggle(row: ServerRow): void; openFile(rel: string): void; outside(): void }): void {
+  if (row.kind === 'dir') a.toggle(row)
+  else if (row.kind === 'file') {
+    if (row.outside) a.outside()
+    else a.openFile(row.rel)
+  }
+}
 
 /** A row's menu: open for a file, then the server path and the relative path to copy. Nothing that changes the server. */
 export function serverMenuItems(
@@ -57,6 +93,7 @@ export function ServerExplorer({
   onOpenFile,
   onClose,
   onChanges,
+  onOutside,
   initial
 }: {
   root: RemoteRoot
@@ -71,6 +108,8 @@ export function ServerExplorer({
   onClose(): void
   /** Each changes answer for the shown project (review M13: the status bar's branch reads it too). */
   onChanges?: (c: ServerChanges) => void
+  /** A link out of the project was opened: nothing opens, the App says why. */
+  onOutside(): void
   /** What is drawn before the first answers: the tests' tree and changes. */
   initial?: { tree: ServerTree; files: ChangedFile[] }
 }): React.JSX.Element {
@@ -149,15 +188,25 @@ export function ServerExplorer({
     setTree((tr) => toggled(tr, row.rel))
     if (opening) void listDir(row.rel)
   }
-  const open = (row: ServerRow): void => {
-    if (row.kind === 'dir') toggle(row)
-    else onOpenFile(row.rel, { outside: row.outside })
-  }
+  const open = (row: ServerRow): void => openServerRow(row, { toggle, openFile: (rel) => onOpenFile(rel, { outside: false }), outside: onOutside })
+  const treeEl = useRef<HTMLDivElement>(null)
   const copy = (text: string): void => window.api.clipboard.writeText(text)
 
   const marks = changeMarks(files)
   const rows = rowsOf(tree)
   const top = tree.dirs['']
+  // A selected row a read took away is no selection: the next key starts at the top
+  const selectedRow = selected !== null && rows.some((r) => r.rel === selected && r.kind !== 'note') ? selected : null
+  const onKey = (ev: React.KeyboardEvent): void => {
+    const key = TREE_KEYS[ev.key]
+    if (!key || ev.ctrlKey || ev.metaKey || ev.altKey || menu) return
+    ev.preventDefault() // the tree's own scrolling is replaced by moving the selection
+    const page = Math.max(1, Math.floor((treeEl.current?.clientHeight ?? 0) / ROW_H) - 1)
+    const r = moveServerSelection(rows, selectedRow, key, tree.expanded, page)
+    setSelected(r.selected)
+    const target = rows.find((x) => x.rel === (r.toggle ?? r.open))
+    if (target) open(target)
+  }
   return (
     <section className="file-explorer server-explorer">
       <header className="panel-header">
@@ -179,8 +228,14 @@ export function ServerExplorer({
           {top.error.offline ? t('workspace.server.picker.offline') : top.error.message}
         </div>
       )}
-      <div className="fx-tree" role="tree" tabIndex={0}>
+      <div className="fx-tree" role="tree" tabIndex={0} ref={treeEl} onKeyDown={onKey}>
         {rows.map((row) => {
+          if (row.kind === 'note')
+            return (
+              <div key={row.rel} className="fx-row fx-row-note" style={{ paddingLeft: row.depth * 14 + 8 + 14 }} role="note">
+                {row.note === 'cut' ? t('workspace.server.explorer.listCut', { count: row.count ?? 0 }) : t('workspace.server.explorer.listFailed')}
+              </div>
+            )
           const letter = row.kind === 'file' ? marks.files[row.rel] : undefined
           const count = row.kind === 'dir' ? (marks.folders[row.rel] ?? 0) : 0
           const opened = tree.expanded.has(row.rel)
@@ -189,7 +244,7 @@ export function ServerExplorer({
               key={row.rel}
               role="treeitem"
               aria-expanded={row.kind === 'dir' ? opened : undefined}
-              className={`fx-row${row.kind === 'file' ? ' file' : ''}${selected === row.rel ? ' selected' : ''}`}
+              className={`fx-row${row.kind === 'file' ? ' file' : ''}${selectedRow === row.rel ? ' selected' : ''}${row.outside ? ' fx-row-outside' : ''}`}
               style={{ paddingLeft: row.depth * 14 + 8 }}
               title={row.rel}
               onClick={() => {

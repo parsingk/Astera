@@ -1008,6 +1008,8 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.outsideLink': 'This link points outside the project, so it cannot be opened',
   'workspace.server.badAnswer': "Could not read the server's answer",
   'workspace.server.menu.open': 'Open',
+  'workspace.server.explorer.listFailed': 'Could not read this folder',
+  'workspace.server.explorer.listCut': 'Showing the first {count} only',
   'workspace.server.file.readOnlyPairing': 'This server is paired read-only',
   'workspace.server.file.outside': 'This file is outside the project, so it is read-only',
   'workspace.server.file.waiting': 'Opens when the server is reachable',

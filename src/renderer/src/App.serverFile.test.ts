@@ -85,4 +85,8 @@ describe('App and server file tabs', () => {
   it("the server explorer's changes answer keeps the status bar's branch fresh when it shows the workspace project", () => {
     expect(between('<ServerExplorer', '/>')).toMatch(/onChanges=\{\(c\) => \{\s*if \(sameRoot\(explorerServerRoot, workspaceServerRoot\)\) setWorkspaceServerBranch\(c\.git\?\.branch \?\? null\)\s*\}\}/)
   })
+  it('an outside link opens no tab: the explorer and openServerFile both say why', () => {
+    expect(between('<ServerExplorer', '/>')).toContain("onOutside={() => toast.error(t('workspace.server.outsideLink'))}")
+    expect(between('const openServerFile = ', '\n  }\n')).toMatch(/if \(o\.outside\) \{\s*toast\.error\(t\('workspace\.server\.outsideLink'\)\)\s*return\s*\}/)
+  })
 })

@@ -1015,6 +1015,8 @@ export const ko = {
   'workspace.server.outsideLink': '프로젝트 밖을 가리키는 링크라 열 수 없습니다',
   'workspace.server.badAnswer': '서버의 답을 읽지 못했습니다',
   'workspace.server.menu.open': '열기',
+  'workspace.server.explorer.listFailed': '이 폴더를 읽지 못했습니다',
+  'workspace.server.explorer.listCut': '처음 {count}개만 보입니다',
   'workspace.server.file.readOnlyPairing': '읽기 전용으로 연결한 서버입니다',
   'workspace.server.file.outside': '프로젝트 밖의 파일이라 읽기만 합니다',
   'workspace.server.file.waiting': '연결되면 엽니다',

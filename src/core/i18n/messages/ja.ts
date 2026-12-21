@@ -998,6 +998,8 @@ export const ja: Catalog = {
   'workspace.server.outsideLink': 'プロジェクトの外を指すリンクのため開けません',
   'workspace.server.badAnswer': 'サーバーの応答を読み取れませんでした',
   'workspace.server.menu.open': '開く',
+  'workspace.server.explorer.listFailed': 'このフォルダーを読み取れませんでした',
+  'workspace.server.explorer.listCut': '最初の {count} 件だけ表示しています',
   'workspace.server.file.readOnlyPairing': '読み取り専用で接続したサーバーです',
   'workspace.server.file.outside': 'プロジェクト外のファイルなので読み取りのみです',
   'workspace.server.file.waiting': '接続できたら開きます',

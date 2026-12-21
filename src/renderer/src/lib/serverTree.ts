@@ -7,7 +7,19 @@ import type { ServerAnswer, ServerEntry, ServerFailure } from './serverSource'
 
 export type ServerDir = { entries?: ServerEntry[]; truncated?: boolean; error?: ServerFailure }
 export type ServerTree = { dirs: Readonly<Record<string, ServerDir>>; expanded: ReadonlySet<string> }
-export type ServerRow = { rel: string; name: string; depth: number; kind: 'file' | 'dir'; outside: boolean }
+/** A row of the tree: a file, a folder, or one muted note under a folder that could not be listed or was cut (review
+ *  M10), its rel `<folder>/#note` (`#note` for the top), never selected. */
+export type ServerRow = {
+  rel: string
+  name: string
+  depth: number
+  kind: 'file' | 'dir' | 'note'
+  outside: boolean
+  note?: 'failed' | 'cut'
+  /** For a cut listing: how many entries are shown. */
+  count?: number
+}
+export type ServerKey = 'up' | 'down' | 'home' | 'end' | 'pageUp' | 'pageDown' | 'left' | 'right' | 'enter'
 export type ChangeLetter = 'A' | 'M' | 'D' | 'R'
 
 export const emptyServerTree = (): ServerTree => ({ dirs: {}, expanded: new Set() })
@@ -33,11 +45,17 @@ export function toggled(t: ServerTree, dir: string): ServerTree {
 
 const kindOf = (e: ServerEntry): 'file' | 'dir' => (e.kind === 'link' ? (e.target ?? 'file') : e.kind)
 
-/** The rows to draw, depth first: folders first in each folder, then the rest in the server's order. */
+/** The rows to draw, depth first: folders first in each folder, then the rest in the server's order. An open
+ *  subfolder whose listing was refused gets one `failed` note; a cut listing ends with one `cut` note. An offline
+ *  folder keeps its rows and gets none: the banner says the link is down. */
 export function rowsOf(t: ServerTree): ServerRow[] {
   const out: ServerRow[] = []
+  const note = (dir: string, depth: number, kind: 'failed' | 'cut', count?: number): void =>
+    void out.push({ rel: dir === '' ? '#note' : `${dir}/#note`, name: '', depth, kind: 'note', outside: false, note: kind, ...(count !== undefined ? { count } : {}) })
   const walk = (dir: string, depth: number): void => {
-    const entries = t.dirs[dir]?.entries ?? []
+    const listed = t.dirs[dir]
+    const entries = listed?.entries ?? []
+    if (dir !== '' && listed?.error && !listed.error.offline && !listed.entries) return note(dir, depth, 'failed')
     const ordered = [...entries.filter((e) => kindOf(e) === 'dir'), ...entries.filter((e) => kindOf(e) !== 'dir')]
     for (const e of ordered) {
       const rel = joinRel(dir, e.name)
@@ -45,9 +63,55 @@ export function rowsOf(t: ServerTree): ServerRow[] {
       out.push({ rel, name: e.name, depth, kind, outside: e.outside === true })
       if (kind === 'dir' && t.expanded.has(rel)) walk(rel, depth + 1)
     }
+    if (listed?.truncated) note(dir, depth, 'cut', entries.length)
   }
   walk('', 0)
   return out
+}
+
+/** The selection after a key (review M10), over the file and folder rows only: arrows, Home, End and pages move it;
+ *  Right opens a closed folder or steps into an open one; Left closes an open folder or goes to the parent; Enter opens
+ *  a file or toggles a folder. A selection that left the tree (or none) starts at the top (End at the bottom). */
+export function moveServerSelection(
+  rows: ReadonlyArray<ServerRow>,
+  selected: string | null,
+  key: ServerKey,
+  expanded: ReadonlySet<string>,
+  page: number
+): { selected: string | null; toggle?: string; open?: string } {
+  const nav = rows.filter((r) => r.kind !== 'note')
+  if (nav.length === 0) return { selected: null }
+  const i = nav.findIndex((r) => r.rel === selected)
+  if (i === -1) return { selected: (key === 'end' ? nav[nav.length - 1] : nav[0]).rel }
+  const row = nav[i]
+  const at = (n: number): { selected: string } => ({ selected: nav[Math.max(0, Math.min(nav.length - 1, n))].rel })
+  switch (key) {
+    case 'up':
+      return at(i - 1)
+    case 'down':
+      return at(i + 1)
+    case 'home':
+      return at(0)
+    case 'end':
+      return at(nav.length - 1)
+    case 'pageUp':
+      return at(i - page)
+    case 'pageDown':
+      return at(i + page)
+    case 'enter':
+      return row.kind === 'dir' ? { selected: row.rel, toggle: row.rel } : { selected: row.rel, open: row.rel }
+    case 'right': {
+      if (row.kind !== 'dir') return { selected: row.rel }
+      if (!expanded.has(row.rel)) return { selected: row.rel, toggle: row.rel }
+      const child = nav[i + 1]
+      return { selected: child && child.depth > row.depth ? child.rel : row.rel }
+    }
+    case 'left': {
+      if (row.kind === 'dir' && expanded.has(row.rel)) return { selected: row.rel, toggle: row.rel }
+      for (let j = i - 1; j >= 0; j--) if (nav[j].depth < row.depth) return { selected: nav[j].rel }
+      return { selected: row.rel }
+    }
+  }
 }
 
 /** The folders a refresh lists again: the top and every open one. */

@@ -73,6 +73,7 @@ describe('ServerExplorer', () => {
         refreshKey: 0,
         onOpenFile: () => {},
         onClose: () => {},
+        onOutside: () => {},
         initial: { tree, files: [{ id: 'f1', path: 'src/a.ts', status: 'modified' }] }
       })
     )
@@ -89,7 +90,7 @@ describe('ServerExplorer', () => {
     const { emptyServerTree, withListing } = await import('../lib/serverTree')
     const tree = withListing(emptyServerTree(), '', { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: 'down', offline: true } })
     const html = renderToStaticMarkup(
-      React.createElement(ServerExplorer, { root: box, source, platform: 'linux', picker, refreshKey: 0, onOpenFile: () => {}, onClose: () => {}, initial: { tree, files: [] } })
+      React.createElement(ServerExplorer, { root: box, source, platform: 'linux', picker, refreshKey: 0, onOpenFile: () => {}, onClose: () => {}, onOutside: () => {}, initial: { tree, files: [] } })
     )
     expect(html).toContain('workspace.server.picker.offline')
   })
@@ -113,5 +114,33 @@ describe('ServerExplorer reads (review M4, M13, M11)', () => {
   })
   it('the server chips and rows use the theme hover token, not one no theme sets', () => {
     expect(readFileSync(join(__dirname, '..', 'styles.css'), 'utf8')).not.toContain('--bg-hover')
+  })
+})
+
+describe('ServerExplorer notes and outside rows (review M10, M9)', () => {
+  it('a folder that failed to list or was cut shows one note row under it', async () => {
+    const { ServerExplorer } = await load()
+    const { emptyServerTree, toggled, withListing } = await import('../lib/serverTree')
+    let tree = withListing(emptyServerTree(), '', { ok: true, value: { entries: [{ name: 'src', kind: 'dir', mtime: 'm' }, { name: 'a.md', kind: 'file', mtime: 'm' }], truncated: true } })
+    tree = withListing(toggled(tree, 'src'), 'src', { ok: false, failure: { status: 403, code: 'FILE_ACCESS_DENIED', message: 'denied', offline: false } })
+    const html = renderToStaticMarkup(
+      React.createElement(ServerExplorer, { root: box, source, platform: 'linux', picker, refreshKey: 0, onOpenFile: () => {}, onClose: () => {}, onOutside: () => {}, initial: { tree, files: [] } })
+    )
+    expect(html).toContain('workspace.server.explorer.listFailed')
+    expect(html).toContain('workspace.server.explorer.listCut{&quot;count&quot;:2}')
+  })
+  it('opening an outside row calls onOutside and opens no tab', async () => {
+    const { openServerRow } = await load()
+    const a = { toggle: vi.fn(), openFile: vi.fn(), outside: vi.fn() }
+    openServerRow({ rel: 'away', name: 'away', depth: 0, kind: 'file', outside: true }, a)
+    expect(a.outside).toHaveBeenCalledTimes(1)
+    expect(a.openFile).not.toHaveBeenCalled()
+    openServerRow({ rel: 'a.ts', name: 'a.ts', depth: 0, kind: 'file', outside: false }, a)
+    expect(a.openFile).toHaveBeenCalledWith('a.ts')
+    openServerRow({ rel: 'src', name: 'src', depth: 0, kind: 'dir', outside: false }, a)
+    expect(a.toggle).toHaveBeenCalledTimes(1)
+    openServerRow({ rel: '#note', name: '', depth: 0, kind: 'note', outside: false, note: 'cut', count: 1 }, a)
+    expect(a.openFile).toHaveBeenCalledTimes(1)
+    expect(a.toggle).toHaveBeenCalledTimes(1)
   })
 })

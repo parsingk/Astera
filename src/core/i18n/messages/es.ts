@@ -1002,6 +1002,8 @@ export const es: Catalog = {
   'workspace.server.outsideLink': 'Este enlace apunta fuera del proyecto y no se puede abrir',
   'workspace.server.badAnswer': 'No se pudo leer la respuesta del servidor',
   'workspace.server.menu.open': 'Abrir',
+  'workspace.server.explorer.listFailed': 'No se pudo leer esta carpeta',
+  'workspace.server.explorer.listCut': 'Solo se muestran los primeros {count}',
   'workspace.server.file.readOnlyPairing': 'Este servidor está emparejado como solo lectura',
   'workspace.server.file.outside': 'Este archivo está fuera del proyecto, así que es de solo lectura',
   'workspace.server.file.waiting': 'Se abrirá cuando el servidor esté disponible',

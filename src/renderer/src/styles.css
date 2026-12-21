@@ -4697,6 +4697,11 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
   color: var(--text-dim); background: var(--surface-hover);
 }
 .server-explorer .fx-tree { overflow: auto; }
+/* A folder the server did not list, or listed only in part: one muted line under it, never selected (review M10) */
+.server-explorer .fx-row-note { font-size: 12px; color: var(--text-faint); cursor: default; }
+.server-explorer .fx-row-note:hover { background: none; }
+/* A link out of the project: listed, and opening it opens nothing (review M9) */
+.server-explorer .fx-row-outside .fx-name { font-style: italic; color: var(--text-dim); }
 /* The header is a column: the chip hugs its name instead of stretching across it */
 .panel-header > .server-chip { align-self: flex-start; }
 .git-picker-forget { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; background: none; border: 0; color: var(--text-faint); }
