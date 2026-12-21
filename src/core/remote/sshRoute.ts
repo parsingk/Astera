@@ -45,15 +45,8 @@ export function sshProgram(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, ex
   return exists(own) ? own : name
 }
 
-/** Why a destination is refused before anything runs, or null (design §1): a leading `-` would be read as an option
- *  (`-oProxyCommand=…`), and whitespace or a control character is no destination ssh takes. */
-export function destinationError(d: string): string | null {
-  if (d === '') return 'the SSH destination is empty'
-  if (d.startsWith('-')) return `the SSH destination ${JSON.stringify(d)} starts with "-", which ssh would read as an option`
-  // eslint-disable-next-line no-control-regex
-  if (/[\s\u0000-\u001f\u007f]/.test(d)) return `the SSH destination ${JSON.stringify(d)} has a space or a control character in it`
-  return null
-}
+/** The destination rules live where the renderer can read them too. */
+export { destinationError } from './sshDestination'
 
 /** What the person's ssh config resolves a destination to (`ssh -G`), without connecting. */
 export interface SshConfig {
