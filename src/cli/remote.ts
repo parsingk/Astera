@@ -13,7 +13,7 @@
 //
 // Arguments go as typed: a path names a folder on the Runtime, so nothing here resolves it against this machine.
 import { remoteFileCommand, remoteMutation, remoteTarget } from '../core/remote/targets'
-import { sandboxedRemoteFileRefusal, sandboxedRemoteRefusal } from './callerSandboxed'
+import { sandboxedRemoteFileRefusal, sandboxedRemoteRefusal, sandboxedSshRefusal } from './callerSandboxed'
 import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../core/remote/link'
 import { RemoteError } from '../core/remote/client'
 import { bodyCodeOf, codeForStatus, messageFrom, refusalDetailsOf, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
@@ -95,11 +95,17 @@ export async function answerRemote(a: {
     }
   // §7.4: a sandboxed session only reads a Runtime, and reads none of its files (remote files design). Asked before the
   // registry is read, so a refused call opens nothing.
-  if ((remoteMutation(a.cmd) || remoteFileCommand(a.cmd)) && (await a.deps?.callerSandboxed?.()) === true)
+  // Asked once whatever asks it: a change, a file command, and a Runtime paired over SSH
+  let askedSandbox: Promise<boolean | undefined> | null = null
+  const sandboxed = (): Promise<boolean | undefined> => (askedSandbox ??= a.deps?.callerSandboxed?.() ?? Promise.resolve(undefined))
+  if ((remoteMutation(a.cmd) || remoteFileCommand(a.cmd)) && (await sandboxed()) === true)
     return { error: { code: 'PERMISSION_DENIED', message: remoteFileCommand(a.cmd) ? sandboxedRemoteFileRefusal(a.cmd) : sandboxedRemoteRefusal(a.cmd) } }
   const registry = await (a.deps?.registry ?? (() => controllerRegistry(a.profileDir)))()
   const found = resolveRuntime(await registry.list(), a.runtime)
   if ('code' in found) return { error: { code: found.code, message: found.message } }
+  // Managed SSH design §4a: refused before ssh runs, a read too
+  if (found.ssh !== undefined && (await sandboxed()) === true)
+    return { error: { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { runtime: found.runtimeId, reason: 'sandboxed' } } }
   const token = await registry.token(found.runtimeId)
   if (token === null)
     return { error: { code: 'RUNTIME_NOT_FOUND', message: `${found.name} has no token on this machine; pair it again with \`astera runtimes add\`` } }

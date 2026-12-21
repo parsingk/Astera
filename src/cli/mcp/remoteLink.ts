@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { RemoteError } from '../../core/remote/client'
 import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
 import { remoteMutation } from '../../core/remote/targets'
-import { mcpNoSessionRefusal, sandboxedRemoteRefusal } from '../callerSandboxed'
+import { mcpNoSessionRefusal, sandboxedRemoteRefusal, sandboxedSshRefusal } from '../callerSandboxed'
 import { remoteCodeOf } from '../../core/orchestration/cliOutput'
 import { mcpRefusal } from '../../core/host/mcpGate'
 import { mcpAccessForRemote } from '../../core/settings/mcpAccess'
@@ -105,6 +105,9 @@ export function openMcpRuntimes(a: {
       known = stamp === null ? null : { stamp, list }
       const found = resolveRuntime(list, key)
       if ('code' in found) return { code: found.code, message: found.message }
+      // Managed SSH design §4a: a sandboxed session, or a server with no session (ruling R13-4), is refused before ssh runs
+      if (found.ssh !== undefined && (a.noSession === true || (await a.sandboxed?.()) === true))
+        return { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { reason: 'sandboxed' } }
       const held = links.get(found.runtimeId)
       if (held && stamp !== null && held.stamp === stamp) return held.link
       const token = await r.token(found.runtimeId)

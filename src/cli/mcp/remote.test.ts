@@ -482,3 +482,22 @@ describe('an SSH failure through MCP (managed SSH design §5)', () => {
     expect(await remoteHostLink(link).call('jobs-list', {})).toEqual({ code: 'RUNTIME_AUTH_FAILED', message: 'build-box refused the SSH login', details: { reason: 'ssh-auth' } })
   })
 })
+
+describe('openMcpRuntimes, a sandboxed session and an SSH Runtime (managed SSH design §4a)', () => {
+  const fake = (): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+  it('refuses an SSH Runtime to a sandboxed session, and to a server with no session, before ssh runs', async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } }, 'tok-s')
+    for (const o of [{ sandboxed: async () => true }, { noSession: true }]) {
+      const opened: RemoteTarget[] = []
+      const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake()), ...o })
+      expect(await r.linkFor('build-box')).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED', details: { reason: 'sandboxed' } })
+      expect(opened).toEqual([])
+    }
+  })
+  it('a sandboxed session still opens a direct Runtime', async () => {
+    const opened: RemoteTarget[] = []
+    const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake()), sandboxed: async () => true })
+    expect(await r.linkFor('rt_a')).not.toHaveProperty('code')
+    expect(opened).toHaveLength(1)
+  })
+})

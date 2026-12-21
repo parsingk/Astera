@@ -22,6 +22,11 @@ export const sandboxedRemoteRefusal = (cmd: string): string =>
 export const sandboxedRemoteFileRefusal = (cmd: string): string =>
   `a sandboxed session gets no file on another computer: its sandbox decides what it reaches, so ${spelledCommand(cmd)} was not sent (if this shell is not an agent session, unset ASTERA_SESSION)`
 
+/** Why a sandboxed session does not reach a Runtime paired over SSH (managed SSH design §4a), a read included: its
+ *  sandbox keeps this computer's SSH keys out, so ssh's own failure would name the wrong cause. */
+export const sandboxedSshRefusal = (name: string): string =>
+  `a sandboxed session cannot reach ${name} over SSH: its sandbox keeps this computer's SSH keys out, so nothing was sent (if this shell is not an agent session, unset ASTERA_SESSION)`
+
 /** Why an MCP server with no Astera session in its env does not send a change to a Runtime (ruling R13-4): an MCP client
  *  that does not pass the session's `ASTERA_SESSION` or `ASTERA_GATEWAY_TOKEN` to the server leaves it no session to ask
  *  about. An MCP server is always an agent's, so a missing session there is an unknown sandbox, which counts as

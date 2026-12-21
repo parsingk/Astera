@@ -509,7 +509,7 @@ async function linkForCall(a: { link: HostLink; runtimes?: McpRuntimes }, t: Too
   const refused = await a.runtimes.refusal(cmd, input)
   if (refused !== null) return errorResult('PERMISSION_DENIED', refused)
   const link = await a.runtimes.linkFor(input.runtimeId)
-  if ('code' in link) return errorResult(link.code, link.message)
+  if ('code' in link) return errorResult(link.code, link.message, undefined, link.details)
   return link
 }
 

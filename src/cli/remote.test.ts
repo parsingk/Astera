@@ -331,3 +331,23 @@ describe('an SSH failure through --runtime (managed SSH design §5)', () => {
     expect(r).toMatchObject({ error: { code: 'RUNTIME_AUTH_FAILED', details: { runtime: 'rt_a', reason: 'ssh-auth' } } })
   })
 })
+
+describe('a sandboxed session and an SSH Runtime (managed SSH design §4a)', () => {
+  it('a sandboxed session reading an SSH Runtime is refused before ssh runs', async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } }, 'tok-s')
+    const h = deps()
+    let asked = 0
+    const r = await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => (asked++, true) }, 'build-box')
+    expect(r).toMatchObject({ error: { code: 'RUNTIME_PERMISSION_DENIED', details: { runtime: 'rt_s', reason: 'sandboxed' } } })
+    expect((r as { error: { message: string } }).error.message).toMatch(/SSH/)
+    expect(h.targets).toEqual([])
+    expect(asked).toBe(1)
+  })
+  it('a sandboxed session still reads a direct Runtime, and an unsandboxed one an SSH Runtime', async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } }, 'tok-s')
+    const h = deps()
+    expect(await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => true })).not.toHaveProperty('error')
+    expect(await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => false }, 'build-box')).not.toHaveProperty('error')
+    expect(h.targets.map((t) => t.runtimeId)).toEqual(['rt_a', 'rt_s'])
+  })
+})
