@@ -267,9 +267,9 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_PROTOCOL_MISMATCH', details: { reason: 'cli-protocol' } } })
     expect((r as { error: { message: string } }).error.message).toMatch(/this computer/)
   })
-  it('--name with a quote reaches the server as one word', async () => {
+  it("the server's pairing is named for this computer by its host name, quotes and all, whatever --name says", async () => {
     const s = server()
-    await add({ ssh: 'build-box', name: "Jane's PC" }, deps(s).d)
+    await add({ ssh: 'build-box', name: 'Box' }, deps(s, { hostname: () => "Jane's PC" }).d)
     expect(s.lines.find((l) => l[1] === 'pair')).toEqual(['runtime', 'pair', '--json', '--name', "Jane's PC"])
   })
   it("after a start, the server's agents and service checks come back, and the unit's restart when it is installed", async () => {

@@ -181,8 +181,6 @@ async function add(args: Record<string, unknown>, d: RuntimesDeps): Promise<Resu
   return completePairing(d, args, { address, port, code, fingerprint })
 }
 
-/** This computer's name as the Runtime lists the pairing: `--name`, or the host name. */
-export const pairingName = (args: Record<string, unknown>, d: RuntimesDeps): string => (typeof args.name === 'string' && args.name !== '' ? args.name : d.hostname())
 
 /**
  * The redeem, the first sign-in and the saved profile, for a pairing string's parts (`--pair`) and for one fetched over
@@ -196,7 +194,9 @@ export async function completePairing(
   route?: { ssh: SshRoute; target: SshTarget }
 ): Promise<Result> {
   const { address, port, code, fingerprint } = pairing
-  const name = pairingName(args, d)
+  // The Runtime lists this computer by its host name; --name names the Runtime here only (remote workspace screens
+  // design §1.2), so naming the server "build-box" never makes the server list this computer as "build-box"
+  const name = d.hostname()
   const client = { name: 'astera cli', version: d.version, surface: 'cli' as const, agent: d.agent !== false }
   const to = { host: address, port, pin: fingerprint, ...(route && { ssh: route.target }) }
   const where = route ? `${route.ssh.destination} (over SSH)` : `${address}:${port}`

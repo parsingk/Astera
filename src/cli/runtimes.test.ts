@@ -148,6 +148,20 @@ describe('astera runtimes (remote runtime design §4.4, §4.5)', SLOW_IO, () => 
     expect(h.seen[0]).toMatchObject({ host: 'office.tail.net', port: 47831 })
     expect(r).toMatchObject({ ok: true, body: { name: 'Desk', address: 'office.tail.net' } })
   })
+  it('--name names the Runtime here only: the Runtime lists this computer by its host name', async () => {
+    const h = deps()
+    const pair = formatPairing({ address: '10.0.0.2', port: 47831, code: 'GOODCODE01', fingerprint: FP })
+    const r = await runRuntimesCommand('runtimes-add', { pair, name: 'build-box' }, h.d)
+    expect(h.redeemed).toEqual([{ code: 'GOODCODE01', name: 'laptop' }])
+    expect(r).toMatchObject({ ok: true, body: { name: 'build-box' } })
+  })
+  it('adding the same Runtime again keeps one profile under its id', async () => {
+    const h = deps()
+    const pair = formatPairing({ address: '10.0.0.2', port: 47831, code: 'GOODCODE01', fingerprint: FP })
+    expect(await runRuntimesCommand('runtimes-add', { pair }, h.d)).toMatchObject({ ok: true })
+    expect(await runRuntimesCommand('runtimes-add', { pair, name: 'again' }, h.d)).toMatchObject({ ok: true, body: { name: 'again' } })
+    expect((await (await controllerRegistry(dir)).list()).map((p) => p.name)).toEqual(['again'])
+  })
   it('the decomposed form needs the fingerprint', async () => {
     const r = await runRuntimesCommand('runtimes-add', { address: '10.0.0.2', code: 'GOODCODE01' }, deps().d)
     expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'pairing needs the fingerprint the Runtime printed' } })

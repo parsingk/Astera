@@ -319,6 +319,10 @@ new one. If a Runtime paired here already has that id under another key, another
 pairing is refused with `CONFLICT` and the paired one is left as it was. Only if you know why, `astera runtimes add`
 with `--replace` lets it take that place.
 
+`--name` is what this computer calls the Runtime (the Runtime's own name when left out). The Runtime lists this
+computer among its paired controllers by this computer's host name, whatever `--name` says; `astera runtime clients`
+there shows it.
+
 The controller checks the Runtime's key against the fingerprint in the string **before** it sends the code. A different
 key is refused with `RUNTIME_IDENTITY_CHANGED` and nothing is sent. `--address` reaches the Runtime at another address
 than the one in the string (a Tailscale name, a NAT). Without `--pair`, give `--address`, `--code` and

@@ -10,7 +10,7 @@ import { defaultSshRunner, runOverSsh, scanHostKeys, sshConfigOf, type SshRunner
 import { CLI_ERROR_CODES, CLI_PROTOCOL, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
 import type { SshRoute } from '../core/runtimes/registry'
 import { openSecretStore } from '../core/secrets/secretStore'
-import { boundedStep, codeOfError, completePairing, failure, messageOf, pairingName, PAIR_STEP_MS, reasonOf, type Result, type RuntimesDeps } from './runtimes'
+import { boundedStep, codeOfError, completePairing, failure, messageOf, PAIR_STEP_MS, reasonOf, type Result, type RuntimesDeps } from './runtimes'
 
 type Ran = { code: number; stdout: string; stderr: string }
 
@@ -182,7 +182,8 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   }
 
   // 4. The pairing, read from the SSH output only.
-  const name = pairingName(args, d)
+  // Named for this computer by its host name, as completePairing redeems it (design §1.2)
+  const name = d.hostname()
   const pair = answerOf(
     await ssh.run(target, ['runtime', 'pair', '--json', '--name', name, ...(args.fullControl === true ? ['--full-control'] : [])], { timeoutMs: ms }),
     'runtime pair',
