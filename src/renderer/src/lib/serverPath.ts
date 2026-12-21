@@ -23,3 +23,20 @@ export function serverPathOf(root: RemoteRoot, rel: string, platform: string | u
   if (rel === '') return base
   return `${base}${base.endsWith(sep) ? '' : sep}${sep === '/' ? rel : rel.split('/').join(sep)}`
 }
+
+/** The project path of a server path a document's link or picture resolved to (server markdown preview), joined with `/`,
+ *  or null when it is not inside the project (or is the project itself). A Windows Runtime's paths take either separator
+ *  and are compared without case, as that server would; a POSIX server's are compared as written. A drive path with no
+ *  platform known yet is read as Windows. */
+export function relOfServerPath(root: RemoteRoot, absPath: string, platform: string | undefined): string | null {
+  const win = platform === 'win32' || (platform === undefined && /^[A-Za-z]:[\\/]/.test(root.path))
+  const norm = (p: string): string => (win ? p.replace(/\\/g, '/') : p)
+  let base = norm(root.path)
+  while (base.length > 1 && base.endsWith('/')) base = base.slice(0, -1)
+  const abs = norm(absPath)
+  const prefix = base.endsWith('/') ? base : `${base}/`
+  const head = abs.slice(0, prefix.length)
+  if (abs.length <= prefix.length || (win ? head.toLowerCase() !== prefix.toLowerCase() : head !== prefix)) return null
+  const rel = abs.slice(prefix.length).replace(/\/+$/, '')
+  return rel === '' || rel.split('/').some((part) => part === '..' || part === '.') ? null : rel
+}

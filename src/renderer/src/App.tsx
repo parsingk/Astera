@@ -18,7 +18,7 @@ import { FileEditor, buildEditorState, liveEditorView } from './components/FileE
 import { PanelAsks, type EditorSaveAnswer } from './components/PanelAsks'
 import { applyPanelEdit, tabForSave } from './lib/panelEdit'
 import { MarkdownSplit } from './components/MarkdownSplit'
-import { invalidateImageCache } from './components/MarkdownPreview'
+import { invalidateImageCache, invalidateImagesWhere, type PreviewImages } from './components/MarkdownPreview'
 import type { EditorState, StateEffect } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { EditorStateCache } from './lib/editorStateCache'
@@ -31,6 +31,8 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
+import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
+import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
 import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
@@ -1311,6 +1313,10 @@ export default function App(): React.JSX.Element {
    *  flow keeps them (polish design M15), each change read fresh in the same turn; App wires it to the screen. */
   const serverFlowTRef = useRef(t)
   serverFlowTRef.current = t
+  /** Lets go of one server project's pictures (server markdown preview): kept ones are dropped and shown ones asked again. */
+  const dropServerImages = (root: Pick<RemoteRoot, 'runtimeId' | 'projectId'>): void => {
+    invalidateImagesWhere((k) => k.startsWith(serverImageKeyPrefix(root)))
+  }
   const serverFlow = useMemo(
     () =>
       createServerFileFlow({
@@ -1330,7 +1336,8 @@ export default function App(): React.JSX.Element {
         describe: (f) => describeServerFailure(f, serverFlowTRef.current),
         t: (key, p) => serverFlowTRef.current(key, p),
         onSaved: () => setServerRefreshKey((n) => n + 1),
-        onReloaded: () => {}
+        // A file that took the server's text may name pictures that changed with it
+        onReloaded: (tab) => dropServerImages(rootOfServerTab(tab))
       }),
     []
   )
@@ -1365,6 +1372,9 @@ export default function App(): React.JSX.Element {
    *  기다리므로). 뷰가 생기는 시점은 FileEditor 의 마운트라 ref 로는 렌더가 다시 돌지 않는다 —
    *  그래서 상태다. */
   const [mdViews, setMdViews] = useState<Record<string, EditorView | null>>({})
+  /** The same for a pane's server file editor. Kept apart from mdViews: a pane's local editor stays mounted (hidden) while
+   *  a server tab shows and tells its view only when it mounts, so a server editor leaving would take the local one's. */
+  const [serverMdViews, setServerMdViews] = useState<Record<string, EditorView | null>>({})
   // 죽은 페인의 항목을 지운다 — PaneGrid 의 lastFileOfPane 이 자기 것을 정리하는 것과 같은 이유
   // (그 파일의 주석 참고)다. FileEditor 의 언마운트가 이미 onViewChange(null) 을 부르므로 이 정리가
   // 없어도 죽은 참조가 남지는 않지만(destroy() 된 EditorView 를 계속 붙잡지는 않는다), 다시 쓰이지
@@ -2828,6 +2838,9 @@ export default function App(): React.JSX.Element {
       return
     }
     const { tab, existed } = serverFlow.open(root, rel, o)
+    // A line is a source line: a markdown tab showing only its preview turns to the editor (openFile's rule)
+    if (at && isMarkdownPath(rel) && (mdModesRef.current[tab.id] ?? defaultMdMode()) === 'preview')
+      setMdModes((prev) => ({ ...prev, [tab.id]: 'editor' }))
     if (existed) {
       selectWorkbenchTabRef.current(tab.id)
       if (at) requestReveal(tab.id, at)
@@ -2845,10 +2858,33 @@ export default function App(): React.JSX.Element {
   }
   /** Closes a server file tab: the flow asks first when its text was not saved (closeFileTab's rule). */
   const closeServerFileTab = async (id: string): Promise<void> => {
+    const tab = serverFlow.getState().tabs.find((x) => x.id === id)
     if (!(await serverFlow.close(id))) return
     editorCacheRef.current.drop(id)
     dropReveal(id)
     dropTabFromTree(id)
+    setMdModes((prev) => {
+      const { [id]: _drop, ...rest } = prev
+      return rest
+    })
+    // Its project's pictures go once no tab of that project is left to show them
+    if (tab && !serverFlow.getState().tabs.some((x) => x.runtimeId === tab.runtimeId && x.projectId === tab.projectId))
+      dropServerImages(rootOfServerTab(tab))
+  }
+  /** The Runtime's platform, from the paired list: how its paths are compared. */
+  const runtimePlatformOf = (runtimeId: string): string | undefined => pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)?.platform
+  /** A server markdown tab's pictures, read from its Runtime. */
+  const serverImagesOf = (f: ServerFileTab): PreviewImages =>
+    serverImages(serverSource(rootOfServerTab(f)), rootOfServerTab(f), runtimePlatformOf(f.runtimeId))
+  /** A link in a server markdown tab's preview: a file of the same project opens in its own server tab; anything outside
+   *  the project opens nothing and says why (review M9's rule). */
+  const openServerLink = (f: ServerFileTab, abs: string): void => {
+    const rel = relOfServerPath(rootOfServerTab(f), abs, runtimePlatformOf(f.runtimeId))
+    if (rel === null) {
+      toast.error(t('workspace.server.outsideLink'))
+      return
+    }
+    openServerFile(rootOfServerTab(f), rel)
   }
   /** Opens a server change's diff in a tab, or brings its open tab forward (remote workspace screens design §2.7). */
   const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => {
@@ -4331,6 +4367,8 @@ export default function App(): React.JSX.Element {
       dropReveal(id)
       dropTabFromTree(id)
     }
+    setMdModes((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !closed.closed.includes(id))))
+    dropServerImages(root)
     for (const d of serverDiffTabs) if (sameRoot(d.root, root)) dropTabFromTree(d.id)
     setServerDiffTabs((prev) => prev.filter((d) => !sameRoot(d.root, root)))
     setExplorerOpen(false)
@@ -5198,21 +5236,36 @@ export default function App(): React.JSX.Element {
           </div>
           {lockLine !== null && !buf.loading && <div className="file-truncated">{lockLine}</div>}
           {buf.changedOnServer && <div className="file-conflict">{t('workspace.server.file.changed')}</div>}
-          <FileEditor
-            path={f.id}
-            content={buf.content}
-            readOnly={buf.lock !== null || buf.loading || buf.error !== null}
-            cache={editorCacheRef.current}
-            focused={focused}
-            onRetire={retireServerEditorState}
-            onChange={(fromId, next) => {
-              dropReveal(fromId)
-              serverFlow.setContent(fromId, next)
-            }}
-            onSave={(fromId) => void serverFlow.save(fromId)}
-            reveal={buf.loading || buf.error ? undefined : pendingReveal[f.id]}
-            onRevealed={() => dropReveal(f.id)}
-            onInteract={() => dropReveal(f.id)}
+          {/* Always the split, whatever the file (renderEditor's rule): the editor's place never changes element type */}
+          <MarkdownSplit
+            markdown={isMarkdownPath(f.rel)}
+            mode={mdModes[f.id] ?? defaultMdMode()}
+            onModeChange={(mode) => setMdMode(f.id, mode)}
+            text={buf.content}
+            docPath={f.serverPath}
+            onOpenFile={(abs) => openServerLink(f, abs)}
+            onSave={() => void serverFlow.save(f.id)}
+            editorView={serverMdViews[paneId] ?? null}
+            images={serverImagesOf(f)}
+            editor={
+              <FileEditor
+                path={f.id}
+                content={buf.content}
+                readOnly={buf.lock !== null || buf.loading || buf.error !== null}
+                cache={editorCacheRef.current}
+                focused={focused}
+                onRetire={retireServerEditorState}
+                onViewChange={(view) => setServerMdViews((prev) => ({ ...prev, [paneId]: view }))}
+                onChange={(fromId, next) => {
+                  dropReveal(fromId)
+                  serverFlow.setContent(fromId, next)
+                }}
+                onSave={(fromId) => void serverFlow.save(fromId)}
+                reveal={buf.loading || buf.error ? undefined : pendingReveal[f.id]}
+                onRevealed={() => dropReveal(f.id)}
+                onInteract={() => dropReveal(f.id)}
+              />
+            }
           />
           {buf.loading && <div className="file-overlay">{buf.lock === 'waiting' ? t('workspace.server.file.waiting') : t('files.editor.loading')}</div>}
           {!buf.loading && buf.error && buf.lock !== 'gone' && <div className="file-overlay">{buf.error}</div>}
