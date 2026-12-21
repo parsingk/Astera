@@ -10,8 +10,13 @@ import type { DownloadRow } from '../../core/types'
 
 const read = (p: string): string => readFileSync(join(__dirname, p), 'utf8')
 const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
-const flush = async (): Promise<void> => {
-  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0))
+/** Waits for `cond`, as long as a busy machine takes (a fixed number of turns was too few with a whole bundle running). */
+const until = async (cond: () => boolean): Promise<void> => {
+  const end = Date.now() + 10_000
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('timed out waiting')
+    await new Promise((r) => setTimeout(r, 10))
+  }
 }
 
 let dir = ''
@@ -65,7 +70,7 @@ describe('serverDownloads', () => {
     const r = await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'logs/notes.txt' })
     expect(r).toMatchObject({ id: expect.any(String) })
     expect(h.asked).toEqual(['notes.txt'])
-    await flush()
+    await until(() => h.rows[h.rows.length - 1]?.state === 'done')
     expect(readFileSync(join(dir, 'notes.txt')).toString()).toBe('server text')
   })
 
@@ -73,7 +78,7 @@ describe('serverDownloads', () => {
     const h = harness()
     const r = await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'logs/notes.txt' })
     expect(r).toMatchObject({ id: expect.any(String) })
-    await flush()
+    await until(() => h.rows[h.rows.length - 1]?.state === 'done')
     const id = (r as { id: string }).id
     expect(h.calls[0]).toMatchObject({ runtimeId: 'rt', cmd: 'files-chunk', args: { root: 'p1', path: 'logs/notes.txt', offset: 0 } })
     expect(h.rows[0]).toMatchObject({ id, name: 'notes.txt', state: 'running' })
@@ -87,11 +92,11 @@ describe('serverDownloads', () => {
   it('cancel stops a running download and removes its part file', async () => {
     const h = harness({ hold: true })
     const r = (await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'a.bin' })) as { id: string }
-    await flush()
+    await until(() => existsSync(partPathOf(join(dir, 'notes.txt'))) && h.calls.length > 0)
     expect(existsSync(partPathOf(join(dir, 'notes.txt')))).toBe(true)
     h.d.cancel(r.id)
     h.release()
-    await flush()
+    await until(() => h.rows[h.rows.length - 1]?.state === 'cancelled')
     expect(h.rows[h.rows.length - 1]).toMatchObject({ id: r.id, state: 'cancelled' })
     expect(existsSync(partPathOf(join(dir, 'notes.txt')))).toBe(false)
     expect(existsSync(join(dir, 'notes.txt'))).toBe(false)
@@ -100,11 +105,11 @@ describe('serverDownloads', () => {
   it('cancelAll removes the part files at once', async () => {
     const h = harness({ hold: true })
     await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'a.bin' })
-    await flush()
+    await until(() => existsSync(partPathOf(join(dir, 'notes.txt'))) && h.calls.length > 0)
     h.d.cancelAll()
     expect(existsSync(partPathOf(join(dir, 'notes.txt')))).toBe(false)
     h.release()
-    await flush()
+    await until(() => h.rows[h.rows.length - 1]?.state === 'cancelled')
   })
 
   it('refuses arguments that are not strings', async () => {
