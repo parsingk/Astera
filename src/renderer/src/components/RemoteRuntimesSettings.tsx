@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
 import { Select } from './Select'
+import { RuntimeConnectCard } from './RuntimeConnectCard'
 import { localTime } from './findingsText'
 import { coverageRowLabel, modeLabel } from './securityText'
 import {
@@ -51,9 +52,6 @@ export function RemoteRuntimesSettings({
   const [mine, setMine] = useState<ThisMachine | undefined>(undefined)
   const [paired, setPaired] = useState<RemoteRuntimeInfo[] | null>(null)
   const [pings, setPings] = useState<Record<string, string>>({})
-  const [pairing, setPairing] = useState('')
-  const [name, setName] = useState('')
-  const [busy, setBusy] = useState(false)
   /** This computer's controls: the addresses it offers, the one chosen, a pairing being made and the one made. */
   const [choices, setChoices] = useState<Choice[]>([])
   const [listen, setListen] = useState('')
@@ -278,27 +276,6 @@ export function RemoteRuntimesSettings({
     reload()
     onChanged?.()
   }
-  const pair = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      const done = await window.api.remote.add({ pair: pairing.trim(), ...(name.trim() ? { name: name.trim() } : {}) })
-      if (!done.ok) {
-        toast.error(failureLine(done, t as never))
-        return
-      }
-      toast.success(t('settings.remote.pair.done', { name: String(done.runtime.name ?? done.runtime.runtimeId) }))
-      setPairing('')
-      setName('')
-      reload()
-      onChanged?.()
-    } catch (err) {
-      // Said, not left unhandled (audit UI-9).
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return (
     <div className="settings-stack">
       <p className="settings-hint">{t('settings.remote.hint')}</p>
@@ -420,7 +397,11 @@ export function RemoteRuntimesSettings({
               }}
             >
               <span>
-                {r.name} · {r.address}:{r.port} · {r.permission === 'read-only' ? t('settings.remote.paired.readOnly') : t('settings.remote.paired.fullControl')} ·{' '}
+                {r.name} ·{' '}
+                {r.ssh
+                  ? (t as (k: MessageKey, p: Record<string, string | number>) => string)('settings.remote.connect.list.ssh', { destination: r.ssh.destination })
+                  : (t as (k: MessageKey, p: Record<string, string | number>) => string)('settings.remote.connect.list.pair', { address: r.address, port: r.port })}{' '}
+                · {r.permission === 'read-only' ? t('settings.remote.paired.readOnly') : t('settings.remote.paired.fullControl')} ·{' '}
                 {r.lastSeenAt ? t('settings.remote.paired.lastSeen', { at: new Date(r.lastSeenAt).toLocaleString() }) : t('settings.remote.paired.neverSeen')}
                 {pings[r.runtimeId] ? (
                   <span className="settings-hint"> · {pings[r.runtimeId]}</span>
@@ -470,29 +451,12 @@ export function RemoteRuntimesSettings({
         ))}
       </div>
 
-      <div className="settings-group">
-        <div className="settings-field-label">{t('settings.remote.pair.title')}</div>
-        <p className="settings-hint">{t('settings.remote.pair.hint')}</p>
-        <input
-          className="settings-gen-input"
-          aria-label={t('settings.remote.pair.title')}
-          placeholder="astera-pair:v1:…"
-          value={pairing}
-          onChange={(e) => setPairing(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <input
-          className="settings-gen-input"
-          aria-label={t('settings.remote.pair.name')}
-          placeholder={t('settings.remote.pair.name')}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button className="primary" disabled={busy || !pairing.trim().startsWith('astera-pair:')} onClick={() => void pair()}>
-          {t('settings.remote.pair.button')}
-        </button>
-      </div>
+      <RuntimeConnectCard
+        onConnected={() => {
+          reload()
+          onChanged?.()
+        }}
+      />
     </div>
   )
 }

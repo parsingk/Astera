@@ -215,3 +215,18 @@ describe('Settings › Remote Runtimes reads', () => {
     expect(api.remote.detail).toHaveBeenLastCalledWith('rt_a')
   })
 })
+
+describe('Settings › Remote Runtimes rows (remote workspace screens design §1.4)', () => {
+  it('an SSH Runtime reads SSH and its destination, a direct one the pairing string and its address', async () => {
+    api.remote.list.mockImplementation(async () => [RUNTIME, { ...RUNTIME, runtimeId: 'rt_s', name: 'build-box', ssh: { destination: 'dev@build-box' } }])
+    mount({})
+    await settle()
+    const tree = hooks.render(RemoteRuntimesSettings, {})
+    const words = elements(tree).flatMap((e) => {
+      const c = (e.props as { children?: unknown }).children
+      return (Array.isArray(c) ? c : [c]).filter((x): x is string => typeof x === 'string')
+    })
+    expect(words.filter((w) => w === 'settings.remote.connect.list.ssh')).toHaveLength(1)
+    expect(words.filter((w) => w === 'settings.remote.connect.list.pair')).toHaveLength(1)
+  })
+})

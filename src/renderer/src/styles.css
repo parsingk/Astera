@@ -1549,6 +1549,32 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-actions { display: flex; align-items: center; gap: 8px; }
 .remote-actions.is-end { justify-content: flex-end; }
 .remote-actions-grow { flex: 1; min-width: 0; }
+/* Settings › Remote's connect card (remote workspace screens design §1.3): fields stacked with their hint below, the
+   permission as two radio rows, a step (a server key to choose, Remote to turn on, the result, a failure) in a bordered
+   card. A changed key reads as danger, a failure as a warning. Only the tokens the other settings use. */
+.remote-connect { gap: 10px; }
+.remote-connect-field { display: flex; flex-direction: column; gap: 4px; }
+.remote-connect-permission { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.remote-connect-permission label { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text); }
+.remote-connect-advanced summary { cursor: pointer; }
+.remote-connect-advanced[open] summary { margin-bottom: 6px; }
+.remote-connect-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-lg); background: var(--panel); }
+.remote-connect-card > strong { font-size: 13.5px; color: var(--text); }
+.remote-connect-card.is-danger { border-color: var(--danger); }
+.remote-connect-card.is-warning { border-color: var(--warn); }
+.remote-connect-keys { display: flex; flex-direction: column; gap: 4px; }
+.remote-connect-key { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: var(--radius); cursor: pointer; font-size: 12.5px; }
+.remote-connect-key.is-chosen { border-color: var(--accent); background: var(--elevated); }
+.remote-connect-key-type { min-width: 150px; color: var(--text-dim); }
+.remote-connect-key-fp { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.remote-connect-check { display: grid; grid-template-columns: 16px 80px 1fr; align-items: baseline; gap: 4px 8px; font-size: 12.5px; }
+.remote-connect-check code, .remote-connect-next code { grid-column: 2 / -1; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--bg); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.remote-connect-check.is-ok .remote-connect-mark { color: var(--ok); }
+.remote-connect-check.is-warn .remote-connect-mark, .remote-connect-check.is-fail .remote-connect-mark { color: var(--warn); }
+.remote-connect-next { display: flex; flex-direction: column; gap: 4px; }
 /* Settings › Agent profiles, under a Codex account whose config.toml makes the elevated sandbox its default (Task P): the
    sentence wraps beside Remove, which keeps its width rather than breaking a letter a line. */
 .sandbox-default-row .settings-gen-refresh { flex: none; white-space: nowrap; }
