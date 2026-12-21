@@ -233,6 +233,14 @@ describe('the empty explorer', () => {
     expect(empty).toMatch(/<ExplorerFolderMenu picker=\{picker\} follow=\{false\} openOther=\{false\} \/>/)
   })
 
+  // Final review real check: 프로젝트 열기 with no folder open lands here, where the menu is already shown. The request
+  // is spent here as the picker spends it, or the explorer drawn after a choice (a server project's) opened its menu again
+  it('spends a 프로젝트 열기 request as its own menu shows it, before its early return', () => {
+    const effect = body(explorer, 'useEffect(() => {\n    if (!root && pickerRequest) picker.onMenuOpen()', '}, [pickerRequest?.n, root])')
+    expect(effect).toContain('picker.onMenuOpen()')
+    expect(explorer.indexOf('if (!root && pickerRequest) picker.onMenuOpen()')).toBeLessThan(explorer.indexOf('\n  if (!root) {\n'))
+  })
+
   it('no longer says only that no session is active', () => {
     expect(explorer).not.toContain('explorer.noActiveSession')
     expect(picker).not.toContain('explorer.noActiveSession')

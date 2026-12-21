@@ -289,6 +289,14 @@ export function FileExplorer({
     }
   }, [watchedProject])
 
+  // 프로젝트 열기 with no folder open lands on the empty explorer, whose menu is already shown: the request is spent here,
+  // as the picker spends it when it opens, or the explorer drawn after a choice (a server project's) opens its menu again
+  useEffect(() => {
+    if (!root && pickerRequest) picker.onMenuOpen()
+    // A new request number is a new ask; the picker's handlers are the App's
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerRequest?.n, root])
+
   // The root's first read on a big folder or a shared drive can take seconds. Past ROOT_SLOW_MS the tree
   // says it is still reading, instead of sitting blank; below that nothing shows, so a fast folder does
   // not flash a message for one frame.
