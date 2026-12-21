@@ -225,7 +225,7 @@ Only the key that matches is kept, in this profile's `runtimes/ssh_known_hosts`.
 files. A key that changed is refused with `RUNTIME_IDENTITY_CHANGED`, `ssh-host-key-changed`, and nothing is sent. If you
 know why (the server was reinstalled), `--replace` without `--host-key` lists the keys it now offers, and
 `--host-key SHA256:<new> --replace` confirms one; a changed key in your own `known_hosts` is yours to fix
-(`ssh-keygen -R <host>`). In the app, 새 키 확인 does the same for the SSH key only: it never lets another Runtime key
+(`ssh-keygen -R <host>`). In the app, reviewing a changed key does the same for the SSH key only: it never lets another Runtime key
 take a paired Runtime's place.
 
 **Jump hosts.** A destination reached through `ProxyJump` or a `ProxyCommand` cannot be scanned from here: connect once with
