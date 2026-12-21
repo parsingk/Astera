@@ -579,6 +579,13 @@ answering at that address is refused. Five wrong codes burn the code.
 Listen on a private network, a VPN or Tailscale. Do not forward the port to the internet. A pairing is read-only
 unless `--full-control` is given; a read-only controller can read Jobs, Runs and Tasks but not change them.
 
+On a computer you already reach with `ssh`, `astera runtimes add --ssh <destination>` pairs over SSH instead: it runs
+`astera` there to fetch the pairing itself, nothing listens on the network, and every later connection goes through
+`ssh -W` ([remote-runtime.md, Connect over SSH](remote-runtime.md#connect-over-ssh)). `--host-key SHA256:...` confirms a
+server key this computer does not know yet, `--remote-command <path>` names `astera` there when SSH's PATH does not have
+it, `--start` turns Remote on there on its own 127.0.0.1, and `--full-control` asks for full control. A failure carries
+`details.reason` (`ssh-host-key-unknown`, `ssh-auth`, `remote-off` and the rest, listed there).
+
 On the controller, the machine that paired with it:
 
 ```text

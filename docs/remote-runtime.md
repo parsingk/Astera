@@ -187,9 +187,115 @@ whose commits were never merged stays (`branchesKept`). `--keep-folders` deletes
 work into the project first and deletes nothing if that fails. A Run with a worker still open is refused: stop it first.
 A kept folder is yours to look at; once you have what you need from it, `git worktree remove` in the project removes it.
 
+## Connect over SSH
+
+When you already reach the Runtime's computer with `ssh`, pair over SSH. Astera runs the server's own `astera` over
+your SSH (your `~/.ssh/config`, your keys and ssh-agent), fetches a pairing there and redeems it, and every later
+connection goes through `ssh -W` to the Gateway on the server's own 127.0.0.1. No port is opened on either computer's
+network, and no code is copied, pasted or printed.
+
+```text
+astera runtimes add --ssh build-box
+astera --runtime build-box jobs list
+```
+
+`--ssh` takes what `ssh` takes: an alias from `~/.ssh/config`, `user@host`, or `ssh://user@host:port`. Keys only: ssh
+runs with `BatchMode=yes`, so a server that asks for a password or a one-time code is refused (`ssh-auth`). Add the
+key to ssh-agent first. On Windows, Astera uses the OpenSSH client that ships with Windows (`ssh-missing` when it is not
+installed: add the Windows optional feature OpenSSH Client).
+
+The other options Astera gives ssh keep your config from changing what it does: no terminal, no agent or X11
+forwarding, no forwards or commands from the config, no shared master connection, and a host key that is unknown or
+changed refuses, whatever the config says.
+
+### The server's host key
+
+ssh checks the server's host key. A key you confirmed in a terminal (in your own `known_hosts`) counts. When this
+computer knows no key for the server, the first `runtimes add --ssh` is refused with `RUNTIME_AUTH_FAILED`,
+`details.reason` `ssh-host-key-unknown`, and the fingerprints the server offers (`details.fingerprints`, read with
+`ssh-keyscan`). Ask the server's administrator which is right (on the server, `ssh-keygen -lf
+/etc/ssh/ssh_host_ed25519_key.pub` prints it), then confirm it:
+
+```text
+astera runtimes add --ssh build-box --host-key SHA256:...
+```
+
+Only the key that matches is kept, in this profile's `runtimes/ssh_known_hosts`. Astera never writes your `~/.ssh`
+files. A key that changed is refused with `RUNTIME_IDENTITY_CHANGED`, `ssh-host-key-changed`, and nothing is sent. If you
+know why (the server was reinstalled), `--host-key SHA256:<new> --replace` confirms the new key; a changed key in your
+own `known_hosts` is yours to fix (`ssh-keygen -R <host>`).
+
+**Jump hosts.** A destination reached through `ProxyJump` cannot be scanned from here: connect once with
+`ssh <destination>` in a terminal and confirm its key there, then pair. OpenSSH checks each jump host as your own
+config says, as it does in your terminal. The destination's key is still checked as above, end to end through the jump.
+
+### Astera on the server
+
+Astera runs `astera` there. A command run over SSH gets a short PATH (on Ubuntu it does not include `~/.local/bin`), so
+when the server's shell does not find it (`RUNTIME_NOT_FOUND`, `not-installed`), give its full path with
+`--remote-command /home/<you>/.local/bin/astera`. It is kept for later connections. Both computers need Astera versions
+that speak the same command line protocol: another is refused (`RUNTIME_PROTOCOL_MISMATCH`, `cli-protocol`), naming the
+side to update.
+
+### Remote off there
+
+A pairing needs the Runtime's Remote on. When it is off, `runtimes add --ssh` is refused (`RUNTIME_OFFLINE`,
+`remote-off`) and changes nothing there. `--start` turns it on, listening on the server's own 127.0.0.1 only, which no
+other computer can reach:
+
+```text
+astera runtimes add --ssh build-box --start
+```
+
+When the server has another address saved (a LAN or Tailscale address from a direct pairing), `--start` is refused with
+that address named: Astera neither opens that port nor overwrites the address. A Runtime that is on already, on any
+address, pairs as it is, and the answer says where it listens.
+
+After a start, the answer carries the server's `agents` and `service` checks. A Host started from a command over SSH has
+that command's short PATH, so an agent it cannot find shows here at once. When the `astera-runtime` unit is installed
+there, `nextSteps` says `systemctl --user restart astera-runtime`, which gives the Host the unit's PATH.
+
+A pairing is read-only unless `--full-control` is given, as with `astera runtime pair`. Before any code is made, one
+`ssh -W` proves the server lets Astera reach its Gateway: a server whose administrator turned TCP forwarding off
+(`AllowTcpForwarding no`) is refused with `RUNTIME_PERMISSION_DENIED`, `ssh-forwarding-refused`, and Astera does not work
+around it.
+
+### Agents and sandboxed sessions
+
+`runtimes add --ssh` is a person's command, refused in an agent session. A Runtime paired over SSH is then used as any
+other: an agent session outside a sandbox reaches it as your shell does, with the pairing's permission and Astera's
+commands only (no shell there, no forward of its own). A sandboxed session is refused before ssh runs
+(`RUNTIME_PERMISSION_DENIED`, `sandboxed`): its sandbox keeps your SSH keys out.
+
+### When it fails
+
+| case | code (exit) | `details.reason` |
+|---|---|---|
+| no OpenSSH client on this computer | `RUNTIME_OFFLINE` (3) | `ssh-missing` |
+| the name does not resolve | `RUNTIME_OFFLINE` (3) | `ssh-dns` |
+| refused, timed out, no route | `RUNTIME_OFFLINE` (3) | `ssh-network` |
+| host key unknown | `RUNTIME_AUTH_FAILED` (5) | `ssh-host-key-unknown`, with `fingerprints` |
+| host key changed | `RUNTIME_IDENTITY_CHANGED` (5) | `ssh-host-key-changed` |
+| login refused (no key, or a password or code asked) | `RUNTIME_AUTH_FAILED` (5) | `ssh-auth` |
+| `astera` not found on the server | `RUNTIME_NOT_FOUND` (4) | `not-installed` |
+| Remote off there, without `--start` | `RUNTIME_OFFLINE` (3) | `remote-off` |
+| `--start` with another address saved there | `RUNTIME_OFFLINE` (3) | `remote-off`, with `listen` |
+| another command line protocol there | `RUNTIME_PROTOCOL_MISMATCH` (9) | `cli-protocol` |
+| the server refuses TCP forwarding | `RUNTIME_PERMISSION_DENIED` (5) | `ssh-forwarding-refused` |
+| a sandboxed session uses a Runtime paired over SSH | `RUNTIME_PERMISSION_DENIED` (5) | `sandboxed` |
+
+The same `details.reason` reaches `--json`, an MCP answer and the app.
+
+### Older versions
+
+The SSH route is kept beside the Runtime's address, which is the Gateway's address on the server. An older Astera on
+this computer reads only the address and connects to it directly: from here that is this computer's own loopback, so it
+reaches nothing, or a Gateway whose key does not match, and fails without sending anything. Update Astera on both
+computers.
+
 ## Pair a controller
 
-Pair with the string the Runtime prints. `astera runtime pair` prints one string,
+Over SSH no string is needed (see [Connect over SSH](#connect-over-ssh)). Otherwise, pair with the string the Runtime prints. `astera runtime pair` prints one string,
 `astera-pair:v1:<address>:<port>:<code>:<fingerprint>`, and its parts. The code is a secret that works once, for 10
 minutes, and five wrong tries burn it. Give the string to the controller directly; do not paste it into a chat or a
 ticket. A pairing is read-only unless `--full-control` is given: a read-only controller may read but not change

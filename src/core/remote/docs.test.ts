@@ -155,3 +155,20 @@ describe('README', () => {
       expect(readme).toContain('#remote-runtime)')
     })
 })
+
+// Managed SSH design §8: pairing over SSH comes first, and says what a person needs at each refusal
+describe('docs: connect over SSH', () => {
+  const doc = read('docs/remote-runtime.md')
+  const ssh = section(doc, '## Connect over SSH')
+  it('the section comes before the direct pairing', () => {
+    expect(ssh).not.toBe('')
+    expect(doc.indexOf('\n## Connect over SSH\n')).toBeLessThan(doc.indexOf('\n## Pair a controller\n'))
+  })
+  for (const word of ['--ssh', '--host-key', '--start', '--remote-command', '--replace', 'ssh-host-key-unknown', 'ssh-host-key-changed', 'ssh-forwarding-refused', 'remote-off', 'sandboxed', 'ProxyJump'])
+    it(`names ${word}`, () => expect(ssh).toContain(word))
+  it('says no port is opened', () => expect(ssh).toMatch(/No port is opened on either computer's\s+network/))
+  it("says Astera never writes the person's ~/.ssh files", () => expect(ssh).toMatch(/never writes your `~\/\.ssh`\s+files/))
+  it('says an older Astera fails closed and both sides are updated', () => expect(ssh).toMatch(/fails without sending anything\. Update Astera on both\s+computers/))
+  it('docs/cli.md sends runtimes add --ssh to the section', () =>
+    expect(section(read('docs/cli.md'), '### Remote Runtime')).toMatch(/`astera runtimes add --ssh <destination>`[\s\S]*remote-runtime\.md#connect-over-ssh/))
+})
