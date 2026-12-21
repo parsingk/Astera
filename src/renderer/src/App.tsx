@@ -5192,6 +5192,7 @@ export default function App(): React.JSX.Element {
             onModeChange={(mode) => setMdMode(f.id, mode)}
             text={buf.content}
             docPath={f.path}
+            rootPath={f.projectRoot}
             onOpenFile={openProjectFile}
             onSave={() => saveFile(f.id)}
             editor={editor}
@@ -5245,6 +5246,7 @@ export default function App(): React.JSX.Element {
             onModeChange={(mode) => setMdMode(f.id, mode)}
             text={buf.content}
             docPath={f.serverPath}
+            rootPath={rootOfServerTab(f).path}
             onOpenFile={(abs) => openServerLink(f, abs)}
             onSave={() => void serverFlow.save(f.id)}
             editorView={serverMdViews[paneId] ?? null}

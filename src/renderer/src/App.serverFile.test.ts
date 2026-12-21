@@ -106,6 +106,11 @@ describe('App and server file tabs', () => {
     expect(body).toContain('markdown={isMarkdownPath(f.rel)}')
     expect(body).toContain('docPath={f.serverPath}')
     expect(body).toContain('images={serverImagesOf(f)}')
+    // a link that starts with a slash resolves from the project's root on the server, not from the document's folder
+    expect(body).toContain('rootPath={rootOfServerTab(f).path}')
+    expect(between('const renderEditor = ', '\n  }\n')).toContain('rootPath={f.projectRoot}')
+    const split = readFileSync(join(__dirname, 'components', 'MarkdownSplit.tsx'), 'utf8')
+    expect(split).toMatch(/<MarkdownPreview[^>]*rootPath=\{rootPath\}/)
     expect(body).toContain('onOpenFile={(abs) => openServerLink(f, abs)}')
     expect(body).toContain('editorView={serverMdViews[paneId] ?? null}')
     expect(body).toContain('onViewChange={(view) => setServerMdViews((prev) => ({ ...prev, [paneId]: view }))}')

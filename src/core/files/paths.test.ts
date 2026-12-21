@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parentDir, resolveRelative, decodeUriPath, foldsPathCase, foldPathCase, legacyFoldedKey, runtimePlatform } from './paths'
+import { parentDir, resolveRelative, resolveDocLink, decodeUriPath, foldsPathCase, foldPathCase, legacyFoldedKey, runtimePlatform } from './paths'
 
 describe('parentDir', () => {
   it('마지막 구분자 앞까지 돌려준다 (역슬래시/슬래시 모두)', () => {
@@ -8,6 +8,23 @@ describe('parentDir', () => {
   })
   it('구분자가 없으면 원본 반환', () => {
     expect(parentDir('x')).toBe('x')
+  })
+})
+
+// 미뤘던 판단을 고친 것: `/x` 는 문서 폴더가 아니라 프로젝트 루트 기준이다(GitHub 가 저장소 루트 기준으로 푸는 것과 같다)
+describe('resolveDocLink', () => {
+  it('슬래시로 시작하는 링크는 프로젝트 루트 기준으로 푼다', () => {
+    expect(resolveDocLink('/srv/repo/docs/x.md', '/assets/a.png', '/srv/repo')).toBe('/srv/repo/assets/a.png')
+    expect(resolveDocLink('C:\\p\\docs\\x.md', '/assets/a.png', 'C:\\p')).toBe('C:\\p\\assets\\a.png')
+    expect(resolveDocLink('C:/p/docs/x.md', '\\img\\b.png', 'C:\\p')).toBe('C:/p/img/b.png')
+  })
+  it('루트 기준 링크의 .. 는 루트 아래로 내려가지 않는다', () => {
+    expect(resolveDocLink('/srv/repo/docs/x.md', '/../../etc/passwd', '/srv/repo')).toBe('/srv/repo/etc/passwd')
+  })
+  it('상대 링크와 루트를 모를 때는 지금처럼 문서 폴더 기준이다', () => {
+    expect(resolveDocLink('/srv/repo/docs/x.md', 'a.png', '/srv/repo')).toBe('/srv/repo/docs/a.png')
+    expect(resolveDocLink('/srv/repo/docs/x.md', '/a.png', undefined)).toBe('/srv/repo/docs/a.png')
+    expect(resolveDocLink('/srv/repo/docs/x.md', '/a.png', '')).toBe('/srv/repo/docs/a.png')
   })
 })
 

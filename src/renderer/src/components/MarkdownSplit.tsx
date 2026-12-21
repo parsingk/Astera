@@ -50,6 +50,7 @@ export function MarkdownSplit({
   onModeChange,
   text,
   docPath,
+  rootPath,
   onOpenFile,
   onSave,
   editor,
@@ -66,6 +67,8 @@ export function MarkdownSplit({
   onModeChange: (mode: MdViewMode) => void
   text: string
   docPath: string
+  /** 프로젝트 루트: `/` 로 시작하는 링크와 그림은 여기서 푼다(GitHub 와 같다). 빼면 문서 폴더에서 푼다 */
+  rootPath?: string
   onOpenFile: (absPath: string) => void
   onSave: () => void
   /** 프리뷰의 그림을 어디서 읽는가. 빼면 이 컴퓨터의 파일(로컬 탭) — 서버 파일 탭은 그 Runtime 에서 읽는다 */
@@ -360,6 +363,7 @@ export function MarkdownSplit({
             <MarkdownPreview
               text={text}
               docPath={docPath}
+              rootPath={rootPath}
               onOpenFile={onOpenFile}
               onSave={onSave}
               scrollRef={previewElRef}

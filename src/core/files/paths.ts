@@ -32,6 +32,27 @@ export function resolveRelative(fromFile: string, rel: string): string {
   return base.join(sep)
 }
 
+/** A link written in a document, resolved the way a repository host reads it: one that starts with a slash from the
+ *  project root (`/docs/a.png` is the repository's docs folder, as GitHub resolves it), anything else from the document's
+ *  folder (resolveRelative). A `..` in a root link stops at the root. Without a root a slash link falls back to the
+ *  document's folder, as before. The result keeps the document's separator. */
+export function resolveDocLink(fromFile: string, rel: string, root: string | undefined): string {
+  if (!root || !/^[/\\]/.test(rel)) return resolveRelative(fromFile, rel)
+  const sep = fromFile.includes('\\') ? '\\' : '/'
+  const base = root.split(/[/\\]/)
+  while (base.length > 1 && base[base.length - 1] === '') base.pop()
+  const floor = base.length
+  for (const part of rel.split(/[/\\]/)) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      if (base.length > floor) base.pop()
+      continue
+    }
+    base.push(part)
+  }
+  return base.join(sep)
+}
+
 /** Decodes %XX escapes in a path component, e.g. from a markdown link or image src
  *  (`assets/my%20file.png`). Falls back to the raw string on a malformed escape — decodeURIComponent
  *  throws on those (a lone `%`, or `%zz`), and a bad escape in someone's filename should not crash the

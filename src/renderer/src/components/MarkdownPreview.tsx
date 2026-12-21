@@ -21,7 +21,7 @@ import {
   type MdBlock, type MdInline, type MdAttrs, type MdHref
 } from '../../../core/files/markdownTree'
 import type { LangKey } from '../../../core/files/edit'
-import { resolveRelative, decodeUriPath, foldPathCase, runtimePlatform } from '../../../core/files/paths'
+import { resolveDocLink, decodeUriPath, foldPathCase, runtimePlatform } from '../../../core/files/paths'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 
@@ -324,24 +324,25 @@ export function invalidateImageCache(absPath: string): void {
  *  disallowed src (attrsFor already refused to keep it) or a fragment-only one (e.g. `![x](#foo)`) lands
  *  here as ''. Resolving that would just point at the document's own directory, which is never a valid
  *  image — the empty return is the caller's cue to fail straight away and skip a doomed IPC round trip. */
-function resolveImageSrc(docPath: string, src: string): string {
+function resolveImageSrc(docPath: string, src: string, rootPath: string | undefined): string {
   const clean = decodeUriPath(src.split(/[?#]/)[0])
-  return clean ? resolveRelative(docPath, clean) : ''
+  return clean ? resolveDocLink(docPath, clean, rootPath) : ''
 }
 
 /** One local image. Path validation happens in main, so this only turns a rejection into a message. */
 function LocalImage({
-  src, alt, title, docPath, style, images
+  src, alt, title, docPath, rootPath, style, images
 }: {
   src: string
   alt: string
   title: string | null
   docPath: string
+  rootPath: string | undefined
   style?: React.CSSProperties
   images: PreviewImages
 }): React.JSX.Element {
   const { t } = useI18n()
-  const abs = resolveImageSrc(docPath, src)
+  const abs = resolveImageSrc(docPath, src, rootPath)
   // The cache's name for it: the path for a local picture, a key of its own for a server one
   const key = abs ? images.key(abs) : ''
   const imagesRef = useRef(images)
@@ -474,7 +475,7 @@ function isRemoteImage(target: MdHref): target is { kind: 'external'; url: strin
 /** Renders a raw-HTML `<img>` — RemoteImage for an http(s) src, LocalImage otherwise. The one thing
  *  both renderInline and renderBlocks call for a `tag === 'img'` htmlEl node, so the local/remote split
  *  cannot diverge between them the way the `<a>` handling below once did (Finding 1). */
-function renderHtmlImg(attrs: MdAttrs, docPath: string, key: number, images: PreviewImages): React.ReactNode {
+function renderHtmlImg(attrs: MdAttrs, docPath: string, rootPath: string | undefined, key: number, images: PreviewImages): React.ReactNode {
   const src = attrs.src ?? ''
   const alt = attrs.alt ?? ''
   const target = classifyHref(src)
@@ -483,7 +484,7 @@ function renderHtmlImg(attrs: MdAttrs, docPath: string, key: number, images: Pre
       <RemoteImage key={key} src={target.url} alt={alt} title={attrs.title ?? null} style={attrs.style} />
     )
   return (
-    <LocalImage key={key} src={src} alt={alt} title={attrs.title ?? null} docPath={docPath} style={attrs.style} images={images} />
+    <LocalImage key={key} src={src} alt={alt} title={attrs.title ?? null} docPath={docPath} rootPath={rootPath} style={attrs.style} images={images} />
   )
 }
 
@@ -532,11 +533,14 @@ function renderHtmlAnchor(
 }
 
 export function MarkdownPreview({
-  text, docPath, onOpenFile, onSave, scrollRef, images = LOCAL_IMAGES
+  text, docPath, rootPath, onOpenFile, onSave, scrollRef, images = LOCAL_IMAGES
 }: {
   text: string
   /** This document's absolute path — the base a relative image or link resolves against. */
   docPath: string
+  /** The project's root, the base of a link that starts with a slash (resolveDocLink); left out, such a link resolves
+   *  from the document's folder. */
+  rootPath?: string
   /** Fires when a relative link is clicked. Receives an absolute path. */
   onOpenFile: (absPath: string) => void
   /** Mod+S in preview-only mode. When the editor is display:none, its CM6 keymap cannot see the key. */
@@ -587,7 +591,7 @@ export function MarkdownPreview({
       // contains a literal '#' or '?' is percent-encoded (%23/%3F) in the link — decoding first could
       // turn that into a real delimiter and truncate the path at the wrong point.
       const clean = decodeUriPath(target.path.split(/[?#]/)[0])
-      onOpenFile(resolveRelative(docPath, clean))
+      onOpenFile(resolveDocLink(docPath, clean, rootPath))
       return
     }
     // Anchor — scroll to that heading within the preview
@@ -627,12 +631,12 @@ export function MarkdownPreview({
           if (isRemoteImage(target))
             return <RemoteImage key={nextKey()} src={target.url} alt={n.alt} title={n.title} />
           return (
-            <LocalImage key={nextKey()} src={n.src} alt={n.alt} title={n.title} docPath={docPath} images={images} />
+            <LocalImage key={nextKey()} src={n.src} alt={n.alt} title={n.title} docPath={docPath} rootPath={rootPath} images={images} />
           )
         }
         case 'htmlEl': {
           const key = nextKey()
-          if (n.tag === 'img') return renderHtmlImg(n.attrs, docPath, key, images)
+          if (n.tag === 'img') return renderHtmlImg(n.attrs, docPath, rootPath, key, images)
           if (n.tag === 'a') {
             const anchor = renderHtmlAnchor(n.attrs, () => renderInline(n.children), clickLink, key)
             if (anchor) return anchor
@@ -766,7 +770,7 @@ export function MarkdownPreview({
           if (b.tag === 'img')
             return (
               <p key={key} {...anchor}>
-                {renderHtmlImg(b.attrs, docPath, nextKey(), images)}
+                {renderHtmlImg(b.attrs, docPath, rootPath, nextKey(), images)}
               </p>
             )
           if (b.tag === 'a') {

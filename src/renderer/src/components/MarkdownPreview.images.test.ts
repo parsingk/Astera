@@ -115,4 +115,23 @@ describe('preview pictures', () => {
       setImageCacheMaxCharsForTest(null)
     }
   })
+  it("a picture or link written from the project root resolves under the root the preview is given", () => {
+    const key = vi.fn((p: string) => `server:rt_7:p1:${p}`)
+    const im: PreviewImages = { load: vi.fn(async () => 'data:x'), key }
+    const opened: string[] = []
+    renderToStaticMarkup(
+      React.createElement(MarkdownPreview, {
+        text: '![pic](/img/a.png)\n\n<img src="/img/b.png">',
+        docPath: '/srv/repo/docs/README.md',
+        rootPath: '/srv/repo',
+        onOpenFile: (p: string) => opened.push(p),
+        onSave: () => {},
+        scrollRef: null,
+        images: im
+      })
+    )
+    expect(key).toHaveBeenCalledWith('/srv/repo/img/a.png')
+    expect(key).toHaveBeenCalledWith('/srv/repo/img/b.png')
+    expect(key).not.toHaveBeenCalledWith('/srv/repo/docs/img/a.png')
+  })
 })
