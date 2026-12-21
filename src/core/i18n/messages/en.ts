@@ -1005,6 +1005,8 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.picker.update': 'Update Astera on this server to open its projects',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': 'Direct',
+  'workspace.server.outsideLink': 'This link points outside the project, so it cannot be opened',
+  'workspace.server.badAnswer': "Could not read the server's answer",
   'workspace.server.menu.open': 'Open',
   'workspace.server.file.readOnlyPairing': 'This server is paired read-only',
   'workspace.server.file.outside': 'This file is outside the project, so it is read-only',

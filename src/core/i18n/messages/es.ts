@@ -999,6 +999,8 @@ export const es: Catalog = {
   'workspace.server.picker.update': 'Actualiza Astera en este servidor para abrir sus proyectos',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': 'Directa',
+  'workspace.server.outsideLink': 'Este enlace apunta fuera del proyecto y no se puede abrir',
+  'workspace.server.badAnswer': 'No se pudo leer la respuesta del servidor',
   'workspace.server.menu.open': 'Abrir',
   'workspace.server.file.readOnlyPairing': 'Este servidor está emparejado como solo lectura',
   'workspace.server.file.outside': 'Este archivo está fuera del proyecto, así que es de solo lectura',

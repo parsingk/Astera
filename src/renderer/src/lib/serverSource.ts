@@ -17,6 +17,8 @@ export type ServerFind = { paths: string[]; indexing: boolean; unavailable?: tru
 export type ServerSearch = { matches: TextMatch[]; truncated: boolean; partial: boolean }
 export type ServerChanges = { git: { branch: string | null; head: string | null; files: ChangedFile[]; total: number } | null; reason?: string }
 export type ServerDiff = { file: ChangedFile; diff: string; truncated: boolean }
+/** One picture for the markdown preview (`files-image`). */
+export type ServerImage = { mime: string; size: number; base64: string }
 
 export interface ServerSource {
   root: RemoteRoot
@@ -27,6 +29,7 @@ export interface ServerSource {
   search(query: string): Promise<ServerAnswer<ServerSearch>>
   changes(): Promise<ServerAnswer<ServerChanges>>
   diff(fileId: string): Promise<ServerAnswer<ServerDiff>>
+  image(rel: string): Promise<ServerAnswer<ServerImage>>
 }
 
 type Call = (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
@@ -43,8 +46,24 @@ function failureOf(status: number, body: unknown): ServerFailure {
   return { status, code, message, ...(typeof b.current === 'string' ? { current: b.current } : {}), offline }
 }
 
+/** What a screen reads from each answer (review M6): a 2xx body without it is a Runtime answering in a shape this app
+ *  does not know, said as BAD_ANSWER rather than a view that breaks on a missing field. */
+type Shape = (b: Record<string, unknown>) => boolean
+const isString = (v: unknown): boolean => typeof v === 'string'
+const SHAPES = {
+  list: (b) => Array.isArray(b.entries),
+  read: (b) => isString(b.revision),
+  write: (b) => isString(b.revision),
+  find: (b) => Array.isArray(b.paths),
+  search: (b) => Array.isArray(b.matches),
+  changes: (b) => 'git' in b && (b.git === null || (typeof b.git === 'object' && Array.isArray((b.git as Record<string, unknown>).files))),
+  diff: (b) => isString(b.diff),
+  image: (b) => isString(b.mime) && isString(b.base64)
+} satisfies Record<string, Shape>
+const BAD_ANSWER: ServerFailure = { status: 502, code: 'BAD_ANSWER', message: '', offline: false }
+
 export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerSource {
-  const ask = async <T>(cmd: string, args: Record<string, unknown>): Promise<ServerAnswer<T>> => {
+  const ask = async <T>(cmd: string, args: Record<string, unknown>, shape: Shape): Promise<ServerAnswer<T>> => {
     let r: { status: number; body: unknown }
     try {
       r = await call(root.runtimeId, cmd, { root: root.projectId, ...args })
@@ -59,7 +78,9 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
     }
     if (r.status >= 200 && r.status < 300) {
       noteServerAnswer(root.runtimeId, false)
-      return { ok: true, value: r.body as T }
+      const b = r.body
+      if (typeof b !== 'object' || b === null || !shape(b as Record<string, unknown>)) return { ok: false, failure: { ...BAD_ANSWER } }
+      return { ok: true, value: b as T }
     }
     const failure = failureOf(r.status, r.body)
     noteServerAnswer(root.runtimeId, failure.offline)
@@ -67,12 +88,13 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
   }
   return {
     root,
-    list: (rel) => ask('files-list', { path: rel }),
-    read: (rel) => ask('files-read', { path: rel }),
-    write: (rel, text, o) => ask('files-write', { path: rel, text, ...o }),
-    find: (query, refresh) => ask('files-find', { query, refresh }),
-    search: (query) => ask('files-search', { query }),
-    changes: () => ask('files-changes', {}),
-    diff: (fileId) => ask('files-diff', { file: fileId })
+    list: (rel) => ask('files-list', { path: rel }, SHAPES.list),
+    read: (rel) => ask('files-read', { path: rel }, SHAPES.read),
+    write: (rel, text, o) => ask('files-write', { path: rel, text, ...o }, SHAPES.write),
+    find: (query, refresh) => ask('files-find', { query, refresh }, SHAPES.find),
+    search: (query) => ask('files-search', { query }, SHAPES.search),
+    changes: () => ask('files-changes', {}, SHAPES.changes),
+    diff: (fileId) => ask('files-diff', { file: fileId }, SHAPES.diff),
+    image: (rel) => ask('files-image', { path: rel }, SHAPES.image)
   }
 }

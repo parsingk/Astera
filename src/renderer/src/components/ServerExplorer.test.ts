@@ -20,7 +20,8 @@ const source: ServerSource = {
   find: never,
   search: never,
   changes: never,
-  diff: never
+  diff: never,
+  image: never
 }
 const picker = {
   following: null,

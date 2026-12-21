@@ -13,7 +13,8 @@ const src: ServerSource = {
   find: never,
   search: never,
   changes: never,
-  diff: never
+  diff: never,
+  image: never
 }
 
 describe('findAsk', () => {

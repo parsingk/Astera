@@ -1012,6 +1012,8 @@ export const ko = {
   'workspace.server.picker.update': '이 서버의 Astera 를 업데이트하면 프로젝트를 열 수 있습니다',
   'workspace.server.method.ssh': 'SSH',
   'workspace.server.method.direct': '직접',
+  'workspace.server.outsideLink': '프로젝트 밖을 가리키는 링크라 열 수 없습니다',
+  'workspace.server.badAnswer': '서버의 답을 읽지 못했습니다',
   'workspace.server.menu.open': '열기',
   'workspace.server.file.readOnlyPairing': '읽기 전용으로 연결한 서버입니다',
   'workspace.server.file.outside': '프로젝트 밖의 파일이라 읽기만 합니다',

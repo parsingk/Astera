@@ -82,4 +82,25 @@ describe('serverSource', () => {
     const r = await serverSource(box(), reply(500, 'boom')).changes()
     expect(r).toEqual({ ok: false, failure: { status: 500, code: '', message: '', offline: false } })
   })
+  it('image asks files-image with the project and path', async () => {
+    const call = vi.fn(async () => ({ status: 200, body: { mime: 'image/png', size: 3, base64: 'AAAA' } }))
+    expect(await serverSource(box(), call).image('img/a.png')).toEqual({ ok: true, value: { mime: 'image/png', size: 3, base64: 'AAAA' } })
+    expect(call).toHaveBeenCalledWith('rt_box', 'files-image', { root: 'p1', path: 'img/a.png' })
+  })
+  it('an answer of the wrong shape is a BAD_ANSWER failure and still counts as the Runtime answering', async () => {
+    const s = (body: unknown) => serverSource(box('rt_shape'), reply(200, body))
+    const answers = [
+      await s({ truncated: false }).list(''),
+      await s({ content: 'x' }).read('a.ts'),
+      await s({ size: 1 }).write('a.ts', 'x', { expect: 'r1' }),
+      await s({ indexing: false }).find('a', false),
+      await s({ truncated: false, partial: false }).search('a'),
+      await s({ reason: 'x' }).changes(),
+      await s({ truncated: false }).diff('f1'),
+      await s({ mime: 'image/png', size: 1 }).image('a.png'),
+      await s(null).read('a.ts')
+    ]
+    for (const a of answers) expect(a).toEqual({ ok: false, failure: { status: 502, code: 'BAD_ANSWER', message: '', offline: false } })
+    expect(serverLinkOf('rt_shape').down).toBe(false)
+  })
 })

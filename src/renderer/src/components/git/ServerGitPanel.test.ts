@@ -12,7 +12,7 @@ vi.mock('../../i18n/I18nProvider', () => ({
 
 const never = <T,>(): Promise<T> => new Promise<T>(() => {})
 const root = { kind: 'remote' as const, runtimeId: 'rt', runtimeName: 'build-box', projectId: 'p1', projectName: 'repo', path: '/srv/repo' }
-const source: ServerSource = { root, list: never, read: never, write: never, find: never, search: never, changes: never, diff: never }
+const source: ServerSource = { root, list: never, read: never, write: never, find: never, search: never, changes: never, diff: never, image: never }
 const draw = (initial: ServerAnswer<ServerChanges>): string =>
   renderToStaticMarkup(React.createElement(ServerGitPanel, { root, source, refreshKey: 0, onOpenDiff: () => {}, initial }))
 
