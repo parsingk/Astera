@@ -26,7 +26,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from './tree'
-import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseTab, pluginTab } from './tabId'
+import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseTab, pluginTab, remoteDiffTab, type RemoteDiffTarget } from './tabId'
 import { foldPathCase, runtimePlatform } from '../files/paths'
 import { isSubPath } from '../files/ops'
 import type { ObjectRef } from '../kube/cluster/types'
@@ -198,6 +198,12 @@ export function placePluginTab(root: PaneNode | null, pluginId: string, panelId:
  *  design §6). */
 export function placeGitDiffTab(root: PaneNode | null, t: GitDiffTarget, opts: PlaceOptions = {}): PlaceResult {
   return placeOnce(root, gitDiffTab(t), opts)
+}
+
+/** Opens a server change's diff from the server Git view, or focuses the tab already showing it (remote workspace
+ *  screens design §2.7), by the kube tab's rule. */
+export function placeRemoteDiffTab(root: PaneNode | null, t: RemoteDiffTarget, opts: PlaceOptions = {}): PlaceResult {
+  return placeOnce(root, remoteDiffTab(t), opts)
 }
 
 /** Opens a file's blame from the Git panel, or focuses the tab already showing it (design §10). */

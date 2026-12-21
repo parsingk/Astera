@@ -33,6 +33,9 @@ import { serverSource } from './lib/serverSource'
 import { afterWrite, bufferAfterRead, canSaveServer, isServerDirty, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
+import { ServerGitPanel } from './components/git/ServerGitPanel'
+import { ServerDiffTab } from './components/git/ServerDiffTab'
+import type { ChangedFile } from '../../core/git/changedFile'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
 import { UnderstandingView } from './components/UnderstandingView'
@@ -201,7 +204,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseTab, pluginTab, recordTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseTab, pluginTab, recordTab, remoteDiffTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
@@ -273,7 +276,7 @@ import {
 import { AgentBadge } from './components/ProviderBadge'
 import { useAgentAccounts } from './hooks/useAgentAccounts'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeRemoteDiffTab, placeTab } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
@@ -1305,6 +1308,8 @@ export default function App(): React.JSX.Element {
   const serverFileTabsRef = useRef(serverFileTabs)
   serverFileTabsRef.current = serverFileTabs
   const [serverBuffers, setServerBuffers] = useState<Record<string, ServerBuffer>>({})
+  /** A server change's diff tabs (remote workspace screens design §2.7): the project and the file each shows. */
+  const [serverDiffTabs, setServerDiffTabs] = useState<Array<{ id: string; root: RemoteRoot; path: string; title: string }>>([])
   const serverBuffersRef = useRef(serverBuffers)
   serverBuffersRef.current = serverBuffers
   /** Per file tab, the line a console link asked to see (Task: run console). Consumed once by
@@ -1391,7 +1396,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
+    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -2857,6 +2862,16 @@ export default function App(): React.JSX.Element {
     setServerBuffers(({ [id]: _drop, ...rest }) => rest)
     dropTabFromTree(id)
   }
+  /** Opens a server change's diff in a tab, or brings its open tab forward (remote workspace screens design §2.7). */
+  const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => {
+    const target = { runtimeId: root.runtimeId, projectId: root.projectId, fileId: file.id }
+    const id = remoteDiffTab(target)
+    const title = file.path.slice(file.path.lastIndexOf('/') + 1)
+    setServerDiffTabs((prev) => (prev.some((x) => x.id === id) ? prev : [...prev, { id, root, path: file.path, title }]))
+    const placed = placeRemoteDiffTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
   /** The save conflict on screen, one at a time: the tab's name and how the person's choice gets back to the save. */
   const [serverConflict, setServerConflict] = useState<{ name: string; resolve: (c: ConflictChoice) => void } | null>(null)
   const askServerConflict = (name: string): Promise<ConflictChoice> => new Promise((resolve) => setServerConflict({ name, resolve }))
@@ -3185,6 +3200,11 @@ export default function App(): React.JSX.Element {
     }
     if (ref.kind === 'rfile') {
       void closeServerFileTab(tabId)
+      return
+    }
+    if (ref.kind === 'rdiff') {
+      setServerDiffTabs((prev) => prev.filter((x) => x.id !== tabId))
+      dropTabFromTree(tabId)
       return
     }
     if (ref.kind === 'record') {
@@ -4197,7 +4217,8 @@ export default function App(): React.JSX.Element {
     if (!row || row.path === null) {
       // A server file tab knows its project too, a restored one before the project list is read
       const tab = serverFileTabs.find((t) => t.runtimeId === runtimeId && t.projectId === projectId)
-      return tab ? rootOfServerTab(tab) : null
+      if (tab) return rootOfServerTab(tab)
+      return serverDiffTabs.find((d) => d.root.runtimeId === runtimeId && d.root.projectId === projectId)?.root ?? null
     }
     const runtimeName = pairedRuntimes.find((r) => r.runtimeId === runtimeId)?.name ?? runtimeId
     return { kind: 'remote', runtimeId, runtimeName, projectId, projectName: row.name ?? row.id, path: row.path }
@@ -5708,6 +5729,13 @@ export default function App(): React.JSX.Element {
     return gitHost.current
   }
   const [gitShownOnce, setGitShownOnce] = useState(false)
+  // The local Git panel stands aside while a server project is the workspace root (ServerGitPanel takes its place)
+  const gitServerShown = workspaceServerRoot !== null
+  useEffect(() => {
+    gitHostEl().classList.toggle('is-server', gitServerShown)
+    // gitHostEl only makes the element once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gitServerShown])
   const gitMounted = gitShownOnce || gitTabShown
   useEffect(() => {
     if (gitTabShown) setGitShownOnce(true)
@@ -8044,6 +8072,12 @@ export default function App(): React.JSX.Element {
                   dirty: serverBuffers[f.id] !== undefined && isServerDirty(serverBuffers[f.id])
                 }))}
                 renderServerFile={renderServerFile}
+                serverDiffTabs={serverDiffTabs.map((d) => ({ id: d.id, title: d.title, path: d.path, runtimeName: d.root.runtimeName }))}
+                renderServerDiff={(_paneId, tabId, visible) => {
+                  const d = serverDiffTabs.find((x) => x.id === tabId)
+                  const target = parseRemoteDiffTab(tabId.slice('rdiff:'.length))
+                  return d && target ? <ServerDiffTab target={target} source={serverSource(d.root)} visible={visible} /> : null
+                }}
                 renderRecord={renderRecord}
                 renderBrowser={renderBrowser}
                 held={heldTabs}
@@ -8315,6 +8349,20 @@ export default function App(): React.JSX.Element {
                     />,
                     gitHostEl(),
                     'git-panel'
+                  )}
+                {/* A server project as the workspace root: its own Git view in the same place, the local panel kept mounted
+                    and hidden (the host's is-server class) so its selection and pages survive (remote workspace screens
+                    design §2.7) */}
+                {gitInstalled && gitMounted && workspaceServerRoot !== null && workspaceServerSource !== null &&
+                  createPortal(
+                    <ServerGitPanel
+                      root={workspaceServerRoot}
+                      source={workspaceServerSource}
+                      refreshKey={serverRefreshKey}
+                      onOpenDiff={(f) => openServerDiff(workspaceServerRoot, f)}
+                    />,
+                    gitHostEl(),
+                    'server-git-panel'
                   )}
                 {/* The shell views live here for the same reason; each shell lasts as long as its tab. */}
                 {shellTabs.map((tab) =>

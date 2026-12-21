@@ -120,6 +120,8 @@ export function PaneGrid({
   renderEditor,
   serverFileTabs = [],
   renderServerFile = () => null,
+  serverDiffTabs = [],
+  renderServerDiff = () => null,
   renderRecord,
   renderBrowser,
   appTabInfo,
@@ -253,6 +255,10 @@ export function PaneGrid({
   /** A server file tab's body, drawn only while active, as a record's: its editor keeps its undo history in App's
    *  editor cache, keyed by the tab id. */
   renderServerFile?: (paneId: string, tabId: string, focused: boolean) => React.ReactNode
+  /** Every open server diff tab (remote workspace screens design §2.7): the file's name and path and its Runtime. */
+  serverDiffTabs?: ReadonlyArray<{ id: string; title: string; path: string; runtimeName: string }>
+  /** A server diff tab's body, kept mounted as a git diff tab's is; `visible` while it is the shown tab. */
+  renderServerDiff?: (paneId: string, tabId: string, visible: boolean) => React.ReactNode
   /** A record tab's body. Same split as renderEditor — App builds it, the grid only places it.
    *  It is handed the **tab id**, not the record id — which project's record it is is known by the
    *  tab record, and the tab id is the key that finds it. It does not take paneId because, unlike the
@@ -308,6 +314,7 @@ export function PaneGrid({
   const paneOfPlugin = new Map<string, PaneLeaf>()
   // Git diff tab id → its pane. Same as kube: the id names the diff, so the tree is the only list
   const paneOfGit = new Map<string, PaneLeaf>()
+  const paneOfServerDiff = new Map<string, PaneLeaf>()
   for (const l of paneLeaves)
     for (const tabId of l.tabIds) {
       const ref = parseTab(tabId)
@@ -317,6 +324,7 @@ export function PaneGrid({
       else if (ref?.kind === 'kube') paneOfKube.set(tabId, l)
       else if (ref?.kind === 'plugin') paneOfPlugin.set(tabId, l)
       else if (ref?.kind === 'git') paneOfGit.set(tabId, l)
+      else if (ref?.kind === 'rdiff') paneOfServerDiff.set(tabId, l)
     }
   // Session id → session info, file tab id → file tab. Used when a group's tab ids are turned into tabs
   const sessionOf = new Map(sessions.map((s) => [s.id, s]))
@@ -327,6 +335,7 @@ export function PaneGrid({
   const agentOf = new Map(agentTerminals.map((a) => [a.sessionId, a]))
   const fileTabOf = new Map(fileTabs.map((f) => [f.id, f]))
   const serverFileOf = new Map(serverFileTabs.map((f) => [f.id, f]))
+  const serverDiffOf = new Map(serverDiffTabs.map((f) => [f.id, f]))
   // Record tab id → that tab's record. Same shape as fileTabOf
   const recordTabOf = new Map(recordTabs.map((r) => [r.id, r]))
   // Browser tab id → that tab. Same shape as fileTabOf
@@ -797,6 +806,32 @@ export function PaneGrid({
       {/* Git diff slots (git panel design §6), the kube slots' rule: one per open git tab for the tab's whole life,
           display:none unless it is its pane's active tab, in tab-id order so a drag to another pane does not move its node.
           Not restored after a restart, so never held. */}
+      {/* A server change's diff: the git diff slot's rule, kept mounted and shown while active */}
+      {[...paneOfServerDiff.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
+        if (!serverDiffOf.has(tabId)) return null
+        const rect = rects.get(pane.id)
+        const visible = rect != null && pane.activeTabId === tabId
+        return (
+          <div
+            key={tabId}
+            className="terminal-slot"
+            style={
+              visible
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => onFocusPane(pane.id)}
+          >
+            {renderServerDiff(pane.id, tabId, visible && windowShown)}
+          </div>
+        )
+      })}
       {[...paneOfGit.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
         const target = parseGitDiffTab(tabId.slice('git:'.length))
         const blame = target ? null : parseGitBlameTab(tabId.slice('git:'.length))
@@ -1074,6 +1109,8 @@ export function PaneGrid({
                 agentSandboxed: isSandboxPartition(b.partition)
               }
             }
+            const sd = ref?.kind === 'rdiff' ? serverDiffOf.get(tabId) : undefined
+            if (sd) return { tabId, kind: 'git', title: sd.title, side: t('git.diff.side.working'), path: sd.path, server: sd.runtimeName }
             const sf = ref?.kind === 'rfile' ? serverFileOf.get(tabId) : undefined
             if (sf)
               return { tabId, kind: 'file', path: sf.serverPath, title: sf.title, hint: null, dirty: sf.dirty, server: sf.runtimeName }

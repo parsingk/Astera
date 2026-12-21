@@ -40,4 +40,8 @@ describe('WorkbenchTabs server file tab', () => {
   it('a local file tab has no chip', () => {
     expect(draw([{ tabId: 'file:/a.ts', kind: 'file', path: '/a.ts', title: 'a.ts', hint: null, dirty: false }])).not.toContain('tab-server')
   })
+  it("a server change's diff tab carries the Runtime chip too", () => {
+    const html = draw([{ tabId: 'rdiff:rt:p1:f1', kind: 'git', title: 'a.ts', side: 'work', path: 'src/a.ts', server: 'build-box' }])
+    expect(html).toMatch(/<span class="tab-server"[^>]*>build-box<\/span>/)
+  })
 })

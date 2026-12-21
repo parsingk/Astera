@@ -56,4 +56,11 @@ describe('App and server file tabs', () => {
     expect(app).toContain('openServerFile(workspaceServerRoot, rel, at)')
     expect(app).toContain('titlebarSearchTarget(currentProject !== null || workspaceServerRoot !== null)')
   })
+  it("puts the server Git view in the Git panel's place while a server project is the workspace root, and opens its diffs in tabs", () => {
+    expect(app).toMatch(/gitInstalled && gitMounted && workspaceServerRoot !== null && workspaceServerSource !== null &&\s*createPortal\(\s*<ServerGitPanel/)
+    expect(app).toContain("gitHostEl().classList.toggle('is-server', gitServerShown)")
+    expect(app).toContain('onOpenDiff={(f) => openServerDiff(workspaceServerRoot, f)}')
+    expect(between('const openServerDiff = ', '\n  }\n')).toContain('placeRemoteDiffTab(layoutRef.current, target')
+    expect(between('const closeWorkbenchTab = ', "if (ref.kind === 'record')")).toMatch(/ref\.kind === 'rdiff'\) \{\s*setServerDiffTabs/)
+  })
 })

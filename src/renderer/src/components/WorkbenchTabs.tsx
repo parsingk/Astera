@@ -191,6 +191,8 @@ export type WorkbenchTab =
       path: string
       /** A blame tab (design §10) rather than a diff: its own glyph. */
       blame?: true
+      /** A server change's diff (remote workspace screens design §2.7): its Runtime's name, drawn as a chip */
+      server?: string
     }
   | {
       tabId: string
@@ -543,6 +545,7 @@ ${tab.profileTooltip}`
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.hint || tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}
+          {tab.kind === 'git' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'file' && tab.dirty && (
             <span className="tab-dirty" title={t('explorer.tab.unsaved')} />
           )}
