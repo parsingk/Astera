@@ -127,8 +127,11 @@ export function sshOptions(o: { knownHostsFiles: string[]; connectTimeoutS: numb
 /** One word for a POSIX shell: single-quoted, so nothing in it ($(…), `…`, ;, |, a space) is read as shell. */
 export const quoteSh = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
 
+/** The program as one word: a leading `~/` is the home folder (quoted, a `~` is a name), the rest stays inert. */
+const programWord = (program: string): string => (program.startsWith('~/') ? `"$HOME"/${quoteSh(program.slice(2))}` : quoteSh(program))
+
 /** The line ssh hands the server's shell (design §1): the program and every argument quoted, never pasted. */
-export const remoteLine = (program: string, args: readonly string[]): string => [program, ...args].map(quoteSh).join(' ')
+export const remoteLine = (program: string, args: readonly string[]): string => [programWord(program), ...args.map(quoteSh)].join(' ')
 
 /** The stderr line that matched, as plain text only: Windows says the rest of some lines in the system's language. */
 const plain = (line: string): string => line.replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim()

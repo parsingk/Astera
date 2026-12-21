@@ -135,12 +135,14 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   }
   // The first answer read nothing back from a program that ran: the astera there is not Astera's command line (the
   // desktop app's deb puts its own on PATH), so the way on is the one for no astera at all.
-  if (!(version instanceof RemoteError) && envelopeOf(version) === null)
+  if (!(version instanceof RemoteError) && envelopeOf(version) === null) {
+    const said = version.stderr.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '')
     return failure(
       'RUNTIME_NOT_FOUND',
-      `The astera on ${destination} is not Astera's command line (it gave no answer Astera could read, exit ${version.code}): install the Host package there, or name its astera with --remote-command <path>`,
+      `The astera on ${destination} is not Astera's command line (exit ${version.code}${said !== undefined ? `: ${said.slice(0, 200)}` : ''}): install the Host package there or, where the app is installed, turn on its command line (Settings › CLI), and name it with --remote-command ~/.local/bin/astera`,
       { reason: 'not-installed' }
     )
+  }
   const v = answerOf(version, 'version', destination)
   if (isResult(v)) return v
   if (v.protocol !== CLI_PROTOCOL) {

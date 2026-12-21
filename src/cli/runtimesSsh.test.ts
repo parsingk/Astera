@@ -294,7 +294,11 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     const s = server({ notCli: true })
     const r = await add({ ssh: 'build-box' }, deps(s).d)
     expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_NOT_FOUND', details: { reason: 'not-installed' } } })
-    expect((r as { error: { message: string } }).error.message).toContain('--remote-command')
+    const message = (r as { error: { message: string } }).error.message
+    expect(message).toContain('--remote-command')
+    // Final review M4: what the server said, and the way on for a server with the app (docs: its own command line)
+    expect(message).toContain('Missing X server or $DISPLAY')
+    expect(message).toContain('Settings › CLI')
     expect(s.lines).toEqual([['version', '--json']])
   })
   it('another CLI protocol there is refused with the side to update', async () => {

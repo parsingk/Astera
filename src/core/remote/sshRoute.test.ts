@@ -59,6 +59,12 @@ describe('quoting a remote command for a POSIX shell (managed SSH design §1)', 
     expect(quoteSh('')).toBe(`''`)
     expect(quoteSh('`x` ; y | z & $HOME')).toBe("'`x` ; y | z & $HOME'")
   })
+  // Final review I2: the app's command line on Linux is ~/.local/bin/astera, and a quoted ~ is never the home folder.
+  it('a program under ~/ starts at the home folder, the rest still inert', () => {
+    expect(remoteLine('~/.local/bin/astera', ['version', '--json'])).toBe(`"$HOME"/'.local/bin/astera' 'version' '--json'`)
+    expect(remoteLine("~/it's $(x)", [])).toBe(`"$HOME"/'it'\\''s $(x)'`)
+    expect(remoteLine('~other/astera', [])).toBe(`'~other/astera'`)
+  })
   it('remoteLine quotes the program and every argument', () => {
     expect(remoteLine('/opt/my tools/astera', ['runtime', 'pair', '--name', "Jane's PC"])).toBe(
       `'/opt/my tools/astera' 'runtime' 'pair' '--name' 'Jane'\\''s PC'`

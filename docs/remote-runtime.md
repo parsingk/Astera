@@ -235,8 +235,11 @@ config says, as it does in your terminal. The destination's key is still checked
 ### Astera on the server
 
 Astera runs `astera` there. A command run over SSH gets a short PATH (on Ubuntu it does not include `~/.local/bin`), so
-when the server's shell does not find it (`RUNTIME_NOT_FOUND`, `not-installed`), give its full path with
-`--remote-command /home/<you>/.local/bin/astera`. It is kept for later connections. Both computers need Astera versions
+when the server's shell does not find it (`RUNTIME_NOT_FOUND`, `not-installed`), give its path with
+`--remote-command ~/.local/bin/astera` (a leading `~/` is the home folder there; any other path is taken as written).
+On a server with the Astera app, the `astera` on `PATH` is the app itself, which answers nothing over SSH and reads as
+`not-installed` too: turn on its command line there (Settings › CLI) and name that one. It is kept for later
+connections. Both computers need Astera versions
 that speak the same command line protocol: another is refused (`RUNTIME_PROTOCOL_MISMATCH`, `cli-protocol`), naming the
 side to update.
 
