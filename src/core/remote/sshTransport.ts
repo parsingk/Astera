@@ -1,0 +1,190 @@
+// The system OpenSSH as a transport (managed SSH design §1, §3, §4): `ssh -G` for what the person's config resolves to,
+// `ssh -W` whose stdio carries the pinned TLS link, and a command run on the server for pairing. Every failure is a
+// RemoteError with its §5 reason; nothing here prints or passes a secret.
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { Duplex } from 'node:stream'
+import { RemoteError } from './client'
+import type { SshTarget } from './link'
+import { classifySsh, parseSshG, remoteLine, SSH_REASON_CODE, sshOptions, sshProgram, type SshConfig, type SshReason } from './sshRoute'
+
+/** How ssh is found and started; a seam for the tests. */
+export interface SshRunner {
+  program(name: 'ssh' | 'ssh-keyscan'): string
+  spawn: typeof spawn
+}
+
+const programs = new Map<string, string>()
+export const defaultSshRunner: SshRunner = {
+  program: (name) => {
+    let p = programs.get(name)
+    if (p === undefined) programs.set(name, (p = sshProgram(process.platform, process.env, existsSync, name)))
+    return p
+  },
+  spawn
+}
+
+/** ssh's own TCP connect and banner wait, in seconds: within the link's own connect deadline. */
+export const SSH_CONNECT_TIMEOUT_S = 10
+/** How long `ssh -G` may take: it reads files only. */
+const SSH_G_MS = 10_000
+/** Kept of a child's stderr: ssh's lines are short, and only the first that matches is read. */
+const STDERR_CAP = 8 * 1024
+/** Kept of a remote command's stdout: the JSON of a `runtime status` with its checks. */
+const STDOUT_CAP = 4 * 1024 * 1024
+
+const sshError = (reason: SshReason, message: string): RemoteError => new RemoteError(SSH_REASON_CODE[reason], message, { reason })
+
+const missing = (program: string): RemoteError =>
+  sshError('ssh-missing', `OpenSSH (${program}) was not found on this computer; install the OpenSSH client to reach a Runtime over SSH`)
+
+/** The environment ssh runs in: its messages in English where the platform has a C locale, which classifySsh reads. */
+const sshEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LC_ALL: 'C', LANG: 'C' })
+
+type Ran = { code: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException; timedOut?: boolean }
+
+/** Runs one ssh to its end, stdin closed, both outputs kept up to their caps. */
+function runToEnd(r: SshRunner, name: 'ssh' | 'ssh-keyscan', argv: string[], timeoutMs: number): Promise<Ran> {
+  return new Promise((resolve) => {
+    const program = r.program(name)
+    const child = r.spawn(program, argv, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: sshEnv() })
+    let out = ''
+    let err = ''
+    let done = false
+    let timedOut = false
+    const finish = (v: Ran): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve(v)
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill()
+      finish({ code: null, stdout: out, stderr: err, timedOut: true })
+    }, timeoutMs)
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (d: string) => {
+      if (out.length < STDOUT_CAP) out += d
+    })
+    // latin1: every byte one character, so a line in another code page (Windows' own messages) cannot break the read
+    child.stderr?.setEncoding('latin1')
+    child.stderr?.on('data', (d: string) => {
+      if (err.length < STDERR_CAP) err += d
+    })
+    child.once('error', (e: NodeJS.ErrnoException) => finish({ code: null, stdout: out, stderr: err, error: e }))
+    child.once('close', (code: number | null) => finish({ code, stdout: out, stderr: err, ...(timedOut && { timedOut }) }))
+  })
+}
+
+/** What the person's ssh config resolves `destination` to (`ssh -G`), without connecting. */
+export async function sshConfigOf(r: SshRunner, destination: string): Promise<SshConfig | RemoteError> {
+  const ran = await runToEnd(r, 'ssh', ['-G', destination], SSH_G_MS)
+  if (ran.error?.code === 'ENOENT') return missing(r.program('ssh'))
+  if (ran.error) return sshError('ssh-network', `ssh could not be started: ${ran.error.message}`)
+  if (ran.timedOut) return new RemoteError('REMOTE_TIMEOUT', `ssh -G ${destination} did not finish within ${SSH_G_MS / 1000} s`)
+  if (ran.code !== 0) {
+    const line = ran.stderr.split(/\r?\n/).find((l) => l.trim() !== '') ?? ''
+    return sshError('ssh-network', `ssh could not read its configuration for ${destination}: ${line.replace(/[^\x20-\x7e]+/g, ' ').trim()}`)
+  }
+  return parseSshG(ran.stdout)
+}
+
+/** The options for `t`, with the person's known_hosts files and Astera's own. */
+async function optionsFor(r: SshRunner, t: SshTarget): Promise<string[] | RemoteError> {
+  const cfg = await sshConfigOf(r, t.destination)
+  if (cfg instanceof RemoteError) return cfg
+  return sshOptions({ knownHostsFiles: [...cfg.knownHostsFiles, t.knownHostsFile], connectTimeoutS: SSH_CONNECT_TIMEOUT_S })
+}
+
+/** `-W` takes an IPv6 address in brackets. */
+const forwardTo = (host: string, port: number): string => `${host.includes(':') ? `[${host}]` : host}:${port}`
+
+/**
+ * `ssh -W <host>:<port> <destination>` (design §4): resolves once ssh started, with its stdio as one stream. `ended` says
+ * why it ended: null for a clean end or one this side asked for, else the classified failure. `close` ends the child.
+ */
+export async function openSshForward(
+  r: SshRunner,
+  t: SshTarget,
+  to: { host: string; port: number }
+): Promise<{ stream: Duplex; close(): void; ended: Promise<RemoteError | null> }> {
+  const opts = await optionsFor(r, t)
+  if (opts instanceof RemoteError) throw opts
+  const program = r.program('ssh')
+  const child = r.spawn(program, [...opts, '-W', forwardTo(to.host, to.port), t.destination], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: sshEnv()
+  })
+  let stderr = ''
+  child.stderr?.setEncoding('latin1')
+  child.stderr?.on('data', (d: string) => {
+    if (stderr.length < STDERR_CAP) stderr += d
+  })
+  let asked = false
+  let gone = false
+  const ended = new Promise<RemoteError | null>((resolve) => {
+    child.once('error', (e: NodeJS.ErrnoException) => {
+      gone = true
+      resolve(e.code === 'ENOENT' ? missing(program) : sshError('ssh-network', `ssh failed: ${e.message}`))
+    })
+    child.once('close', (code: number | null) => {
+      gone = true
+      if (asked || code === 0) return resolve(null)
+      const c = classifySsh({ exitCode: code ?? 255, stderr, destination: t.destination })
+      resolve(c ? sshError(c.reason, c.message) : sshError('ssh-network', `the SSH connection to ${t.destination} ended`))
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', () => resolve())
+    child.once('error', () => void ended.then((e) => reject(e ?? missing(program))))
+  })
+  // Neither side's error is thrown at the process: a pipe that breaks is the link's end, which `ended` explains
+  child.stdin?.on('error', () => {})
+  child.stdout?.on('error', () => {})
+  // Node takes a { readable, writable } pair here; its types know only the web-stream pair
+  const stream = Duplex.from({ readable: child.stdout!, writable: child.stdin! } as unknown as Parameters<typeof Duplex.from>[0])
+  stream.on('error', () => {})
+  return {
+    stream,
+    ended,
+    close: () => {
+      asked = true
+      stream.destroy()
+      if (!gone) child.kill()
+    }
+  }
+}
+
+/**
+ * Runs `<program> <args>` on the server (design §1, §3): `t.remoteCommand` or `astera`, every word quoted. Its own exit
+ * and output come back as they are; ssh's failure, or a program the server's shell did not find, as a RemoteError.
+ */
+export async function runOverSsh(
+  r: SshRunner,
+  t: SshTarget,
+  args: readonly string[],
+  o: { timeoutMs: number }
+): Promise<{ code: number; stdout: string; stderr: string } | RemoteError> {
+  const opts = await optionsFor(r, t)
+  if (opts instanceof RemoteError) return opts
+  const ran = await runToEnd(r, 'ssh', [...opts, t.destination, remoteLine(t.remoteCommand ?? 'astera', args)], o.timeoutMs)
+  if (ran.error?.code === 'ENOENT') return missing(r.program('ssh'))
+  if (ran.error) return sshError('ssh-network', `ssh failed: ${ran.error.message}`)
+  if (ran.timedOut)
+    return new RemoteError('REMOTE_TIMEOUT', `${args.slice(0, 2).join(' ')} on ${t.destination} did not finish within ${Math.round(o.timeoutMs / 1000)} s`)
+  const code = ran.code ?? 255
+  const c = classifySsh({ exitCode: code, stderr: ran.stderr, destination: t.destination })
+  if (c) return sshError(c.reason, c.message)
+  return { code, stdout: ran.stdout, stderr: ran.stderr }
+}
+
+/** `ssh-keyscan -p <port> <hostname>`: the server's host keys as it offers them, stdout only. */
+export async function keyscan(r: SshRunner, hostname: string, port: number, timeoutMs: number): Promise<string | RemoteError> {
+  const ran = await runToEnd(r, 'ssh-keyscan', ['-T', String(Math.max(1, Math.round(timeoutMs / 1000))), '-p', String(port), '--', hostname], timeoutMs + 2000)
+  if (ran.error?.code === 'ENOENT') return missing(r.program('ssh-keyscan'))
+  if (ran.error) return sshError('ssh-network', `ssh-keyscan failed: ${ran.error.message}`)
+  if (ran.timedOut) return new RemoteError('REMOTE_TIMEOUT', `ssh-keyscan ${hostname} did not finish in time`)
+  return ran.stdout
+}

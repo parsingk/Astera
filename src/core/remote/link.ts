@@ -88,7 +88,8 @@ export const DEFAULT_IDLE_MS = 2 * 60_000
 
 /** Codes after which another try cannot help: the Runtime said who it is not, or that it does not know this
  *  controller, or speaks another protocol. */
-const FINAL = new Set(['RUNTIME_IDENTITY_CHANGED', 'RUNTIME_AUTH_FAILED', 'RUNTIME_PROTOCOL_MISMATCH'])
+// A server that refuses the SSH forward (managed SSH design §5) refuses it again: final, as a changed key is.
+const FINAL = new Set(['RUNTIME_IDENTITY_CHANGED', 'RUNTIME_AUTH_FAILED', 'RUNTIME_PROTOCOL_MISMATCH', 'RUNTIME_PERMISSION_DENIED'])
 
 const asRemoteError = (e: unknown, fallback: string): RemoteError => {
   if (e instanceof RemoteError) return e

@@ -30,7 +30,7 @@ export const REPORT_EVERY_MS = 5 * 60_000
  *  renderer's lists come over IPC, and main bounds what it is handed. */
 export const EXPECT_IDS_MAX = 2000
 
-type Refusal = { code: string; message: string; reason?: 'report-newer' }
+type Refusal = { code: string; message: string; reason?: string }
 
 /** The later of two ISO times, either of which may be absent. */
 const later = (x: string | null, y: string | null): string | null => (x === null ? y : y === null ? x : Date.parse(y) > Date.parse(x) ? y : x)

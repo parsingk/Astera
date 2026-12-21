@@ -381,3 +381,20 @@ describe('an SSH route on the target (managed SSH design §4)', () => {
     expect(seen).toEqual([{ host: '10.0.0.2', port: 47831, pin: 'F'.repeat(43), ssh }])
   })
 })
+
+describe('SSH failures in the link (managed SSH design §4)', () => {
+  it('a forward refused by the server is final, not retried', async () => {
+    const refused = new RemoteError('RUNTIME_PERMISSION_DENIED', 'build-box does not allow TCP forwarding', { reason: 'ssh-forwarding-refused' })
+    const rt = fakeRuntime({ connectFails: () => refused })
+    const { link } = fastLink(rt)
+    const r = await link.call('jobs-list', {})
+    expect(r).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED', reason: 'ssh-forwarding-refused' })
+    expect(rt.conns()).toBe(1)
+  })
+  it('a login refused over SSH is final too, and keeps its reason', async () => {
+    const rt = fakeRuntime({ connectFails: () => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }) })
+    const { link } = fastLink(rt)
+    expect(await link.call('jobs-list', {})).toMatchObject({ code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-auth' })
+    expect(rt.conns()).toBe(1)
+  })
+})

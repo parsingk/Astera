@@ -300,7 +300,8 @@ export type HostRead =
 
 export async function hostRead(link: HostLink, cmd: string, tool: string, args: Record<string, unknown>, request?: string): Promise<HostRead> {
   const r = await link.call(cmd, args, request)
-  if ('code' in r) return { ok: false, code: r.code, message: r.message }
+  // A link failure's reason (managed SSH design §5) reaches the error's details as a refusal body's does
+  if ('code' in r) return { ok: false, code: r.code, message: r.message, ...(r.details && { body: r.details }) }
   if (r.status < 200 || r.status >= 300)
     return { ok: false, code: bodyCodeOf(r.body) ?? codeForStatus(r.status), message: refusalMessage(r.status, r.body), body: r.body }
   return { ok: true, shaped: redactOutput(tool, redact(dropCheckOutput(shapeForTool(tool, publicFor(cmd, r.body))))), replayed: r.replayed === true }

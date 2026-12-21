@@ -10,7 +10,8 @@ import type { CliErrorCode } from '../../core/orchestration/cliOutput'
 
 /** A call that got no answer. The local link names the four codes below; a paired Runtime's link (remoteLink.ts) names
  *  the remote ones (remote runtime design §3.10). */
-export type LinkFailure = { code: CliErrorCode; message: string }
+/** `details.reason`: which case of the code (managed SSH design §5), as the CLI's envelope says it. */
+export type LinkFailure = { code: CliErrorCode; message: string; details?: { reason: string } }
 
 export interface HostLink {
   /** `opts.tool`: the call is made for an MCP `tools/call`, which the Host counts as the session using an Astera tool (the first-turn

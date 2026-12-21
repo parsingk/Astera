@@ -1,0 +1,192 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import { EventEmitter } from 'node:events'
+import net from 'node:net'
+import { PassThrough } from 'node:stream'
+import tls from 'node:tls'
+import { generateKeyPairSync } from 'node:crypto'
+import { buildCertificate, certificatePem, spkiSha256 } from './cert'
+import { connectRuntime, RemoteError } from './client'
+import { openSshForward, runOverSsh, sshConfigOf, type SshRunner } from './sshTransport'
+import type { SshTarget } from './link'
+
+const identity = (() => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  return {
+    key: privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+    cert: certificatePem(buildCertificate({ privateKey, publicKey, runtimeId: 'rt_ssh', san: '127.0.0.1', now: new Date() })),
+    pin: spkiSha256(publicKey)
+  }
+})()
+const HELLO = {
+  t: 'hello', runtimeId: 'rt_ssh', displayName: 'build-box', asteraVersion: '1.5.11', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b',
+  platform: 'linux', pathStyle: 'posix', permission: 'full-control', capabilities: []
+}
+const servers: tls.Server[] = []
+afterEach(async () => {
+  for (const s of servers.splice(0)) await new Promise((r) => s.close(r))
+})
+/** The Gateway as the server's loopback has it: a TLS server that answers the sign-in with a hello. */
+async function gateway(): Promise<number> {
+  const server = tls.createServer({ key: identity.key, cert: identity.cert, minVersion: 'TLSv1.3' }, (s) => {
+    s.on('error', () => {})
+    s.once('data', () => s.write(`${JSON.stringify(HELLO)}\n`))
+  })
+  servers.push(server)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  return (server.address() as { port: number }).port
+}
+
+/** A child process as spawn gives one: stdio streams, `spawn`, `close` and `kill`. */
+class FakeChild extends EventEmitter {
+  stdin = new PassThrough()
+  stdout = new PassThrough()
+  stderr = new PassThrough()
+  killed = false
+  exitCode: number | null = null
+  private done = false
+  kill(): boolean {
+    this.killed = true
+    this.finish(null)
+    return true
+  }
+  finish(code: number | null, stderr = ''): void {
+    if (this.done) return
+    this.done = true
+    if (stderr !== '') this.stderr.write(stderr)
+    this.exitCode = code
+    for (const s of [this.stdout, this.stderr]) if (!s.writableEnded) s.end()
+    setImmediate(() => {
+      this.emit('exit', code, code === null ? 'SIGTERM' : null)
+      this.emit('close', code, code === null ? 'SIGTERM' : null)
+    })
+  }
+}
+
+const G = 'user u\nhostname build-box\nport 22\nproxyjump none\nuserknownhostsfile /home/u/.ssh/known_hosts\n'
+const ssh: SshTarget = { destination: 'build-box', knownHostsFile: '/p/runtimes/ssh_known_hosts' }
+
+/** A runner whose `ssh -G` answers G and whose every other ssh is `run(child, argv)`. ENOENT when `missing`. */
+function runner(run: (c: FakeChild, argv: string[]) => void, o: { missing?: boolean } = {}) {
+  const calls: Array<{ cmd: string; argv: string[] }> = []
+  const children: FakeChild[] = []
+  const r: SshRunner = {
+    program: (name) => `/usr/bin/${name}`,
+    spawn: ((cmd: string, argv: string[]) => {
+      const c = new FakeChild()
+      calls.push({ cmd, argv })
+      children.push(c)
+      setImmediate(() => {
+        if (o.missing) return void c.emit('error', Object.assign(new Error(`spawn ${cmd} ENOENT`), { code: 'ENOENT' }))
+        c.emit('spawn')
+        if (argv.includes('-G')) {
+          c.stdout.write(G)
+          c.finish(0)
+        } else run(c, argv)
+      })
+      return c
+    }) as unknown as SshRunner['spawn']
+  }
+  return { r, calls, children }
+}
+/** Pipes a forward to the real Gateway, as `ssh -W` does. */
+const forwardTo = (port: number) => (c: FakeChild) => {
+  const sock = net.connect(port, '127.0.0.1')
+  sock.on('error', () => {})
+  sock.pipe(c.stdout)
+  c.stdin.pipe(sock)
+  sock.on('close', () => c.finish(0))
+  c.on('close', () => sock.destroy())
+}
+
+describe('ssh -W (managed SSH design §4)', () => {
+  it('the forward runs ssh with the options, -W and the destination last', async () => {
+    const h = runner((c) => c.finish(0))
+    const f = await openSshForward(h.r, ssh, { host: '127.0.0.1', port: 47831 })
+    f.close()
+    expect(h.calls[0]).toEqual({ cmd: '/usr/bin/ssh', argv: ['-G', 'build-box'] })
+    const argv = h.calls[1].argv
+    expect(argv.slice(-3)).toEqual(['-W', '127.0.0.1:47831', 'build-box'])
+    expect(argv).toContain('UserKnownHostsFile="/home/u/.ssh/known_hosts" "/p/runtimes/ssh_known_hosts"')
+    expect(argv).toContain('StrictHostKeyChecking=yes')
+    expect(argv).toContain('BatchMode=yes')
+  })
+  it('an IPv6 Gateway address is bracketed for -W', async () => {
+    const h = runner((c) => c.finish(0))
+    ;(await openSshForward(h.r, ssh, { host: '::1', port: 47831 })).close()
+    expect(h.calls[1].argv.slice(-3)).toEqual(['-W', '[::1]:47831', 'build-box'])
+  })
+  it("TLS runs over the child's stdio, pinned as a direct link is", async () => {
+    const port = await gateway()
+    const h = runner(forwardTo(port))
+    const link = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h.r })
+    await expect(link.auth('t', {})).resolves.toMatchObject({ runtimeId: 'rt_ssh' })
+    link.close()
+  })
+  it('a different key at the end of the forward is still refused by the pin', async () => {
+    const port = await gateway()
+    const h = runner(forwardTo(port))
+    await expect(connectRuntime({ host: '127.0.0.1', port: 47831, pin: 'X'.repeat(43), ssh, sshRunner: h.r })).rejects.toMatchObject({ code: 'RUNTIME_IDENTITY_CHANGED' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.children[1].killed || h.children[1].exitCode !== null).toBe(true)
+  })
+  it('an ssh that exits before TLS is the classified failure', async () => {
+    const h = runner((c) => c.finish(255, 'No ED25519 host key is known for build-box and you have requested strict checking.\r\nHost key verification failed.\r\n'))
+    const e = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h.r }).catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(RemoteError)
+    expect(e).toMatchObject({ code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-host-key-unknown' })
+    expect((e as Error).message).toContain('build-box')
+  })
+  it('no ssh on this computer is ssh-missing', async () => {
+    const h = runner(() => {}, { missing: true })
+    const e = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h.r }).catch((x: unknown) => x)
+    expect(e).toMatchObject({ code: 'RUNTIME_OFFLINE', reason: 'ssh-missing' })
+    expect((e as Error).message).toMatch(/OpenSSH/)
+  })
+  it('closing the link ends the ssh child, and a child that dies ends the link', async () => {
+    const port = await gateway()
+    const h = runner(forwardTo(port))
+    const link = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h.r })
+    link.close()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.children[1].killed || h.children[1].exitCode !== null).toBe(true)
+
+    const h2 = runner(forwardTo(port))
+    const link2 = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h2.r })
+    h2.children[1].finish(255, 'Timeout, server build-box not responding.\n')
+    await expect(link2.closed).resolves.toBeDefined()
+  })
+})
+
+describe('runOverSsh (managed SSH design §3)', () => {
+  it('runs the quoted line on the server and returns its output and exit', async () => {
+    const h = runner((c) => {
+      c.stdout.write('{"version":"1.5.11"}')
+      c.finish(0)
+    })
+    const r = await runOverSsh(h.r, { ...ssh, remoteCommand: '/opt/my tools/astera' }, ['version', '--json'], { timeoutMs: 5000 })
+    expect(r).toEqual({ code: 0, stdout: '{"version":"1.5.11"}', stderr: '' })
+    expect(h.calls[1].argv.slice(-2)).toEqual(['build-box', `'/opt/my tools/astera' 'version' '--json'`])
+    expect(h.calls[1].argv).not.toContain('-W')
+  })
+  it("the program's own failure comes back as its exit, and ssh's as a RemoteError", async () => {
+    const own = runner((c) => {
+      c.stdout.write('{"error":{"code":"FAILED"}}')
+      c.finish(1)
+    })
+    expect(await runOverSsh(own.r, ssh, ['runtime', 'status', '--json'], { timeoutMs: 5000 })).toMatchObject({ code: 1 })
+    const missing = runner((c) => c.finish(127, 'bash: line 1: astera: command not found\n'))
+    expect(await runOverSsh(missing.r, ssh, ['version'], { timeoutMs: 5000 })).toMatchObject({ code: 'RUNTIME_NOT_FOUND', reason: 'not-installed' })
+    const auth = runner((c) => c.finish(255, 'u@build-box: Permission denied (publickey).\n'))
+    expect(await runOverSsh(auth.r, ssh, ['version'], { timeoutMs: 5000 })).toMatchObject({ code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-auth' })
+  })
+  it('a run past its time is killed and answers REMOTE_TIMEOUT', async () => {
+    const h = runner(() => {})
+    const r = await runOverSsh(h.r, ssh, ['version'], { timeoutMs: 30 })
+    expect(r).toMatchObject({ code: 'REMOTE_TIMEOUT' })
+    expect(h.children[1].killed).toBe(true)
+  })
+  it('sshConfigOf reads ssh -G, and no ssh is ssh-missing', async () => {
+    expect(await sshConfigOf(runner(() => {}).r, 'build-box')).toMatchObject({ hostname: 'build-box', port: 22, proxyJump: null })
+    expect(await sshConfigOf(runner(() => {}, { missing: true }).r, 'build-box')).toMatchObject({ code: 'RUNTIME_OFFLINE', reason: 'ssh-missing' })
+  })
+})

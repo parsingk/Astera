@@ -475,3 +475,10 @@ describe('openMcpRuntimes and an SSH Runtime (managed SSH design §4)', () => {
     expect(opened.map((t) => t.ssh)).toEqual([{ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }])
   })
 })
+
+describe('an SSH failure through MCP (managed SSH design §5)', () => {
+  it('the answer keeps the reason', async () => {
+    const link = { call: async () => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }), close: () => {} } as unknown as RemoteLink
+    expect(await remoteHostLink(link).call('jobs-list', {})).toEqual({ code: 'RUNTIME_AUTH_FAILED', message: 'build-box refused the SSH login', details: { reason: 'ssh-auth' } })
+  })
+})

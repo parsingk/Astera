@@ -6,6 +6,7 @@ import { createLineReader } from '../../host/framing'
 import { connectPinned } from './pin'
 import { createReassembler, type ChunkFrame } from './chunks'
 import type { SshTarget } from './link'
+import { defaultSshRunner, openSshForward, type SshRunner } from './sshTransport'
 import { FRAME_CAP, parseHelloFrame, parsePairedFrame, parseSubscriptionFrame, type ClientInfo, type HelloFrame, type ServerFrame, type SubscriptionFrame } from './frames'
 
 export interface CallReply {
@@ -35,11 +36,14 @@ export class RemoteError extends Error {
   readonly lost: boolean
   /** The call was never written: its connection was already gone (review M1). A change sent again is a first attempt. */
   readonly unsent: boolean
-  constructor(code: string, message: string, o: { lost?: boolean; unsent?: boolean } = {}) {
+  /** Which case of the code it is (managed SSH design §5: `ssh-auth`, `ssh-host-key-changed`, …), for `details.reason`. */
+  readonly reason: string | undefined
+  constructor(code: string, message: string, o: { lost?: boolean; unsent?: boolean; reason?: string } = {}) {
     super(message)
     this.code = code
     this.lost = o.lost === true
     this.unsent = o.unsent === true
+    this.reason = o.reason
   }
 }
 
@@ -50,6 +54,33 @@ export const CONTROLLER_REASSEMBLY_MAX = 160 << 20
 /** The controller's heartbeat (design §3.1, N14): a ping every 15 s, and a link with nothing heard for 45 s is dropped. */
 export const HEARTBEAT = { everyMs: 15_000, silenceMs: 45_000 }
 
+/** How long TLS may wait for the ssh child to say why it ended before the TLS error is the answer. */
+const SSH_WHY_MS = 1000
+/** A forward that has not carried a TLS handshake in this long is ended: ssh's own timeouts cover the TCP connect and the
+ *  banner, and this keeps a child from outliving a link that gave up on it (the link's deadline is shorter). */
+const SSH_HANDSHAKE_CAP_MS = 60_000
+
+/** TLS over `ssh -W` (managed SSH design §4): the same pin; the child ends with the socket, and the socket with the child.
+ *  A TLS failure while ssh ended is ssh's failure, which says why (a host key, a login, a refused forward). */
+async function connectOverSsh(ssh: SshTarget, runner: SshRunner, host: string, port: number, pin: string): Promise<TLSSocket> {
+  const fwd = await openSshForward(runner, ssh, { host, port })
+  const cap = setTimeout(() => fwd.close(), SSH_HANDSHAKE_CAP_MS)
+  cap.unref?.()
+  let sock: TLSSocket
+  try {
+    sock = await connectPinned({ host, port, pin, socket: fwd.stream })
+  } catch (e) {
+    const why = await Promise.race([fwd.ended, new Promise<null>((r) => setTimeout(() => r(null), SSH_WHY_MS).unref?.())])
+    fwd.close()
+    throw why ?? e
+  } finally {
+    clearTimeout(cap)
+  }
+  sock.once('close', () => fwd.close())
+  void fwd.ended.then(() => sock.destroy())
+  return sock
+}
+
 export async function connectRuntime(o: {
   host: string
   port: number
@@ -57,11 +88,12 @@ export async function connectRuntime(o: {
   answerPings?: boolean
   /** Test seam; HEARTBEAT when left out. */
   heartbeat?: { everyMs: number; silenceMs: number }
-  /** Reach the Runtime through `ssh -W` (managed SSH design §4). */
+  /** Reach the Runtime through `ssh -W` (managed SSH design §4): `host` and `port` are then the Gateway's on the server. */
   ssh?: SshTarget
+  /** Test seam; the system OpenSSH when left out. */
+  sshRunner?: SshRunner
 }): Promise<RuntimeLink> {
-  if (o.ssh) throw new RemoteError('RUNTIME_OFFLINE', 'this build cannot reach a Runtime over SSH yet')
-  const sock: TLSSocket = await connectPinned({ host: o.host, port: o.port, pin: o.pin })
+  const sock: TLSSocket = o.ssh ? await connectOverSsh(o.ssh, o.sshRunner ?? defaultSshRunner, o.host, o.port, o.pin) : await connectPinned({ host: o.host, port: o.port, pin: o.pin })
   sock.setEncoding('utf8')
   const answerPings = o.answerPings ?? true
   const pending = new Map<string, { resolve(r: CallReply): void; reject(e: Error): void }>()

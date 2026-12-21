@@ -518,3 +518,26 @@ describe('an SSH Runtime in the runtimes commands (managed SSH design §4)', () 
     expect(targets.map((t) => t.ssh)).toEqual([{ ...ssh, knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }])
   })
 })
+
+describe('an SSH failure in runtimes get and ping (managed SSH design §5)', () => {
+  const failing = (): RemoteLink => ({
+    hello: () => null,
+    call: async () => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }),
+    subscribe: () => () => {},
+    close: () => {}
+  })
+  it('ping says what ssh said, with its reason', async () => {
+    await (await controllerRegistry(dir)).add(profile(), 'tok-a')
+    expect(await runRuntimesCommand('runtimes-ping', { id: 'rt_a' }, deps({ link: failing }).d)).toEqual({
+      ok: false,
+      error: { code: 'RUNTIME_AUTH_FAILED', message: 'build-box refused the SSH login', details: { runtime: 'rt_a', reason: 'ssh-auth' } }
+    })
+  })
+  it('get refuses with the reason', async () => {
+    await (await controllerRegistry(dir)).add(profile(), 'tok-a')
+    expect(await runRuntimesCommand('runtimes-get', { id: 'rt_a' }, deps({ link: failing, localExtensions: async () => [] }).d)).toMatchObject({
+      ok: false,
+      error: { code: 'RUNTIME_AUTH_FAILED', details: { runtime: 'rt_a', reason: 'ssh-auth' } }
+    })
+  })
+})

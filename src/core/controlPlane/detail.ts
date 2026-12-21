@@ -22,7 +22,7 @@ export function runtimeDetail(a: {
   local: readonly ReportExtension[] | null
   here: string
   answering: boolean | null
-  refusal?: { code: string; message: string; reason?: 'report-newer' }
+  refusal?: { code: string; message: string; reason?: string }
 }): RuntimeDetail {
   const p = a.profile
   const facts = p.facts ?? null

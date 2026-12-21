@@ -50,7 +50,7 @@ const refusalOf = (e: RemoteError, runtimeId: string, request: string | undefine
         code === 'RUNTIME_OUTCOME_UNKNOWN'
           ? `${e.message}. List the newest Jobs on this runtime before trying again.`
           : e.message,
-      details: { runtime: runtimeId, ...(lost && request !== undefined ? { requestId: request } : {}) }
+      details: { runtime: runtimeId, ...(lost && request !== undefined ? { requestId: request } : {}), ...(e.reason !== undefined && { reason: e.reason }) }
     }
   }
 }

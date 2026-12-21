@@ -323,3 +323,11 @@ describe('an SSH Runtime (managed SSH design §4)', () => {
     expect(h.targets[0].ssh).toEqual({ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') })
   })
 })
+
+describe('an SSH failure through --runtime (managed SSH design §5)', () => {
+  it('an SSH failure reaches the envelope with its reason', async () => {
+    const h = deps(() => new RemoteError('RUNTIME_AUTH_FAILED', 'build-box refused the SSH login', { reason: 'ssh-auth' }))
+    const r = await ask('jobs-list', {}, h.d)
+    expect(r).toMatchObject({ error: { code: 'RUNTIME_AUTH_FAILED', details: { runtime: 'rt_a', reason: 'ssh-auth' } } })
+  })
+})

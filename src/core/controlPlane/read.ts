@@ -9,11 +9,11 @@ import { parseControlPlaneReport, REPORT_CAPABILITY, type ControlPlaneReport } f
 
 /** `reason` says why a FAILED read failed where the app words it in its own language (no wire code of its own): a report
  *  newer than this build reads. */
-export type ReportRead = { ok: true; report: ControlPlaneReport } | { ok: false; code: string; message: string; reason?: 'report-newer' }
+export type ReportRead = { ok: true; report: ControlPlaneReport } | { ok: false; code: string; message: string; reason?: string }
 
 export async function readRuntimeReport(link: RemoteLink): Promise<ReportRead> {
   const r = await link.call('control-plane-report', {})
-  if (r instanceof RemoteError) return { ok: false, code: r.code, message: r.message }
+  if (r instanceof RemoteError) return { ok: false, code: r.code, message: r.message, ...(r.reason !== undefined && { reason: r.reason }) }
   if (r.status < 200 || r.status >= 300) {
     // The hello says what the Runtime offers (§5.1): one without the capability refused because it is older
     if (!(link.hello()?.capabilities ?? []).includes(REPORT_CAPABILITY))

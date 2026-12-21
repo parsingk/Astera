@@ -318,6 +318,9 @@ async function ping(args: Record<string, unknown>, d: RuntimesDeps): Promise<Res
   const body = await withLink(d, reg, p, async (link, reached) => {
     const r = await link.call('projects-list', {})
     const h = link.hello()
+    // An SSH failure says what ssh said, and which case it is (managed SSH design §5)
+    if (r instanceof RemoteError && r.reason !== undefined)
+      return failure(remoteCodeOf({ code: r.code }) ?? 'FAILED', r.message, { runtime: p.runtimeId, reason: r.reason })
     if (r instanceof RemoteError && Object.hasOwn(LINK_FAILURE_KEYS, r.code))
       // An error and a non-zero exit, as `get` ends with any refusal it does not answer from the snapshot (final review F9)
       return failure(r.code as CliError['code'], t('en', LINK_FAILURE_KEYS[r.code]))
