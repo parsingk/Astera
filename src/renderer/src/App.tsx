@@ -1337,7 +1337,9 @@ export default function App(): React.JSX.Element {
         t: (key, p) => serverFlowTRef.current(key, p),
         onSaved: () => setServerRefreshKey((n) => n + 1),
         // A file that took the server's text may name pictures that changed with it
-        onReloaded: (tab) => dropServerImages(rootOfServerTab(tab))
+        onReloaded: (tab) => {
+          if (isMarkdownPath(tab.rel)) dropServerImages(rootOfServerTab(tab))
+        }
       }),
     []
   )

@@ -115,7 +115,8 @@ describe('App and server file tabs', () => {
     expect(link).toContain('openServerFile(rootOfServerTab(f), rel)')
   })
   it("a server tab that took the server's text, closed, or whose project closed lets go of that project's pictures", () => {
-    expect(between('createServerFileFlow({', '\n    []\n')).toContain('onReloaded: (tab) => dropServerImages(rootOfServerTab(tab))')
+    // only a markdown tab's reload: an agent saving a .ts file must not make the README's pictures load again (final review m5)
+    expect(between('createServerFileFlow({', '\n    []\n')).toContain('onReloaded: (tab) => {\n          if (isMarkdownPath(tab.rel)) dropServerImages(rootOfServerTab(tab))')
     expect(between('const dropServerImages = ', '\n  }\n')).toContain('invalidateImagesWhere((k) => k.startsWith(serverImageKeyPrefix(root)))')
     const close = between('const closeServerFileTab = ', '\n  }\n')
     expect(close).toContain('dropServerImages(rootOfServerTab(tab))')

@@ -1,11 +1,12 @@
 // The remote file commands' file service (remote files design): every call checks the path on the real disk, against
 // the real path of the project, and a write lands only on the revision the caller read.
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { FILE_MAX_BYTES, LIST_MAX_ENTRIES, fileErrorRefusal, listFiles, openChecked, readFile, searchFiles, writeFile, type Refused } from './remoteFiles'
+import { FILE_MAX_BYTES, LIST_MAX_ENTRIES, fileErrorRefusal, listFiles, openChecked, readFile, readImage, searchFiles, writeFile, type Refused } from './remoteFiles'
 import { OUTSIDE_ROOT, TMP_TAKEN } from './atomicWrite'
 import { createFileIndex } from './fileIndex'
 
@@ -476,5 +477,35 @@ describe('openChecked', () => {
     const opened = await openChecked(path.join(root, 'a.txt'))
     expect(opened).not.toBeNull()
     await opened?.handle.close()
+  })
+})
+
+// Final review m7, m8: a picture costs the Host what it weighs, not the 5 MB cap, and only a regular file is read
+describe('readImage', () => {
+  it('a small picture is read without setting the 5 MB cap aside in memory', async () => {
+    const { root } = await mk()
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    await fs.writeFile(path.join(root, 'a.png'), bytes)
+    const alloc = vi.spyOn(Buffer, 'alloc')
+    try {
+      const r = ok(await readImage(root, 'a.png', person))
+      expect(r).toEqual({ mime: 'image/png', size: 4, base64: bytes.toString('base64') })
+      expect(Math.max(0, ...alloc.mock.calls.map((c) => Number(c[0])))).toBeLessThanOrEqual(64 * 1024)
+    } finally {
+      alloc.mockRestore()
+    }
+  })
+  it('a picture several reads long comes back whole', async () => {
+    const { root } = await mk()
+    const bytes = Buffer.alloc(200 * 1024 + 7, 7)
+    await fs.writeFile(path.join(root, 'b.png'), bytes)
+    const r = ok(await readImage(root, 'b.png', person))
+    expect(r.size).toBe(bytes.length)
+    expect(Buffer.from(r.base64, 'base64').equals(bytes)).toBe(true)
+  })
+  it.skipIf(process.platform === 'win32')('a pipe named like a picture is not read', async () => {
+    const { root } = await mk()
+    execFileSync('mkfifo', [path.join(root, 'p.png')])
+    expect(codeOf(await readImage(root, 'p.png', person))).toBe('NOT_A_FILE')
   })
 })

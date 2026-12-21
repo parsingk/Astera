@@ -332,7 +332,9 @@ async function readOnDisk(
 }
 
 /** One picture for the markdown preview (`files-image`): a picture type only, by the read rules, at most
- *  IMAGE_MAX_BYTES in one bounded read, so a link to a pipe or a device cannot grow it. */
+ *  IMAGE_MAX_BYTES. Read in chunks until the file ends, so a picture costs what it weighs rather than the cap (a README's
+ *  badges are asked for all at once, final review m7), a short read is read on, and one that grows past the cap while
+ *  read is refused. openChecked has made sure it is a regular file, never a pipe or a device. */
 async function readImageOnDisk(root: string, rel: string, o: { credentials: boolean }): Promise<{ mime: string; size: number; base64: string } | Refused> {
   const mime = imageMime(path.posix.extname(rel).slice(1))
   if (!mime) return refuse(400, 'UNSUPPORTED_TYPE', `${shown(rel)} is not a picture the preview shows`)
@@ -341,10 +343,19 @@ async function readImageOnDisk(root: string, rel: string, o: { credentials: bool
   const opened = await openChecked(real)
   if (!opened) return refuse(400, 'NOT_A_FILE', `${shown(rel)} is not a file`)
   try {
-    const buf = Buffer.alloc(IMAGE_MAX_BYTES + 1)
-    const { bytesRead } = await opened.handle.read(buf, 0, IMAGE_MAX_BYTES + 1, 0)
-    if (bytesRead > IMAGE_MAX_BYTES) return refuse(409, 'FILE_TOO_LARGE', `${shown(rel)} is larger than the preview shows (5 MB)`)
-    return { mime, size: bytesRead, base64: buf.subarray(0, bytesRead).toString('base64') }
+    const tooLarge = (): Refused => refuse(409, 'FILE_TOO_LARGE', `${shown(rel)} is larger than the preview shows (5 MB)`)
+    if ((await opened.handle.stat()).size > IMAGE_MAX_BYTES) return tooLarge()
+    const chunk = Buffer.alloc(64 * 1024)
+    const parts: Buffer[] = []
+    let size = 0
+    for (;;) {
+      const { bytesRead } = await opened.handle.read(chunk, 0, chunk.length, size)
+      if (bytesRead === 0) break
+      size += bytesRead
+      if (size > IMAGE_MAX_BYTES) return tooLarge()
+      parts.push(Buffer.from(chunk.subarray(0, bytesRead)))
+    }
+    return { mime, size, base64: Buffer.concat(parts, size).toString('base64') }
   } finally {
     await opened.handle.close()
   }
