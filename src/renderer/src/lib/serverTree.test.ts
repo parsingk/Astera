@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.4: the explorer on a server project, listed folder by folder.
 import { describe, expect, it } from 'vitest'
-import { changeMarks, emptyServerTree, foldersToRefresh, moveServerSelection, noteRel, rowsOf, toggled, withListing } from './serverTree'
+import { changeMarks, emptyServerTree, foldersToRefresh, moveServerSelection, noteRel, rowsOf, toggled, watchedDirs, withListing } from './serverTree'
 import type { ServerAnswer, ServerEntry } from './serverSource'
 
 const file = (name: string, over: Partial<ServerEntry> = {}): ServerEntry => ({ name, kind: 'file', mtime: 'm', ...over })
@@ -50,6 +50,27 @@ describe('serverTree', () => {
     ])
     expect(m.files).toEqual({ 'src/a.ts': 'M', 'src/deep/n.ts': 'A', 'gone.ts': 'D', 'src/new.ts': 'R' })
     expect(m.folders).toEqual({ src: 3, 'src/deep': 1 })
+  })
+})
+
+// Server file operations design: what the waiting watch is sent for the explorer
+describe('watchedDirs', () => {
+  it('watchedDirs lists the top and expanded folders with their stamps', () => {
+    let t = withListing(emptyServerTree(), '', { ok: true, value: { entries: [{ name: 'src', kind: 'dir', mtime: 'm' }], truncated: false, stamp: 'top' } })
+    t = toggled(t, 'src')
+    t = withListing(t, 'src', { ok: true, value: { entries: [], truncated: false, stamp: 'src1' } })
+    t = toggled(t, 'gone')
+    t = withListing(t, 'gone', { ok: false, failure: { status: 404, code: 'FOLDER_NOT_FOUND', message: '', offline: false } })
+    t = toggled(t, 'unread')
+    expect(watchedDirs(t)).toEqual([
+      { path: '', stamp: 'top' },
+      { path: 'src', stamp: 'src1' },
+      { path: 'gone', stamp: null },
+      { path: 'unread', stamp: null }
+    ])
+    // A listing whose answer the link lost keeps the stamp it had
+    t = withListing(t, 'src', { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: '', offline: true } })
+    expect(watchedDirs(t)[1]).toEqual({ path: 'src', stamp: 'src1' })
   })
 })
 

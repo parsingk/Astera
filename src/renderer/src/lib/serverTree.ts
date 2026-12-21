@@ -5,7 +5,8 @@ import type { ChangedFile } from '../../../core/git/changedFile'
 import { joinRel } from './serverPath'
 import type { ServerAnswer, ServerEntry, ServerFailure } from './serverSource'
 
-export type ServerDir = { entries?: ServerEntry[]; truncated?: boolean; error?: ServerFailure }
+/** `stamp`: the listing's fingerprint, what the waiting watch compares (server file operations design). */
+export type ServerDir = { entries?: ServerEntry[]; truncated?: boolean; error?: ServerFailure; stamp?: string }
 export type ServerTree = { dirs: Readonly<Record<string, ServerDir>>; expanded: ReadonlySet<string> }
 /** A row of the tree: a file, a folder, or one muted note under a folder that could not be listed or was cut (review
  *  M10), its rel noteRel(folder), never selected. */
@@ -25,10 +26,10 @@ export type ChangeLetter = 'A' | 'M' | 'D' | 'R'
 export const emptyServerTree = (): ServerTree => ({ dirs: {}, expanded: new Set() })
 
 /** The tree with one folder's answer: its entries, or on a failure the reason, keeping the entries an offline one leaves. */
-export function withListing(t: ServerTree, dir: string, a: ServerAnswer<{ entries: ServerEntry[]; truncated: boolean }>): ServerTree {
+export function withListing(t: ServerTree, dir: string, a: ServerAnswer<{ entries: ServerEntry[]; truncated: boolean; stamp?: string }>): ServerTree {
   const prev = t.dirs[dir]
   const next: ServerDir = a.ok
-    ? { entries: a.value.entries, truncated: a.value.truncated }
+    ? { entries: a.value.entries, truncated: a.value.truncated, ...(a.value.stamp !== undefined ? { stamp: a.value.stamp } : {}) }
     : a.failure.offline
       ? { ...prev, error: a.failure }
       : { error: a.failure }
@@ -119,6 +120,12 @@ export function moveServerSelection(
 
 /** The folders a refresh lists again: the top and every open one. */
 export const foldersToRefresh = (t: ServerTree): string[] => ['', ...[...t.expanded].filter((d) => d !== '')]
+
+/** The folders the waiting watch is sent: the top and each opened folder, with the stamp of its last listing. A folder
+ *  not listed yet, or one whose listing was refused, is sent as missing (null): the server answers at once if it is
+ *  there, and the explorer lists it. */
+export const watchedDirs = (t: ServerTree): Array<{ path: string; stamp: string | null }> =>
+  foldersToRefresh(t).map((path) => ({ path, stamp: t.dirs[path]?.stamp ?? null }))
 
 const LETTER: Record<ChangedFile['status'], ChangeLetter> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' }
 

@@ -25,6 +25,7 @@ import { ExplorerFolderPicker, type ExplorerPicker, type PickerRequest } from '.
 import { useI18n } from '../i18n/I18nProvider'
 import { pollWhileVisible } from '../lib/visiblePoll'
 import { popServerUndo, pushServerUndo, rebaseRel, serverMenuItems, undoServerOp, validateServerName, type ServerUndo } from '../lib/serverOps'
+import { setWatchedDirs, subscribeWatch, watchActive, watchKeyOf } from '../lib/serverWatch'
 import { useServerLink } from '../lib/serverLinks'
 import type { ServerChanges, ServerSource } from '../lib/serverSource'
 import {
@@ -34,6 +35,7 @@ import {
   moveServerSelection,
   rowsOf,
   toggled,
+  watchedDirs,
   withListing,
   type ServerKey,
   type ServerRow,
@@ -42,8 +44,11 @@ import {
 import { revealScrollTop, ROW_H } from './explorerRows'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
-/** How often the open folders are read again while the window has focus and the link is up. */
+/** How often the open folders are read again while the window has focus and the link is up, and no waiting watch runs. */
 export const SERVER_TREE_POLL_MS = 10_000
+/** The changes' letters are read again at most this often for the watch's answers (a log written without pause would
+ *  otherwise run git every 1.5 s). */
+export const CHANGES_EVERY_MS = 5_000
 
 const MARK_CLASS = { A: 'git-new', M: 'git-modified', D: 'git-deleted', R: 'git-modified' } as const
 
@@ -222,13 +227,46 @@ export function ServerExplorer({
     // The root and the refresh key are the whole reason to read
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootKey, refreshKey])
+  // The waiting watch (server file operations design): the folders shown are what the App's loop sends; the folders an
+  // answer names are read again, and the changes' letters at most every CHANGES_EVERY_MS
+  const watchKey = watchKeyOf(root)
+  useEffect(() => {
+    setWatchedDirs(watchKey, watchedDirs(tree))
+  }, [tree, watchKey])
+  useEffect(() => () => setWatchedDirs(watchKey, []), [watchKey])
+  const lastChanges = useRef(0)
+  const changesTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    const changesSoon = (): void => {
+      if (changesTimer.current !== null) return
+      const wait = lastChanges.current + CHANGES_EVERY_MS - Date.now()
+      const read = (): void => {
+        changesTimer.current = null
+        lastChanges.current = Date.now()
+        void readChanges()
+      }
+      if (wait <= 0) read()
+      else changesTimer.current = setTimeout(read, wait)
+    }
+    const off = subscribeWatch(watchKey, (dirs) => {
+      const shown = new Set(foldersToRefresh(treeRef.current))
+      for (const d of dirs) if (shown.has(d)) void listDir(d)
+      changesSoon()
+    })
+    return () => {
+      off()
+      if (changesTimer.current !== null) clearTimeout(changesTimer.current)
+      changesTimer.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watchKey])
   useEffect(() => {
     const onFocus = (): void => void refresh()
     window.addEventListener('focus', onFocus)
     // Not at once: the root's own effect has just read its top and changes
     const stop = pollWhileVisible(
       () => {
-        if (document.hasFocus() && !linkRef.current.down) void refresh()
+        if (document.hasFocus() && !linkRef.current.down && !watchActive(watchKey)) void refresh()
       },
       SERVER_TREE_POLL_MS,
       document,

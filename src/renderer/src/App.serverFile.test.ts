@@ -24,6 +24,20 @@ describe('App and server file tabs', () => {
     expect(body).toMatch(/for \(const id of serverFlow\.tabsUnder\(root, rel\)\) await closeServerFileTab\(id\)/)
     expect(app).toContain('onDeleted={(rel) => void handleServerDeleted(explorerServerRoot, rel)}')
   })
+  it('runs one waiting watch per server project shown or open, on a Runtime that serves it', () => {
+    const body = between('const watchRoots = ', '\n  }, [')
+    expect(body).toContain('serverCaps(')
+    expect(body).toContain('.watch')
+    const loop = between('createWatchLoop({', '\n      })')
+    expect(loop).toContain('targets: () => ({ dirs: watchedDirsOf(key), files: watchFiles(')
+    expect(loop).toContain('onActive: (on) => setWatchActive(key, on)')
+    expect(loop).toMatch(/onChanged: \(c\) => \{\s*emitWatch\(key, c\.dirs\)/)
+    expect(loop).toMatch(/void serverFlow\.checkActive\(tab\.id\)/)
+  })
+  it("the active server tab's 10 s poll skips while its project's watch is active", () => {
+    const body = between('const activeServerTabId = ', '}, [activeServerTabId])')
+    expect(body).toMatch(/document\.hasFocus\(\) && !watchOf\(id\)/)
+  })
   it('a created server file opens in a tab', () => {
     expect(app).toContain('onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}')
   })
@@ -60,7 +74,7 @@ describe('App and server file tabs', () => {
   })
   it('App drives the server file flow: the link subscription calls onLinks, the polls call checkActive and readWaiting', () => {
     const poll = between('const activeServerTabId = ', '}, [activeServerTabId])')
-    expect(poll).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(document\.hasFocus\(\)\) void serverFlow\.checkActive\(id\)\s*\}, 10_000\)/)
+    expect(poll).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(document\.hasFocus\(\) && !watchOf\(id\)\) void serverFlow\.checkActive\(id\)\s*\}, 10_000\)/)
     expect(poll).toContain("window.addEventListener('focus', onFocus)")
     expect(app).toContain('const stopLinks = subscribeServerLinks(() => serverFlow.onLinks())')
     expect(app).toContain('const stopPoll = pollWhileVisible(() => serverFlow.readWaiting(), 10_000)')

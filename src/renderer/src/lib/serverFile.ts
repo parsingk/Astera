@@ -21,6 +21,9 @@ export type ServerBuffer = {
   loading: boolean
   error: string | null
   changedOnServer: boolean
+  /** While `changedOnServer`: the revision the read that marked it saw, null when the file was gone (server file
+   *  operations design: the waiting watch sends it, so a change already shown is not answered again). */
+  serverRevision?: string | null
 }
 export type Permission = 'read-only' | 'full-control'
 
@@ -197,18 +200,26 @@ export function onServerRevision(
 ): { buffer: ServerBuffer; action: 'ignore' | 'reload' | 'mark' } {
   if (!a.ok) {
     // Deleted on the server: the tab says so, and its save meets the conflict choice (afterWrite)
-    if (isGone(a.failure) && !b.changedOnServer) return { buffer: { ...b, changedOnServer: true }, action: 'mark' }
+    if (isGone(a.failure) && !(b.changedOnServer && b.serverRevision === null)) return { buffer: { ...b, changedOnServer: true, serverRevision: null }, action: 'mark' }
     return { buffer: b, action: 'ignore' }
   }
-  if (a.value.revision === b.revision) return { buffer: b, action: 'ignore' }
+  if (a.value.revision === b.revision) {
+    // Back at the text this tab read: nothing changed on the server any more, the unsaved text is only the person's
+    if (b.changedOnServer && b.serverRevision !== undefined) return { buffer: { ...b, changedOnServer: false, serverRevision: undefined }, action: 'mark' }
+    return { buffer: b, action: 'ignore' }
+  }
   if (b.content === b.savedContent) {
     // The new read's lock: a file now binary, not UTF-8 or past 1 MiB is read-only, as one opened so would be; the
     // link's own lock is the link's to lift
     const read = bufferOfRead(a.value, permission, o)
     const lock = b.lock === 'offline' ? b.lock : read.lock
-    return { buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, lock, changedOnServer: false }, action: 'reload' }
+    return {
+      buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, lock, changedOnServer: false, serverRevision: undefined },
+      action: 'reload'
+    }
   }
-  return { buffer: { ...b, changedOnServer: true }, action: 'mark' }
+  if (b.changedOnServer && b.serverRevision === a.value.revision) return { buffer: b, action: 'ignore' }
+  return { buffer: { ...b, changedOnServer: true, serverRevision: a.value.revision }, action: 'mark' }
 }
 
 /** A buffer as its Runtime's link moves: down locks one with no lock as `offline`, its text kept and nothing saved by

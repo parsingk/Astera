@@ -34,6 +34,7 @@ import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab }
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
+import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf, watchFiles, watchKeyOf } from './lib/serverWatch'
 import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
@@ -2938,8 +2939,13 @@ export default function App(): React.JSX.Element {
     const id = activeServerTabId
     const onFocus = (): void => void serverFlow.checkActive(id)
     window.addEventListener('focus', onFocus)
+    // While its project's waiting watch runs, the watch reads the tab when its file changes (server file operations)
+    const watchOf = (tabId: string): boolean => {
+      const tab = serverFlow.getState().tabs.find((x) => x.id === tabId)
+      return tab !== undefined && watchActive(watchKeyOf(tab))
+    }
     const stop = pollWhileVisible(() => {
-      if (document.hasFocus()) void serverFlow.checkActive(id)
+      if (document.hasFocus() && !watchOf(id)) void serverFlow.checkActive(id)
     }, 10_000)
     return () => {
       window.removeEventListener('focus', onFocus)
@@ -5775,6 +5781,41 @@ export default function App(): React.JSX.Element {
         : shownPluginView
           ? 'plugin'
           : 'sessions'
+  // Server file operations design: one waiting watch per server project the explorer shows or a tab is open in, on a
+  // Runtime whose hello says it serves the watch. Its answers read the folders they name again (the explorer hears
+  // them) and the tabs of the files they name (checkActive)
+  const watchIdBase = useRef(`w-${Math.random().toString(36).slice(2)}`)
+  const watchRoots = useMemo(() => {
+    const roots = new Map<string, RemoteRoot>()
+    if (sidebarPane === 'explorer' && explorerServerRoot) roots.set(watchKeyOf(explorerServerRoot), explorerServerRoot)
+    for (const tab of serverFileTabs) if (!roots.has(watchKeyOf(tab))) roots.set(watchKeyOf(tab), rootOfServerTab(tab))
+    return [...roots.values()].filter((r) => serverCaps(pairedRuntimes.find((p) => p.runtimeId === r.runtimeId)).watch)
+  }, [sidebarPane, explorerServerKey, serverFileTabs, pairedRuntimes])
+  const watchRootsKey = watchRoots.map((r) => JSON.stringify(r)).join('\n')
+  useEffect(() => {
+    const loops = watchRoots.map((root) => {
+      const key = watchKeyOf(root)
+      const source = serverSource(root)
+      return createWatchLoop({
+        id: `${watchIdBase.current}:${key}`,
+        watch: (a) => source.watch(a),
+        targets: () => ({ dirs: watchedDirsOf(key), files: watchFiles(serverFlow.getState().tabs.filter((x) => watchKeyOf(x) === key), serverFlow.getState().buffers) }),
+        onChanged: (c) => {
+          emitWatch(key, c.dirs)
+          for (const tab of serverFlow.getState().tabs) if (watchKeyOf(tab) === key && c.files.includes(tab.rel)) void serverFlow.checkActive(tab.id)
+        },
+        linkUp: () => !serverLinkOf(root.runtimeId).down,
+        onActive: (on) => setWatchActive(key, on),
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        now: () => Date.now()
+      })
+    })
+    return () => {
+      for (const l of loops) l.stop()
+    }
+    // Keyed on the roots' content: the array is made again whenever a tab or the paired list moves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watchRootsKey])
   /** 아래쪽 패널이 쓰는 경로. 프로젝트가 없으면 홈으로 떨어진다 — 셸을 직접 띄웠을 때와 같은 곳이고,
    *  그래야 탭이 하나도 없을 때도 터미널을 열 수 있다. 홈에서는 Run 탭이 없다(runAvailable):
    *  실행 구성은 프로젝트 단위이고, 홈의 파일 목록으로 시드를 감지하면 남의 홈 package.json 스크립트를

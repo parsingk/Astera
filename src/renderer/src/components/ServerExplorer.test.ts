@@ -119,6 +119,13 @@ describe('ServerExplorer', () => {
     expect(src).toMatch(/row\.kind === 'dir' \? t\('files\.delete\.confirmDirAll', \{ name: row\.name, undoHint \}\) : t\('files\.delete\.confirmOne', \{ name: row\.name, undoHint \}\)/)
     expect(src).toContain("snapshotSkipNotices(skipped, 'delete')")
   })
+  it('publishes its folders to the watch, reads again the ones an answer names, and polls only while no watch runs', () => {
+    const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+    expect(src).toContain('setWatchedDirs(watchKey, watchedDirs(tree))')
+    expect(src).toMatch(/subscribeWatch\(watchKey, \(dirs\) =>/)
+    expect(src).toMatch(/document\.hasFocus\(\) && !linkRef\.current\.down && !watchActive\(watchKey\)/)
+    expect(src).toContain('CHANGES_EVERY_MS = 5_000')
+  })
   it('Ctrl+Z pops this project\'s undo', () => {
     const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
     expect(src).toMatch(/\(ev\.ctrlKey \|\| ev\.metaKey\) && !ev\.shiftKey && !ev\.altKey && ev\.key\.toLowerCase\(\) === 'z'/)
