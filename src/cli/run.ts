@@ -1588,6 +1588,7 @@ export async function main(): Promise<void> {
       })
     const done = await runRuntimesCommand(parsed.cmd, args, {
       registry: () => controllerRegistry(profileDir),
+      profileDir,
       connect: (o) => connectRuntime(o),
       hostname: () => os.hostname(),
       now: () => new Date().toISOString(),

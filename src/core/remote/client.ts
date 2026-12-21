@@ -5,6 +5,7 @@ import type { TLSSocket } from 'node:tls'
 import { createLineReader } from '../../host/framing'
 import { connectPinned } from './pin'
 import { createReassembler, type ChunkFrame } from './chunks'
+import type { SshTarget } from './link'
 import { FRAME_CAP, parseHelloFrame, parsePairedFrame, parseSubscriptionFrame, type ClientInfo, type HelloFrame, type ServerFrame, type SubscriptionFrame } from './frames'
 
 export interface CallReply {
@@ -56,7 +57,10 @@ export async function connectRuntime(o: {
   answerPings?: boolean
   /** Test seam; HEARTBEAT when left out. */
   heartbeat?: { everyMs: number; silenceMs: number }
+  /** Reach the Runtime through `ssh -W` (managed SSH design §4). */
+  ssh?: SshTarget
 }): Promise<RuntimeLink> {
+  if (o.ssh) throw new RemoteError('RUNTIME_OFFLINE', 'this build cannot reach a Runtime over SSH yet')
   const sock: TLSSocket = await connectPinned({ host: o.host, port: o.port, pin: o.pin })
   sock.setEncoding('utf8')
   const answerPings = o.answerPings ?? true

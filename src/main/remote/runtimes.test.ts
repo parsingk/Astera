@@ -469,3 +469,13 @@ describe('report reads after review (ruling R16-1)', () => {
     expect(await r.expect('rt_a', many.slice(1), [])).toEqual({ ok: true, expected: ['skill-a'] })
   })
 })
+
+describe('createRemoteRuntimes and an SSH Runtime (managed SSH design §4)', () => {
+  it("opens an SSH profile's link with its route", async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } }, 'tok-s')
+    const o = opener()
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: o.open })
+    await r.client('rt_s')
+    expect(o.opened.map((t) => t.ssh)).toEqual([{ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }])
+  })
+})

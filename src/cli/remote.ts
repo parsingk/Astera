@@ -14,7 +14,7 @@
 // Arguments go as typed: a path names a folder on the Runtime, so nothing here resolves it against this machine.
 import { remoteFileCommand, remoteMutation, remoteTarget } from '../core/remote/targets'
 import { sandboxedRemoteFileRefusal, sandboxedRemoteRefusal } from './callerSandboxed'
-import { openRemoteLink, type RemoteLink, type RemoteTarget } from '../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../core/remote/link'
 import { RemoteError } from '../core/remote/client'
 import { bodyCodeOf, codeForStatus, messageFrom, refusalDetailsOf, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
 import { factsNoter, seenRecorder, type RuntimeRegistry } from '../core/runtimes/registry'
@@ -103,7 +103,7 @@ export async function answerRemote(a: {
   const token = await registry.token(found.runtimeId)
   if (token === null)
     return { error: { code: 'RUNTIME_NOT_FOUND', message: `${found.name} has no token on this machine; pair it again with \`astera runtimes add\`` } }
-  const target: RemoteTarget = { runtimeId: found.runtimeId, address: found.address, port: found.port, fingerprint: found.fingerprint, token }
+  const target: RemoteTarget = targetOf(found, token, a.profileDir)
   /** The Runtime answered (design §4.5, Phase 3 minor): kept at most once a minute, and never at the cost of the answer. */
   const reached = seenRecorder(registry, found.runtimeId, found.lastSeenAt)
   /** The sign-in hello's facts (remote governance design §4.1), every write waited for before this command returns:

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { openRemoteLink, RECONNECT_STEPS_MS, type RemoteTarget } from './link'
+import path from 'node:path'
+import { openRemoteLink, RECONNECT_STEPS_MS, sshKnownHostsFile, targetOf, type RemoteTarget } from './link'
+import type { RuntimeProfile } from '../runtimes/registry'
 import { RemoteError, type CallReply, type RuntimeLink } from './client'
 import type { HelloFrame } from './frames'
 
@@ -338,5 +340,44 @@ describe('openRemoteLink (remote runtime design §2.8, §3.9)', () => {
     const { link } = fastLink(rt)
     expect(await link.call('jobs-run', { id: 'job_1' }, { request: 'req-13' })).toEqual({ status: 200, body: { id: 'job_1' } })
     expect(rt.sent.map((x) => x.o)).toEqual([{ request: 'req-13' }, { request: 'req-13' }])
+  })
+})
+
+describe('an SSH route on the target (managed SSH design §4)', () => {
+  const profile = (over: Partial<RuntimeProfile> = {}): RuntimeProfile => ({
+    runtimeId: 'rt_a', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: 'F'.repeat(43),
+    permission: 'full-control', createdAt: 'T', lastSeenAt: null, ...over
+  })
+  it("targetOf carries the route and Astera's known_hosts file", () => {
+    const t = targetOf(profile({ ssh: { destination: 'build-box', remoteCommand: '/opt/a', hostKey: 'SHA256:k' } }), 'tok', '/p')
+    expect(t).toEqual({
+      runtimeId: 'rt_a', address: '127.0.0.1', port: 47831, fingerprint: 'F'.repeat(43), token: 'tok',
+      ssh: { destination: 'build-box', remoteCommand: '/opt/a', hostKey: 'SHA256:k', knownHostsFile: path.join('/p', 'runtimes', 'ssh_known_hosts') }
+    })
+    expect(sshKnownHostsFile('/p')).toBe(path.join('/p', 'runtimes', 'ssh_known_hosts'))
+  })
+  it('targetOf leaves a direct profile without a route, and keeps an unreadable route as null', () => {
+    expect('ssh' in targetOf(profile(), 'tok', '/p')).toBe(false)
+    expect(targetOf(profile({ ssh: null }), 'tok', '/p').ssh).toBeNull()
+  })
+  it('a target whose route is null is refused without dialling', async () => {
+    const rt = fakeRuntime({})
+    const { link } = fastLink(rt, { target: { ...target, ssh: null } })
+    const r = await link.call('jobs-list', {})
+    expect(r).toBeInstanceOf(RemoteError)
+    expect((r as RemoteError).code).toBe('RUNTIME_NOT_FOUND')
+    expect((r as RemoteError).message).toContain('pair it again')
+    expect(rt.conns()).toBe(0)
+  })
+  it('a target with a route passes it to connect', async () => {
+    const seen: unknown[] = []
+    const rt = fakeRuntime({})
+    const ssh = { destination: 'build-box', knownHostsFile: '/p/runtimes/ssh_known_hosts' }
+    const { link } = fastLink(rt, {
+      target: { ...target, ssh },
+      connect: ((o: unknown) => (seen.push(o), rt.connect())) as never
+    })
+    expect(await link.call('jobs-list', {})).toEqual({ status: 200, body: { ok: true } })
+    expect(seen).toEqual([{ host: '10.0.0.2', port: 47831, pin: 'F'.repeat(43), ssh }])
   })
 })

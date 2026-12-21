@@ -7,7 +7,7 @@
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { RemoteError } from '../../core/remote/client'
-import { openRemoteLink, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
 import { remoteMutation } from '../../core/remote/targets'
 import { mcpNoSessionRefusal, sandboxedRemoteRefusal } from '../callerSandboxed'
 import { remoteCodeOf } from '../../core/orchestration/cliOutput'
@@ -105,14 +105,15 @@ export function openMcpRuntimes(a: {
       if (held && stamp !== null && held.stamp === stamp) return held.link
       const token = await r.token(found.runtimeId)
       if (token === null) return { code: 'RUNTIME_NOT_FOUND', message: `${found.name} has no token on this machine; pair it again with \`astera runtimes add\`` }
-      const pairing = `${found.address}:${found.port}:${found.fingerprint}:${createHash('sha256').update(token).digest('hex')}`
+      // The route is part of the pairing: a Runtime paired again over SSH gets a new link (managed SSH design §4).
+      const pairing = `${found.address}:${found.port}:${found.fingerprint}:${createHash('sha256').update(token).digest('hex')}:${JSON.stringify(found.ssh ?? null)}`
       const kept = links.get(found.runtimeId)
       if (kept?.pairing === pairing) {
         kept.stamp = stamp
         return kept.link
       }
       kept?.link.close()
-      const target: RemoteTarget = { runtimeId: found.runtimeId, address: found.address, port: found.port, fingerprint: found.fingerprint, token }
+      const target: RemoteTarget = targetOf(found, token, a.profileDir)
       const c = a.client()
       // What this server reaches is reached, and who the Runtime says it is kept (remote governance design §4.1, §4.2).
       const note = factsNoter(r, found.runtimeId, found.facts)

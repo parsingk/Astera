@@ -337,3 +337,30 @@ describe('facts, snapshot and expected list per Runtime', () => {
     expect(calls).toHaveLength(2)
   })
 })
+
+describe('an SSH route in the profile (managed SSH design §3 step 6)', () => {
+  it('a profile keeps its SSH route through a write and a read', async () => {
+    const r = await openRuntimeRegistry(store())
+    const ssh = { destination: 'build-box', remoteCommand: '/opt/x/astera', hostKey: 'SHA256:abc' }
+    await r.add({ ...p('rt_a'), address: '127.0.0.1', ssh }, 'tok')
+    const [got] = await r.list()
+    expect(got.ssh).toEqual(ssh)
+    expect(got.address).toBe('127.0.0.1')
+  })
+  it('a direct profile has no ssh key at all', async () => {
+    const r = await openRuntimeRegistry(store())
+    await r.add(p('rt_a'), 'tok')
+    expect('ssh' in (await r.list())[0]).toBe(false)
+  })
+  it("an ssh part that does not read is kept as null, not dropped, so the profile is never dialled directly", async () => {
+    const s = store()
+    const r = await openRuntimeRegistry(s)
+    await r.add(p('rt_a'), 'tok')
+    await s.withLock((tx) => tx.write('runtimes.json', JSON.stringify({ runtimes: [{ ...p('rt_a'), ssh: { destination: 7 } }] })))
+    const [got] = await r.list()
+    expect(got.ssh).toBeNull()
+    expect(got.runtimeId).toBe('rt_a')
+    await s.withLock((tx) => tx.write('runtimes.json', JSON.stringify({ runtimes: [{ ...p('rt_a'), ssh: { destination: 'h', hostKey: 3 } }] })))
+    expect((await r.list())[0].ssh).toBeNull()
+  })
+})

@@ -10,6 +10,29 @@ import { parseControlPlaneReport, type RuntimeFacts, type RuntimeSnapshot } from
 // Declared beside the report, which the renderer may import (RuntimeDetail in core/types.ts carries both).
 export type { RuntimeFacts, RuntimeSnapshot } from '../controlPlane/report'
 
+/** How this computer reaches the Runtime over SSH (managed SSH design §3 step 6): `ssh -W` to the profile's address and
+ *  port, which are the Gateway's as the server sees them. */
+export interface SshRoute {
+  /** What `ssh` takes: an alias from ~/.ssh/config, `user@host` or `ssh://user@host:port`. */
+  destination: string
+  /** The program run on the server instead of `astera` (`--remote-command`). */
+  remoteCommand?: string
+  /** The host key fingerprint (`SHA256:…`) the person confirmed, when Astera pinned one. */
+  hostKey?: string
+}
+
+export const isSshRoute = (v: unknown): v is SshRoute => {
+  const r = v as Partial<SshRoute> | null
+  return (
+    typeof r === 'object' &&
+    r !== null &&
+    typeof r.destination === 'string' &&
+    r.destination !== '' &&
+    (r.remoteCommand === undefined || (typeof r.remoteCommand === 'string' && r.remoteCommand !== '')) &&
+    (r.hostKey === undefined || typeof r.hostKey === 'string')
+  )
+}
+
 export interface RuntimeProfile {
   runtimeId: string
   name: string
@@ -26,6 +49,9 @@ export interface RuntimeProfile {
   snapshot?: RuntimeSnapshot
   /** This computer's extension ids the person expects there (§6.1). */
   expected?: string[]
+  /** Reached over SSH (managed SSH design). Null: the file has an `ssh` part that does not read, and such a profile is
+   *  never dialled at its address, which is the server's own loopback. */
+  ssh?: SshRoute | null
 }
 
 export interface RuntimeRegistry {
@@ -143,12 +169,27 @@ const snapshotIn = (v: unknown): RuntimeSnapshot | null => {
   return 'error' in report ? null : { readAt: s.readAt, report }
 }
 
-/** A part that does not read reads as absent, with no migration and no write; the pairing itself is kept. */
+/** The route's own fields only, so a field this version does not know is not carried on by the next write. */
+const sshRouteOf = (r: SshRoute): SshRoute => ({
+  destination: r.destination,
+  ...(r.remoteCommand !== undefined && { remoteCommand: r.remoteCommand }),
+  ...(r.hostKey !== undefined && { hostKey: r.hostKey })
+})
+
+/** A part that does not read reads as absent, with no migration and no write; the pairing itself is kept. An `ssh` part
+ *  that does not read is the exception: it reads as null, since without it the profile would be dialled directly. */
 const profileIn = (r: RuntimeProfile): RuntimeProfile => {
-  const { facts, snapshot, expected, ...pairing } = r
+  const { facts, snapshot, expected, ssh, ...pairing } = r
   const f = factsIn(facts)
   const s = snapshotIn(snapshot)
-  return { ...pairing, ...(f && { facts: f }), ...(s && { snapshot: s }), ...(isStrings(expected) && { expected }) }
+  const route = ssh === undefined ? undefined : isSshRoute(ssh) ? sshRouteOf(ssh) : null
+  return {
+    ...pairing,
+    ...(f && { facts: f }),
+    ...(s && { snapshot: s }),
+    ...(isStrings(expected) && { expected }),
+    ...(route !== undefined && { ssh: route })
+  }
 }
 
 const readAll = async (tx: Pick<SecretTx, 'read'>): Promise<RuntimeProfile[]> => {

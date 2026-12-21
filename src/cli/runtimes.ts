@@ -13,7 +13,7 @@ import { factsNoter, openRuntimeRegistry, seenRecorder, SNAPSHOT_TOO_LARGE, type
 import { parsePairing } from '../core/remote/pairing'
 import { GATEWAY_PROTOCOL, type ClientInfo, type HelloFrame } from '../core/remote/frames'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
-import { openRemoteLink, type RemoteLink, type RemoteTarget } from '../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../core/remote/link'
 import { readRuntimeReport } from '../core/controlPlane/read'
 import { runtimeDetail } from '../core/controlPlane/detail'
 import { liveExpected } from '../core/controlPlane/compare'
@@ -25,6 +25,8 @@ import { LINK_FAILURE_KEYS } from '../core/remote/linkFailures'
 
 export interface RuntimesDeps {
   registry(): Promise<RuntimeRegistry>
+  /** This Astera profile's folder: an SSH profile's host keys are pinned in its `runtimes` folder (managed SSH design §2). */
+  profileDir: string
   /** A pinned TLS connection (core/remote/client.ts `connectRuntime`). */
   connect(o: { host: string; port: number; pin: string }): Promise<RuntimeLink>
   hostname(): string
@@ -130,7 +132,8 @@ const shown = (p: RuntimeProfile): Record<string, unknown> => ({
   fingerprint: p.fingerprint,
   permission: p.permission,
   createdAt: p.createdAt,
-  lastSeenAt: p.lastSeenAt
+  lastSeenAt: p.lastSeenAt,
+  ...(p.ssh !== undefined && { ssh: p.ssh })
 })
 
 /** What a pairing that was redeemed but not kept leaves on the Runtime, and how to clear it. */
@@ -249,7 +252,7 @@ async function withLink<T extends object>(
 ): Promise<T | Result> {
   const token = await reg.token(p.runtimeId)
   if (token === null) return failure('RUNTIME_NOT_FOUND', `${p.name} has no token on this machine; pair it again with \`astera runtimes add\``)
-  const target: RemoteTarget = { runtimeId: p.runtimeId, address: p.address, port: p.port, fingerprint: p.fingerprint, token }
+  const target: RemoteTarget = targetOf(p, token, d.profileDir)
   const note = factsNoter(reg, p.runtimeId, p.facts)
   let noted: Promise<void> = Promise.resolve()
   const onHello = (h: HelloFrame): void => {

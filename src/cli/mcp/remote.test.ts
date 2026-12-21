@@ -464,3 +464,14 @@ describe('remoteHostLink', () => {
     expect(await link.call('jobs-run', { id: 'j' })).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN' })
   })
 })
+
+describe('openMcpRuntimes and an SSH Runtime (managed SSH design §4)', () => {
+  it("opens an SSH profile's link with its route", async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } }, 'tok-s')
+    const opened: RemoteTarget[] = []
+    const fake = (): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+    const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake()) })
+    await r.linkFor('build-box')
+    expect(opened.map((t) => t.ssh)).toEqual([{ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }])
+  })
+})

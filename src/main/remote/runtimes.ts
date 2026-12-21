@@ -4,7 +4,7 @@
 // closes the old, as MCP's kept links do.
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { openRemoteLink, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
 import { factsNoter, registryStamp, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeRegistry } from '../../core/runtimes/registry'
 import type { HelloFrame } from '../../core/remote/frames'
 import os from 'node:os'
@@ -112,14 +112,15 @@ export function createRemoteRuntimes(a: {
     }
     const token = await r.token(found.runtimeId)
     if (token === null) return { code: 'RUNTIME_NOT_FOUND', message: `${found.name} has no token on this machine; pair it again` }
-    const pairing = `${found.address}:${found.port}:${found.fingerprint}:${createHash('sha256').update(token).digest('hex')}`
+    // The route is part of the pairing: a Runtime paired again over SSH gets a new link (managed SSH design §4).
+    const pairing = `${found.address}:${found.port}:${found.fingerprint}:${createHash('sha256').update(token).digest('hex')}:${JSON.stringify(found.ssh ?? null)}`
     const kept = clients.get(found.runtimeId)
     if (kept?.pairing === pairing) {
       kept.stamp = stamp
       return kept.client
     }
     kept?.client.close()
-    const target: RemoteTarget = { runtimeId: found.runtimeId, address: found.address, port: found.port, fingerprint: found.fingerprint, token }
+    const target: RemoteTarget = targetOf(found, token, a.profileDir)
     // Saved in the registry as the CLI and MCP save them (remote governance design §4.1, §4.2), so the findings and the
     // other surfaces see what the app reached.
     const note = factsNoter(r, found.runtimeId, found.facts)
@@ -273,6 +274,7 @@ export function createRemoteRuntimes(a: {
     add: async (pairing, name) => {
       const done = await runRuntimesCommand('runtimes-add', { pair: pairing, ...(name ? { name } : {}) }, {
         registry: reg,
+        profileDir: a.profileDir,
         connect: (o) => connectRuntime(o),
         hostname: () => os.hostname(),
         now: () => new Date().toISOString(),

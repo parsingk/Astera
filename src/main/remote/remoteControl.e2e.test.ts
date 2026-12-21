@@ -105,6 +105,7 @@ async function runtime() {
 const pair = async (pairingString: string, name?: string) =>
   runRuntimesCommand('runtimes-add', { pair: pairingString, ...(name ? { name } : {}) }, {
     registry: () => controllerRegistry(laptopDir),
+    profileDir: laptopDir,
     connect: (o) => connectRuntime(o),
     hostname: () => 'laptop',
     now: () => NOW,

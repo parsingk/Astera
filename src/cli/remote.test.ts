@@ -313,3 +313,13 @@ describe('the module graph', () => {
     expect(src.indexOf("remoteTarget(parsed.cmd) === 'no'")).toBeLessThan(branch)
   })
 })
+
+describe('an SSH Runtime (managed SSH design §4)', () => {
+  it("--runtime opens an SSH profile's link with its route", async () => {
+    await (await controllerRegistry(dir)).add({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } }, 'tok-s')
+    const h = deps()
+    await ask('jobs-list', {}, h.d, 'build-box')
+    expect(h.targets).toHaveLength(1)
+    expect(h.targets[0].ssh).toEqual({ destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') })
+  })
+})

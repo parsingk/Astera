@@ -52,6 +52,7 @@ function deps(over: Partial<RuntimesDeps> = {}) {
     hostname: () => 'laptop',
     now: () => NOW,
     version: '1.4.8',
+    profileDir: dir,
     ...over
   }
   return { d, seen, redeemed, clients }
@@ -494,5 +495,26 @@ describe('astera runtimes get, ping and expect (remote governance design §10.2,
       await runRuntimesCommand('runtimes-ping', { id: 'rt_a' }, getDeps(r, { agent }))
       expect(r.opened.map((o) => o.client)).toEqual([0, 1].map(() => ({ name: 'astera cli', version: '1.5.0', surface: 'cli', agent: said })))
     }
+  })
+})
+
+describe('an SSH Runtime in the runtimes commands (managed SSH design §4)', () => {
+  const ssh = { destination: 'build-box', remoteCommand: '/opt/a', hostKey: 'SHA256:k' }
+  it('list shows the SSH route of an SSH profile and none for a direct one', async () => {
+    const reg = await controllerRegistry(dir)
+    await reg.add(profile(), 'tok-a')
+    await reg.add(profile({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', ssh }), 'tok-s')
+    const listed = (await runRuntimesCommand('runtimes-list', {}, deps().d)) as { ok: true; body: Array<Record<string, unknown>> }
+    expect(listed.body.find((p) => p.runtimeId === 'rt_s')?.ssh).toEqual(ssh)
+    expect(listed.body.find((p) => p.runtimeId === 'rt_a')).not.toHaveProperty('ssh')
+  })
+  it("ping opens an SSH profile's link with its route", async () => {
+    await (await controllerRegistry(dir)).add(profile({ runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', ssh }), 'tok-s')
+    const targets: RemoteTarget[] = []
+    const link = (t: RemoteTarget): RemoteLink => (
+      targets.push(t), { hello: () => null, call: async () => new RemoteError('RUNTIME_OFFLINE', 'no'), subscribe: () => () => {}, close: () => {} }
+    )
+    await runRuntimesCommand('runtimes-ping', { id: 'build-box' }, deps({ link }).d)
+    expect(targets.map((t) => t.ssh)).toEqual([{ ...ssh, knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }])
   })
 })
