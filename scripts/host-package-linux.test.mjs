@@ -126,3 +126,37 @@ describe('host-package-smoke.sh (design §6)', () => {
     expect(sh).toContain('/opt/astera-host')
   })
 })
+
+describe('release.yml signs SHA256SUMS in a job of its own (design §3)', () => {
+  const { text, doc } = workflow('release.yml')
+  const sign = doc.jobs['sign-linux']
+
+  it('after the Linux build, holding only the built files: no checkout, no npm', () => {
+    expect(sign).toBeDefined()
+    expect([sign.needs].flat()).toContain('linux')
+    for (const s of sign.steps) {
+      expect(String(s.uses ?? '')).not.toMatch(/^actions\/checkout/)
+      expect(runOf(s)).not.toMatch(/\bnpm\b/)
+    }
+  })
+
+  it('reads the key and its passphrase from repository secrets, and checks the sums before it signs', () => {
+    const env = { ...(sign.env ?? {}), ...Object.assign({}, ...sign.steps.map((s) => s.env ?? {})) }
+    expect(Object.values(env)).toContain('${{ secrets.LINUX_GPG_PRIVATE_KEY }}')
+    expect(Object.values(env)).toContain('${{ secrets.LINUX_GPG_PASSPHRASE }}')
+    const script = sign.steps.map(runOf).join('\n')
+    expect(script.indexOf('sha256sum -c SHA256SUMS')).toBeGreaterThanOrEqual(0)
+    expect(script.indexOf('sha256sum -c SHA256SUMS')).toBeLessThan(script.indexOf('--detach-sign'))
+    expect(script).toContain('--passphrase-fd 0')
+    expect(script).toContain('gpg --batch --verify SHA256SUMS.asc SHA256SUMS')
+  })
+
+  it('without the key it says it skipped; publish waits for it; no other job reads the key', () => {
+    expect(sign.steps.map(runOf).join('\n')).toContain('Linux signing skipped')
+    expect([doc.jobs.publish.needs].flat()).toContain('sign-linux')
+    for (const [name, job] of Object.entries(doc.jobs)) {
+      if (name !== 'sign-linux') expect(JSON.stringify(job)).not.toContain('LINUX_GPG')
+    }
+    expect(text.split('LINUX_GPG_PRIVATE_KEY').length).toBeGreaterThan(1)
+  })
+})

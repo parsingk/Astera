@@ -416,18 +416,65 @@ jobs:
   # runs only on a tag, so a job written inline here could not be tried before the release that
   # depends on it; linux-package.yml can be pushed and rehearsed, and this call runs that same file.
   # It also holds the reason the glibc floor is pinned by a container image rather than a runner
-  # label. There is no signing step for Linux — no counterpart to SignPath or a Developer ID exists
-  # for it, and that distribution channel does not expect one.
+  # label. The app's AppImage and deb are not signed — no counterpart to SignPath or a Developer ID
+  # exists for them, and that distribution channel does not expect one. The Host package's
+  # SHA256SUMS is, by sign-linux below.
   linux:
     needs: validate
     uses: ./.github/workflows/linux-package.yml
+
+  # The Linux Host package's SHA256SUMS, signed (docs/superpowers/specs/2026-12-21-headless-host-package-design.md §3).
+  # **A job that holds only the built files**: no checkout, no npm, so no dependency's install script runs where the key
+  # is, and linux-package.yml (which a branch rehearses) never sees it. Without LINUX_GPG_PRIVATE_KEY it says so and the
+  # release ships SHA256SUMS alone; with it, any failure fails the release, as Windows' and macOS's signing do.
+  # Repository secrets, as theirs are. The passphrase goes in on stdin, never on a command line.
+  sign-linux:
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the Linux build's artifact
+    env:
+      LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+      LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: linux
+
+      - name: Sign SHA256SUMS
+        run: |
+          set -euo pipefail
+          if [ -z "${LINUX_GPG_PRIVATE_KEY}" ]; then
+            echo "Linux signing skipped: LINUX_GPG_PRIVATE_KEY is not set; the release ships SHA256SUMS alone"
+            exit 0
+          fi
+          cd linux
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$LINUX_GPG_PRIVATE_KEY" | gpg --batch --import
+          # The sums are checked against the files before they are vouched for.
+          sha256sum -c SHA256SUMS
+          printf '%s' "$LINUX_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign SHA256SUMS
+          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+
+      - name: Upload the signature
+        if: env.LINUX_GPG_PRIVATE_KEY != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-signature
+          path: linux/SHA256SUMS.asc
+          if-no-files-found: error
+          retention-days: 1
 
   # The release is created as a draft and only made public once every asset is attached. That
   # ordering is the whole point: latest.yml / latest-mac.yml ARE the update feeds, so a half-built
   # release would advertise an installer that isn't there yet. policy.json rides along because the
   # app fetches it from releases/latest/download/policy.json.
   publish:
-    needs: [windows, macos, linux]
+    needs: [windows, macos, linux, sign-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write # creating the release and uploading its assets
