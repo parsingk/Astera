@@ -49,7 +49,7 @@ export const IMAGE_MAX_BYTES = 5 * 1024 * 1024
 /** The most entries one listing returns. */
 export const LIST_MAX_ENTRIES = 5000
 
-export type Refused = { refused: { status: 400 | 403 | 404 | 409; code: string; message: string; current?: string } }
+export type Refused = { refused: { status: 400 | 403 | 404 | 409 | 503; code: string; message: string; current?: string } }
 
 export interface ListEntry {
   name: string
