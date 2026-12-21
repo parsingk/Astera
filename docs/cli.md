@@ -948,7 +948,7 @@ astera settings get
 astera settings set    [--permission-mode <ask|skip>] [--job-continuity <on|off>]
 
 astera runtimes list
-astera runtimes add    [--pair <string>] [--address <host>] [--port <n>] [--code <code>] [--fingerprint <fp>] [--name <n>] [--replace]
+astera runtimes add    [--ssh <destination>] [--host-key <SHA256:…>] [--remote-command <path>] [--start] [--full-control] [--pair <string>] [--address <host>] [--port <n>] [--code <code>] [--fingerprint <fp>] [--name <n>] [--replace]
 astera runtimes remove --id <runtimeId|name>
 astera runtimes get    --id <runtimeId|name>
 astera runtimes ping   --id <runtimeId|name>

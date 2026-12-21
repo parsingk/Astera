@@ -913,3 +913,15 @@ describe('the waits name the blocked ending', () => {
     for (const k of ['runs-wait', 'jobs-wait'] as const) expect(USAGE[k].detail, k).toMatch(/its own screen for a person \(8/)
   })
 })
+
+// Managed SSH design §3: `runtimes add --ssh` and its four flags
+describe('cliUsage — runtimes add --ssh', () => {
+  it('takes --ssh with --host-key, --remote-command, --start and --full-control, and says it opens no port', () => {
+    expect(
+      unknownFlagError('runtimes-add', ['--ssh', 'build-box', '--host-key', 'SHA256:abc', '--remote-command', '/opt/a', '--start', '--full-control', '--name', 'x', '--replace'])
+    ).toBeNull()
+    expect(unknownFlagError('runtimes-add', ['--start=yes'])).toContain('takes no value')
+    expect(USAGE['runtimes-add'].detail).toContain('--ssh')
+    expect(USAGE['runtimes-add'].detail).toContain('no port')
+  })
+})

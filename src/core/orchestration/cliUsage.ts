@@ -273,17 +273,22 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [ID('<clientId>', 'the controller to unpair (from `runtime clients`)')]
   },
   'runtimes-add': {
-    summary: 'pair this machine with a Runtime, from the string `astera runtime pair` printed there',
+    summary: 'pair this machine with a Runtime: over SSH with --ssh, or from the string `astera runtime pair` printed there',
     detail:
-      'Checks the Runtime\'s key against the fingerprint before the code is sent, keeps the token in this profile and never prints it. The parts may be given one by one instead of --pair; the fingerprint is then required.',
+      'With --ssh, Astera runs the server\'s own astera over your SSH (your ~/.ssh/config and ssh-agent, keys only), fetches a pairing and redeems it, and every later connection goes through ssh -W: no port is opened on either computer\'s network, and no code is copied or printed. An unknown host key is refused with its fingerprints until you confirm one with --host-key; a changed one is refused. Without --ssh it checks the Runtime\'s key against the fingerprint before the code is sent, keeps the token in this profile and never prints it. The parts may be given one by one instead of --pair; the fingerprint is then required.',
     flags: [
+      { name: 'ssh', value: '<destination>', about: 'pair over SSH: an alias from ~/.ssh/config, user@host or ssh://user@host:port' },
+      { name: 'host-key', value: '<SHA256:…>', about: "with --ssh, confirm the server's SSH host key when this computer does not know it" },
+      { name: 'remote-command', value: '<path>', about: "with --ssh, the astera program on the server when it is not on SSH's PATH (kept for later connections)" },
+      { name: 'start', about: "with --ssh, turn Remote on there if it is off, listening on the server's own 127.0.0.1 only" },
+      { name: 'full-control', about: 'with --ssh, ask for full control (the default is read-only)' },
       { name: 'pair', value: '<string>', about: 'the astera-pair:v1: string; - reads it from stdin, off the command line other users can see' },
       { name: 'address', value: '<host>', about: 'the address to reach the Runtime at, over the one in the string' },
       { name: 'port', value: '<n>', about: 'its port, without --pair (default 47831)' },
       { name: 'code', value: '<code>', about: 'the one-time code, without --pair' },
       { name: 'fingerprint', value: '<fp>', about: 'the key fingerprint, without --pair' },
       { name: 'name', value: '<n>', about: 'what to call the Runtime here (default its own name)' },
-      { name: 'replace', about: 'take the place of a Runtime paired here under the same id with another key' }
+      { name: 'replace', about: 'take the place of a Runtime paired here under the same id with another key; with --ssh and --host-key, also a changed host key' }
     ]
   },
   'runtimes-list': { summary: 'the Runtimes this machine is paired with' },

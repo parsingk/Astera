@@ -1,0 +1,255 @@
+// `astera runtimes add --ssh <destination>` (managed SSH design §3): the server's own `astera` run over SSH for its
+// version, its Remote state and a pairing, then the existing redeem and sign-in through `ssh -W`. The pairing string is
+// read from the SSH output only: never printed, logged, put in an argument or in an error here.
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { RemoteError } from '../core/remote/client'
+import { sshKnownHostsFile, type SshTarget } from '../core/remote/link'
+import { parsePairing } from '../core/remote/pairing'
+import { destinationError, knownHostsLine, parseKeyscan, type ScannedKey, type SshConfig } from '../core/remote/sshRoute'
+import { defaultSshRunner, keyscan, runOverSsh, sshConfigOf, type SshRunner } from '../core/remote/sshTransport'
+import { CLI_ERROR_CODES, CLI_PROTOCOL, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
+import type { SshRoute } from '../core/runtimes/registry'
+import { boundedStep, codeOfError, completePairing, failure, messageOf, pairingName, PAIR_STEP_MS, reasonOf, type Result, type RuntimesDeps } from './runtimes'
+
+type Ran = { code: number; stdout: string; stderr: string }
+
+/** What `add --ssh` does over SSH; a seam for the tests. */
+export interface SshPairDeps {
+  /** `ssh -G`: what the person's config resolves the destination to. */
+  config(destination: string): Promise<SshConfig | RemoteError>
+  /** The server's program with these arguments (sshTransport.ts `runOverSsh`). */
+  run(t: SshTarget, args: readonly string[], o: { timeoutMs: number }): Promise<Ran | RemoteError>
+  /** The server's host keys, read with ssh-keyscan. */
+  scan(cfg: SshConfig, timeoutMs: number): Promise<ScannedKey[] | RemoteError>
+  /** Writes one confirmed key to Astera's own known_hosts. */
+  pin(file: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void>
+}
+
+export const sshPairDeps = (r: SshRunner = defaultSshRunner): SshPairDeps => ({
+  config: (destination) => sshConfigOf(r, destination),
+  run: (t, args, o) => runOverSsh(r, t, args, o),
+  scan: async (cfg, ms) => {
+    const out = await keyscan(r, cfg.hostname, cfg.port, ms)
+    return out instanceof RemoteError ? out : parseKeyscan(out)
+  },
+  pin: pinHostKey
+})
+
+/**
+ * Adds a confirmed key to Astera's known_hosts (design §2), never the person's: write-then-rename, mode 0600. `replace`
+ * first drops the lines for that host, which is how a changed key the person re-confirmed takes the old one's place.
+ */
+export async function pinHostKey(file: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  let text = ''
+  try {
+    text = await fs.readFile(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  const host = port === 22 ? hostname : `[${hostname}]:${port}`
+  const kept = text.split(/\r?\n/).filter((l) => l.trim() !== '' && !(o.replace && (l.trim().split(/\s+/)[0] ?? '').split(',').includes(host)))
+  if (!kept.includes(line)) kept.push(line)
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, `${kept.join('\n')}\n`, { mode: 0o600 })
+  await fs.rename(tmp, file)
+}
+
+/** The flags a pairing string carries, which `--ssh` fetches itself. */
+const PAIRING_FLAGS = ['pair', 'address', 'port', 'code', 'fingerprint'] as const
+
+const isLoopback = (a: string): boolean => a === 'localhost' || a === '::1' || /^127\./.test(a)
+/** Where `ssh -W` reaches the Gateway from the server: its loopback when it listens on every address. */
+const gatewayHost = (listen: string): string => (listen === '0.0.0.0' || listen === 'localhost' ? '127.0.0.1' : listen === '::' ? '::1' : listen)
+
+/** A RemoteError as this command's refusal, with its reason. */
+const refusal = (e: RemoteError): Result => failure(remoteCodeOf({ code: e.code }) ?? 'FAILED', e.message, reasonOf(e))
+
+/** The server's JSON answer (`{ ok, data }` or `{ ok: false, error }`), or null. The output is never quoted back: the
+ *  pairing step's carries the code. */
+function envelopeOf(r: Ran): { ok: true; data: Record<string, unknown> } | { ok: false; code: string; message: string } | null {
+  const lines = r.stdout.trim().split(/\r?\n/).reverse()
+  for (const text of [r.stdout.trim(), ...lines]) {
+    if (!text.startsWith('{')) continue
+    try {
+      const v = JSON.parse(text) as { ok?: unknown; data?: unknown; error?: { code?: unknown; message?: unknown } }
+      if (v.ok === true && typeof v.data === 'object' && v.data !== null) return { ok: true, data: v.data as Record<string, unknown> }
+      if (v.ok === false && typeof v.error?.code === 'string') return { ok: false, code: v.error.code, message: typeof v.error.message === 'string' ? v.error.message : '' }
+    } catch {
+      // the next line
+    }
+  }
+  return null
+}
+
+/** The server's own answer to `what`, or its refusal as this command's. */
+function answerOf(r: Ran | RemoteError, what: string, destination: string): Record<string, unknown> | Result {
+  if (r instanceof RemoteError) return refusal(r)
+  const env = envelopeOf(r)
+  if (env === null) return failure('FAILED', `astera ${what} on ${destination} gave no answer Astera could read (exit ${r.code})`)
+  if (!env.ok) {
+    const code = (CLI_ERROR_CODES as readonly string[]).includes(env.code) ? (env.code as CliError['code']) : 'FAILED'
+    return failure(code, `astera ${what} on ${destination}: ${env.message}`)
+  }
+  return env.data
+}
+const isResult = (v: object): v is Result => 'ok' in v && 'error' in v
+
+/** The service check says the astera-runtime unit is installed there (statusChecks.ts `service`). */
+const unitInstalled = (checks: unknown): boolean =>
+  Array.isArray(checks) &&
+  checks.some((c: { id?: unknown; status?: unknown; message?: unknown }) => c?.id === 'service' && c.status !== 'skipped' && typeof c.message === 'string' && !/not installed/.test(c.message))
+
+export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps): Promise<Result> {
+  // Design §4a, constraints: it opens another computer to this one, and --start turns its Remote on.
+  if (d.agent !== false)
+    return failure('PERMISSION_DENIED', 'adding a Runtime over SSH is for a person: it opens another computer to this one, and --start turns its Remote on; run it in your own terminal')
+  if (typeof args.ssh !== 'string' || args.ssh.trim() === '')
+    return failure('INVALID_ARGUMENTS', '--ssh needs a destination: an alias from ~/.ssh/config, user@host or ssh://user@host:port')
+  const given = PAIRING_FLAGS.find((k) => args[k] !== undefined)
+  if (given !== undefined) return failure('INVALID_ARGUMENTS', `--ssh fetches the pairing itself, so --${given} does not go with it`)
+  const destination = args.ssh.trim()
+  const bad = destinationError(destination)
+  if (bad) return failure('INVALID_ARGUMENTS', bad)
+  for (const k of ['hostKey', 'remoteCommand'] as const)
+    if (args[k] !== undefined && (typeof args[k] !== 'string' || (args[k] as string).trim() === ''))
+      return failure('INVALID_ARGUMENTS', `--${k === 'hostKey' ? 'host-key' : 'remote-command'} needs a value`)
+  const hostKey = typeof args.hostKey === 'string' ? args.hostKey.trim() : undefined
+  if (hostKey !== undefined && !/^SHA256:[A-Za-z0-9+/]{1,64}$/.test(hostKey))
+    return failure('INVALID_ARGUMENTS', `--host-key takes the key as ssh-keygen -l shows it: SHA256:…`)
+  const remoteCommand = typeof args.remoteCommand === 'string' ? args.remoteCommand.trim() : undefined
+
+  const ssh = d.ssh ?? sshPairDeps()
+  const ms = d.timeoutMs ?? PAIR_STEP_MS
+  const route: SshRoute = { destination, ...(remoteCommand !== undefined && { remoteCommand }) }
+  const target: SshTarget = { ...route, knownHostsFile: sshKnownHostsFile(d.profileDir) }
+
+  // 1. What the person's config resolves the destination to: the host and port a key is pinned under, and a jump host.
+  const cfg = await ssh.config(destination)
+  if (cfg instanceof RemoteError) return refusal(cfg)
+
+  // 2. The installed Astera and its CLI protocol; this also proves the host key and the login.
+  let confirmed: string | undefined
+  let version = await ssh.run(target, ['version', '--json'], { timeoutMs: ms })
+  if (version instanceof RemoteError && (version.reason === 'ssh-host-key-unknown' || version.reason === 'ssh-host-key-changed')) {
+    const key = await confirmHostKey(version, { args, cfg, destination, hostKey, ssh, target, ms })
+    if (typeof key !== 'string') return key
+    confirmed = key
+    version = await ssh.run(target, ['version', '--json'], { timeoutMs: ms })
+  }
+  const v = answerOf(version, 'version', destination)
+  if (isResult(v)) return v
+  if (v.protocol !== CLI_PROTOCOL) {
+    const theirs = typeof v.protocol === 'number' ? v.protocol : 0
+    return failure(
+      'RUNTIME_PROTOCOL_MISMATCH',
+      `Astera on ${destination} (${String(v.cli ?? '?')}) speaks CLI protocol ${theirs}, and this computer's (${d.version}) speaks ${CLI_PROTOCOL}: update Astera on ${
+        theirs < CLI_PROTOCOL ? destination : 'this computer'
+      }`,
+      { reason: 'cli-protocol' }
+    )
+  }
+
+  // 3. Remote on there, or turned on with --start on the server's own loopback only.
+  let status = answerOf(await ssh.run(target, ['runtime', 'status', '--json'], { timeoutMs: ms }), 'runtime status', destination)
+  if (isResult(status)) return status
+  let started = false
+  if (status.enabled !== true) {
+    const saved = typeof status.listen === 'string' && status.listen !== '' ? status.listen : '127.0.0.1'
+    if (args.start !== true)
+      return failure('RUNTIME_OFFLINE', `Remote is off on ${destination}; run this again with --start to turn it on there, listening on its own 127.0.0.1 only`, {
+        reason: 'remote-off'
+      })
+    if (!isLoopback(saved))
+      return failure(
+        'RUNTIME_OFFLINE',
+        `Remote is off on ${destination}, and the address saved there is ${saved}: --start does not open it. To use that address, run astera runtime start --listen ${saved} on ${destination} yourself; to reach it over SSH only, run astera runtime start --listen 127.0.0.1 there`,
+        { reason: 'remote-off', listen: saved }
+      )
+    const start = answerOf(await ssh.run(target, ['runtime', 'start', '--json', '--listen', '127.0.0.1'], { timeoutMs: 2 * ms }), 'runtime start', destination)
+    if (isResult(start)) return start
+    started = true
+    status = answerOf(await ssh.run(target, ['runtime', 'status', '--json'], { timeoutMs: ms }), 'runtime status', destination)
+    if (isResult(status)) return status
+  }
+  const listen = typeof status.listen === 'string' && status.listen !== '' ? status.listen : '127.0.0.1'
+  const host = gatewayHost(listen)
+  if (typeof status.port !== 'number' || typeof status.fingerprint !== 'string')
+    return failure('FAILED', `astera runtime status on ${destination} named no Gateway port or identity; run astera runtime status there`)
+
+  // 5 (before 4). The server allows the forward and its Gateway answers with the key it says it has: refused here, before
+  // a code is made, when the administrator turned TCP forwarding off.
+  try {
+    await boundedStep(d, { host, port: status.port, pin: status.fingerprint, ssh: target }, async () => undefined)
+  } catch (e) {
+    return failure(codeOfError(e), `the Runtime's Gateway on ${destination} could not be reached through SSH: ${messageOf(e)}`, reasonOf(e))
+  }
+
+  // 4. The pairing, read from the SSH output only.
+  const name = pairingName(args, d)
+  const pair = answerOf(
+    await ssh.run(target, ['runtime', 'pair', '--json', '--name', name, ...(args.fullControl === true ? ['--full-control'] : [])], { timeoutMs: ms }),
+    'runtime pair',
+    destination
+  )
+  if (isResult(pair)) return pair
+  const parts = typeof pair.pairing === 'string' ? parsePairing(pair.pairing) : { error: 'no pairing' }
+  if ('error' in parts) return failure('FAILED', `astera runtime pair on ${destination} answered with no pairing Astera could read`)
+
+  // 5-6. The redeem and the sign-in, each through its own ssh -W; the profile keeps the route.
+  const done = await completePairing(
+    d,
+    args,
+    { address: host, port: parts.port, code: parts.code, fingerprint: parts.fingerprint },
+    { ssh: { ...route, ...(confirmed !== undefined && { hostKey: confirmed }) }, target }
+  )
+  if (!done.ok) return done
+  const checks = Array.isArray(status.checks) ? (status.checks as Array<{ id?: unknown }>).filter((c) => c?.id === 'agents' || c?.id === 'service') : []
+  return {
+    ok: true,
+    body: {
+      ...(done.body as Record<string, unknown>),
+      listen,
+      ...(started && { started: true, server: { checks } }),
+      // A Host started by a non-interactive SSH command has its short PATH; the unit's has the person's (design §3 step 3)
+      ...(started && unitInstalled(status.checks) && { nextSteps: ['systemctl --user restart astera-runtime'] })
+    }
+  }
+}
+
+/** Design §2: an unknown key confirmed against what ssh-keyscan reads, and a changed one only with --replace. The
+ *  confirmed fingerprint, or the refusal. Only the key that matched is written, to Astera's file. */
+async function confirmHostKey(
+  failed: RemoteError,
+  c: { args: Record<string, unknown>; cfg: SshConfig; destination: string; hostKey: string | undefined; ssh: SshPairDeps; target: SshTarget; ms: number }
+): Promise<string | Result> {
+  const { cfg, destination, hostKey } = c
+  const changed = failed.reason === 'ssh-host-key-changed'
+  if (changed && (hostKey === undefined || c.args.replace !== true)) return refusal(failed)
+  const reason = changed ? 'ssh-host-key-changed' : 'ssh-host-key-unknown'
+  const code = changed ? 'RUNTIME_IDENTITY_CHANGED' : 'RUNTIME_AUTH_FAILED'
+  // ssh-keyscan cannot pass a jump host: the person's own terminal can, and its known_hosts then counts
+  if (cfg.proxyJump !== null)
+    return failure(
+      code,
+      `${destination}'s SSH host key is not known here, and it is reached through ${cfg.proxyJump}, past which Astera cannot read its keys: connect once with ssh ${destination} in a terminal and confirm the key there, then run this again`,
+      { reason }
+    )
+  const keys = await c.ssh.scan(cfg, c.ms)
+  if (keys instanceof RemoteError)
+    return failure(code, `${destination}'s SSH host key is not known here, and reading it with ssh-keyscan failed: ${keys.message}`, { reason })
+  if (keys.length === 0) return failure(code, `${destination}'s SSH host key is not known here, and ssh-keyscan read no key from ${cfg.hostname}:${cfg.port}`, { reason })
+  const fingerprints = keys.map((k) => ({ type: k.type, fingerprint: k.fingerprint }))
+  const offered = fingerprints.map((f) => `${f.type} ${f.fingerprint}`).join(', ')
+  if (hostKey === undefined)
+    return failure(
+      code,
+      `${destination}'s SSH host key is not known on this computer. It offers ${offered}. Ask the server's administrator which is right (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub, on the server), then run this again with --host-key <that SHA256:…>`,
+      { reason, fingerprints }
+    )
+  const match = keys.find((k) => k.fingerprint === hostKey)
+  if (match === undefined) return failure(code, `none of the keys ${destination} offers is ${hostKey} (it offers ${offered}), so Astera did not connect`, { reason, fingerprints })
+  await c.ssh.pin(c.target.knownHostsFile, cfg.hostname, cfg.port, knownHostsLine(cfg.hostname, cfg.port, match), { replace: changed })
+  return hostKey
+}

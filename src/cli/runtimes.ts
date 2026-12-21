@@ -9,11 +9,12 @@
 // sandboxed-session gate on `--runtime` changes (§7.4) does not apply to it (ruling R14-1). Nothing installs there.
 import path from 'node:path'
 import { openSecretStore } from '../core/secrets/secretStore'
-import { factsNoter, openRuntimeRegistry, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeProfile, type RuntimeRegistry } from '../core/runtimes/registry'
+import { factsNoter, openRuntimeRegistry, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeProfile, type RuntimeRegistry, type SshRoute } from '../core/runtimes/registry'
 import { parsePairing } from '../core/remote/pairing'
 import { GATEWAY_PROTOCOL, type ClientInfo, type HelloFrame } from '../core/remote/frames'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
-import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget, type SshTarget } from '../core/remote/link'
+import { addOverSsh, type SshPairDeps } from './runtimesSsh'
 import { readRuntimeReport } from '../core/controlPlane/read'
 import { runtimeDetail } from '../core/controlPlane/detail'
 import { liveExpected } from '../core/controlPlane/compare'
@@ -27,8 +28,8 @@ export interface RuntimesDeps {
   registry(): Promise<RuntimeRegistry>
   /** This Astera profile's folder: an SSH profile's host keys are pinned in its `runtimes` folder (managed SSH design §2). */
   profileDir: string
-  /** A pinned TLS connection (core/remote/client.ts `connectRuntime`). */
-  connect(o: { host: string; port: number; pin: string }): Promise<RuntimeLink>
+  /** A pinned TLS connection (core/remote/client.ts `connectRuntime`), through `ssh -W` when `ssh` is given. */
+  connect(o: { host: string; port: number; pin: string; ssh?: SshTarget }): Promise<RuntimeLink>
   hostname(): string
   now(): string
   version: string
@@ -43,6 +44,8 @@ export interface RuntimesDeps {
   link?(t: RemoteTarget, o: { onHello(h: HelloFrame): void; client: ClientInfo; reconnectForMs?: number }): RemoteLink
   /** This computer's extensions as a report gives them (core/controlPlane/local.ts), for `get` and `expect`. */
   localExtensions?(): Promise<ReportExtension[]>
+  /** What `add --ssh` runs over SSH (cli/runtimesSsh.ts `sshPairDeps` when left out). */
+  ssh?: SshPairDeps
 }
 
 /** Second pass RR-5: a mistyped or firewalled address held a pairing for the OS's connect wait (two minutes on Linux), and
@@ -59,7 +62,7 @@ const SNAPSHOT_REFUSALS: ReadonlySet<string> = new Set(['RUNTIME_OFFLINE', 'REMO
 
 /** Connects, runs `f` on the link and closes it, all within `ms`; past it the link is closed and the step is
  *  RUNTIME_OFFLINE. */
-function boundedStep<T>(d: RuntimesDeps, to: { host: string; port: number; pin: string }, f: (link: RuntimeLink) => Promise<T>): Promise<T> {
+export function boundedStep<T>(d: RuntimesDeps, to: { host: string; port: number; pin: string; ssh?: SshTarget }, f: (link: RuntimeLink) => Promise<T>): Promise<T> {
   const ms = d.timeoutMs ?? PAIR_STEP_MS
   let link: RuntimeLink | null = null
   let late = false
@@ -89,9 +92,9 @@ function boundedStep<T>(d: RuntimesDeps, to: { host: string; port: number; pin: 
   })
 }
 
-type Result = { ok: true; body: unknown } | { ok: false; error: CliError }
+export type Result = { ok: true; body: unknown } | { ok: false; error: CliError }
 
-const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): Result => ({
+export const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): Result => ({
   ok: false,
   error: { code, message, ...(details ? { details } : {}) }
 })
@@ -117,14 +120,16 @@ export function resolveRuntime(list: RuntimeProfile[], key: string): RuntimeProf
 }
 
 /** The code a connection or handshake failure carries, or RUNTIME_OFFLINE for one that never reached the Runtime. */
-const codeOfError = (e: unknown): CliError['code'] => {
+export const codeOfError = (e: unknown): CliError['code'] => {
   const code = e instanceof RemoteError ? e.code : (e as { code?: unknown } | null)?.code
   return remoteCodeOf({ code }) ?? 'RUNTIME_OFFLINE'
 }
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/** Which case an SSH failure is (managed SSH design §5), for `details.reason`. */
+export const reasonOf = (e: unknown): Record<string, unknown> | undefined => (e instanceof RemoteError && e.reason !== undefined ? { reason: e.reason } : undefined)
 
 /** A profile as printed: everything but the token, which the registry never hands back with it anyway. */
-const shown = (p: RuntimeProfile): Record<string, unknown> => ({
+export const shown = (p: RuntimeProfile): Record<string, unknown> => ({
   runtimeId: p.runtimeId,
   name: p.name,
   address: p.address,
@@ -139,7 +144,14 @@ const shown = (p: RuntimeProfile): Record<string, unknown> => ({
 /** What a pairing that was redeemed but not kept leaves on the Runtime, and how to clear it. */
 const LEFT_BEHIND = 'The Runtime still lists this pairing: run `astera runtime clients` and `astera runtime revoke --id <clientId>` there'
 
+/** The flags only `add --ssh` takes (managed SSH design §3). */
+const SSH_ONLY = ['start', 'hostKey', 'remoteCommand', 'fullControl'] as const
+
 async function add(args: Record<string, unknown>, d: RuntimesDeps): Promise<Result> {
+  if (args.ssh !== undefined) return addOverSsh(args, d)
+  const sshOnly = SSH_ONLY.find((k) => args[k] !== undefined)
+  if (sshOnly !== undefined)
+    return failure('INVALID_ARGUMENTS', `--${sshOnly.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} goes with --ssh: a pairing string already says the permission and the address`)
   let address: string
   let port: number
   let code: string
@@ -166,23 +178,43 @@ async function add(args: Record<string, unknown>, d: RuntimesDeps): Promise<Resu
   }
   // --address wins over the hint the string carries (Tailscale names, NAT).
   if (typeof args.address === 'string' && args.address.trim() !== '') address = args.address.trim()
-  const name = typeof args.name === 'string' && args.name !== '' ? args.name : d.hostname()
+  return completePairing(d, args, { address, port, code, fingerprint })
+}
+
+/** This computer's name as the Runtime lists the pairing: `--name`, or the host name. */
+export const pairingName = (args: Record<string, unknown>, d: RuntimesDeps): string => (typeof args.name === 'string' && args.name !== '' ? args.name : d.hostname())
+
+/**
+ * The redeem, the first sign-in and the saved profile, for a pairing string's parts (`--pair`) and for one fetched over
+ * SSH (`--ssh`, managed SSH design §3 step 5-6), whose connections then go through `ssh -W` and whose profile keeps the
+ * route.
+ */
+export async function completePairing(
+  d: RuntimesDeps,
+  args: Record<string, unknown>,
+  pairing: { address: string; port: number; code: string; fingerprint: string },
+  route?: { ssh: SshRoute; target: SshTarget }
+): Promise<Result> {
+  const { address, port, code, fingerprint } = pairing
+  const name = pairingName(args, d)
   const client = { name: 'astera cli', version: d.version, surface: 'cli' as const, agent: d.agent !== false }
+  const to = { host: address, port, pin: fingerprint, ...(route && { ssh: route.target }) }
+  const where = route ? `${route.ssh.destination} (over SSH)` : `${address}:${port}`
 
   // The pin is checked on the TLS handshake, before any frame (§3.2): a different key never sees the code.
   let paired: { clientId: string; token: string }
   try {
-    paired = await boundedStep(d, { host: address, port, pin: fingerprint }, (link) => link.redeem(code, name, client))
+    paired = await boundedStep(d, to, (link) => link.redeem(code, name, client))
   } catch (e) {
-    return failure(codeOfError(e), `pairing with ${address}:${port} failed: ${messageOf(e)}`)
+    return failure(codeOfError(e), `pairing with ${where} failed: ${messageOf(e)}`, reasonOf(e))
   }
   // A new connection with the new token reads who the Runtime is and what this pairing may do.
   let hello: Awaited<ReturnType<RuntimeLink['auth']>>
   try {
-    hello = await boundedStep(d, { host: address, port, pin: fingerprint }, (link) => link.auth(paired.token, client))
+    hello = await boundedStep(d, to, (link) => link.auth(paired.token, client))
   } catch (e) {
     // The code is spent and the Runtime keeps a pairing whose token is now lost (review M5): say how to clear it.
-    return failure(codeOfError(e), `paired with ${address}:${port}, but the first sign-in failed: ${messageOf(e)}. ${LEFT_BEHIND}`)
+    return failure(codeOfError(e), `paired with ${where}, but the first sign-in failed: ${messageOf(e)}. ${LEFT_BEHIND}`, reasonOf(e))
   }
   if (hello.gatewayProtocol !== GATEWAY_PROTOCOL)
     return failure(
@@ -197,7 +229,8 @@ async function add(args: Record<string, unknown>, d: RuntimesDeps): Promise<Resu
     fingerprint,
     permission: hello.permission,
     createdAt: d.now(),
-    lastSeenAt: d.now()
+    lastSeenAt: d.now(),
+    ...(route && { ssh: route.ssh })
   }
   let reg: RuntimeRegistry
   try {

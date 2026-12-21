@@ -1,0 +1,272 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { controllerRegistry, runRuntimesCommand, type RuntimesDeps } from './runtimes'
+import { pinHostKey, type SshPairDeps } from './runtimesSsh'
+import { RemoteError, type RuntimeLink } from '../core/remote/client'
+import { formatPairing } from '../core/remote/pairing'
+import { CLI_PROTOCOL } from '../core/orchestration/cliOutput'
+import type { SshTarget } from '../core/remote/link'
+import { classifySsh, SSH_REASON_CODE, type SshConfig } from '../core/remote/sshRoute'
+
+const FP = 'F'.repeat(43)
+const CODE = 'GOODCODE01'
+const TOKEN = 'tok-secret-value'
+const ED = 'AAAAC3NzaC1lZDI1NTE5AAAAINDrlqDOMrLWriT3/Oo3ItU+y25NB4MFwl6BR5+V739M'
+const ED_FP = 'SHA256:gUvS73naWf3p4Jty+GiqqrdVJBhG7k2ZkbjUWeSAszY'
+
+let dir: string
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-runtimes-ssh-'))
+})
+afterEach(async () => fs.rm(dir, { recursive: true, force: true }))
+
+const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, data }), stderr: '' })
+const CHECKS = [
+  { id: 'agents', status: 'warn', message: 'claude not found on the running Host\'s PATH' },
+  { id: 'service', status: 'warn', message: 'the astera-runtime unit is installed but not enabled', fix: 'systemctl --user enable --now astera-runtime' },
+  { id: 'sandbox', status: 'ok', message: 'bwrap, socat and rg found' }
+]
+
+/** A server over SSH, scripted: what each remote command answers, and its host key as ssh sees it. */
+function server(o: {
+  enabled?: boolean
+  listen?: string
+  key?: 'known' | 'unknown' | 'changed'
+  proxyJump?: string
+  protocol?: number
+  missing?: boolean
+  checks?: typeof CHECKS
+} = {}) {
+  const lines: string[][] = []
+  const targets: SshTarget[] = []
+  const pins: Array<{ file: string; hostname: string; port: number; line: string; replace: boolean }> = []
+  let scans = 0
+  let key = o.key ?? 'known'
+  let enabled = o.enabled ?? true
+  const cfg: SshConfig = { hostname: 'build-box.lan', user: 'u', port: 22, proxyJump: o.proxyJump ?? null, knownHostsFiles: ['/home/u/.ssh/known_hosts'] }
+  const ssh: SshPairDeps = {
+    config: async () => cfg,
+    run: async (t, args) => {
+      targets.push(t)
+      lines.push([...args])
+      if (key === 'unknown') return new RemoteError('RUNTIME_AUTH_FAILED', "build-box's SSH host key is not known", { reason: 'ssh-host-key-unknown' })
+      if (key === 'changed') return new RemoteError('RUNTIME_IDENTITY_CHANGED', "build-box's SSH host key has changed", { reason: 'ssh-host-key-changed' })
+      if (o.missing) {
+        const c = classifySsh({ exitCode: 127, stderr: 'bash: line 1: astera: command not found\n', destination: t.destination })!
+        return new RemoteError(SSH_REASON_CODE[c.reason], c.message, { reason: c.reason })
+      }
+      const a = args.join(' ')
+      if (a === 'version --json') return ok({ cli: '1.5.11', app: null, protocol: o.protocol ?? CLI_PROTOCOL })
+      if (a === 'runtime status --json')
+        return ok({ enabled, listen: o.listen ?? '127.0.0.1', port: 47831, runtimeId: 'rt_office', fingerprint: FP, host: 'running', checks: o.checks ?? CHECKS })
+      if (a.startsWith('runtime start')) {
+        enabled = true
+        return ok({ enabled: true, host: 'running', gateway: { state: 'listening' } })
+      }
+      if (a.startsWith('runtime pair')) {
+        if (!enabled) return { code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'CONFLICT', message: 'Remote Runtime is off' } }), stderr: '' }
+        return ok({ pairing: formatPairing({ address: '127.0.0.1', port: 47831, code: CODE, fingerprint: FP }), address: '127.0.0.1', port: 47831, code: CODE, fingerprint: FP, permission: 'full-control' })
+      }
+      return { code: 2, stdout: JSON.stringify({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: `unknown: ${a}` } }), stderr: '' }
+    },
+    scan: async () => {
+      scans++
+      return [{ type: 'ssh-ed25519', key: ED, fingerprint: ED_FP }]
+    },
+    pin: async (file, hostname, port, line, p) => {
+      pins.push({ file, hostname, port, line, replace: p.replace })
+      key = 'known'
+    }
+  }
+  return { ssh, lines, targets, pins, scans: () => scans }
+}
+
+/** This computer: a Runtime at the end of the forward that pairs with CODE and pins FP. */
+function deps(s: ReturnType<typeof server>, over: Partial<RuntimesDeps> = {}) {
+  const connects: Array<{ host: string; port: number; pin: string; ssh?: SshTarget }> = []
+  const d: RuntimesDeps = {
+    registry: () => controllerRegistry(dir),
+    profileDir: dir,
+    connect: async (to) => {
+      connects.push(to)
+      if (to.pin !== FP) throw Object.assign(new Error('the Runtime presented a different identity'), { code: 'RUNTIME_IDENTITY_CHANGED' })
+      const link: RuntimeLink = {
+        redeem: async (code) => {
+          if (code !== CODE) throw new RemoteError('RUNTIME_AUTH_FAILED', 'that pairing code is not valid')
+          return { clientId: 'cl_1', token: TOKEN }
+        },
+        auth: async () => ({ t: 'hello', runtimeId: 'rt_office', displayName: 'build-box', asteraVersion: '1.5.11', hostProtocol: 4, gatewayProtocol: 1, bootId: 'b', platform: 'linux', pathStyle: 'posix', permission: 'full-control', capabilities: [] }),
+        call: async () => ({ status: 200, body: {} }),
+        close: () => {},
+        closed: new Promise(() => {})
+      }
+      return link
+    },
+    hostname: () => 'laptop',
+    now: () => '2026-12-21T00:00:00.000Z',
+    version: '1.5.11',
+    agent: false,
+    ssh: s.ssh,
+    ...over
+  }
+  return { d, connects }
+}
+const add = (args: Record<string, unknown>, d: RuntimesDeps) => runRuntimesCommand('runtimes-add', args, d)
+const KNOWN_HOSTS = () => path.join(dir, 'runtimes', 'ssh_known_hosts')
+
+describe('runtimes add --ssh (managed SSH design §3)', () => {
+  it('pairs over SSH and keeps the route: no code in any argument or output', async () => {
+    const s = server()
+    const { d, connects } = deps(s)
+    const r = await add({ ssh: 'build-box', fullControl: true }, d)
+    expect(r).toMatchObject({ ok: true, body: { runtimeId: 'rt_office', address: '127.0.0.1', port: 47831, ssh: { destination: 'build-box' }, listen: '127.0.0.1' } })
+    expect(s.lines).toEqual([['version', '--json'], ['runtime', 'status', '--json'], ['runtime', 'pair', '--json', '--name', 'laptop', '--full-control']])
+    // The forward is proved, then the redeem and the sign-in, each over its own ssh -W to the Gateway on the server
+    expect(connects).toHaveLength(3)
+    for (const c of connects) expect(c).toMatchObject({ host: '127.0.0.1', port: 47831, pin: FP, ssh: { destination: 'build-box', knownHostsFile: KNOWN_HOSTS() } })
+    for (const text of [JSON.stringify(s.lines), JSON.stringify(r)]) {
+      expect(text).not.toContain(CODE)
+      expect(text).not.toContain(TOKEN)
+    }
+    const [saved] = await (await controllerRegistry(dir)).list()
+    expect(saved.ssh).toEqual({ destination: 'build-box' })
+  })
+  it('keeps --remote-command in the route and runs it', async () => {
+    const s = server()
+    await add({ ssh: 'build-box', remoteCommand: '/opt/astera/bin/astera' }, deps(s).d)
+    expect(s.targets.every((t) => t.remoteCommand === '/opt/astera/bin/astera')).toBe(true)
+    expect((await (await controllerRegistry(dir)).list())[0].ssh).toEqual({ destination: 'build-box', remoteCommand: '/opt/astera/bin/astera' })
+  })
+  it('refused in an agent session', async () => {
+    const s = server()
+    for (const agent of [true, undefined]) {
+      const { d } = deps(s, { agent })
+      expect(await add({ ssh: 'build-box' }, d)).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+    }
+    expect(s.lines).toEqual([])
+  })
+  it('--ssh with --pair is refused, and so is --start without --ssh', async () => {
+    const s = server()
+    const { d } = deps(s)
+    expect(await add({ ssh: 'build-box', pair: 'x' }, d)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    expect(await add({ ssh: 'build-box', address: '10.0.0.2' }, d)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    for (const flag of ['start', 'hostKey', 'remoteCommand', 'fullControl'])
+      expect(await add({ pair: 'x', [flag]: flag === 'start' || flag === 'fullControl' ? true : 'v' }, d), flag).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    expect(await add({ ssh: '-oProxyCommand=x' }, d)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    expect(s.lines).toEqual([])
+  })
+  it('an unknown host key answers the scanned fingerprints and pins nothing', async () => {
+    const s = server({ key: 'unknown' })
+    const r = await add({ ssh: 'build-box' }, deps(s).d)
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: 'RUNTIME_AUTH_FAILED', details: { reason: 'ssh-host-key-unknown', fingerprints: [{ type: 'ssh-ed25519', fingerprint: ED_FP }] } }
+    })
+    expect((r as { error: { message: string } }).error.message).toContain('--host-key')
+    expect(s.pins).toEqual([])
+  })
+  it('a confirmed host key is pinned and the pairing goes on', async () => {
+    const s = server({ key: 'unknown' })
+    const r = await add({ ssh: 'build-box', hostKey: ED_FP }, deps(s).d)
+    expect(r).toMatchObject({ ok: true, body: { ssh: { destination: 'build-box', hostKey: ED_FP } } })
+    expect(s.pins).toEqual([{ file: KNOWN_HOSTS(), hostname: 'build-box.lan', port: 22, line: `build-box.lan ssh-ed25519 ${ED}`, replace: false }])
+  })
+  it('a --host-key that matches no scanned key is refused', async () => {
+    const s = server({ key: 'unknown' })
+    expect(await add({ ssh: 'build-box', hostKey: 'SHA256:nope' }, deps(s).d)).toMatchObject({
+      ok: false,
+      error: { code: 'RUNTIME_AUTH_FAILED', details: { reason: 'ssh-host-key-unknown' } }
+    })
+    expect(s.pins).toEqual([])
+  })
+  it('behind a ProxyJump the answer says to connect once in a terminal', async () => {
+    const s = server({ key: 'unknown', proxyJump: 'jump@j1' })
+    const r = await add({ ssh: 'build-box', hostKey: ED_FP }, deps(s).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_AUTH_FAILED', details: { reason: 'ssh-host-key-unknown' } } })
+    expect((r as { error: { message: string } }).error.message).toContain('ssh build-box')
+    expect(s.scans()).toBe(0)
+    expect(s.pins).toEqual([])
+  })
+  it('a changed host key is refused, and re-confirmed only with --host-key and --replace', async () => {
+    const s = server({ key: 'changed' })
+    expect(await add({ ssh: 'build-box', hostKey: ED_FP }, deps(s).d)).toMatchObject({
+      ok: false,
+      error: { code: 'RUNTIME_IDENTITY_CHANGED', details: { reason: 'ssh-host-key-changed' } }
+    })
+    expect(s.pins).toEqual([])
+    expect(await add({ ssh: 'build-box', hostKey: ED_FP, replace: true }, deps(s).d)).toMatchObject({ ok: true })
+    expect(s.pins).toMatchObject([{ replace: true }])
+  })
+  it('Remote off: refused without --start; with --start it starts on 127.0.0.1 and says so', async () => {
+    const off = server({ enabled: false })
+    expect(await add({ ssh: 'build-box' }, deps(off).d)).toMatchObject({ ok: false, error: { code: 'RUNTIME_OFFLINE', details: { reason: 'remote-off' } } })
+    expect(off.lines.map((l) => l.slice(0, 2).join(' '))).toEqual(['version --json', 'runtime status'])
+    const s = server({ enabled: false })
+    const r = await add({ ssh: 'build-box', start: true }, deps(s).d)
+    expect(r).toMatchObject({ ok: true, body: { started: true } })
+    expect(s.lines).toContainEqual(['runtime', 'start', '--json', '--listen', '127.0.0.1'])
+  })
+  it('--start never opens a saved LAN address', async () => {
+    const s = server({ enabled: false, listen: '192.168.1.5' })
+    const r = await add({ ssh: 'build-box', start: true }, deps(s).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_OFFLINE', details: { reason: 'remote-off', listen: '192.168.1.5' } } })
+    expect((r as { error: { message: string } }).error.message).toContain('192.168.1.5')
+    expect(s.lines.some((l) => l[1] === 'start')).toBe(false)
+  })
+  it('a Remote already on at another address is paired there and the answer names it', async () => {
+    const s = server({ listen: '0.0.0.0' })
+    const { d, connects } = deps(s)
+    expect(await add({ ssh: 'build-box' }, d)).toMatchObject({ ok: true, body: { listen: '0.0.0.0', address: '127.0.0.1' } })
+    expect(connects.every((c) => c.host === '127.0.0.1')).toBe(true)
+  })
+  it('a forward the server refuses stops before a code is made', async () => {
+    const s = server()
+    const { d } = deps(s, {
+      connect: async () => {
+        throw new RemoteError('RUNTIME_PERMISSION_DENIED', 'build-box does not allow TCP forwarding', { reason: 'ssh-forwarding-refused' })
+      }
+    })
+    expect(await add({ ssh: 'build-box' }, d)).toMatchObject({ ok: false, error: { code: 'RUNTIME_PERMISSION_DENIED', details: { reason: 'ssh-forwarding-refused' } } })
+    expect(s.lines.some((l) => l[1] === 'pair')).toBe(false)
+  })
+  it('Astera missing there is not-installed with --remote-command as the next step', async () => {
+    const r = await add({ ssh: 'build-box' }, deps(server({ missing: true })).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_NOT_FOUND', details: { reason: 'not-installed' } } })
+    expect((r as { error: { message: string } }).error.message).toContain('--remote-command')
+  })
+  it('another CLI protocol there is refused with the side to update', async () => {
+    const r = await add({ ssh: 'build-box' }, deps(server({ protocol: CLI_PROTOCOL + 1 })).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_PROTOCOL_MISMATCH', details: { reason: 'cli-protocol' } } })
+    expect((r as { error: { message: string } }).error.message).toMatch(/this computer/)
+  })
+  it('--name with a quote reaches the server as one word', async () => {
+    const s = server()
+    await add({ ssh: 'build-box', name: "Jane's PC" }, deps(s).d)
+    expect(s.lines.find((l) => l[1] === 'pair')).toEqual(['runtime', 'pair', '--json', '--name', "Jane's PC"])
+  })
+  it("after a start, the server's agents and service checks come back, and the unit's restart when it is installed", async () => {
+    const s = server({ enabled: false })
+    const r = await add({ ssh: 'build-box', start: true }, deps(s).d)
+    expect(r).toMatchObject({
+      ok: true,
+      body: { started: true, server: { checks: [CHECKS[0], CHECKS[1]] }, nextSteps: ['systemctl --user restart astera-runtime'] }
+    })
+    const noUnit = server({ enabled: false, checks: [CHECKS[0], { id: 'service', status: 'warn', message: 'the astera-runtime user unit is not installed, so the Runtime does not start on its own' }] })
+    const r2 = await add({ ssh: 'build-box', start: true, replace: true }, deps(noUnit).d)
+    expect(r2).toMatchObject({ ok: true, body: { started: true } })
+    expect((r2 as { body: Record<string, unknown> }).body).not.toHaveProperty('nextSteps')
+  })
+})
+
+describe('pinHostKey (managed SSH design §2)', () => {
+  it("writes Astera's own known_hosts, and a replace drops only that host's lines", async () => {
+    const file = path.join(dir, 'runtimes', 'ssh_known_hosts')
+    await pinHostKey(file, 'h', 22, `h ssh-ed25519 ${ED}`, { replace: false })
+    await pinHostKey(file, 'other', 2222, `[other]:2222 ssh-ed25519 ${ED}`, { replace: false })
+    await pinHostKey(file, 'h', 22, 'h ssh-ed25519 NEWKEY', { replace: true })
+    expect((await fs.readFile(file, 'utf8')).split('\n').filter((l) => l !== '')).toEqual([`[other]:2222 ssh-ed25519 ${ED}`, 'h ssh-ed25519 NEWKEY'])
+    if (process.platform !== 'win32') expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+  })
+})
