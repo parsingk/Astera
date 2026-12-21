@@ -1,0 +1,51 @@
+// What kind of install runs this CLI (headless Host package design §4): the Host package's tree carries a manifest at
+// its root; the app runs under Electron; anything else is a build from source.
+
+import path from 'node:path'
+
+/** host-manifest.json at the Host package's tree root, written by scripts/host-package-linux.mjs. */
+export interface HostManifest {
+  kind: 'host-package'
+  version: string
+  node: string
+  arch: string
+  glibc: string
+  protocol: number
+}
+
+export interface InstallInfo {
+  kind: 'host-package' | 'app' | 'source'
+  version: string
+  node: string
+  arch: string
+}
+
+export const HOST_MANIFEST = 'host-manifest.json'
+
+const isManifest = (v: unknown): v is HostManifest => {
+  const o = v as Partial<HostManifest> | null
+  return typeof o === 'object' && o !== null && o.kind === 'host-package' && typeof o.version === 'string' && o.version !== ''
+}
+
+/** cliEntry: the running cli.js. The manifest is looked for at <cliEntry>/../../../host-manifest.json (the tree root:
+ *  the package ships cli.js at app/out/main/cli.js). */
+export function installOf(a: {
+  cliEntry: string
+  version: string
+  nodeVersion: string
+  arch: string
+  electron: boolean
+  readFile: (p: string) => string | null
+}): InstallInfo {
+  const text = a.readFile(path.join(path.dirname(a.cliEntry), '..', '..', '..', HOST_MANIFEST))
+  if (text !== null) {
+    let parsed: unknown = null
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = null
+    }
+    if (isManifest(parsed)) return { kind: 'host-package', version: parsed.version, node: a.nodeVersion, arch: a.arch }
+  }
+  return { kind: a.electron ? 'app' : 'source', version: a.version, node: a.nodeVersion, arch: a.arch }
+}
