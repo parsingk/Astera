@@ -6383,6 +6383,12 @@ describe('clients-revoke pauses the scheduled Jobs the client made (remote gover
 })
 
 describe('runtime-reload and runtime-status (remote runtime design §2.9)', () => {
+  it('runtime-status says which of claude, codex and git the Host finds on its own PATH, and its version', async () => {
+    const orch = orchOver({ gateway: gateway().dep, lookupTools: async () => ({ claude: null, codex: null, git: '/usr/bin/git' }) })
+    const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(s.status).toBe(200)
+    expect(s.body).toMatchObject({ tools: { claude: null, codex: null, git: '/usr/bin/git' }, hostVersion: '9.9.9' })
+  })
   const gateway = (state: object = { state: 'ready', listen: '127.0.0.1', port: 47831, fingerprint: 'fp' }) => {
     let reloads = 0
     return { reloads: () => reloads, dep: { reload: async () => void reloads++, status: () => state as never } }

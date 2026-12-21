@@ -46,6 +46,7 @@ import type { PluginCalls } from '../core/plugins/pluginCalls'
 import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
 import type { GatewayState } from '../core/remote/gatewayState'
+import type { ToolLookup } from '../core/runtime/statusChecks'
 import type { ControllerRegistry } from './controllers'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { readMcpSessions } from '../core/settings/mcpSessions'
@@ -540,6 +541,9 @@ export function createHostOrch(a: {
   /** The Remote Gateway's supervisor (remote runtime design §2.3): `runtime-reload` and `runtime-status`. Absent on a
    *  Host built without one; both then answer 501. */
   gateway?: { reload(o?: { now?: boolean }): Promise<void>; status(): GatewayState }
+  /** Where claude, codex and git sit on the Host's own PATH, for `runtime-status` (headless Host package design §4, the
+   *  agents check). Absent (a Windows Host): the answer carries no `tools`. */
+  lookupTools?(): Promise<ToolLookup>
   /** The Host's own checks and whether it drives now (orchDeps' HOST_DRIVES), passed through to
    *  `hostOrchDeps`. Absent: validation, review and repair take their pre-S5 routes. */
   drive?: { owns(): boolean; checks: HostChecks } | null
@@ -2277,9 +2281,12 @@ export function createHostOrch(a: {
             // Remote off spends every pairing code: a string made before must not pair once it is on again.
             if (a.gateway.status().state === 'disabled') a.controllers?.dropPairings()
           }
+          const tools = cmd === 'runtime-status' && a.lookupTools ? await a.lookupTools() : undefined
           return {
             status: 200,
             body: {
+              hostVersion: a.version,
+              ...(tools ? { tools } : {}),
               gateway: a.gateway.status(),
               clients: a.controllers?.list() ?? [],
               ...(a.controllers ? { health: a.controllers.health(), pairings: a.controllers.pendingPairings() } : {})

@@ -54,7 +54,8 @@ import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
-import { defaultCwdProbe, setProbeLog } from '../core/sessions/pathProbe'
+import { defaultCwdProbe, defaultProbe, setProbeLog } from '../core/sessions/pathProbe'
+import { lookupTools } from '../core/runtime/toolLookup'
 import { usePiAdapter } from '../core/acp/piAdapter'
 import { defaultSpawnChecks } from '../core/sessions/manager'
 import { createRequire } from 'node:module'
@@ -1693,7 +1694,10 @@ async function main(): Promise<void> {
     mcpHttp,
     // `runtime-reload` and `runtime-status`, and revocation closing live connections (remote runtime design §2.9, §3.3).
     gateway,
-    closeControllerConns: (conns) => gateway.link()?.closeConns(conns)
+    closeControllerConns: (conns) => gateway.link()?.closeConns(conns),
+    // The agents check of `runtime status` (headless Host package design §4): what this Host, and the workers it
+    // starts, find on its own PATH. Windows keeps its own lookup and is outside that check.
+    lookupTools: process.platform === 'win32' ? undefined : () => lookupTools(process.env.PATH ?? '', defaultProbe)
   })
   // The run report's comment on a finished Run's pull request (run report C2, R8). The Slack side goes through the Host's Slack wiring (C13).
   runReportPoster = createRunReportPoster({
