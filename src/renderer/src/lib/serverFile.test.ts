@@ -35,7 +35,9 @@ describe('serverFile', () => {
   it('a buffer is dirty only when it can be saved and its text moved', () => {
     const b: ServerBuffer = { ...bufferOfRead(read({ content: 'a' }), 'full-control'), content: 'b' }
     expect(isServerDirty(b)).toBe(true)
-    expect(isServerDirty({ ...b, lock: 'pairing' })).toBe(false)
+    // a read-only pairing is never typed in, so text that moved there was typed before: it can still be lost
+    expect(isServerDirty({ ...b, lock: 'pairing' })).toBe(true)
+    expect(isServerDirty({ ...b, lock: 'large' })).toBe(false)
     expect(isServerDirty({ ...b, lock: 'offline' })).toBe(true)
   })
 

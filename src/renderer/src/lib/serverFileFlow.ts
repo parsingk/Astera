@@ -270,8 +270,8 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
         const moved = lockedForLink(withPairing(goneFor(b, present), permission.get(t.runtimeId)), deps.linkOf(t.runtimeId).down)
         if (moved === b) continue
         next = { ...(next ?? state.buffers), [t.id]: moved }
-        // Paired again: a tab with nothing unsaved (or never read) takes the server's text; typed text stays
-        if (b.lock === 'gone' && moved.lock !== 'gone' && (b.content === b.savedContent || b.revision === null)) regained.push(t)
+        // Paired again: a tab with nothing unsaved (or never read) waits for the server's text (goneFor); typed text stays
+        if (b.lock === 'gone' && moved.lock === 'waiting') regained.push(t)
       }
       if (next) setBuffers(next)
       for (const t of regained) read(t)

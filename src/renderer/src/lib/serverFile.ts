@@ -62,6 +62,8 @@ export function bufferAfterRead(
   if (a.failure.offline && prev.lock === 'waiting') return buffers
   if (a.failure.offline && prev.revision === null && prev.lock === null && prev.loading)
     return { ...buffers, [id]: { ...prev, lock: 'waiting', error: null } }
+  // An offline answer to a tab that was read keeps it: the link's own lock says the rest (final review I1)
+  if (a.failure.offline && prev.revision !== null) return prev.loading ? { ...buffers, [id]: { ...prev, loading: false } } : buffers
   // A refusal ends a wait: the tab says why and is not read again on every answer from its Runtime
   const error = o.describe ? o.describe(a.failure) : a.failure.message || a.failure.code
   return { ...buffers, [id]: { ...prev, lock: prev.lock === 'waiting' ? null : prev.lock, loading: false, error } }
@@ -71,23 +73,33 @@ export function bufferAfterRead(
  *  `pairing` for a read-only or unknown pairing and back for full control; every other lock stays, and the same buffer
  *  comes back when nothing moves. */
 export function withPairing(b: ServerBuffer, permission: Permission | undefined): ServerBuffer {
+  if (isFirstRead(b)) return b
   if (b.lock === null && permission !== 'full-control') return { ...b, lock: 'pairing' }
   if (b.lock === 'pairing' && permission === 'full-control') return { ...b, lock: null }
   return b
 }
 
+/** A tab whose first read is on its way: its answer sets the lock, from the permission known when it lands, so neither
+ *  the link nor the paired list moves it meanwhile (final review I1: the link store tells the flow before the read that
+ *  found the link down is taken). */
+const isFirstRead = (b: ServerBuffer): boolean => b.revision === null && b.loading && b.lock === null
+
 /** A buffer as the paired list says whether its Runtime is still paired (review M7): one no longer paired is `gone`, its
- *  text kept (a tab still waiting keeps waiting), and pairing it again lifts only that; withPairing then puts the
- *  permission's lock back. The same buffer when nothing moves. */
+ *  text kept (a tab still waiting keeps waiting). Paired again, a tab with unsaved text is lifted, its text kept; any
+ *  other waits for the read that follows (final review I2), read-only meanwhile, so no typing is lost to that read and
+ *  a file shown in part, binary or outside gets its own lock back from it. The same buffer when nothing moves. */
 export function goneFor(b: ServerBuffer, present: boolean): ServerBuffer {
   if (!present && b.lock !== 'gone' && b.lock !== 'waiting') return { ...b, lock: 'gone' }
-  if (present && b.lock === 'gone') return { ...b, lock: null }
+  if (present && b.lock === 'gone')
+    return b.revision !== null && b.content !== b.savedContent ? { ...b, lock: null } : { ...b, lock: 'waiting', loading: true, error: null }
   return b
 }
 
-/** Unsaved text the person could lose: a buffer that can be saved (or could once its link is back) whose text moved. */
+/** Unsaved text the person could lose: a buffer whose text moved, unless it is one the editor never let them edit. A
+ *  read-only pairing counts (final review m6): a Runtime paired again read-only keeps text typed before, and closing
+ *  must still ask. */
 export const isServerDirty = (b: ServerBuffer): boolean =>
-  b.lock !== 'pairing' && b.lock !== 'binary' && b.lock !== 'large' && b.lock !== 'outside' && b.error === null && b.content !== b.savedContent
+  b.lock !== 'binary' && b.lock !== 'large' && b.lock !== 'outside' && b.error === null && b.content !== b.savedContent
 
 /** A server file's tab: which Runtime and project it is of, the file by its relative path (`/`), and the server's own
  *  spelling of its path for the tooltip and the breadcrumb. `outside`: opened from a link that points outside the
@@ -202,6 +214,7 @@ export function onServerRevision(
 /** A buffer as its Runtime's link moves: down locks one with no lock as `offline`, its text kept and nothing saved by
  *  itself; up lifts `offline` and no other lock. The same buffer when nothing changes. */
 export function lockedForLink(b: ServerBuffer, down: boolean): ServerBuffer {
+  if (isFirstRead(b)) return b
   if (down && b.lock === null) return { ...b, lock: 'offline' }
   if (!down && b.lock === 'offline') return { ...b, lock: null }
   return b
