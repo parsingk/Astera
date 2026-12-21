@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.5: a server file's tab, its buffer, and why it is read-only when it is.
 import { describe, expect, it } from 'vitest'
-import { afterWrite, bufferAfterRead, bufferOfRead, canSaveServer, isServerDirty, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer } from './serverFile'
+import { afterWrite, bufferAfterRead, bufferOfRead, canSaveServer, isServerDirty, lockedForLink, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer } from './serverFile'
 import type { RemoteRoot } from './workspaceRoot'
 import type { ServerAnswer, ServerRead } from './serverSource'
 
@@ -89,5 +89,14 @@ describe('serverFile', () => {
     expect(onServerRevision(buffer({ revision: 'r1', content: 'mine', savedContent: 'old' }), readOk({ revision: 'r2' }))).toMatchObject({ action: 'mark', buffer: { content: 'mine', changedOnServer: true } })
     expect(onServerRevision(buffer({ revision: 'r1' }), readOk({ revision: 'r1' })).action).toBe('ignore')
     expect(onServerRevision(buffer({ revision: 'r1' }), { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: '', offline: true } }).action).toBe('ignore')
+  })
+  it('a dropped link locks a buffer as offline with its text kept, and only offline is lifted when it is back', () => {
+    const dirty = buffer({ content: 'mine', savedContent: 'old' })
+    expect(lockedForLink(dirty, true)).toMatchObject({ lock: 'offline', content: 'mine' })
+    expect(lockedForLink(lockedForLink(dirty, true), false).lock).toBeNull()
+    expect(lockedForLink({ ...dirty, lock: 'pairing' }, true).lock).toBe('pairing')
+    expect(lockedForLink({ ...dirty, lock: 'pairing' }, false).lock).toBe('pairing')
+    expect(lockedForLink({ ...dirty, lock: 'waiting' }, true).lock).toBe('waiting')
+    expect(lockedForLink(dirty, false)).toBe(dirty)
   })
 })

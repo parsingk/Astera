@@ -63,4 +63,13 @@ describe('App and server file tabs', () => {
     expect(between('const openServerDiff = ', '\n  }\n')).toContain('placeRemoteDiffTab(layoutRef.current, target')
     expect(between('const closeWorkbenchTab = ', "if (ref.kind === 'record')")).toMatch(/ref\.kind === 'rdiff'\) \{\s*setServerDiffTabs/)
   })
+  it('locks the open tabs of a Runtime whose link dropped, lifts only that lock when it is back, and asks it every 10 s while down', () => {
+    expect(app).toMatch(/const moved = lockedForLink\(b, serverLinkOf\(t\.runtimeId\)\.down\)/)
+    expect(app).toMatch(/subscribeServerLinks\(\(\) => \{\s*lockForLinks\(\)\s*readWaiting\(false\)/)
+    expect(app).toMatch(/return pollWhileVisible\(\(\) => void pingServer\(runtimeId\), 10_000\)/)
+  })
+  it('shows the banner over the workspace while its server is down, and the server line in place of the Git item', () => {
+    expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner name=\{workspaceServerRoot\.runtimeName\} onReconnect=\{\(\) => void pingServer\(workspaceServerRoot\.runtimeId\)\} \/>/)
+    expect(app).toMatch(/\{workspaceServerRoot !== null \? \([\s\S]*serverStatusParts\([\s\S]*\) : \(\s*<GitStatusItem repo=\{projectRepo\} onOpen=\{openGitTab\} \/>\s*\)\}/)
+  })
 })

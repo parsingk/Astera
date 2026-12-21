@@ -155,3 +155,11 @@ export function onServerRevision(b: ServerBuffer, a: ServerAnswer<ServerRead>): 
   }
   return { buffer: { ...b, changedOnServer: true }, action: 'mark' }
 }
+
+/** A buffer as its Runtime's link moves: down locks one with no lock as `offline`, its text kept and nothing saved by
+ *  itself; up lifts `offline` and no other lock. The same buffer when nothing changes. */
+export function lockedForLink(b: ServerBuffer, down: boolean): ServerBuffer {
+  if (down && b.lock === null) return { ...b, lock: 'offline' }
+  if (!down && b.lock === 'offline') return { ...b, lock: null }
+  return b
+}

@@ -30,7 +30,7 @@ import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
 import { serverSections } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
-import { afterWrite, bufferAfterRead, canSaveServer, isServerDirty, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
+import { afterWrite, bufferAfterRead, canSaveServer, isServerDirty, lockedForLink, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
 import { ServerGitPanel } from './components/git/ServerGitPanel'
@@ -102,7 +102,9 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { noteServerList, serverLinkOf, subscribeServerLinks } from './lib/serverLinks'
+import { noteServerList, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { serverStatusParts } from './lib/serverStatus'
+import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
 import { draftOf, forgetDraft, forgetDrafts, keepDraft } from './components/conversation/drafts'
 import { localDoor, remoteDoor, type OrchDoor } from './lib/orchDoor'
@@ -2967,7 +2969,22 @@ export default function App(): React.JSX.Element {
       for (const t of serverFileTabsRef.current)
         if (serverBuffersRef.current[t.id]?.lock === 'waiting' && (force || !serverLinkOf(t.runtimeId).down)) readServerFileRef.current(t)
     }
-    const stopLinks = subscribeServerLinks(() => readWaiting(false))
+    // A dropped link locks its Runtime's open tabs as offline, their text kept; its return lifts that lock only
+    const lockForLinks = (): void =>
+      setServerBuffers((prev) => {
+        let next: Record<string, ServerBuffer> | null = null
+        for (const t of serverFileTabsRef.current) {
+          const b = prev[t.id]
+          if (!b) continue
+          const moved = lockedForLink(b, serverLinkOf(t.runtimeId).down)
+          if (moved !== b) next = { ...(next ?? prev), [t.id]: moved }
+        }
+        return next ?? prev
+      })
+    const stopLinks = subscribeServerLinks(() => {
+      lockForLinks()
+      readWaiting(false)
+    })
     const stopPoll = pollWhileVisible(() => readWaiting(true), 10_000)
     return () => {
       stopLinks()
@@ -4283,8 +4300,30 @@ export default function App(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [workspaceServerKey]
   )
+  /** The workspace server's link, for the banner and the status bar (remote workspace screens design §2.8). While it is
+   *  down the Runtime is asked every 10 s, so "다시 연결하는 중" is what happens: a link comes back only by an answer. */
+  const workspaceServerLink = useServerLink(workspaceServerRoot?.runtimeId ?? null)
+  const workspaceServerDown = workspaceServerRoot !== null && workspaceServerLink.down
+  useEffect(() => {
+    if (!workspaceServerDown || workspaceServerRoot === null) return
+    const runtimeId = workspaceServerRoot.runtimeId
+    return pollWhileVisible(() => void pingServer(runtimeId), 10_000)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceServerDown, workspaceServerRoot?.runtimeId])
+  /** The workspace server project's branch for the status bar, read when the project changes and after a save. */
+  const [workspaceServerBranch, setWorkspaceServerBranch] = useState<string | null>(null)
   /** Moved after the person's own save to a server file: the server explorer and Git view read again. */
   const [serverRefreshKey, setServerRefreshKey] = useState(0)
+  const workspaceServerSourceRef = useRef(workspaceServerSource)
+  workspaceServerSourceRef.current = workspaceServerSource
+  useEffect(() => {
+    setWorkspaceServerBranch(null)
+    if (workspaceServerSource === null) return
+    const asked = workspaceServerSource
+    void asked.changes().then((a) => {
+      if (asked === workspaceServerSourceRef.current && a.ok) setWorkspaceServerBranch(a.value.git?.branch ?? null)
+    })
+  }, [workspaceServerSource, serverRefreshKey])
   /** The paired list as the server views read it: each Runtime's reach for the link store, and a held root or a pin
    *  whose Runtime is gone dropped. Only a list that was read does this: a failed read drops nothing. */
   const takeWorkspacePaired = (list: RemoteRuntimeInfo[]): void => {
@@ -5204,7 +5243,9 @@ export default function App(): React.JSX.Element {
             ? t('files.editor.readOnlyReason')
             : buf.lock === 'outside'
               ? t('workspace.server.file.outside')
-              : null
+              : buf.lock === 'offline'
+                ? t('workspace.server.link.stale')
+                : null
     return (
       <div className="workbench-body" data-pane={paneId}>
         <div className="file-editor-wrap">
@@ -8019,6 +8060,9 @@ export default function App(): React.JSX.Element {
           />
         )}
         <main className="content">
+          {workspaceServerDown && workspaceServerRoot !== null && (
+            <ServerLinkBanner name={workspaceServerRoot.runtimeName} onReconnect={() => void pingServer(workspaceServerRoot.runtimeId)} />
+          )}
           {/* The container everything shares. Always mounted — .session-view must live inside it so
               opening or closing the explorer does not remount it (same rule as PaneGrid's slots).
               Named .surfaces, not .workbench: the app shell above already uses that class, and giving
@@ -8385,7 +8429,37 @@ export default function App(): React.JSX.Element {
         </main>
       </div>
       <div className="statusbar">
-        <GitStatusItem repo={projectRepo} onOpen={openGitTab} />
+        {workspaceServerRoot !== null ? (
+          // A server project as the workspace root: the server line in the Git item's place (remote workspace screens §2.8)
+          (() => {
+            const info = pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId)
+            const parts = serverStatusParts({
+              runtimeName: workspaceServerRoot.runtimeName,
+              ssh: info?.ssh !== undefined,
+              link: workspaceServerLink,
+              permission: info?.permission ?? 'read-only',
+              branch: workspaceServerBranch,
+              now: new Date()
+            })
+            return (
+              <>
+                <span className="status-item server-status" title={workspaceServerRoot.path}>
+                  <span className={`server-dot is-${parts.state}`} aria-hidden="true" />
+                  {parts.name}
+                </span>
+                <span className="status-item">{t(parts.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
+                <span className="status-item">
+                  {parts.state === 'up' ? t('workspace.server.status.up') : t('workspace.server.status.down')}
+                  {parts.lastRead !== null && ` · ${t('workspace.server.status.lastRead', { time: parts.lastRead })}`}
+                </span>
+                <span className="status-item">{t(parts.permission === 'read-only' ? 'settings.remote.connect.readOnly' : 'settings.remote.connect.fullControl')}</span>
+                {parts.branch !== null && <span className="status-item">{parts.branch}</span>}
+              </>
+            )
+          })()
+        ) : (
+          <GitStatusItem repo={projectRepo} onOpen={openGitTab} />
+        )}
         {activeRemote ? (
           <>
             <span className="status-item">{activeRemote.title ?? activeRemote.sessionId}</span>
