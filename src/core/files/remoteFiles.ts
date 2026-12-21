@@ -14,6 +14,9 @@
 // anything opens under it, and a credential file is named by its real absolute path, so a link to `.ssh` or a project
 // registered at `.aws` itself closes what it holds too.
 //
+// The checks below are exported for the other `files` services (remoteFileOps, remoteWatch, remoteChunk), which follow the
+// same rules in the same order.
+//
 // Messages name the path the caller sent and never a resolved one: a link out of the root must not tell the caller
 // where it leads. No file content goes into a message, and a disk error answers a coded refusal, not its own message,
 // which names the resolved path.
@@ -59,31 +62,31 @@ export interface ListEntry {
   outside?: true
 }
 
-const refuse = (status: Refused['refused']['status'], code: string, message: string, current?: string): Refused => ({
+export const refuse = (status: Refused['refused']['status'], code: string, message: string, current?: string): Refused => ({
   refused: { status, code, message, ...(current !== undefined ? { current } : {}) }
 })
-const shown = (rel: string): string => JSON.stringify(rel)
-const notFound = (rel: string): Refused =>
+export const shown = (rel: string): string => JSON.stringify(rel)
+export const notFound = (rel: string): Refused =>
   refuse(404, 'FILE_NOT_FOUND', `${shown(rel)} does not exist in the project under that name: use the names files list shows`)
-const outside = (rel: string): Refused => refuse(403, 'OUTSIDE_ROOT', `${shown(rel)} leads outside the project`)
-const credential = (rel: string): Refused =>
+export const outside = (rel: string): Refused => refuse(403, 'OUTSIDE_ROOT', `${shown(rel)} leads outside the project`)
+export const credential = (rel: string): Refused =>
   refuse(403, 'CREDENTIAL_FILE', `${shown(rel)} is a credential file: an agent neither reads nor writes one`)
 
 /** A refusal thrown out of writeWithinRoot's last check, carried back as the answer. */
-class Refusal extends Error {
+export class Refusal extends Error {
   constructor(readonly answer: Refused) {
     super(answer.refused.message)
   }
 }
 
 /** The lexical rules' answer as a refusal. */
-function lexical(rel: string, allowEmpty: boolean): Refused | null {
+export function lexical(rel: string, allowEmpty: boolean): Refused | null {
   const r = relPathRefusal(rel, { allowEmpty })
   return r ? refuse(r.status, 'PATH_REFUSED', r.message) : null
 }
 
 /** The root's real path, or the refusal for a registered folder that is gone. */
-async function realRootOf(root: string): Promise<string | Refused> {
+export async function realRootOf(root: string): Promise<string | Refused> {
   try {
     const real = await fs.realpath(root)
     if ((await fs.stat(real)).isDirectory()) return real
@@ -94,12 +97,12 @@ async function realRootOf(root: string): Promise<string | Refused> {
 }
 
 /** A real path inside the real root, root-relative with `/`. */
-const relOfReal = (realRoot: string, real: string): string => path.relative(realRoot, real).split(path.sep).join('/')
+export const relOfReal = (realRoot: string, real: string): string => path.relative(realRoot, real).split(path.sep).join('/')
 
 /** The two rules a real path meets again, since a link inside the root can lead into `.git` or to a credential file:
  *  `.git` by the path below the root, a credential file by the whole real path, so a project registered at `.aws` itself
  *  is closed too. */
-function realPathRefusal(rel: string, realRoot: string, real: string, credentials: boolean): Refused | null {
+export function realPathRefusal(rel: string, realRoot: string, real: string, credentials: boolean): Refused | null {
   if (relSegments(relOfReal(realRoot, real)).some(isGitSegment))
     return refuse(403, 'PATH_REFUSED', `${shown(rel)} leads into .git, which no file command reads or writes`)
   if (!credentials && isCredentialFile(real)) return credential(rel)
@@ -110,7 +113,7 @@ function realPathRefusal(rel: string, realRoot: string, real: string, credential
  *  normalization aside, since macOS keeps names decomposed), with whether the disk opens something under it all the
  *  same: another case, or a short name. Null when every segment is listed. A folder that cannot be listed throws, and
  *  the caller answers that as the disk error it is. */
-async function unlisted(realRoot: string, segments: string[]): Promise<{ at: number; alias: boolean } | null> {
+export async function unlisted(realRoot: string, segments: string[]): Promise<{ at: number; alias: boolean } | null> {
   for (let i = 0; i < segments.length; i++) {
     const dir = path.join(realRoot, ...segments.slice(0, i))
     let names: string[]
@@ -145,7 +148,7 @@ export function fileErrorRefusal(rel: string, e: unknown): Refused | null {
 }
 
 /** `run`'s answer, with a disk error it throws answered as its refusal. */
-async function answering<T>(rel: string, run: () => Promise<T | Refused>): Promise<T | Refused> {
+export async function answering<T>(rel: string, run: () => Promise<T | Refused>): Promise<T | Refused> {
   try {
     return await run()
   } catch (e) {
@@ -308,7 +311,7 @@ async function listOnDisk(
 
 /** A file to read, by the rules every read follows: the lexical ones, credential files closed to an agent, every segment
  *  listed as written, its real path inside the project's and passing the same rules again. Its real path, or why not. */
-async function readablePath(root: string, rel: string, o: { credentials: boolean }): Promise<string | Refused> {
+export async function readablePath(root: string, rel: string, o: { credentials: boolean }): Promise<string | Refused> {
   const lex = lexical(rel, false)
   if (lex) return lex
   const realRoot = await realRootOf(root)

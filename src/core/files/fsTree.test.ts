@@ -133,6 +133,33 @@ describe('copyTree', () => {
 // files.remove 의 본체. 파일 수 상한을 넘으면 스냅샷 없이 지우고 'too-large' 로 알린다 — 렌더러는
 // 이 값으로 "Local History 에 남기지 않았다" 를 보인다.
 describe('removeWithSnapshot', () => {
+  it('runs beforeRemove after the snapshot and before the removal, and a throw keeps the target', async () => {
+    const root = await tmp('astera-rws-hook-')
+    const history = new LocalHistoryStore(path.join(root, 'lh'))
+    await history.load()
+    const proj = path.join(root, 'proj')
+    const target = path.join(proj, 't')
+    await makeTree(target)
+    const seen: string[] = []
+    await expect(
+      removeWithSnapshot({
+        projectRoot: proj,
+        targetPath: target,
+        history,
+        onEntry: (s) => seen.push(s),
+        beforeRemove: async () => {
+          seen.push('hook')
+          throw new Error('moved')
+        }
+      })
+    ).rejects.toThrow('moved')
+    expect(seen.at(-1)).toBe('hook')
+    expect(seen.includes('snapshot')).toBe(true)
+    expect(await exists(target)).toBe(true)
+    // Nothing was deleted, so nothing is listed as deleted
+    expect(history.list(proj)).toEqual([])
+  })
+
   it('파일 수 상한을 넘는 폴더는 스냅샷을 건너뛰고(too-large) 그래도 지운다', async () => {
     const root = await tmp('astera-rws-many-')
     const history = new LocalHistoryStore(path.join(root, 'lh'), process.platform, { maxEntries: 3 })

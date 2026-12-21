@@ -160,6 +160,9 @@ export async function removeWithSnapshot(o: {
   onEntry?: (stage: FileOpStage) => void
   /** The probe the target is asked through first (the budgeted session-folder probe by default). */
   gate?: Probe
+  /** Run after the snapshot and right before the removal (server file operations design: the Host checks the target's
+   *  real parent again there). A throw removes nothing and takes the snapshot back, as a failed removal of a file does. */
+  beforeRemove?: () => Promise<void>
 }): Promise<{ snapshotSkipped: 'too-large' | 'failed' | null; snapshotId: string | null }> {
   const { projectRoot, targetPath, history, onEntry, gate } = o
   // Before the snapshot, not only before the delete: a target that does not answer is neither
@@ -177,6 +180,14 @@ export async function removeWithSnapshot(o: {
     else snapshotId = entry.id
   } catch {
     snapshotSkipped = 'failed'
+  }
+  if (o.beforeRemove) {
+    try {
+      await o.beforeRemove()
+    } catch (err) {
+      if (snapshotId !== null) await history.discard(projectRoot, snapshotId).catch(() => {})
+      throw err
+    }
   }
   try {
     await removeTree(targetPath, onEntry && (() => onEntry('delete')), { rm: fs.rm, ...(gate ? { gate } : {}) })
