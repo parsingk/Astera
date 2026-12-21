@@ -77,6 +77,38 @@ describe('columns', () => {
 })
 
 describe('humanFor', () => {
+  it('runtime-status: the Runtime lines, then one line per check, with a fix: line under each warn and fail', () => {
+    const text = humanFor('runtime-status', {
+      enabled: true,
+      listen: '127.0.0.1',
+      port: 47831,
+      host: 'running',
+      gateway: { state: 'ready' },
+      install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
+      checks: [
+        { id: 'terminal', status: 'ok', message: 'm1' },
+        { id: 'settings', status: 'warn', message: 'm2', fix: 'f2' },
+        { id: 'accounts', status: 'fail', message: 'm3', fix: 'f3' },
+        { id: 'desk', status: 'skipped', message: 'm4' }
+      ]
+    })
+    expect(text?.split('\n')).toEqual([
+      'remote: on, listening on 127.0.0.1:47831',
+      'host: running, gateway ready',
+      'install: host-package 1.5.11 (node 24.15.0, x64)',
+      'ok       terminal  m1',
+      'warn     settings  m2',
+      '                   fix: f2',
+      'fail     accounts  m3',
+      '                   fix: f3',
+      'skipped  desk      m4'
+    ])
+  })
+
+  it('runtime-status from an older body with no checks keeps the envelope', () => {
+    expect(humanFor('runtime-status', { enabled: false, host: 'not running' })).toBeNull()
+  })
+
   it('jobs list 는 상태를 맨 앞에 둔다', () => {
     const out = humanFor('jobs-list', {
       jobs: [

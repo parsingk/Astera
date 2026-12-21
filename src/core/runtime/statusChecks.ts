@@ -97,7 +97,7 @@ function agents(i: StatusCheckInput): StatusCheck {
   const where = unit ? "the astera-runtime unit's PATH" : host ? "the running Host's PATH" : null
   if (!seen) {
     const absent = TOOLS.filter((t) => !shell[t])
-    const scope = "only the shell's PATH was read (no Host running and no astera-runtime unit)"
+    const scope = "only the shell's PATH was read (no running Host told its PATH, and no astera-runtime unit is installed)"
     if (absent.length === 0) return ok('agents', `claude, codex and git found; ${scope}`)
     return warn('agents', `not found: ${list(absent)}; ${scope}`, `install ${list(absent)}, or add ${absent.length === 1 ? 'its' : 'their'} folder to PATH`)
   }
@@ -152,7 +152,7 @@ function sandbox(i: StatusCheckInput): StatusCheck {
 }
 
 function version(i: StatusCheckInput): StatusCheck {
-  if (i.hostVersion === null) return skipped('version', 'no Host is running')
+  if (i.hostVersion === null) return skipped('version', 'no running Host told its version')
   if (i.hostVersion === i.install.version) return ok('version', `the running Host is this install's version (${i.hostVersion})`)
   return warn(
     'version',

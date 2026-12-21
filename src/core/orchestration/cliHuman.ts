@@ -685,6 +685,23 @@ export function humanFor(
         .join('\n')
     // Remote governance design §8.2 to §8.4: what the unpairing did to the controller's scheduled Jobs, in the catalog's
     // English, then each Job whose pause was refused. An older Host answers without the counts: the envelope as before
+    // Headless Host package design §4: the Runtime in three lines, then one line per check and its fix under it. A body
+    // with no checks (an older CLI's shape) keeps the envelope.
+    case 'runtime-status': {
+      if (!Array.isArray(data.checks)) return null
+      const gw = (data.gateway ?? null) as Record<string, unknown> | null
+      const inst = (data.install ?? null) as Record<string, unknown> | null
+      const lines = [
+        `remote: ${data.enabled === true ? 'on' : 'off'}${data.listen !== undefined ? `, listening on ${str(data.listen)}:${str(data.port)}` : ''}`,
+        `host: ${str(data.host)}${gw && typeof gw.state === 'string' ? `, gateway ${gw.state}` : ''}`,
+        ...(inst ? [`install: ${str(inst.kind)} ${str(inst.version)} (node ${str(inst.node)}, ${str(inst.arch)})`] : [])
+      ]
+      for (const c of asList(data, 'checks')) {
+        lines.push(`${str(c.status).padEnd(9)}${str(c.id).padEnd(10)}${str(c.message)}`)
+        if (typeof c.fix === 'string') lines.push(`${' '.repeat(19)}fix: ${c.fix}`)
+      }
+      return lines.join('\n')
+    }
     case 'runtime-revoke': {
       if (typeof data.pausedJobs !== 'number' || typeof data.unrecordedScheduled !== 'number') return null
       // The controller's name, which the record kept; a Host that sends none is named by the id (ruling R8-3)

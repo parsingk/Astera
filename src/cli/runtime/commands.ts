@@ -7,6 +7,8 @@ import type { HostCommandResult } from '../host'
 import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput'
 import type { RemoteSettings } from '../../core/remote/settings'
 import { formatPairing } from '../../core/remote/pairing'
+import { statusChecks, type StatusCheck, type ToolLookup } from '../../core/runtime/statusChecks'
+import type { LocalProbe } from './statusProbe'
 
 export interface RuntimeCommandDeps {
   readSettings(): Promise<RemoteSettings>
@@ -30,6 +32,22 @@ export interface RuntimeCommandDeps {
   /** Creates the profile's app-settings.json with the headless defaults when it is missing (headless runtime design §1),
    *  answering whether it did. Never replaces a file. */
   ensureHeadlessSettings(): Promise<boolean>
+  /** This machine's side of `runtime status`'s checks (headless Host package design §4): never throws. Absent (the
+   *  app's Settings screen, which polls status and shows no checks): the answer carries no `install` and `checks`. */
+  probe?(): Promise<LocalProbe>
+}
+
+const isToolLookup = (v: unknown): v is ToolLookup => {
+  const o = v as Record<string, unknown> | null
+  return typeof o === 'object' && o !== null && ['claude', 'codex', 'git'].every((k) => o[k] === null || typeof o[k] === 'string')
+}
+
+/** `install` and `checks` for `runtime status`: this machine's facts, with the Host's PATH and version when it answered. */
+const report = (local: LocalProbe, host: Record<string, unknown> | null): { install: LocalProbe['install']; checks: StatusCheck[] } => {
+  const { shellTools, unitTools, ...facts } = local
+  const hostTools = host && isToolLookup(host.tools) ? host.tools : null
+  const hostVersion = host && typeof host.hostVersion === 'string' ? host.hostVersion : null
+  return { install: local.install, checks: statusChecks({ ...facts, tools: { shell: shellTools, host: hostTools, unit: unitTools }, hostVersion }) }
 }
 
 /** `runtime start` and `runtime pair` from an agent session (security audit SEC-10). A speed bump, as every role check
@@ -124,12 +142,13 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       const s = await d.readSettings()
       const id = await d.loadIdentity().catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
       const identity = id === null ? {} : 'error' in id ? { identityError: id.error } : { runtimeId: id.runtimeId, displayName: id.displayName, fingerprint: id.spkiSha256 }
-      const r = await d.hostCall('runtime-status', {}, { start: false })
+      const [r, local] = await Promise.all([d.hostCall('runtime-status', {}, { start: false }), d.probe?.() ?? null])
       if ('error' in r) return { ok: false, error: r.error }
       const base = { enabled: s.enabled, listen: s.listen, port: s.port, ...identity }
-      if ('down' in r) return { ok: true, body: { ...base, host: 'not running' } }
+      // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.
+      if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report(local, null) : {}) } }
       const done = answered(r)
-      return done.ok ? { ok: true, body: { ...base, host: 'running', ...done.body } } : done
+      return done.ok ? { ok: true, body: { ...base, host: 'running', ...done.body, ...(local ? report(local, done.body) : {}) } } : done
     }
     case 'runtime-pair': {
       if (d.agentSession) return agentRefusal(cmd)

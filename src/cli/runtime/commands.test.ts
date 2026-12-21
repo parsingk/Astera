@@ -1,11 +1,36 @@
 import { describe, it, expect } from 'vitest'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './commands'
 import type { RemoteSettings } from '../../core/remote/settings'
+import type { LocalProbe } from './statusProbe'
 
 const FP = 'F'.repeat(43)
 
+const TOOLS = { claude: '/usr/bin/claude', codex: '/usr/bin/codex', git: '/usr/bin/git' }
+/** This machine all well, as statusProbe would read it. */
+const wellProbe = (): LocalProbe => ({
+  platform: 'linux',
+  install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
+  terminal: { ok: true },
+  settings: { state: 'ok', summary: { permissionMode: 'ask', jobContinuity: true, dispatchGate: 'migrated' } },
+  accounts: { state: 'ok', list: [{ id: 'a1', dir: '/home/u/.claude', exists: true, mode: 0o700 }] },
+  service: { state: 'ok', installed: true, enabled: true, active: true, linger: true },
+  sandbox: { bwrap: true, usernsRestricted: false },
+  shellTools: TOOLS,
+  unitTools: TOOLS
+})
+
 /** A fake machine: settings in memory, an identity once made, and a Host that answers what the test says. */
-const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>; noPrivate?: boolean; settingsCreated?: boolean; journalRefused?: boolean } = {}) => {
+const machine = (
+  o: {
+    hostUp?: boolean
+    gateway?: Array<Record<string, unknown>>
+    noPrivate?: boolean
+    settingsCreated?: boolean
+    journalRefused?: boolean
+    probe?: LocalProbe
+    hostExtra?: Record<string, unknown>
+  } = {}
+) => {
   let defaultsAsked = 0
   let settings: RemoteSettings = { enabled: false, listen: '127.0.0.1', port: 47831 }
   let identity: { runtimeId: string; spkiSha256: string; displayName: string } | null = null
@@ -29,7 +54,8 @@ const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>
       order.push(`call:${cmd}${co.start ? ':start' : ''}`)
       if (!hostUp && co.start) hostUp = true
       if (!hostUp) return { down: true }
-      if (cmd === 'runtime-reload' || cmd === 'runtime-status') return { status: 200, body: { gateway: gateway.length > 1 ? gateway.shift() : gateway[0], clients: [] } }
+      if (cmd === 'runtime-reload' || cmd === 'runtime-status')
+        return { status: 200, body: { gateway: gateway.length > 1 ? gateway.shift() : gateway[0], clients: [], ...(cmd === 'runtime-status' ? o.hostExtra : {}) } }
       if (cmd === 'pair-create') return { status: 200, body: { code: 'ABCDE23456', expiresAt: 'T', permission: args.permission, id: 'p1' } }
       if (cmd === 'journal-reload') return o.journalRefused ? { status: 500, body: { error: 'could not read the settings' } } : { status: 200, body: { reloaded: true } }
       if (cmd === 'clients-list') return { status: 200, body: { clients: [{ clientId: 'cli_1' }] } }
@@ -42,10 +68,53 @@ const machine = (o: { hostUp?: boolean; gateway?: Array<Record<string, unknown>>
     ensureHeadlessSettings: async () => {
       defaultsAsked++
       return o.settingsCreated ?? true
-    }
+    },
+    probe: async () => o.probe ?? wellProbe()
   }
   return { deps, order, settings: () => settings, hostUp: () => hostUp, defaultsAsked: () => defaultsAsked }
 }
+
+describe('astera runtime status checks (Host package design §4)', () => {
+  type Check = { id: string; status: string; message: string; fix?: string }
+  const checkOf = (body: unknown, id: string): Check => ((body as { checks: Check[] }).checks.find((c) => c.id === id) as Check)
+
+  it('with the Host down: install, and checks with the version skipped', async () => {
+    const r = await runRuntimeCommand('runtime-status', {}, machine().deps)
+    expect(r).toMatchObject({ ok: true, body: { host: 'not running', install: { kind: 'host-package', version: '1.5.11' } } })
+    const body = (r as { body: unknown }).body
+    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'desk'])
+    expect(checkOf(body, 'version').status).toBe('skipped')
+  })
+
+  it("with the Host up: its PATH and version go into the agents and version checks", async () => {
+    const m = machine({
+      hostUp: true,
+      probe: { ...wellProbe(), unitTools: null },
+      hostExtra: { tools: { ...TOOLS, codex: null }, hostVersion: '1.5.10' }
+    })
+    const r = await runRuntimeCommand('runtime-status', {}, m.deps)
+    const body = (r as { body: unknown }).body
+    expect(r).toMatchObject({ ok: true, body: { host: 'running' } })
+    expect(checkOf(body, 'agents')).toMatchObject({ status: 'warn' })
+    expect(checkOf(body, 'agents').message).toContain("running Host's PATH")
+    expect(checkOf(body, 'version')).toMatchObject({ status: 'warn' })
+  })
+
+  it("with no probe (the app's Settings screen) the answer carries no install and no checks", async () => {
+    const { probe: _probe, ...deps } = machine().deps
+    const r = await runRuntimeCommand('runtime-status', {}, deps)
+    expect(r).toMatchObject({ ok: true, body: { host: 'not running' } })
+    expect((r as { body: Record<string, unknown> }).body).not.toHaveProperty('checks')
+    expect((r as { body: Record<string, unknown> }).body).not.toHaveProperty('install')
+  })
+
+  it('a damaged accounts.json is a failing check, and status still answers', async () => {
+    const m = machine({ probe: { ...wellProbe(), accounts: { state: 'unreadable', error: 'accounts.json is not valid JSON' } } })
+    const r = await runRuntimeCommand('runtime-status', {}, m.deps)
+    expect(r).toMatchObject({ ok: true })
+    expect(checkOf((r as { body: unknown }).body, 'accounts')).toMatchObject({ status: 'fail' })
+  })
+})
 
 describe('astera runtime (remote runtime design §2.9)', () => {
   it('start writes the setting, makes the identity, starts a Host, reloads, and answers ready', async () => {

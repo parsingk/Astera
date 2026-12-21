@@ -38,6 +38,7 @@ import { serveMcp } from './mcp/server'
 import { runMcpHttp } from './mcp/http'
 import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
+import { probeDepsFor, probeLocal } from './runtime/statusProbe'
 import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
 import { runAccountsEdit } from './accountsEdit'
@@ -838,7 +839,8 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
     privateAddress,
     hostname: () => os.hostname(),
     agentSession: agentShellOf(a.env),
-    ensureHeadlessSettings: () => createHeadlessSettingsIfMissing(path.join(profileDir, 'app-settings.json'))
+    ensureHeadlessSettings: () => createHeadlessSettingsIfMissing(path.join(profileDir, 'app-settings.json')),
+    probe: () => probeLocal(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION }))
   }
 }
 
