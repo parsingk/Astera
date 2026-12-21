@@ -142,7 +142,7 @@ describe('ServerExplorer notes and outside rows (review M10, M9)', () => {
     expect(a.openFile).toHaveBeenCalledWith('a.ts')
     openServerRow({ rel: 'src', name: 'src', depth: 0, kind: 'dir', outside: false }, a)
     expect(a.toggle).toHaveBeenCalledTimes(1)
-    openServerRow({ rel: '#note', name: '', depth: 0, kind: 'note', outside: false, note: 'cut', count: 1 }, a)
+    openServerRow({ rel: '\u0000note:', name: '', depth: 0, kind: 'note', outside: false, note: 'cut', count: 1 }, a)
     expect(a.openFile).toHaveBeenCalledTimes(1)
     expect(a.toggle).toHaveBeenCalledTimes(1)
   })

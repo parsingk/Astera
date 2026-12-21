@@ -30,3 +30,10 @@ export function own<T>(table: Record<string, T>, key: string): T | undefined {
 export function imageMime(ext: string): string | undefined {
   return own(IMAGE_MIME, ext.toLowerCase())
 }
+
+/** A MIME type someone else named (a Runtime's files-image answer), as this table spells it, or undefined when the table
+ *  has no such type: the same allowlist then holds for a data URL built from another machine's answer. */
+export function knownImageMime(mime: string): string | undefined {
+  const m = mime.trim().toLowerCase()
+  return Object.values(IMAGE_MIME).find((v) => v === m)
+}

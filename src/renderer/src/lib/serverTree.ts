@@ -8,7 +8,7 @@ import type { ServerAnswer, ServerEntry, ServerFailure } from './serverSource'
 export type ServerDir = { entries?: ServerEntry[]; truncated?: boolean; error?: ServerFailure }
 export type ServerTree = { dirs: Readonly<Record<string, ServerDir>>; expanded: ReadonlySet<string> }
 /** A row of the tree: a file, a folder, or one muted note under a folder that could not be listed or was cut (review
- *  M10), its rel `<folder>/#note` (`#note` for the top), never selected. */
+ *  M10), its rel noteRel(folder), never selected. */
 export type ServerRow = {
   rel: string
   name: string
@@ -45,13 +45,16 @@ export function toggled(t: ServerTree, dir: string): ServerTree {
 
 const kindOf = (e: ServerEntry): 'file' | 'dir' => (e.kind === 'link' ? (e.target ?? 'file') : e.kind)
 
+/** A note row's key: a NUL cannot be in a path, so it never equals a listed file's, `#note` included (final review m11). */
+export const noteRel = (dir: string): string => `\u0000note:${dir}`
+
 /** The rows to draw, depth first: folders first in each folder, then the rest in the server's order. An open
  *  subfolder whose listing was refused gets one `failed` note; a cut listing ends with one `cut` note. An offline
  *  folder keeps its rows and gets none: the banner says the link is down. */
 export function rowsOf(t: ServerTree): ServerRow[] {
   const out: ServerRow[] = []
   const note = (dir: string, depth: number, kind: 'failed' | 'cut', count?: number): void =>
-    void out.push({ rel: dir === '' ? '#note' : `${dir}/#note`, name: '', depth, kind: 'note', outside: false, note: kind, ...(count !== undefined ? { count } : {}) })
+    void out.push({ rel: noteRel(dir), name: '', depth, kind: 'note', outside: false, note: kind, ...(count !== undefined ? { count } : {}) })
   const walk = (dir: string, depth: number): void => {
     const listed = t.dirs[dir]
     const entries = listed?.entries ?? []

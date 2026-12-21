@@ -3,6 +3,7 @@
 import type { PreviewImages } from '../components/MarkdownPreview'
 import { serverLinkOf, type ServerLink } from './serverLinks'
 import { relOfServerPath } from './serverPath'
+import { knownImageMime } from '../../../core/files/imageMime'
 import type { ServerSource } from './serverSource'
 import type { RemoteRoot } from './workspaceRoot'
 
@@ -30,7 +31,10 @@ export function serverImages(
       if (linkOf(root.runtimeId).down) throw new Error('OFFLINE')
       const a = await source.image(rel)
       if (!a.ok) throw new Error(a.failure.code)
-      return `data:${a.value.mime};base64,${a.value.base64}`
+      // The Runtime's word for the type goes through the preview's own allowlist, as a local picture's extension does
+      const mime = knownImageMime(a.value.mime)
+      if (mime === undefined) throw new Error('UNSUPPORTED_TYPE')
+      return `data:${mime};base64,${a.value.base64}`
     }
   }
 }

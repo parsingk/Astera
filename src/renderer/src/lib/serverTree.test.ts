@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.4: the explorer on a server project, listed folder by folder.
 import { describe, expect, it } from 'vitest'
-import { changeMarks, emptyServerTree, foldersToRefresh, moveServerSelection, rowsOf, toggled, withListing } from './serverTree'
+import { changeMarks, emptyServerTree, foldersToRefresh, moveServerSelection, noteRel, rowsOf, toggled, withListing } from './serverTree'
 import type { ServerAnswer, ServerEntry } from './serverSource'
 
 const file = (name: string, over: Partial<ServerEntry> = {}): ServerEntry => ({ name, kind: 'file', mtime: 'm', ...over })
@@ -67,15 +67,22 @@ describe('serverTree keyboard and notes (review M10)', () => {
       ['src/a.ts', 'file', 1],
       ['src/b.ts', 'file', 1],
       ['docs', 'dir', 0],
-      ['docs/#note', 'note', 1],
+      [noteRel('docs'), 'note', 1],
       ['README.md', 'file', 0]
     ])
     expect(rows[4]).toMatchObject({ note: 'failed' })
     const cut = withListing(emptyServerTree(), '', { ok: true, value: { entries: [file('a'), file('b')], truncated: true } })
-    expect(rowsOf(cut).at(-1)).toMatchObject({ rel: '#note', kind: 'note', depth: 0, note: 'cut', count: 2 })
+    expect(rowsOf(cut).at(-1)).toMatchObject({ rel: noteRel(''), kind: 'note', depth: 0, note: 'cut', count: 2 })
     // an offline folder keeps its rows and adds no note: the banner says the link is down
     const off = withListing(toggled(t, 'src'), 'src', offline())
-    expect(rowsOf(off).some((r) => r.kind === 'note' && r.rel === 'src/#note')).toBe(false)
+    expect(rowsOf(off).some((r) => r.kind === 'note' && r.rel === noteRel('src'))).toBe(false)
+  })
+  // Deferred minor, now fixed: a note's key was `<folder>/#note`, the same as a real file named `#note` in a cut listing
+  it("a note's key never equals a listed path, a file named #note included", () => {
+    const cut = withListing(emptyServerTree(), '', { ok: true, value: { entries: [file('#note'), file('b')], truncated: true } })
+    const keys = rowsOf(cut).map((r) => r.rel)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(noteRel('docs')).toContain('\u0000')
   })
   it('arrows, Home, End and pages move the selection over file and folder rows, never onto a note', () => {
     expect(move('src/b.ts', 'down').selected).toBe('docs')

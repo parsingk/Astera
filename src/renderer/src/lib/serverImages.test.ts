@@ -40,4 +40,12 @@ describe('server pictures', () => {
     await expect(down.images.load('/srv/repo/a.png')).rejects.toThrow()
     expect(down.image).not.toHaveBeenCalled()
   })
+  // Deferred minor, now fixed: the Runtime's mime went into the data URL as it came, past the allowlist the local preview
+  // keeps (imageMime) so that no arbitrary type rides into one
+  it('a picture whose type is not on the preview allowlist is refused, and one in odd case is taken as the table names it', async () => {
+    const html = setup({ ok: true, value: { mime: 'text/html', size: 2, base64: 'AA' } })
+    await expect(html.images.load('/srv/repo/a.png')).rejects.toThrow()
+    const odd = setup({ ok: true, value: { mime: 'IMAGE/PNG', size: 2, base64: 'AA' } })
+    expect(await odd.images.load('/srv/repo/a.png')).toBe('data:image/png;base64,AA')
+  })
 })
