@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { FILE_MAX_BYTES, LIST_MAX_ENTRIES, fileErrorRefusal, listFiles, openChecked, readFile, readImage, searchFiles, writeFile, type Refused } from './remoteFiles'
+import { FILE_MAX_BYTES, LIST_MAX_ENTRIES, fileErrorRefusal, listFiles, listingStamp, openChecked, readFile, readImage, revisionAt, searchFiles, writeFile, type Refused } from './remoteFiles'
 import { OUTSIDE_ROOT, TMP_TAKEN } from './atomicWrite'
 import { createFileIndex } from './fileIndex'
 
@@ -68,6 +68,23 @@ describe('listFiles', () => {
     ])
     expect(r.entries[2].size).toBe(2)
     expect(r.truncated).toBe(false)
+  })
+
+  it('answers a listing stamp that moves with the listing and only with it', async () => {
+    const { root } = await mk()
+    await fs.writeFile(path.join(root, 'a.txt'), 'a')
+    const first = ok(await listFiles(root, '', person))
+    expect(first.stamp).toMatch(/^[0-9a-f]{64}$/)
+    expect(first.stamp).toBe(listingStamp(first.entries, first.truncated))
+    expect(ok(await listFiles(root, '', person)).stamp).toBe(first.stamp)
+    await fs.writeFile(path.join(root, 'b.txt'), 'b')
+    const added = ok(await listFiles(root, '', person)).stamp
+    expect(added).not.toBe(first.stamp)
+    await fs.rename(path.join(root, 'b.txt'), path.join(root, 'c.txt'))
+    const renamed = ok(await listFiles(root, '', person)).stamp
+    expect(renamed).not.toBe(added)
+    await fs.appendFile(path.join(root, 'c.txt'), 'more')
+    expect(ok(await listFiles(root, '', person)).stamp).not.toBe(renamed)
   })
 
   it('says where a link leads: inside the root by kind, outside only that it is outside', async () => {
@@ -161,7 +178,7 @@ describe('readFile', () => {
     expect(r.revision).toBe(sha(Buffer.from([0x41, 0xc3, 0x28])))
   })
 
-  it('cuts text over 1 MiB on a whole character and gives the whole file its revision', async () => {
+  it('cuts text over 1 MiB on a whole character and gives the file a stat revision', async () => {
     const { root } = await mk()
     const whole = Buffer.from('가'.repeat(Math.ceil(FILE_MAX_BYTES / 3) + 10))
     await fs.writeFile(path.join(root, 'big.txt'), whole)
@@ -172,7 +189,62 @@ describe('readFile', () => {
     expect(r.content).not.toContain('�')
     expect(r.content?.endsWith('가')).toBe(true)
     expect(r.size).toBe(whole.length)
-    expect(r.revision).toBe(sha(whole))
+    expect(r.revision).toMatch(/^stat:\d+:\d+:\d+$/)
+  })
+
+  it('gives a file over 1 MiB a stat revision and reads only its head', async () => {
+    const { root } = await mk()
+    await fs.writeFile(path.join(root, 'big.bin'), Buffer.alloc(FILE_MAX_BYTES + 10, 0x61))
+    const opened = await fs.open(path.join(root, 'big.bin'), 'r')
+    const proto = Object.getPrototypeOf(opened) as { read: (...a: unknown[]) => Promise<{ bytesRead: number }> }
+    await opened.close()
+    let bytes = 0
+    const real = proto.read
+    const spy = vi.spyOn(proto, 'read').mockImplementation(async function (this: unknown, ...a: unknown[]) {
+      const r = await real.apply(this, a)
+      bytes += r.bytesRead
+      return r
+    })
+    try {
+      const r = ok(await readFile(root, 'big.bin', person))
+      expect(r.revision).toMatch(/^stat:\d+:\d+:\d+$/)
+      expect(r.revision.startsWith(`stat:${FILE_MAX_BYTES + 10}:`)).toBe(true)
+      expect(r.truncated).toBe(true)
+      expect(bytes).toBeLessThanOrEqual(FILE_MAX_BYTES + 64 * 1024)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it("moves a large file's revision when its tail changes", async () => {
+    const { root } = await mk()
+    const p = path.join(root, 'big.bin')
+    await fs.writeFile(p, Buffer.alloc(FILE_MAX_BYTES + 10, 0x61))
+    const before = ok(await readFile(root, 'big.bin', person)).revision
+    const h = await fs.open(p, 'r+')
+    await h.write(Buffer.from('b'), 0, 1, FILE_MAX_BYTES + 9)
+    await h.close()
+    const later = new Date(Date.now() + 5000)
+    await fs.utimes(p, later, later)
+    expect(ok(await readFile(root, 'big.bin', person)).revision).not.toBe(before)
+  })
+
+  it('keeps the SHA-256 for a file up to 1 MiB', async () => {
+    const { root } = await mk()
+    const bytes = Buffer.alloc(FILE_MAX_BYTES, 0x62)
+    await fs.writeFile(path.join(root, 'edge.txt'), bytes)
+    expect(ok(await readFile(root, 'edge.txt', person)).revision).toBe(sha(bytes))
+  })
+
+  it("revisionAt answers null for a missing file and the read's revision otherwise", async () => {
+    const { root } = await mk()
+    await fs.writeFile(path.join(root, 'a.txt'), 'hello')
+    expect(await revisionAt(root, 'a.txt', person)).toBe(sha('hello'))
+    expect(await revisionAt(root, 'gone.txt', person)).toBeNull()
+    // A credential file is refused to an agent whether or not it is there: its absence is not told either
+    expect(codeOf((await revisionAt(root, '.env', agent)) as object)).toBe('CREDENTIAL_FILE')
+    await fs.writeFile(path.join(root, '.env'), 'X=1')
+    expect(codeOf((await revisionAt(root, '.env', agent)) as object)).toBe('CREDENTIAL_FILE')
   })
 
   it('refuses a folder, a missing file, and a credential file for an agent only', async () => {

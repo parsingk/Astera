@@ -155,8 +155,25 @@ async function answering<T>(rel: string, run: () => Promise<T | Refused>): Promi
   }
 }
 
-/** Reads the open file to its end: its first `keep` bytes, its size and the SHA-256 of all of it. */
+/** A file over FILE_MAX_BYTES named by what its stat says (server file operations design, Revision of a large file):
+ *  such a file is never written through `files-write`, so its revision only has to move when it changes, and reading
+ *  2 GB to hash it on every open or watch would cost what the file weighs. */
+const statRevision = (st: { size: bigint; mtimeNs: bigint; ino: bigint }): string => `stat:${st.size}:${st.mtimeNs}:${st.ino}`
+
+/** Reads the open file: its first `keep` bytes, its size and its revision. Up to FILE_MAX_BYTES the revision is the
+ *  SHA-256 of all of it, read to its end; over that, the stat revision, and nothing past the head is read. */
 async function readHandle(handle: FileHandle, keep: number): Promise<{ head: Buffer; size: number; revision: string }> {
+  const st = await handle.stat({ bigint: true })
+  if (st.size > BigInt(FILE_MAX_BYTES)) {
+    const head = Buffer.alloc(Math.min(keep, Number(st.size)))
+    let got = 0
+    while (got < head.length) {
+      const { bytesRead } = await handle.read(head, got, head.length - got, got)
+      if (bytesRead === 0) break
+      got += bytesRead
+    }
+    return { head: head.subarray(0, got), size: Number(st.size), revision: statRevision(st) }
+  }
   const hash = createHash('sha256')
   const chunk = Buffer.alloc(64 * 1024)
   const head: Buffer[] = []
@@ -206,6 +223,13 @@ async function revisionOf(p: string): Promise<string | null> {
   }
 }
 
+/** A listing's stamp (server file operations design, `files-watch`): the SHA-256 of its entries as answered and whether
+ *  it was cut, so a watch can tell a folder that changed from one that did not without sending the listing again. */
+export function listingStamp(entries: ListEntry[], truncated: boolean): string {
+  const rows = entries.map((e) => [e.name, e.kind, e.size ?? null, e.mtime, e.target ?? null, e.outside === true])
+  return createHash('sha256').update(JSON.stringify([rows, truncated])).digest('hex')
+}
+
 /** `buf` without a UTF-8 sequence the cut left incomplete at its end. */
 function wholeCharacters(buf: Buffer): Buffer {
   let i = buf.length - 1
@@ -234,7 +258,7 @@ async function listOnDisk(
   root: string,
   rel: string,
   o: { credentials: boolean }
-): Promise<{ entries: ListEntry[]; truncated: boolean } | Refused> {
+): Promise<{ entries: ListEntry[]; truncated: boolean; stamp: string } | Refused> {
   const lex = lexical(rel, true)
   if (lex) return lex
   const realRoot = await realRootOf(root)
@@ -278,7 +302,8 @@ async function listOnDisk(
     } else if (st.isDirectory()) entries.push({ name: d.name, kind: 'dir', mtime })
     else entries.push({ name: d.name, kind: 'file', size: Number(st.size), mtime })
   }
-  return { entries, truncated: sorted.length > LIST_MAX_ENTRIES }
+  const truncated = sorted.length > LIST_MAX_ENTRIES
+  return { entries, truncated, stamp: listingStamp(entries, truncated) }
 }
 
 /** A file to read, by the rules every read follows: the lexical ones, credential files closed to an agent, every segment
@@ -299,6 +324,19 @@ async function readablePath(root: string, rel: string, o: { credentials: boolean
   if (!isPathWithin(realRoot, real)) return outside(rel)
   const again = realPathRefusal(rel, realRoot, real, o.credentials)
   return again ?? real
+}
+
+/** A file's revision by the read rules (`files-watch`), without its content: null when the file is not there. */
+async function revisionAtOnDisk(root: string, rel: string, o: { credentials: boolean }): Promise<string | null | Refused> {
+  const real = await readablePath(root, rel, o)
+  if (typeof real !== 'string') return real.refused.code === 'FILE_NOT_FOUND' ? null : real
+  const opened = await openChecked(real)
+  if (!opened) return refuse(400, 'NOT_A_FILE', `${shown(rel)} is not a file`)
+  try {
+    return (await readHandle(opened.handle, 0)).revision
+  } finally {
+    await opened.handle.close()
+  }
 }
 
 async function readOnDisk(
@@ -515,6 +553,8 @@ async function findOnDisk(
 
 export const listFiles: typeof listOnDisk = (root, rel, o) => answering(rel, () => listOnDisk(root, rel, o))
 export const readFile: typeof readOnDisk = (root, rel, o) => answering(rel, () => readOnDisk(root, rel, o))
+export const revisionAt: typeof revisionAtOnDisk = (root, rel, o) =>
+  answering(rel, () => revisionAtOnDisk(root, rel, o)).then((r) => (r !== null && typeof r === 'object' && r.refused.code === 'FILE_NOT_FOUND' ? null : r))
 export const readImage: typeof readImageOnDisk = (root, rel, o) => answering(rel, () => readImageOnDisk(root, rel, o))
 export const writeFile: typeof writeOnDisk = (root, rel, text, o) => answering(rel, () => writeOnDisk(root, rel, text, o))
 export const searchFiles: typeof searchOnDisk = (root, query, o) => answering(o.dir ?? '', () => searchOnDisk(root, query, o))

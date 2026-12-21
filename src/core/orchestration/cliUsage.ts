@@ -676,7 +676,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'files-read': {
     summary: 'one file in a project, with its revision',
     detail:
-      '`content` is the text, `revision` the SHA-256 of the whole file: what `files write --expect` takes. At most 1 MiB of text is sent (`truncated` says the rest was left out). A file with a NUL byte is `binary` and one that is not UTF-8 says `utf8: false`; neither sends `content`. A credential file is refused to an agent with 5 (`CREDENTIAL_FILE`), as is a path in `.git` or one leading out of the project.',
+      '`content` is the text, `revision` the SHA-256 of the whole file (for a file over 1 MiB, `stat:` with its size, change time and file number, so it is not read whole): what `files write --expect` takes. At most 1 MiB of text is sent (`truncated` says the rest was left out). A file with a NUL byte is `binary` and one that is not UTF-8 says `utf8: false`; neither sends `content`. A credential file is refused to an agent with 5 (`CREDENTIAL_FILE`), as is a path in `.git` or one leading out of the project.',
     flags: [
       { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
       { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' }
