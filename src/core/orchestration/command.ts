@@ -2373,7 +2373,7 @@ export function sandboxedCaller(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, 
   return sessionInSandbox(deps, caller.sessionId)
 }
 
-type FilesCommand = 'files-list' | 'files-read' | 'files-write' | 'files-search' | 'files-find' | 'files-changes' | 'files-diff'
+type FilesCommand = 'files-list' | 'files-read' | 'files-write' | 'files-search' | 'files-find' | 'files-changes' | 'files-diff' | 'files-image'
 
 /** A file service refusal as the reply: its status, its code, and a conflict's current revision. */
 const filesRefused = (r: Refused): Reply => ({
@@ -2432,6 +2432,12 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       const p = pathOf(false)
       if ('status' in p) return p
       const r = await port.read(project.path, p.rel, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-image': {
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.image(project.path, p.rel, { credentials })
       return 'refused' in r ? filesRefused(r) : okBody(r)
     }
     case 'files-write': {
@@ -4208,6 +4214,7 @@ export async function handleCommand(
     case 'files-find':
     case 'files-changes':
     case 'files-diff':
+    case 'files-image':
       return filesCommand(deps, caller, routed, args, s)
     // **회차를 낸다, 계획이 아니라.** `--job` 은 한 계획의 회차만 추린다. 번호순으로 내보내는
     // 것은 배열에 들어간 순서가 곧 시간순이 아니기 때문이다 — 예약은 발화마다 뒤에 붙지만

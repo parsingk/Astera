@@ -1013,6 +1013,7 @@ astera files   search  --root <projectId|name> --query <text> [--path <dir>]
 astera files   find    --root <projectId|name> --query <text> [--refresh]
 astera files   changes --root <projectId|name>
 astera files   diff    --root <projectId|name> --file <fileId>
+astera files   image   --root <projectId|name> --path <path>
 
 astera jobs    list   [--status <pending|paused|scheduled|waiting|running|completed|failed>] [--project <path>]
 astera jobs    get    --id <jobId | runId>
@@ -1307,6 +1308,8 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
   with `indexing: true` until the walk is done, so ask again while it says so. `--refresh` walks the
   project again, the list held so far answering meanwhile with `refreshing: true`. `unavailable: true`
   says the project could not be walked.
+- `files image` is the markdown preview's picture: `mime`, `size` and the bytes as `base64`, for picture
+  types only (a 2 otherwise) and at most 5 MB (a 6 over that), by the same rules as `files read`.
 - `files changes` lists the project's changes since its last commit, untracked files included, with an
   id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
   sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.

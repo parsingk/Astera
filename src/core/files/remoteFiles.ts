@@ -25,6 +25,7 @@ import { isPathWithin, sortEntries } from './tree'
 import { isGitSegment, relPathRefusal, relSegments } from './relPath'
 import { OUTSIDE_ROOT, TMP_TAKEN, writeWithinRoot } from './atomicWrite'
 import { readBounded, statFile } from './fileStat'
+import { imageMime } from './imageMime'
 import { QUICK_OPEN_MATCHES, type FileIndex, type FileIndexAnswer } from './fileIndex'
 import {
   isCredentialFile,
@@ -40,6 +41,8 @@ import {
 
 /** The most a read returns and a write takes: 1 MiB. */
 export const FILE_MAX_BYTES = 1024 * 1024
+/** The most of a picture `files-image` sends: the local preview's own cap (main's files.readDataUrl). */
+export const IMAGE_MAX_BYTES = 5 * 1024 * 1024
 /** The most entries one listing returns. */
 export const LIST_MAX_ENTRIES = 5000
 
@@ -278,13 +281,9 @@ async function listOnDisk(
   return { entries, truncated: sorted.length > LIST_MAX_ENTRIES }
 }
 
-async function readOnDisk(
-  root: string,
-  rel: string,
-  o: { credentials: boolean }
-): Promise<
-  { content?: string; revision: string; size: number; mtime: string; binary: boolean; utf8: boolean; truncated: boolean } | Refused
-> {
+/** A file to read, by the rules every read follows: the lexical ones, credential files closed to an agent, every segment
+ *  listed as written, its real path inside the project's and passing the same rules again. Its real path, or why not. */
+async function readablePath(root: string, rel: string, o: { credentials: boolean }): Promise<string | Refused> {
   const lex = lexical(rel, false)
   if (lex) return lex
   const realRoot = await realRootOf(root)
@@ -299,7 +298,18 @@ async function readOnDisk(
   }
   if (!isPathWithin(realRoot, real)) return outside(rel)
   const again = realPathRefusal(rel, realRoot, real, o.credentials)
-  if (again) return again
+  return again ?? real
+}
+
+async function readOnDisk(
+  root: string,
+  rel: string,
+  o: { credentials: boolean }
+): Promise<
+  { content?: string; revision: string; size: number; mtime: string; binary: boolean; utf8: boolean; truncated: boolean } | Refused
+> {
+  const real = await readablePath(root, rel, o)
+  if (typeof real !== 'string') return real
   const opened = await openChecked(real)
   if (!opened) return refuse(400, 'NOT_A_FILE', `${shown(rel)} is not a file`)
   try {
@@ -316,6 +326,25 @@ async function readOnDisk(
       utf8: content !== null,
       truncated
     }
+  } finally {
+    await opened.handle.close()
+  }
+}
+
+/** One picture for the markdown preview (`files-image`): a picture type only, by the read rules, at most
+ *  IMAGE_MAX_BYTES in one bounded read, so a link to a pipe or a device cannot grow it. */
+async function readImageOnDisk(root: string, rel: string, o: { credentials: boolean }): Promise<{ mime: string; size: number; base64: string } | Refused> {
+  const mime = imageMime(path.posix.extname(rel).slice(1))
+  if (!mime) return refuse(400, 'UNSUPPORTED_TYPE', `${shown(rel)} is not a picture the preview shows`)
+  const real = await readablePath(root, rel, o)
+  if (typeof real !== 'string') return real
+  const opened = await openChecked(real)
+  if (!opened) return refuse(400, 'NOT_A_FILE', `${shown(rel)} is not a file`)
+  try {
+    const buf = Buffer.alloc(IMAGE_MAX_BYTES + 1)
+    const { bytesRead } = await opened.handle.read(buf, 0, IMAGE_MAX_BYTES + 1, 0)
+    if (bytesRead > IMAGE_MAX_BYTES) return refuse(409, 'FILE_TOO_LARGE', `${shown(rel)} is larger than the preview shows (5 MB)`)
+    return { mime, size: bytesRead, base64: buf.subarray(0, bytesRead).toString('base64') }
   } finally {
     await opened.handle.close()
   }
@@ -475,6 +504,7 @@ async function findOnDisk(
 
 export const listFiles: typeof listOnDisk = (root, rel, o) => answering(rel, () => listOnDisk(root, rel, o))
 export const readFile: typeof readOnDisk = (root, rel, o) => answering(rel, () => readOnDisk(root, rel, o))
+export const readImage: typeof readImageOnDisk = (root, rel, o) => answering(rel, () => readImageOnDisk(root, rel, o))
 export const writeFile: typeof writeOnDisk = (root, rel, text, o) => answering(rel, () => writeOnDisk(root, rel, text, o))
 export const searchFiles: typeof searchOnDisk = (root, query, o) => answering(o.dir ?? '', () => searchOnDisk(root, query, o))
 export const findFiles: typeof findOnDisk = (root, query, o) => answering('', () => findOnDisk(root, query, o))

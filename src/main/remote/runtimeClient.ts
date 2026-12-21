@@ -96,7 +96,8 @@ const CAPABILITY_OF: Record<string, string> = {
   'files-search': 'remote.files',
   'files-changes': 'remote.files',
   'files-diff': 'remote.files',
-  'files-find': 'remote.files-find'
+  'files-find': 'remote.files-find',
+  'files-image': 'remote.files-image'
 }
 
 export function createRemoteRuntimeClient(a: {

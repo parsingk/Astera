@@ -42,6 +42,7 @@ export const CONTROLLER_READ_COMMANDS = [
   'files-find',
   'files-changes',
   'files-diff',
+  'files-image',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',

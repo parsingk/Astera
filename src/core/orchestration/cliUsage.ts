@@ -714,6 +714,15 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'refresh', about: 'walk the project again before answering' }
     ]
   },
+  'files-image': {
+    summary: 'one picture in a project, as base64',
+    detail:
+      'What the markdown preview shows: `mime`, `size` and the bytes as `base64`. Only picture types (png, jpg, gif, webp, svg and the other types the preview shows; anything else is 2, `UNSUPPORTED_TYPE`), at most 5 MB (6, `FILE_TOO_LARGE`), by the same rules as `files read`: a credential file is refused to an agent with 5 (`CREDENTIAL_FILE`), as is a path in `.git` or one leading out of the project.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the picture, relative to the project, written with /' }
+    ]
+  },
   'files-changes': {
     summary: 'the files changed in a project since its last commit',
     detail:

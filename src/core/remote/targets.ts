@@ -10,7 +10,7 @@ export const remoteTarget = (cmd: string): 'yes' | 'no' => (OFFERED.has(cmd) ? '
 
 /** The `files` commands (remote files design): a sandboxed session sends none of them, read or write, since its sandbox
  *  decides what it reaches and a Runtime's files are past it. */
-const FILE_COMMANDS: ReadonlySet<string> = new Set(['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff'])
+const FILE_COMMANDS: ReadonlySet<string> = new Set(['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff', 'files-image'])
 export const remoteFileCommand = (cmd: string): boolean => FILE_COMMANDS.has(cmd)
 
 /** A command that changes something on the Runtime: it carries a request id, so a resend never runs it twice (§3.9). */

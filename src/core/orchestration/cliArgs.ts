@@ -132,7 +132,7 @@ export const NOUNS = {
   projects: ['list', 'get', 'find', 'add'],
   // A registered project's files and its uncommitted git changes (remote files design), answered where the project lives:
   // by the local Host, or by a Runtime with --runtime.
-  files: ['list', 'read', 'write', 'search', 'find', 'changes', 'diff'],
+  files: ['list', 'read', 'write', 'search', 'find', 'changes', 'diff', 'image'],
   // `jobs create` 와 `tasks add` 는 phase C 다 — 앞의 것은 run-create 를 `--auto` 로, 뒤의 것은
   // task-create 를 부른다(command.ts). 코디네이터가 쓰는 두 이름은 그대로 남는다.
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.

@@ -98,7 +98,7 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
 
   // Remote files design, Permissions: a read-only pairing lists, reads, searches and reads git; a write needs full control
   it('opens the six file reads at read-only and files-write at full control only', () => {
-    for (const cmd of ['files-list', 'files-read', 'files-search', 'files-find', 'files-changes', 'files-diff']) {
+    for (const cmd of ['files-list', 'files-read', 'files-search', 'files-find', 'files-changes', 'files-diff', 'files-image']) {
       expect(controllerRefusal(cmd, p('read-only')), cmd).toBeNull()
       expect(controllerRefusal(cmd, p('full-control')), cmd).toBeNull()
     }

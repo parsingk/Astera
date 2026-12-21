@@ -6,13 +6,13 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { handleCommand, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
-import { findFiles, listFiles, readFile, searchFiles, writeFile } from '../files/remoteFiles'
+import { findFiles, listFiles, readFile, readImage, searchFiles, writeFile } from '../files/remoteFiles'
 import { createFileIndex } from '../files/fileIndex'
 import { readProjectChanges, readProjectFileDiff } from '../git/projectChanges'
 import { gitSync, makeRepo } from '../worktrees/testRepo'
 
 const NOW = '2026-12-20T00:00:00.000Z'
-const COMMANDS = ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff'] as const
+const COMMANDS = ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff', 'files-image'] as const
 
 let roots: string[] = []
 afterEach(async () => {
@@ -25,6 +25,7 @@ const port = (): NonNullable<OrchServerDeps['files']> => {
   return {
   list: listFiles,
   read: readFile,
+  image: readImage,
   write: writeFile,
   search: (root, query, o) => searchFiles(root, query, { ...o, index }),
   find: (root, query, o) => findFiles(root, query, { ...o, index }),
@@ -194,6 +195,36 @@ describe('files commands: the root and the arguments', () => {
       expect(r.status, cmd).toBe(404)
       expect(body(r).code, cmd).toBe('ROOT_NOT_FOUND')
     }
+  })
+
+  it('files-image answers a picture inside the project as base64 with its type', async () => {
+    const { root, deps } = await setup()
+    const bytes = Buffer.from([0x89, 0x50, 0x4e])
+    await fs.writeFile(path.join(root, 'a.png'), bytes)
+    const r = await handleCommand(deps, person, 'files-image', { root: 'web', path: 'a.png' })
+    expect(r.status).toBe(200)
+    expect(body(r)).toEqual({ mime: 'image/png', size: 3, base64: bytes.toString('base64') })
+  })
+
+  it('files-image refuses what is not a picture, a file over 5 MB, and anything files-read refuses', async () => {
+    const { root, deps } = await setup()
+    await fs.writeFile(path.join(root, 'big.png'), Buffer.alloc(5 * 1024 * 1024 + 1))
+    await fs.mkdir(path.join(root, '.aws'))
+    await fs.writeFile(path.join(root, '.aws', 'x.png'), 'k')
+    const outside = await fs.mkdtemp(path.join(path.dirname(root), 'astera-img-out-'))
+    roots.push(outside)
+    await fs.writeFile(path.join(outside, 'x.png'), 'p')
+    await fs.symlink(outside, path.join(root, 'away'), 'junction')
+    const code = async (caller: Caller, p: string): Promise<[number, unknown]> => {
+      const r = await handleCommand(deps, caller, 'files-image', { root: 'web', path: p })
+      return [r.status, body(r).code]
+    }
+    expect(await code(person, 'src/a.ts')).toEqual([400, 'UNSUPPORTED_TYPE'])
+    expect(await code(person, 'big.png')).toEqual([409, 'FILE_TOO_LARGE'])
+    expect((await code(agentSession, '.aws/x.png'))[1]).toBe('CREDENTIAL_FILE')
+    expect((await code(person, 'away/x.png'))[1]).toBe('OUTSIDE_ROOT')
+    expect(await code(person, '../x.png')).toEqual([400, 'PATH_REFUSED'])
+    expect((await code(person, 'missing.png'))[1]).toBe('FILE_NOT_FOUND')
   })
 
   it('refuses a path the lexical rules refuse before the file service', async () => {

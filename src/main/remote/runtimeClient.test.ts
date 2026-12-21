@@ -372,7 +372,7 @@ describe('remote sessions through the client', () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))
     f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.jobs'] })
     const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
-    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff', 'files-find'])
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff', 'files-find', 'files-image'])
       expect(await c.command(cmd, { root: 'p1', query: 'a' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
     expect(f.calls).toEqual([])
   })
@@ -382,6 +382,14 @@ describe('remote sessions through the client', () => {
     const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
     expect((await c.command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
     expect(await c.command('files-find', { root: 'p1', query: 'a' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['files-read'])
+  })
+  it('remote.files without remote.files-image opens files and refuses only image', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-find'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect((await c.command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
+    expect(await c.command('files-image', { root: 'p1', path: 'a.png' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
     expect(f.calls.map((x) => x.cmd)).toEqual(['files-read'])
   })
   it('before any hello, the capabilities kept from the last one decide; with none kept the call is sent', async () => {
