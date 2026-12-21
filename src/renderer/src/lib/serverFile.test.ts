@@ -99,4 +99,28 @@ describe('serverFile', () => {
     expect(lockedForLink({ ...dirty, lock: 'waiting' }, true).lock).toBe('waiting')
     expect(lockedForLink(dirty, false)).toBe(dirty)
   })
+  it("a reload takes the new read's lock: a file now binary or past 1 MiB is read-only, a read-only pairing stays so", () => {
+    const clean = buffer({ revision: 'r1', content: 'a', savedContent: 'a' })
+    expect(onServerRevision(clean, readOk({ revision: 'r2', binary: true, content: undefined }), 'full-control').buffer.lock).toBe('binary')
+    expect(onServerRevision(clean, readOk({ revision: 'r2', utf8: false }), 'full-control').buffer.lock).toBe('binary')
+    expect(onServerRevision(clean, readOk({ revision: 'r2', truncated: true, content: 'x' }), 'full-control').buffer.lock).toBe('large')
+    expect(onServerRevision(clean, readOk({ revision: 'r2', content: 'x' }), 'read-only').buffer.lock).toBe('pairing')
+    expect(onServerRevision(clean, readOk({ revision: 'r2', content: 'x' }), 'full-control', { outside: true }).buffer.lock).toBe('outside')
+    const reloaded = onServerRevision(clean, readOk({ revision: 'r2', binary: true, content: undefined }), 'full-control').buffer
+    expect(canSaveServer({ ...reloaded, content: 'typed' }, { down: false, lastReadAt: 1 })).toBe(false)
+  })
+  it('a file deleted on the server marks the tab, clean or not, and its save is a conflict that offers to create it', () => {
+    const gone = { ok: false as const, failure: { status: 404, code: 'FILE_NOT_FOUND', message: 'no such file', offline: false } }
+    expect(onServerRevision(buffer({ revision: 'r1' }), gone, 'full-control')).toMatchObject({ action: 'mark', buffer: { changedOnServer: true } })
+    expect(onServerRevision(buffer({ revision: 'r1', content: 'mine', savedContent: 'old' }), gone, 'full-control')).toMatchObject({ action: 'mark', buffer: { content: 'mine', changedOnServer: true } })
+    const b = buffer({ content: 'new', savedContent: 'old', revision: 'r1' })
+    expect(afterWrite(b, 'new', failure(404, 'FILE_NOT_FOUND'))).toMatchObject({ outcome: 'conflict', buffer: { savedContent: 'old', revision: 'r1' } })
+    expect(overwriteArgs({ status: 404, code: 'FILE_NOT_FOUND', message: '', offline: false })).toEqual({ create: true })
+  })
+  it('a waiting tab whose read is refused stops waiting: it shows why and is not read again', () => {
+    const b = bufferAfterRead({ [ID]: waitingBuffer() }, ID, refused, 'full-control')[ID]
+    expect(b).toMatchObject({ lock: null, loading: false, error: 'outside the project' })
+    expect(isServerDirty(b)).toBe(false)
+    expect(canSaveServer({ ...b, content: 'x' }, { down: false, lastReadAt: 1 })).toBe(false)
+  })
 })

@@ -57,7 +57,8 @@ export function bufferAfterRead(
   if (!prev) return { ...buffers }
   if (a.ok) return { ...buffers, [id]: bufferOfRead(a.value, permission, o) }
   if (a.failure.offline && prev.lock === 'waiting') return { ...buffers }
-  return { ...buffers, [id]: { ...prev, loading: false, error: a.failure.message || a.failure.code } }
+  // A refusal ends a wait: the tab says why and is not read again on every answer from its Runtime
+  return { ...buffers, [id]: { ...prev, lock: prev.lock === 'waiting' ? null : prev.lock, loading: false, error: a.failure.message || a.failure.code } }
 }
 
 /** Unsaved text the person could lose: a buffer that can be saved (or could once its link is back) whose text moved. */
@@ -134,10 +135,15 @@ export function afterWrite(
   a: ServerAnswer<{ revision: string }>
 ): { buffer: ServerBuffer; outcome: 'saved' | 'conflict' | 'failed' } {
   if (a.ok) return { buffer: { ...b, savedContent: sent, revision: a.value.revision, changedOnServer: false }, outcome: 'saved' }
-  return { buffer: b, outcome: a.failure.code === 'REVISION_CONFLICT' ? 'conflict' : 'failed' }
+  // A file deleted on the server meanwhile is a conflict too, one with no current revision: the choice it offers
+  // creates the file again (overwriteArgs)
+  return { buffer: b, outcome: a.failure.code === 'REVISION_CONFLICT' || isGone(a.failure) ? 'conflict' : 'failed' }
 }
 
 /** What "overwrite" sends after a conflict: over the revision the server now has, or a new file when it has none. */
+/** The Host's answer for a file that is not there (any more). */
+const isGone = (f: ServerFailure): boolean => f.status === 404 && f.code === 'FILE_NOT_FOUND'
+
 export const overwriteArgs = (f: ServerFailure): { expect: string } | { create: true } =>
   f.current !== undefined ? { expect: f.current } : { create: true }
 
@@ -147,11 +153,24 @@ export const canSaveServer = (b: ServerBuffer, link: ServerLink): boolean =>
 
 /** A read of the open tab's file while the person works: the same revision changes nothing, a tab with nothing unsaved
  *  takes the server's text, and one with unsaved text keeps it and is marked (the choice comes at its save). */
-export function onServerRevision(b: ServerBuffer, a: ServerAnswer<ServerRead>): { buffer: ServerBuffer; action: 'ignore' | 'reload' | 'mark' } {
-  if (!a.ok || a.value.revision === b.revision) return { buffer: b, action: 'ignore' }
+export function onServerRevision(
+  b: ServerBuffer,
+  a: ServerAnswer<ServerRead>,
+  permission?: Permission,
+  o: { outside?: boolean } = {}
+): { buffer: ServerBuffer; action: 'ignore' | 'reload' | 'mark' } {
+  if (!a.ok) {
+    // Deleted on the server: the tab says so, and its save meets the conflict choice (afterWrite)
+    if (isGone(a.failure) && !b.changedOnServer) return { buffer: { ...b, changedOnServer: true }, action: 'mark' }
+    return { buffer: b, action: 'ignore' }
+  }
+  if (a.value.revision === b.revision) return { buffer: b, action: 'ignore' }
   if (b.content === b.savedContent) {
-    const read = bufferOfRead(a.value, undefined)
-    return { buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, changedOnServer: false }, action: 'reload' }
+    // The new read's lock: a file now binary, not UTF-8 or past 1 MiB is read-only, as one opened so would be; the
+    // link's own lock is the link's to lift
+    const read = bufferOfRead(a.value, permission, o)
+    const lock = b.lock === 'offline' ? b.lock : read.lock
+    return { buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, lock, changedOnServer: false }, action: 'reload' }
   }
   return { buffer: { ...b, changedOnServer: true }, action: 'mark' }
 }
