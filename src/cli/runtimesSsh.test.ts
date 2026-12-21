@@ -7,7 +7,7 @@ import { pinHostKey, type SshPairDeps } from './runtimesSsh'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
 import { formatPairing } from '../core/remote/pairing'
 import { CLI_PROTOCOL } from '../core/orchestration/cliOutput'
-import type { SshTarget } from '../core/remote/link'
+import { sshKnownHostsFile, type SshTarget } from '../core/remote/link'
 import { classifySsh, SSH_REASON_CODE, type SshConfig } from '../core/remote/sshRoute'
 
 const FP = 'F'.repeat(43)
@@ -41,7 +41,7 @@ function server(o: {
 } = {}) {
   const lines: string[][] = []
   const targets: SshTarget[] = []
-  const pins: Array<{ file: string; hostname: string; port: number; line: string; replace: boolean }> = []
+  const pins: Array<{ profile: string; hostname: string; port: number; line: string; replace: boolean }> = []
   let scans = 0
   let key = o.key ?? 'known'
   let enabled = o.enabled ?? true
@@ -75,8 +75,8 @@ function server(o: {
       scans++
       return [{ type: 'ssh-ed25519', key: ED, fingerprint: ED_FP }]
     },
-    pin: async (file, hostname, port, line, p) => {
-      pins.push({ file, hostname, port, line, replace: p.replace })
+    pin: async (profile, hostname, port, line, p) => {
+      pins.push({ profile, hostname, port, line, replace: p.replace })
       key = 'known'
     }
   }
@@ -171,7 +171,7 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     const s = server({ key: 'unknown' })
     const r = await add({ ssh: 'build-box', hostKey: ED_FP }, deps(s).d)
     expect(r).toMatchObject({ ok: true, body: { ssh: { destination: 'build-box', hostKey: ED_FP } } })
-    expect(s.pins).toEqual([{ file: KNOWN_HOSTS(), hostname: 'build-box.lan', port: 22, line: `build-box.lan ssh-ed25519 ${ED}`, replace: false }])
+    expect(s.pins).toEqual([{ profile: dir, hostname: 'build-box.lan', port: 22, line: `build-box.lan ssh-ed25519 ${ED}`, replace: false }])
   })
   it('a --host-key that matches no scanned key is refused', async () => {
     const s = server({ key: 'unknown' })
@@ -262,11 +262,19 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
 
 describe('pinHostKey (managed SSH design §2)', () => {
   it("writes Astera's own known_hosts, and a replace drops only that host's lines", async () => {
-    const file = path.join(dir, 'runtimes', 'ssh_known_hosts')
-    await pinHostKey(file, 'h', 22, `h ssh-ed25519 ${ED}`, { replace: false })
-    await pinHostKey(file, 'other', 2222, `[other]:2222 ssh-ed25519 ${ED}`, { replace: false })
-    await pinHostKey(file, 'h', 22, 'h ssh-ed25519 NEWKEY', { replace: true })
+    await pinHostKey(dir, 'h', 22, `h ssh-ed25519 ${ED}`, { replace: false })
+    await pinHostKey(dir, 'other', 2222, `[other]:2222 ssh-ed25519 ${ED}`, { replace: false })
+    await pinHostKey(dir, 'h', 22, 'h ssh-ed25519 NEWKEY', { replace: true })
+    const file = sshKnownHostsFile(dir)
     expect((await fs.readFile(file, 'utf8')).split('\n').filter((l) => l !== '')).toEqual([`[other]:2222 ssh-ed25519 ${ED}`, 'h ssh-ed25519 NEWKEY'])
     if (process.platform !== 'win32') expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+  })
+  // Found by the real sshd e2e (plan Task 7): the file's folder is the registry's secret store, which refuses a folder it
+  // did not make itself (mode 755 there): the first pin made it, and the pairing then could not be kept
+  it('leaves the runtimes folder one the registry still keeps a pairing in', async () => {
+    await pinHostKey(dir, 'h', 22, `h ssh-ed25519 ${ED}`, { replace: false })
+    const p = { runtimeId: 'rt_x', name: 'x', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'read-only' as const, createdAt: 'x', lastSeenAt: null }
+    await (await controllerRegistry(dir)).add(p, 'tok-x')
+    expect(await (await controllerRegistry(dir)).token('rt_x')).toBe('tok-x')
   })
 })

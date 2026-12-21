@@ -1,7 +1,6 @@
 // `astera runtimes add --ssh <destination>` (managed SSH design §3): the server's own `astera` run over SSH for its
 // version, its Remote state and a pairing, then the existing redeem and sign-in through `ssh -W`. The pairing string is
 // read from the SSH output only: never printed, logged, put in an argument or in an error here.
-import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { RemoteError } from '../core/remote/client'
 import { sshKnownHostsFile, type SshTarget } from '../core/remote/link'
@@ -10,6 +9,7 @@ import { destinationError, knownHostsLine, parseKeyscan, type ScannedKey, type S
 import { defaultSshRunner, keyscan, runOverSsh, sshConfigOf, type SshRunner } from '../core/remote/sshTransport'
 import { CLI_ERROR_CODES, CLI_PROTOCOL, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
 import type { SshRoute } from '../core/runtimes/registry'
+import { openSecretStore } from '../core/secrets/secretStore'
 import { boundedStep, codeOfError, completePairing, failure, messageOf, pairingName, PAIR_STEP_MS, reasonOf, type Result, type RuntimesDeps } from './runtimes'
 
 type Ran = { code: number; stdout: string; stderr: string }
@@ -22,8 +22,8 @@ export interface SshPairDeps {
   run(t: SshTarget, args: readonly string[], o: { timeoutMs: number }): Promise<Ran | RemoteError>
   /** The server's host keys, read with ssh-keyscan. */
   scan(cfg: SshConfig, timeoutMs: number): Promise<ScannedKey[] | RemoteError>
-  /** Writes one confirmed key to Astera's own known_hosts. */
-  pin(file: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void>
+  /** Writes one confirmed key to Astera's own known_hosts, in this profile's `runtimes` store. */
+  pin(profileDir: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void>
 }
 
 export const sshPairDeps = (r: SshRunner = defaultSshRunner): SshPairDeps => ({
@@ -37,23 +37,21 @@ export const sshPairDeps = (r: SshRunner = defaultSshRunner): SshPairDeps => ({
 })
 
 /**
- * Adds a confirmed key to Astera's known_hosts (design §2), never the person's: write-then-rename, mode 0600. `replace`
- * first drops the lines for that host, which is how a changed key the person re-confirmed takes the old one's place.
+ * Adds a confirmed key to Astera's known_hosts (design §2), never the person's. The file sits in the controller's
+ * `runtimes` secret store, the folder the registry keeps tokens in, so it is written through that store: the store makes
+ * the folder owner-only itself and refuses one made any other way (found by the real sshd e2e: a folder made here first
+ * left every SSH pairing unkept). `replace` first drops the lines for that host, which is how a changed key the person
+ * re-confirmed takes the old one's place.
  */
-export async function pinHostKey(file: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void> {
-  await fs.mkdir(path.dirname(file), { recursive: true })
-  let text = ''
-  try {
-    text = await fs.readFile(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-  }
-  const host = port === 22 ? hostname : `[${hostname}]:${port}`
-  const kept = text.split(/\r?\n/).filter((l) => l.trim() !== '' && !(o.replace && (l.trim().split(/\s+/)[0] ?? '').split(',').includes(host)))
-  if (!kept.includes(line)) kept.push(line)
-  const tmp = `${file}.${process.pid}.tmp`
-  await fs.writeFile(tmp, `${kept.join('\n')}\n`, { mode: 0o600 })
-  await fs.rename(tmp, file)
+export async function pinHostKey(profileDir: string, hostname: string, port: number, line: string, o: { replace: boolean }): Promise<void> {
+  const file = sshKnownHostsFile(profileDir)
+  await openSecretStore({ dir: path.dirname(file), profileDir }).withLock(async (tx) => {
+    const text = (await tx.read(path.basename(file))) ?? ''
+    const host = port === 22 ? hostname : `[${hostname}]:${port}`
+    const kept = text.split(/\r?\n/).filter((l) => l.trim() !== '' && !(o.replace && (l.trim().split(/\s+/)[0] ?? '').split(',').includes(host)))
+    if (!kept.includes(line)) kept.push(line)
+    await tx.write(path.basename(file), `${kept.join('\n')}\n`)
+  })
 }
 
 /** The flags a pairing string carries, which `--ssh` fetches itself. */
@@ -133,7 +131,7 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   let confirmed: string | undefined
   let version = await ssh.run(target, ['version', '--json'], { timeoutMs: ms })
   if (version instanceof RemoteError && (version.reason === 'ssh-host-key-unknown' || version.reason === 'ssh-host-key-changed')) {
-    const key = await confirmHostKey(version, { args, cfg, destination, hostKey, ssh, target, ms })
+    const key = await confirmHostKey(version, { args, cfg, destination, hostKey, ssh, target, ms, profileDir: d.profileDir })
     if (typeof key !== 'string') return key
     confirmed = key
     version = await ssh.run(target, ['version', '--json'], { timeoutMs: ms })
@@ -222,7 +220,7 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
  *  confirmed fingerprint, or the refusal. Only the key that matched is written, to Astera's file. */
 async function confirmHostKey(
   failed: RemoteError,
-  c: { args: Record<string, unknown>; cfg: SshConfig; destination: string; hostKey: string | undefined; ssh: SshPairDeps; target: SshTarget; ms: number }
+  c: { args: Record<string, unknown>; cfg: SshConfig; destination: string; hostKey: string | undefined; ssh: SshPairDeps; target: SshTarget; ms: number; profileDir: string }
 ): Promise<string | Result> {
   const { cfg, destination, hostKey } = c
   const changed = failed.reason === 'ssh-host-key-changed'
@@ -250,6 +248,6 @@ async function confirmHostKey(
     )
   const match = keys.find((k) => k.fingerprint === hostKey)
   if (match === undefined) return failure(code, `none of the keys ${destination} offers is ${hostKey} (it offers ${offered}), so Astera did not connect`, { reason, fingerprints })
-  await c.ssh.pin(c.target.knownHostsFile, cfg.hostname, cfg.port, knownHostsLine(cfg.hostname, cfg.port, match), { replace: changed })
+  await c.ssh.pin(c.profileDir, cfg.hostname, cfg.port, knownHostsLine(cfg.hostname, cfg.port, match), { replace: changed })
   return hostKey
 }
