@@ -117,9 +117,9 @@ ln -s ~/.local/opt/astera-host-<version>-linux-x64/bin/astera ~/.local/bin/aster
 ```
 
 Then ask what is still missing: `astera runtime status --human`. Its checks say whether the terminal module loads, the
-settings, the accounts and their folders, whether `claude`, `codex` and `git` are where the Runtime looks for them,
-the service, the sandbox, and whether the running Host is this install's version. Each `warn` and `fail` comes with the
-line that fixes it, and `--json` gives them as `checks`. Then set it up as below, and keep it running with the [Linux
+settings, the accounts and their folders, whether `git` and the agents your accounts use are where the Runtime looks
+for them, the service, the sandbox, and whether the running Host is this install's version. Each `warn` and `fail`
+comes with the line that fixes it, and `--json` gives them as `checks`. Then set it up as below, and keep it running with the [Linux
 recipe](#linux).
 
 **Upgrading.** Stop the service (`systemctl --user stop astera-runtime`) and the Host (`astera host stop`), then install

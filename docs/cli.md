@@ -627,11 +627,12 @@ skipping permissions stops at it.
 Linux Host package, `app`, or `source`), `version`, `node` and `arch`. `checks` is what a new server still needs, in
 this order, each `{ id, status, message, fix? }` with `status` `ok`, `warn`, `fail` or `skipped`: `terminal` (node-pty
 loads), `settings` (the file, the permission mode and Job Continuity), `accounts` (at least one, each folder there and
-owner-only), `agents` (`claude`, `codex` and `git` on the PATH the Runtime uses: the installed `astera-runtime` unit's,
-else the running Host's, else the shell's), `service` (the unit installed, enabled, running, and lingering), `sandbox`
-(bubblewrap there and user namespaces not restricted, on Linux), `version` (the running Host is this install's) and
-`desk`. A `warn` or `fail` carries `fix`, the line that mends it. `--human` prints a line per check after the Runtime's
-own lines. Status still exits 0 whatever the checks say: a script reads `checks`. Never a credential: `accounts` reads
+owner-only), `agents` (`git`, and `claude` or `codex` when an account uses it, on the PATH the Runtime uses: the
+installed `astera-runtime` unit's, else the running Host's, else the shell's), `service` (the unit installed, enabled,
+running, and lingering), `sandbox` (`bwrap`, `socat` and `rg` there and user namespaces not restricted, on Linux),
+`version` (the running Host is this install's) and `desk`. A `warn` or `fail` carries `fix`, the line that mends it.
+`--human` prints the Runtime's own lines (what Remote listens on, its identity, the Host and its Gateway with the reason
+it failed, the paired clients) and then a line per check. Status still exits 0 whatever the checks say: a script reads `checks`. Never a credential: `accounts` reads
 each folder's mode, not what is in it.
 
 `ping` exits 0 whether the Runtime answers or not, and `answers` says which, with the code when it does not. When the
