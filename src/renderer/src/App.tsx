@@ -30,7 +30,8 @@ import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
 import { serverSections } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
-import { bufferAfterRead, isServerDirty, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
+import { afterWrite, bufferAfterRead, canSaveServer, isServerDirty, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
+import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
@@ -2856,6 +2857,92 @@ export default function App(): React.JSX.Element {
     setServerBuffers(({ [id]: _drop, ...rest }) => rest)
     dropTabFromTree(id)
   }
+  /** The save conflict on screen, one at a time: the tab's name and how the person's choice gets back to the save. */
+  const [serverConflict, setServerConflict] = useState<{ name: string; resolve: (c: ConflictChoice) => void } | null>(null)
+  const askServerConflict = (name: string): Promise<ConflictChoice> => new Promise((resolve) => setServerConflict({ name, resolve }))
+  /** Saves in flight per tab, and a count of saves per tab: a read of the open tab sent before a save answered is not
+   *  taken over it (its revision would be older than the one the save gave). */
+  const serverWritesRef = useRef(new Map<string, number>())
+  const serverWritingRef = useRef(new Set<string>())
+  /** Writes a server file tab's text over the revision it was read at (remote workspace screens design §2.5). A newer
+   *  revision there asks which text wins; nothing is ever written over it unseen. Resolves false when nothing was saved
+   *  and text is still unsaved. */
+  const saveServerFile = async (id: string, over?: { expect: string } | { create: true }): Promise<boolean> => {
+    flushPendingEdits()
+    const tab = serverFileTabsRef.current.find((x) => x.id === id)
+    const buf = serverBuffersRef.current[id]
+    if (!tab || !buf) return true
+    if (!canSaveServer(buf, serverLinkOf(tab.runtimeId))) return !isServerDirty(buf)
+    const sent = buf.content
+    const source = serverSource(rootOfServerTab(tab))
+    serverWritesRef.current.set(id, (serverWritesRef.current.get(id) ?? 0) + 1)
+    serverWritingRef.current.add(id)
+    const a = await source.write(tab.rel, applyEol(sent, buf.eol), over ?? { expect: buf.revision as string })
+    serverWritingRef.current.delete(id)
+    const now = serverBuffersRef.current[id]
+    if (!now) return false
+    const { buffer, outcome } = afterWrite(now, sent, a)
+    serverBuffersRef.current = { ...serverBuffersRef.current, [id]: buffer }
+    setServerBuffers((prev) => (prev[id] ? { ...prev, [id]: afterWrite(prev[id], sent, a).buffer } : prev))
+    if (outcome === 'saved') {
+      setServerRefreshKey((n) => n + 1)
+      return true
+    }
+    if (a.ok) return true
+    if (outcome === 'failed') {
+      toast.error(t('files.save.failed', { detail: a.failure.message || a.failure.code }))
+      return false
+    }
+    const choice = await askServerConflict(tab.title)
+    if (choice === 'overwrite') return saveServerFile(id, overwriteArgs(a.failure))
+    if (choice === 'reload') {
+      const r = await source.read(tab.rel)
+      if (!r.ok) {
+        toast.error(t('files.reload.failed', { detail: r.failure.message || r.failure.code }))
+        return false
+      }
+      const permission = pairedRuntimesRef.current.find((x) => x.runtimeId === tab.runtimeId)?.permission
+      setServerBuffers((prev) => bufferAfterRead(prev, id, r, permission, { outside: tab.outside }))
+      return true
+    }
+    return false
+  }
+  const saveServerFileRef = useRef(saveServerFile)
+  saveServerFileRef.current = saveServerFile
+  // The open server tab is read again on window focus and every 10 s while the window has focus and its link is up: a
+  // server pushes nothing. A clean tab takes the server's text; one with unsaved text is marked (onServerRevision)
+  const activeServerTabId = activeTab?.kind === 'rfile' ? activeTabId : null
+  useEffect(() => {
+    if (activeServerTabId === null) return
+    const id = activeServerTabId
+    const check = (): void => {
+      const tab = serverFileTabsRef.current.find((x) => x.id === id)
+      const buf = serverBuffersRef.current[id]
+      if (!tab || !buf || buf.loading || buf.lock === 'waiting' || buf.error !== null) return
+      if (serverLinkOf(tab.runtimeId).down || serverWritingRef.current.has(id) || serverReadsRef.current.has(id)) return
+      const writes = serverWritesRef.current.get(id) ?? 0
+      void serverSource(rootOfServerTab(tab))
+        .read(tab.rel)
+        .then((a) => {
+          if ((serverWritesRef.current.get(id) ?? 0) !== writes || serverWritingRef.current.has(id)) return
+          setServerBuffers((prev) => {
+            const b = prev[id]
+            if (!b) return prev
+            const r = onServerRevision(b, a)
+            return r.action === 'ignore' ? prev : { ...prev, [id]: r.buffer }
+          })
+        })
+    }
+    const onFocus = (): void => check()
+    window.addEventListener('focus', onFocus)
+    const stop = pollWhileVisible(() => {
+      if (document.hasFocus()) check()
+    }, 10_000)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      stop()
+    }
+  }, [activeServerTabId])
   // A tab still waiting for its Runtime is read again when its link comes back, and every 10 s while it waits: a link
   // that went down comes back only by an answer
   const readServerFileRef = useRef(readServerFile)
@@ -5098,6 +5185,7 @@ export default function App(): React.JSX.Element {
             <span className="server-crumb-path">{f.rel}</span>
           </div>
           {lockLine !== null && !buf.loading && <div className="file-truncated">{lockLine}</div>}
+          {buf.changedOnServer && <div className="file-conflict">{t('workspace.server.file.changed')}</div>}
           <FileEditor
             path={f.id}
             content={buf.content}
@@ -5109,7 +5197,7 @@ export default function App(): React.JSX.Element {
               dropReveal(fromId)
               setServerContent(fromId, next)
             }}
-            onSave={() => {}}
+            onSave={(fromId) => void saveServerFileRef.current(fromId)}
             reveal={buf.loading || buf.error ? undefined : pendingReveal[f.id]}
             onRevealed={() => dropReveal(f.id)}
             onInteract={() => dropReveal(f.id)}
@@ -9484,6 +9572,15 @@ export default function App(): React.JSX.Element {
         />
       )}
       <ConfirmHost />
+      {serverConflict && (
+        <ServerConflictDialog
+          name={serverConflict.name}
+          onChoose={(c) => {
+            serverConflict.resolve(c)
+            setServerConflict(null)
+          }}
+        />
+      )}
       <PanelAsks onEditorSave={answerEditorSave} />
       {/* The first-run question. Two things gate it, and the second was measured rather than guessed:
           it sits below the CLI-missing branch above, which returns early, and it waits for an account

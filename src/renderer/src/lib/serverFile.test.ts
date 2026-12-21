@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.5: a server file's tab, its buffer, and why it is read-only when it is.
 import { describe, expect, it } from 'vitest'
-import { bufferAfterRead, bufferOfRead, isServerDirty, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer } from './serverFile'
+import { afterWrite, bufferAfterRead, bufferOfRead, canSaveServer, isServerDirty, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer } from './serverFile'
 import type { RemoteRoot } from './workspaceRoot'
 import type { ServerAnswer, ServerRead } from './serverSource'
 
@@ -49,5 +49,45 @@ describe('serverFile', () => {
     const tab = restoredServerTab('rfile:rt:p1:src/a.ts', { runtimeName: 'build-box', projectName: 'repo', serverPath: '/srv/repo/src/a.ts' })
     expect(tab).toMatchObject({ runtimeId: 'rt', projectId: 'p1', rel: 'src/a.ts', projectPath: '/srv/repo', title: 'a.ts', runtimeName: 'build-box' })
     expect(restoredServerTab('rfile:broken', { runtimeName: 'x', projectName: 'y', serverPath: '/a' })).toBeNull()
+  })
+
+  const buffer = (o: Partial<ServerBuffer> = {}): ServerBuffer => ({ ...bufferOfRead(read({ content: 'old' }), 'full-control'), ...o })
+  const conflict = (current?: string): ServerAnswer<{ revision: string }> => ({
+    ok: false,
+    failure: { status: 409, code: 'REVISION_CONFLICT', message: 'changed', ...(current ? { current } : {}), offline: false }
+  })
+  const failure = (status: number, code: string): ServerAnswer<{ revision: string }> => ({ ok: false, failure: { status, code, message: code, offline: false } })
+  const offlineFailure = (): ServerAnswer<{ revision: string }> => ({ ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: 'down', offline: true } })
+  const readOk = (o: Partial<ServerRead>): ServerAnswer<ServerRead> => ({ ok: true, value: read(o) })
+
+  it('only a write the server answered marks the buffer saved', () => {
+    const b = buffer({ content: 'new', savedContent: 'old', revision: 'r1', changedOnServer: true })
+    expect(afterWrite(b, 'new', { ok: true, value: { revision: 'r2' } })).toMatchObject({ outcome: 'saved', buffer: { savedContent: 'new', revision: 'r2', changedOnServer: false } })
+    for (const f of [conflict('r9'), failure(409, 'RUNTIME_OUTCOME_UNKNOWN'), offlineFailure()])
+      expect(afterWrite(b, 'new', f)).toMatchObject({ buffer: { savedContent: 'old', revision: 'r1' } })
+    expect(afterWrite(b, 'new', conflict('r9')).outcome).toBe('conflict')
+    expect(afterWrite(b, 'new', failure(409, 'RUNTIME_OUTCOME_UNKNOWN')).outcome).toBe('failed')
+  })
+  it('a save keeps what was typed while it was on its way', () => {
+    const b = buffer({ content: 'newer', savedContent: 'old', revision: 'r1' })
+    expect(afterWrite(b, 'new', { ok: true, value: { revision: 'r2' } }).buffer).toMatchObject({ content: 'newer', savedContent: 'new' })
+  })
+  it('overwrite writes over the revision the conflict named, or creates the file when it named none', () => {
+    expect(overwriteArgs({ status: 409, code: 'REVISION_CONFLICT', message: '', current: 'r9', offline: false })).toEqual({ expect: 'r9' })
+    expect(overwriteArgs({ status: 409, code: 'REVISION_CONFLICT', message: '', offline: false })).toEqual({ create: true })
+  })
+  it('a save is sent only for an unlocked dirty buffer while its link is up', () => {
+    const dirty = buffer({ content: 'new', savedContent: 'old' })
+    expect(canSaveServer(dirty, { down: false, lastReadAt: 1 })).toBe(true)
+    expect(canSaveServer(dirty, { down: true, lastReadAt: 1 })).toBe(false)
+    expect(canSaveServer({ ...dirty, lock: 'pairing' }, { down: false, lastReadAt: 1 })).toBe(false)
+    expect(canSaveServer({ ...dirty, revision: null }, { down: false, lastReadAt: 1 })).toBe(false)
+    expect(canSaveServer(buffer({ content: 'same', savedContent: 'same' }), { down: false, lastReadAt: 1 })).toBe(false)
+  })
+  it('a server change reloads a clean tab and only marks a dirty one', () => {
+    expect(onServerRevision(buffer({ revision: 'r1' }), readOk({ revision: 'r2', content: 'srv' }))).toMatchObject({ action: 'reload', buffer: { content: 'srv', revision: 'r2' } })
+    expect(onServerRevision(buffer({ revision: 'r1', content: 'mine', savedContent: 'old' }), readOk({ revision: 'r2' }))).toMatchObject({ action: 'mark', buffer: { content: 'mine', changedOnServer: true } })
+    expect(onServerRevision(buffer({ revision: 'r1' }), readOk({ revision: 'r1' })).action).toBe('ignore')
+    expect(onServerRevision(buffer({ revision: 'r1' }), { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: '', offline: true } }).action).toBe('ignore')
   })
 })

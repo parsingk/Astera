@@ -2,7 +2,8 @@
  *  server had at the last read or save, its own line endings, the revision a save must match, and why it is read-only
  *  when it is. Pure: App keeps the buffers by tab id and feeds each answer through here. */
 import { detectEol, toLf, type Eol } from '../../../core/files/edit'
-import type { ServerAnswer, ServerRead } from './serverSource'
+import type { ServerAnswer, ServerFailure, ServerRead } from './serverSource'
+import type { ServerLink } from './serverLinks'
 import { parseRemoteFileTab, remoteFileTab } from '../../../core/panes/tabId'
 import { baseName, serverPathOf } from './serverPath'
 import type { RemoteRoot } from './workspaceRoot'
@@ -122,4 +123,35 @@ export function restoredServerTab(id: string, info: { runtimeName: string; proje
     title: baseName(t.path),
     outside: false
   }
+}
+
+/** The buffer after a write of `sent`: only a write the server answered moves what was saved and the revision; a
+ *  conflict, a lost answer and a dropped link leave both as they were, so the text stays unsaved. Text typed while the
+ *  write was on its way stays in `content`. */
+export function afterWrite(
+  b: ServerBuffer,
+  sent: string,
+  a: ServerAnswer<{ revision: string }>
+): { buffer: ServerBuffer; outcome: 'saved' | 'conflict' | 'failed' } {
+  if (a.ok) return { buffer: { ...b, savedContent: sent, revision: a.value.revision, changedOnServer: false }, outcome: 'saved' }
+  return { buffer: b, outcome: a.failure.code === 'REVISION_CONFLICT' ? 'conflict' : 'failed' }
+}
+
+/** What "overwrite" sends after a conflict: over the revision the server now has, or a new file when it has none. */
+export const overwriteArgs = (f: ServerFailure): { expect: string } | { create: true } =>
+  f.current !== undefined ? { expect: f.current } : { create: true }
+
+/** Whether a save goes out: an unlocked buffer that was read (so a revision to match) with text to save, its link up. */
+export const canSaveServer = (b: ServerBuffer, link: ServerLink): boolean =>
+  b.lock === null && b.revision !== null && !link.down && isServerDirty(b)
+
+/** A read of the open tab's file while the person works: the same revision changes nothing, a tab with nothing unsaved
+ *  takes the server's text, and one with unsaved text keeps it and is marked (the choice comes at its save). */
+export function onServerRevision(b: ServerBuffer, a: ServerAnswer<ServerRead>): { buffer: ServerBuffer; action: 'ignore' | 'reload' | 'mark' } {
+  if (!a.ok || a.value.revision === b.revision) return { buffer: b, action: 'ignore' }
+  if (b.content === b.savedContent) {
+    const read = bufferOfRead(a.value, undefined)
+    return { buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, changedOnServer: false }, action: 'reload' }
+  }
+  return { buffer: { ...b, changedOnServer: true }, action: 'mark' }
 }
