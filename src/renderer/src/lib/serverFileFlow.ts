@@ -1,0 +1,235 @@
+/** The server file flow (remote workspace screens design §2.5, polish design M15): a server project's file tabs and
+ *  their buffers, each read, save, conflict, poll, link lock and wait, kept here by value and replaced on every change,
+ *  so a close or a save in the same turn reads them fresh. App keeps only the wiring: where a tab goes in the layout,
+ *  the editor cache, the poll timers, the link subscription and the conflict dialog. */
+import { useSyncExternalStore } from 'react'
+import { applyEol } from '../../../core/files/edit'
+import type { MessageKey, MessageParams } from '../../../core/i18n'
+import type { ConflictChoice } from '../components/ServerConflictDialog'
+import {
+  afterWrite,
+  bufferAfterRead,
+  canSaveServer,
+  isServerDirty,
+  lockedForLink,
+  onServerRevision,
+  overwriteArgs,
+  rootOfServerTab,
+  serverFileTabOf,
+  waitingBuffer,
+  type Permission,
+  type ServerBuffer,
+  type ServerFileTab
+} from './serverFile'
+import type { ServerLink } from './serverLinks'
+import type { ServerFailure, ServerSource } from './serverSource'
+import type { RemoteRoot } from './workspaceRoot'
+
+export type FlowState = { tabs: ServerFileTab[]; buffers: Record<string, ServerBuffer>; gone: ReadonlySet<string> }
+
+export type FlowDeps = {
+  source(root: RemoteRoot): ServerSource
+  permissionOf(runtimeId: string): Permission | undefined
+  platformOf(runtimeId: string): string | undefined
+  linkOf(runtimeId: string): ServerLink
+  askConflict(name: string): Promise<ConflictChoice>
+  confirmClose(title: string | undefined): Promise<boolean>
+  toastError(message: string): void
+  /** Hands the editors' pending text over (each calls setContent): before anything replaces a buffer. */
+  flush(): void
+  describe(f: ServerFailure): string
+  t: (key: MessageKey, p?: MessageParams) => string
+  /** A save the server took: App reads the project's tree and branch again. */
+  onSaved(tab: ServerFileTab): void
+  /** A tab that took the server's text: App drops what it drew from the old text (the preview's pictures). */
+  onReloaded(tab: ServerFileTab): void
+}
+
+export interface ServerFileFlow {
+  getState(): FlowState
+  subscribe(fn: () => void): () => void
+  /** A tab for the file, read once, or the open one (`existed`). */
+  open(root: RemoteRoot, rel: string, o?: { outside?: boolean }): { tab: ServerFileTab; existed: boolean }
+  /** Tabs the layout saved, each waiting for its Runtime and read once now: an offline answer keeps it waiting. */
+  restore(tabs: ServerFileTab[]): void
+  setContent(id: string, content: string): void
+  /** Closes the tab, asking first when its text was not saved (unless `confirmed`): whether it closed. */
+  close(id: string, o?: { confirmed?: boolean }): Promise<boolean>
+  /** Writes the tab's text over the revision it was read at: false when text is still unsaved. */
+  save(id: string, over?: { expect: string } | { create: true }): Promise<boolean>
+  /** One poll or focus read of the open tab. */
+  checkActive(id: string): Promise<void>
+  /** A link moved: the pending text goes in, each Runtime's tabs are locked or unlocked, and the waiting ones whose link
+   *  is up are read. */
+  onLinks(): void
+  /** The 10 s retry of the tabs still waiting, links down or not: a link that went down comes back only by an answer. */
+  readWaiting(): void
+}
+
+export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
+  let state: FlowState = { tabs: [], buffers: {}, gone: new Set() }
+  const listeners = new Set<() => void>()
+  const set = (next: FlowState): void => {
+    if (next === state) return
+    state = next
+    for (const fn of [...listeners]) fn()
+  }
+  const setBuffers = (buffers: Readonly<Record<string, ServerBuffer>>): void => {
+    if (buffers !== state.buffers) set({ ...state, buffers: buffers as Record<string, ServerBuffer> })
+  }
+  const setBuffer = (id: string, b: ServerBuffer): void => {
+    if (state.buffers[id] !== undefined && state.buffers[id] !== b) setBuffers({ ...state.buffers, [id]: b })
+  }
+  const tabOf = (id: string): ServerFileTab | undefined => state.tabs.find((t) => t.id === id)
+
+  /** Reads in flight per tab, one at a time. */
+  const reads = new Set<string>()
+  /** Saves in flight per tab, and a count of saves per tab: a read of the open tab sent before a save answered is not
+   *  taken over it (its revision would be older than the one the save gave). */
+  const writing = new Set<string>()
+  const writes = new Map<string, number>()
+  /** Tabs whose save was asked while a write of theirs was on its way: saved once more when it is answered. */
+  const saveAgain = new Set<string>()
+
+  /** One read of a tab into its buffer. The pairing's permission is the one known when it answers. */
+  const read = (tab: ServerFileTab): void => {
+    if (reads.has(tab.id)) return
+    reads.add(tab.id)
+    void deps
+      .source(rootOfServerTab(tab))
+      .read(tab.rel)
+      .then((a) => {
+        reads.delete(tab.id)
+        setBuffers(bufferAfterRead(state.buffers, tab.id, a, deps.permissionOf(tab.runtimeId), { outside: tab.outside, describe: deps.describe }))
+      })
+  }
+  const readWaitingTabs = (force: boolean): void => {
+    for (const t of state.tabs) if (state.buffers[t.id]?.lock === 'waiting' && (force || !deps.linkOf(t.runtimeId).down)) read(t)
+  }
+
+  const save = async (id: string, over?: { expect: string } | { create: true }): Promise<boolean> => {
+    deps.flush()
+    const tab = tabOf(id)
+    const buf = state.buffers[id]
+    if (!tab || !buf) return true
+    // One write per tab at a time: a second one would carry the revision the first is replacing and meet a conflict
+    // that is not one. It goes out once the first is answered, against the revision that brought
+    if (writing.has(id)) {
+      saveAgain.add(id)
+      return false
+    }
+    if (!canSaveServer(buf, deps.linkOf(tab.runtimeId))) return !isServerDirty(buf)
+    const sent = buf.content
+    const source = deps.source(rootOfServerTab(tab))
+    writes.set(id, (writes.get(id) ?? 0) + 1)
+    writing.add(id)
+    const a = await source.write(tab.rel, applyEol(sent, buf.eol), over ?? { expect: buf.revision as string })
+    writing.delete(id)
+    const now = state.buffers[id]
+    if (!now) return false
+    const { buffer, outcome } = afterWrite(now, sent, a)
+    setBuffer(id, buffer)
+    if (outcome === 'saved') {
+      deps.onSaved(tab)
+      if (saveAgain.delete(id)) return save(id)
+      return true
+    }
+    // A save asked meanwhile is the choice's to make now (the conflict dialog) or nothing's (a failure)
+    saveAgain.delete(id)
+    if (a.ok) return true
+    if (outcome === 'failed') {
+      deps.toastError(deps.t('files.save.failed', { detail: deps.describe(a.failure) }))
+      return false
+    }
+    const choice = await deps.askConflict(tab.title)
+    if (choice === 'overwrite') return save(id, overwriteArgs(a.failure))
+    if (choice === 'reload') {
+      const r = await source.read(tab.rel)
+      if (!r.ok) {
+        deps.toastError(deps.t('files.reload.failed', { detail: deps.describe(r.failure) }))
+        return false
+      }
+      setBuffers(bufferAfterRead(state.buffers, id, r, deps.permissionOf(tab.runtimeId), { outside: tab.outside, describe: deps.describe }))
+      deps.onReloaded(tab)
+      return true
+    }
+    return false
+  }
+
+  return {
+    getState: () => state,
+    subscribe: (fn) => {
+      listeners.add(fn)
+      return () => void listeners.delete(fn)
+    },
+    open: (root, rel, o = {}) => {
+      const tab = serverFileTabOf(root, rel, deps.platformOf(root.runtimeId), o.outside === true)
+      const open = tabOf(tab.id)
+      if (open) return { tab: open, existed: true }
+      set({ ...state, tabs: [...state.tabs, tab], buffers: { ...state.buffers, [tab.id]: { ...waitingBuffer(), lock: null } } })
+      read(tab)
+      return { tab, existed: false }
+    },
+    restore: (tabs) => {
+      const fresh = tabs.filter((t) => !tabOf(t.id))
+      if (fresh.length === 0) return
+      set({
+        ...state,
+        tabs: [...state.tabs, ...fresh],
+        buffers: { ...state.buffers, ...Object.fromEntries(fresh.map((t) => [t.id, waitingBuffer()])) }
+      })
+      for (const t of fresh) read(t)
+    },
+    setContent: (id, content) => {
+      const b = state.buffers[id]
+      if (b && b.content !== content) setBuffer(id, { ...b, content })
+    },
+    close: async (id, o = {}) => {
+      deps.flush()
+      const buf = state.buffers[id]
+      if (!o.confirmed && buf && isServerDirty(buf) && !(await deps.confirmClose(tabOf(id)?.title))) return false
+      const { [id]: _drop, ...rest } = state.buffers
+      set({ ...state, tabs: state.tabs.filter((t) => t.id !== id), buffers: rest })
+      saveAgain.delete(id)
+      return true
+    },
+    save: (id, over) => save(id, over),
+    checkActive: async (id) => {
+      const tab = tabOf(id)
+      const buf = state.buffers[id]
+      if (!tab || !buf || buf.loading || buf.lock === 'waiting' || buf.lock === 'gone' || buf.error !== null) return
+      if (deps.linkOf(tab.runtimeId).down || writing.has(id) || reads.has(id)) return
+      const n = writes.get(id) ?? 0
+      const a = await deps.source(rootOfServerTab(tab)).read(tab.rel)
+      if ((writes.get(id) ?? 0) !== n || writing.has(id)) return
+      // What is typed but not yet handed over counts as edited: a reload must not take it (second pass R2-1)
+      deps.flush()
+      const b = state.buffers[id]
+      if (!b) return
+      const r = onServerRevision(b, a, deps.permissionOf(tab.runtimeId), { outside: tab.outside })
+      if (r.action === 'ignore') return
+      setBuffer(id, r.buffer)
+      if (r.action === 'reload') deps.onReloaded(tab)
+    },
+    onLinks: () => {
+      // What is typed but not yet handed over goes in first: a lock redraws the editor from this text (R2-1)
+      deps.flush()
+      // A dropped link locks its Runtime's open tabs as offline, their text kept; its return lifts that lock only
+      let next: Record<string, ServerBuffer> | null = null
+      for (const t of state.tabs) {
+        const b: ServerBuffer | undefined = (next ?? state.buffers)[t.id]
+        if (!b) continue
+        const moved = lockedForLink(b, deps.linkOf(t.runtimeId).down)
+        if (moved !== b) next = { ...(next ?? state.buffers), [t.id]: moved }
+      }
+      if (next) setBuffers(next)
+      readWaitingTabs(false)
+    },
+    readWaiting: () => readWaitingTabs(true)
+  }
+}
+
+/** The flow's state for a component, redrawn on every change. */
+export function useServerFileFlow(flow: ServerFileFlow): FlowState {
+  return useSyncExternalStore(flow.subscribe, flow.getState, flow.getState)
+}

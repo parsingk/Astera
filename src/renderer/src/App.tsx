@@ -30,7 +30,9 @@ import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
 import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
 import { serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
-import { afterWrite, bufferAfterRead, canSaveServer, isServerDirty, lockedForLink, onServerRevision, overwriteArgs, restoredServerTab, rootOfServerTab, serverFileTabOf, waitingBuffer, type ServerBuffer, type ServerFileTab } from './lib/serverFile'
+import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
+import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
+import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
 import { ServerGitPanel } from './components/git/ServerGitPanel'
@@ -1304,16 +1306,36 @@ export default function App(): React.JSX.Element {
     conflict: boolean
   }
   const [fileBuffers, setFileBuffers] = useState<Record<string, FileBuffer>>({}) // file buffers — editing, saving, external changes
-  /** A server project's file tabs (remote workspace screens design §2.5) and their buffers by tab id. The refs are moved at
-   *  once by every change, as fileTabsRef is by closeFileTab, so a close or a save in the same turn reads them fresh. */
-  const [serverFileTabs, setServerFileTabs] = useState<ServerFileTab[]>([])
-  const serverFileTabsRef = useRef(serverFileTabs)
-  serverFileTabsRef.current = serverFileTabs
-  const [serverBuffers, setServerBuffers] = useState<Record<string, ServerBuffer>>({})
+  /** A server project's file tabs (remote workspace screens design §2.5) and their buffers by tab id: the server file
+   *  flow keeps them (polish design M15), each change read fresh in the same turn; App wires it to the screen. */
+  const serverFlowTRef = useRef(t)
+  serverFlowTRef.current = t
+  const serverFlow = useMemo(
+    () =>
+      createServerFileFlow({
+        source: (root) => serverSource(root),
+        permissionOf: (id) => pairedRuntimesRef.current.find((r) => r.runtimeId === id)?.permission,
+        platformOf: (id) => pairedRuntimesRef.current.find((r) => r.runtimeId === id)?.platform,
+        linkOf: serverLinkOf,
+        askConflict: (name) => new Promise((resolve) => setServerConflict({ name, resolve })),
+        confirmClose: (title) =>
+          confirmModal({
+            title: serverFlowTRef.current('files.unsaved.title'),
+            body: title ? serverFlowTRef.current('files.unsaved.bodyWithTitle', { title }) : serverFlowTRef.current('files.unsaved.body'),
+            confirmLabel: serverFlowTRef.current('common.close')
+          }),
+        toastError: (message) => void toast.error(message),
+        flush: flushPendingEdits,
+        describe: (f) => describeServerFailure(f, serverFlowTRef.current),
+        t: (key, p) => serverFlowTRef.current(key, p),
+        onSaved: () => setServerRefreshKey((n) => n + 1),
+        onReloaded: () => {}
+      }),
+    []
+  )
+  const { tabs: serverFileTabs, buffers: serverBuffers } = useServerFileFlow(serverFlow)
   /** A server change's diff tabs (remote workspace screens design §2.7): the project and the file each shows. */
   const [serverDiffTabs, setServerDiffTabs] = useState<Array<{ id: string; root: RemoteRoot; path: string; title: string }>>([])
-  const serverBuffersRef = useRef(serverBuffers)
-  serverBuffersRef.current = serverBuffers
   /** Per file tab, the line a console link asked to see (Task: run console). Consumed once by
    *  FileEditor; dropped when the user clicks or edits in that tab first, or when the tab closes. */
   const [pendingReveal, setPendingReveal] = useState<Record<string, { line: number; col?: number; nonce: number }>>({})
@@ -1672,7 +1694,7 @@ export default function App(): React.JSX.Element {
             // A server file comes back waiting for its Runtime (remote workspace screens design §2.5)
             const server = kind === 'rfile' ? saved.tabs.remoteFiles?.[id] : undefined
             const serverTab = server ? restoredServerTab(id, server) : null
-            if (serverTab && !serverFileTabsRef.current.some((t) => t.id === id)) restoredServer.push(serverTab)
+            if (serverTab) restoredServer.push(serverTab)
             if (kind === 'browser' || kind === 'kube' || kind === 'plugin') held.push(id)
           }
           const records = kept.flatMap((id) => (saved.tabs.records[id] ? [{ id, ...saved.tabs.records[id] }] : []))
@@ -1701,12 +1723,8 @@ export default function App(): React.JSX.Element {
             seedRollState(a.sessionId)
           }
           if (held.length > 0) setHeldTabs(new Set(held))
-          if (restoredServer.length > 0) {
-            serverFileTabsRef.current = [...serverFileTabsRef.current, ...restoredServer]
-            setServerFileTabs(serverFileTabsRef.current)
-            setServerBuffers((prev) => ({ ...prev, ...Object.fromEntries(restoredServer.map((t) => [t.id, waitingBuffer()])) }))
-            for (const t of restoredServer) readServerFile(t)
-          }
+          // Each waits for its Runtime and is read once; an offline answer keeps it waiting (serverFlow.restore)
+          if (restoredServer.length > 0) serverFlow.restore(restoredServer)
         }
         const named = new Set(root ? leaves(root).flatMap((l) => l.tabIds) : [])
         const unnamed = list.filter((s) => !named.has(sessionTab(s.id)))
@@ -2801,67 +2819,29 @@ export default function App(): React.JSX.Element {
     dropTabFromTree(id)
   }
 
-  /** One read of a server file tab into its buffer, one at a time per tab. The pairing's permission is the one known when
-   *  it answers. */
-  const serverReadsRef = useRef(new Set<string>())
-  const readServerFile = (tab: ServerFileTab): void => {
-    if (serverReadsRef.current.has(tab.id)) return
-    serverReadsRef.current.add(tab.id)
-    void serverSource(rootOfServerTab(tab))
-      .read(tab.rel)
-      .then((a) => {
-        serverReadsRef.current.delete(tab.id)
-        const permission = pairedRuntimesRef.current.find((r) => r.runtimeId === tab.runtimeId)?.permission
-        setServerBuffers((prev) => bufferAfterRead(prev, tab.id, a, permission, { outside: tab.outside }))
-      })
-  }
   /** Opens a server project's file in a tab, or brings its open tab forward (remote workspace screens design §2.5). */
   const openServerFile = (root: RemoteRoot, rel: string, at?: { line: number; col?: number }, o: { outside?: boolean } = {}): void => {
-    const platform = pairedRuntimesRef.current.find((r) => r.runtimeId === root.runtimeId)?.platform
-    const tab = serverFileTabOf(root, rel, platform, o.outside === true)
-    if (serverFileTabsRef.current.some((t) => t.id === tab.id)) {
+    const { tab, existed } = serverFlow.open(root, rel, o)
+    if (existed) {
       selectWorkbenchTabRef.current(tab.id)
       if (at) requestReveal(tab.id, at)
       return
     }
-    serverFileTabsRef.current = [...serverFileTabsRef.current, tab]
-    setServerFileTabs(serverFileTabsRef.current)
-    setServerBuffers((prev) => ({ ...prev, [tab.id]: { ...waitingBuffer(), lock: null } }))
     if (at) requestReveal(tab.id, at)
-    readServerFile(tab)
     const placed = placeTab(layoutRef.current, tab.id, { activePaneId: activePaneIdRef.current })
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
-  const setServerContent = (id: string, content: string): void => {
-    setServerBuffers((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], content } } : prev))
-    // The ref too, at once: a close that flushed the editor reads it in the same turn, as setBufferContent does
-    const cur = serverBuffersRef.current[id]
-    if (cur) serverBuffersRef.current = { ...serverBuffersRef.current, [id]: { ...cur, content } }
-  }
   /** A server file editor's state into the cache while its tab is open, keyed by the tab id (retireEditorState's rule). */
   const retireServerEditorState = (id: string, state: EditorState, scroll: StateEffect<unknown> | null): void => {
-    if (!serverFileTabsRef.current.some((t) => t.id === id)) return
+    if (!serverFlow.getState().tabs.some((t) => t.id === id)) return
     editorCacheRef.current.save(id, state, scroll)
   }
-  /** Closes a server file tab, asking first when its text was not saved (closeFileTab's rule). */
+  /** Closes a server file tab: the flow asks first when its text was not saved (closeFileTab's rule). */
   const closeServerFileTab = async (id: string): Promise<void> => {
-    flushPendingEdits()
-    const buf = serverBuffersRef.current[id]
-    if (buf && isServerDirty(buf)) {
-      const title = serverFileTabsRef.current.find((t) => t.id === id)?.title
-      const ok = await confirmModal({
-        title: t('files.unsaved.title'),
-        body: title ? t('files.unsaved.bodyWithTitle', { title }) : t('files.unsaved.body'),
-        confirmLabel: t('common.close')
-      })
-      if (!ok) return
-    }
+    if (!(await serverFlow.close(id))) return
     editorCacheRef.current.drop(id)
     dropReveal(id)
-    serverFileTabsRef.current = serverFileTabsRef.current.filter((t) => t.id !== id)
-    setServerFileTabs(serverFileTabsRef.current)
-    setServerBuffers(({ [id]: _drop, ...rest }) => rest)
     dropTabFromTree(id)
   }
   /** Opens a server change's diff in a tab, or brings its open tab forward (remote workspace screens design §2.7). */
@@ -2876,132 +2856,27 @@ export default function App(): React.JSX.Element {
   }
   /** The save conflict on screen, one at a time: the tab's name and how the person's choice gets back to the save. */
   const [serverConflict, setServerConflict] = useState<{ name: string; resolve: (c: ConflictChoice) => void } | null>(null)
-  const askServerConflict = (name: string): Promise<ConflictChoice> => new Promise((resolve) => setServerConflict({ name, resolve }))
-  /** Saves in flight per tab, and a count of saves per tab: a read of the open tab sent before a save answered is not
-   *  taken over it (its revision would be older than the one the save gave). */
-  const serverWritesRef = useRef(new Map<string, number>())
-  const serverWritingRef = useRef(new Set<string>())
-  /** Tabs whose save was asked while a write of theirs was on its way: saved once more when it is answered. */
-  const serverSaveAgainRef = useRef(new Set<string>())
-  /** Writes a server file tab's text over the revision it was read at (remote workspace screens design §2.5). A newer
-   *  revision there asks which text wins; nothing is ever written over it unseen. Resolves false when nothing was saved
-   *  and text is still unsaved. */
-  const saveServerFile = async (id: string, over?: { expect: string } | { create: true }): Promise<boolean> => {
-    flushPendingEdits()
-    const tab = serverFileTabsRef.current.find((x) => x.id === id)
-    const buf = serverBuffersRef.current[id]
-    if (!tab || !buf) return true
-    // One write per tab at a time: a second one would carry the revision the first is replacing and meet a conflict
-    // that is not one. It goes out once the first is answered, against the revision that brought
-    if (serverWritingRef.current.has(id)) {
-      serverSaveAgainRef.current.add(id)
-      return false
-    }
-    if (!canSaveServer(buf, serverLinkOf(tab.runtimeId))) return !isServerDirty(buf)
-    const sent = buf.content
-    const source = serverSource(rootOfServerTab(tab))
-    serverWritesRef.current.set(id, (serverWritesRef.current.get(id) ?? 0) + 1)
-    serverWritingRef.current.add(id)
-    const a = await source.write(tab.rel, applyEol(sent, buf.eol), over ?? { expect: buf.revision as string })
-    serverWritingRef.current.delete(id)
-    const now = serverBuffersRef.current[id]
-    if (!now) return false
-    const { buffer, outcome } = afterWrite(now, sent, a)
-    serverBuffersRef.current = { ...serverBuffersRef.current, [id]: buffer }
-    setServerBuffers((prev) => (prev[id] ? { ...prev, [id]: afterWrite(prev[id], sent, a).buffer } : prev))
-    if (outcome === 'saved') {
-      setServerRefreshKey((n) => n + 1)
-      if (serverSaveAgainRef.current.delete(id)) return saveServerFile(id)
-      return true
-    }
-    // A save asked meanwhile is the choice's to make now (the conflict dialog) or nothing's (a failure)
-    serverSaveAgainRef.current.delete(id)
-    if (a.ok) return true
-    if (outcome === 'failed') {
-      toast.error(t('files.save.failed', { detail: a.failure.message || a.failure.code }))
-      return false
-    }
-    const choice = await askServerConflict(tab.title)
-    if (choice === 'overwrite') return saveServerFile(id, overwriteArgs(a.failure))
-    if (choice === 'reload') {
-      const r = await source.read(tab.rel)
-      if (!r.ok) {
-        toast.error(t('files.reload.failed', { detail: r.failure.message || r.failure.code }))
-        return false
-      }
-      const permission = pairedRuntimesRef.current.find((x) => x.runtimeId === tab.runtimeId)?.permission
-      setServerBuffers((prev) => bufferAfterRead(prev, id, r, permission, { outside: tab.outside }))
-      return true
-    }
-    return false
-  }
-  const saveServerFileRef = useRef(saveServerFile)
-  saveServerFileRef.current = saveServerFile
   // The open server tab is read again on window focus and every 10 s while the window has focus and its link is up: a
-  // server pushes nothing. A clean tab takes the server's text; one with unsaved text is marked (onServerRevision)
+  // server pushes nothing (serverFlow.checkActive)
   const activeServerTabId = activeTab?.kind === 'rfile' ? activeTabId : null
   useEffect(() => {
     if (activeServerTabId === null) return
     const id = activeServerTabId
-    const check = (): void => {
-      const tab = serverFileTabsRef.current.find((x) => x.id === id)
-      const buf = serverBuffersRef.current[id]
-      if (!tab || !buf || buf.loading || buf.lock === 'waiting' || buf.error !== null) return
-      if (serverLinkOf(tab.runtimeId).down || serverWritingRef.current.has(id) || serverReadsRef.current.has(id)) return
-      const writes = serverWritesRef.current.get(id) ?? 0
-      void serverSource(rootOfServerTab(tab))
-        .read(tab.rel)
-        .then((a) => {
-          if ((serverWritesRef.current.get(id) ?? 0) !== writes || serverWritingRef.current.has(id)) return
-          // What is typed but not yet in App counts as edited: a reload must not take it (second pass R2-1)
-          flushPendingEdits()
-          const permission = pairedRuntimesRef.current.find((r) => r.runtimeId === tab.runtimeId)?.permission
-          setServerBuffers((prev) => {
-            const b = prev[id]
-            if (!b) return prev
-            const r = onServerRevision(b, a, permission, { outside: tab.outside })
-            return r.action === 'ignore' ? prev : { ...prev, [id]: r.buffer }
-          })
-        })
-    }
-    const onFocus = (): void => check()
+    const onFocus = (): void => void serverFlow.checkActive(id)
     window.addEventListener('focus', onFocus)
     const stop = pollWhileVisible(() => {
-      if (document.hasFocus()) check()
+      if (document.hasFocus()) void serverFlow.checkActive(id)
     }, 10_000)
     return () => {
       window.removeEventListener('focus', onFocus)
       stop()
     }
   }, [activeServerTabId])
-  // A tab still waiting for its Runtime is read again when its link comes back, and every 10 s while it waits: a link
-  // that went down comes back only by an answer
-  const readServerFileRef = useRef(readServerFile)
-  readServerFileRef.current = readServerFile
+  // A link that moved locks or unlocks its Runtime's tabs and reads the waiting ones; a tab still waiting is read again
+  // every 10 s: a link that went down comes back only by an answer
   useEffect(() => {
-    const readWaiting = (force: boolean): void => {
-      for (const t of serverFileTabsRef.current)
-        if (serverBuffersRef.current[t.id]?.lock === 'waiting' && (force || !serverLinkOf(t.runtimeId).down)) readServerFileRef.current(t)
-    }
-    // A dropped link locks its Runtime's open tabs as offline, their text kept; its return lifts that lock only
-    const lockForLinks = (): void =>
-      setServerBuffers((prev) => {
-        let next: Record<string, ServerBuffer> | null = null
-        for (const t of serverFileTabsRef.current) {
-          const b = prev[t.id]
-          if (!b) continue
-          const moved = lockedForLink(b, serverLinkOf(t.runtimeId).down)
-          if (moved !== b) next = { ...(next ?? prev), [t.id]: moved }
-        }
-        return next ?? prev
-      })
-    const stopLinks = subscribeServerLinks(() => {
-      // What is typed but not yet in App goes in first: a lock redraws the editor from App's text (second pass R2-1)
-      flushPendingEdits()
-      lockForLinks()
-      readWaiting(false)
-    })
-    const stopPoll = pollWhileVisible(() => readWaiting(true), 10_000)
+    const stopLinks = subscribeServerLinks(() => serverFlow.onLinks())
+    const stopPoll = pollWhileVisible(() => serverFlow.readWaiting(), 10_000)
     return () => {
       stopLinks()
       stopPoll()
@@ -5290,9 +5165,9 @@ export default function App(): React.JSX.Element {
             onRetire={retireServerEditorState}
             onChange={(fromId, next) => {
               dropReveal(fromId)
-              setServerContent(fromId, next)
+              serverFlow.setContent(fromId, next)
             }}
-            onSave={(fromId) => void saveServerFileRef.current(fromId)}
+            onSave={(fromId) => void serverFlow.save(fromId)}
             reveal={buf.loading || buf.error ? undefined : pendingReveal[f.id]}
             onRevealed={() => dropReveal(f.id)}
             onInteract={() => dropReveal(f.id)}

@@ -1,0 +1,267 @@
+// Remote workspace polish design, M15: the server file flow (open, read, save, conflict, poll, lock, wait, flush),
+// tested by what it does with a fake source, a fake dialog and a flush spy. Each earlier fix (C1, I1, I2, I3, the
+// refused wait, the stale read) has its behaviour test here.
+import { describe, expect, it, vi } from 'vitest'
+import { createServerFileFlow, type FlowDeps } from './serverFileFlow'
+import type { ServerAnswer, ServerFailure, ServerRead, ServerSource } from './serverSource'
+import type { ServerLink } from './serverLinks'
+import { serverFileTabOf } from './serverFile'
+import type { RemoteRoot } from './workspaceRoot'
+import type { ConflictChoice } from '../components/ServerConflictDialog'
+
+const root: RemoteRoot = { kind: 'remote', runtimeId: 'rt', runtimeName: 'build-box', projectId: 'p1', projectName: 'repo', path: '/srv/repo' }
+const read = (o: Partial<ServerRead> = {}): ServerAnswer<ServerRead> => ({
+  ok: true,
+  value: { revision: 'r1', size: 1, mtime: 'm', binary: false, utf8: true, truncated: false, content: 'one', ...o }
+})
+const fail = (status: number, code: string, o: Partial<ServerFailure> = {}): { ok: false; failure: ServerFailure } => ({
+  ok: false,
+  failure: { status, code, message: code.toLowerCase(), offline: false, ...o }
+})
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+type Op = 'read' | 'write'
+type Sent = { op: Op; rel: string; text?: string; o?: unknown }
+
+/** A source whose answers are scripted per op, in order; `hold` gives an answer that lands when the test says. */
+function fake() {
+  const sent: Sent[] = []
+  const queue: Record<Op, Array<() => Promise<unknown>>> = { read: [], write: [] }
+  const next = <T,>(op: Op): Promise<T> => {
+    const f = queue[op].shift()
+    if (!f) throw new Error(`no answer scripted for ${op}`)
+    return f() as Promise<T>
+  }
+  const never = <T,>(): Promise<T> => new Promise<T>(() => {})
+  const source = (r: RemoteRoot): ServerSource => ({
+    root: r,
+    list: never,
+    find: never,
+    search: never,
+    changes: never,
+    diff: never,
+    image: never,
+    read: (rel) => {
+      sent.push({ op: 'read', rel })
+      return next('read')
+    },
+    write: (rel, text, o) => {
+      sent.push({ op: 'write', rel, text, o })
+      return next('write')
+    }
+  })
+  return {
+    sent,
+    source,
+    reply: (op: Op, a: unknown): void => void queue[op].push(async () => a),
+    hold: (op: Op): ((a: unknown) => void) => {
+      let resolve: (a: unknown) => void = () => {}
+      const p = new Promise((r) => (resolve = r))
+      queue[op].push(() => p)
+      return (a) => resolve(a)
+    }
+  }
+}
+
+function setup(o: { permission?: 'read-only' | 'full-control'; choices?: ConflictChoice[]; confirm?: boolean } = {}) {
+  const src = fake()
+  const links: Record<string, ServerLink> = {}
+  const choices = [...(o.choices ?? [])]
+  const asked: string[] = []
+  const toasts: string[] = []
+  const flush = vi.fn()
+  const confirmClose = vi.fn(async () => o.confirm ?? true)
+  const deps: FlowDeps = {
+    source: src.source,
+    permissionOf: () => ('permission' in o ? o.permission : 'full-control'),
+    platformOf: () => 'linux',
+    linkOf: (id) => links[id] ?? { down: false, lastReadAt: null },
+    askConflict: async (name) => {
+      asked.push(name)
+      return choices.shift() ?? 'cancel'
+    },
+    confirmClose,
+    toastError: (m) => void toasts.push(m),
+    flush,
+    describe: (f) => f.message || f.code,
+    t: (k, p) => `${k}${p ? JSON.stringify(p) : ''}`,
+    onSaved: vi.fn(),
+    onReloaded: vi.fn()
+  }
+  const flow = createServerFileFlow(deps)
+  const buf = (id: string) => flow.getState().buffers[id]
+  return { src, links, asked, toasts, flush, confirmClose, deps, flow, buf }
+}
+
+/** A tab opened and read: its id. */
+async function opened(s: ReturnType<typeof setup>, answer: unknown = read()): Promise<string> {
+  s.src.reply('read', answer)
+  const { tab } = s.flow.open(root, 'src/a.ts')
+  await settle()
+  return tab.id
+}
+
+describe('server file flow', () => {
+  it('opening reads once and shows the text; opening again only brings it forward', async () => {
+    const s = setup()
+    const heard = vi.fn()
+    s.flow.subscribe(heard)
+    s.src.reply('read', read({ content: 'a\r\nb' }))
+    const first = s.flow.open(root, 'src/a.ts')
+    expect(first.existed).toBe(false)
+    expect(s.flow.getState().tabs.map((t) => t.id)).toEqual([first.tab.id])
+    await settle()
+    expect(s.buf(first.tab.id)).toMatchObject({ content: 'a\nb', revision: 'r1', lock: null, loading: false })
+    const again = s.flow.open(root, 'src/a.ts')
+    expect(again.existed).toBe(true)
+    expect(s.src.sent.filter((x) => x.op === 'read')).toHaveLength(1)
+    expect(heard).toHaveBeenCalled()
+  })
+
+  it('typed text not yet handed over is flushed before a reload or a lock replaces the buffer', async () => {
+    const s = setup()
+    const id = await opened(s)
+    // The editor hands its pending text over only when flushed
+    s.flush.mockImplementation(() => s.flow.setContent(id, 'typed'))
+    s.src.reply('read', read({ revision: 'r2', content: 'server' }))
+    await s.flow.checkActive(id)
+    expect(s.buf(id)).toMatchObject({ content: 'typed', changedOnServer: true, revision: 'r1' })
+    s.flush.mockImplementation(() => s.flow.setContent(id, 'typed more'))
+    s.links.rt = { down: true, lastReadAt: 1 }
+    s.flow.onLinks()
+    expect(s.buf(id)).toMatchObject({ content: 'typed more', lock: 'offline' })
+    expect(s.flush).toHaveBeenCalledTimes(2)
+  })
+
+  it('a second save while one is on its way goes out once after, against the revision the first brought', async () => {
+    const s = setup()
+    const id = await opened(s)
+    s.flow.setContent(id, 'a')
+    const land = s.src.hold('write')
+    const first = s.flow.save(id)
+    s.flow.setContent(id, 'ab')
+    expect(await s.flow.save(id)).toBe(false)
+    s.src.reply('write', { ok: true, value: { revision: 'r3', size: 2 } })
+    land({ ok: true, value: { revision: 'r2', size: 1 } })
+    expect(await first).toBe(true)
+    expect(s.src.sent.filter((x) => x.op === 'write').map((x) => [x.text, x.o])).toEqual([
+      ['a', { expect: 'r1' }],
+      ['ab', { expect: 'r2' }]
+    ])
+    expect(s.asked).toEqual([])
+    expect(s.buf(id)).toMatchObject({ savedContent: 'ab', revision: 'r3' })
+    expect(s.deps.onSaved).toHaveBeenCalledTimes(2)
+  })
+
+  it('a clean tab reloaded with a binary or large file takes the new lock', async () => {
+    const s = setup()
+    const id = await opened(s)
+    s.src.reply('read', read({ revision: 'r2', binary: true, content: undefined }))
+    await s.flow.checkActive(id)
+    expect(s.buf(id).lock).toBe('binary')
+    expect(s.deps.onReloaded).toHaveBeenCalledTimes(1)
+    const s2 = setup()
+    const id2 = await opened(s2)
+    s2.src.reply('read', read({ revision: 'r2', truncated: true, content: 'x' }))
+    await s2.flow.checkActive(id2)
+    expect(s2.buf(id2).lock).toBe('large')
+  })
+
+  it('a file deleted on the server marks the tab, and its save asks the conflict and creates it on overwrite', async () => {
+    const s = setup({ choices: ['overwrite'] })
+    const id = await opened(s)
+    s.src.reply('read', fail(404, 'FILE_NOT_FOUND'))
+    await s.flow.checkActive(id)
+    expect(s.buf(id).changedOnServer).toBe(true)
+    s.flow.setContent(id, 'mine')
+    s.src.reply('write', fail(404, 'FILE_NOT_FOUND'))
+    s.src.reply('write', { ok: true, value: { revision: 'r9', size: 4 } })
+    expect(await s.flow.save(id)).toBe(true)
+    expect(s.asked).toEqual(['a.ts'])
+    expect(s.src.sent.filter((x) => x.op === 'write').map((x) => x.o)).toEqual([{ expect: 'r1' }, { create: true }])
+    expect(s.buf(id)).toMatchObject({ revision: 'r9', savedContent: 'mine', changedOnServer: false })
+  })
+
+  it('a refused restored tab stops waiting and is not read again on later answers', async () => {
+    const s = setup()
+    // a restored tab: placed waiting, read once
+    const restored = serverFileTabOf(root, 'src/b.ts', 'linux', false)
+    s.src.reply('read', fail(403, 'OUTSIDE_ROOT', { message: 'outside the project' }))
+    s.flow.restore([restored])
+    expect(s.buf(restored.id).lock).toBe('waiting')
+    await settle()
+    expect(s.buf(restored.id)).toMatchObject({ lock: null, loading: false, error: 'outside the project' })
+    const reads = s.src.sent.filter((x) => x.op === 'read').length
+    s.flow.onLinks()
+    s.flow.readWaiting()
+    await settle()
+    expect(s.src.sent.filter((x) => x.op === 'read')).toHaveLength(reads)
+  })
+
+  it('a restored tab waits while its Runtime is down and is read when its link answers', async () => {
+    const s = setup()
+    const restored = serverFileTabOf(root, 'src/b.ts', 'linux', false)
+    s.src.reply('read', fail(503, 'RUNTIME_OFFLINE', { offline: true }))
+    s.flow.restore([restored])
+    await settle()
+    expect(s.buf(restored.id).lock).toBe('waiting')
+    s.src.reply('read', read({ content: 'back' }))
+    s.flow.onLinks()
+    await settle()
+    expect(s.buf(restored.id)).toMatchObject({ lock: null, content: 'back' })
+  })
+
+  it('a read that lands after a save started is dropped', async () => {
+    const s = setup()
+    const id = await opened(s)
+    const late = s.src.hold('read')
+    const check = s.flow.checkActive(id)
+    s.flow.setContent(id, 'mine')
+    const landWrite = s.src.hold('write')
+    const save = s.flow.save(id)
+    late(read({ revision: 'r0', content: 'older' }))
+    await check
+    // the read was sent before the save: it neither marks the tab nor reloads it
+    expect(s.buf(id)).toMatchObject({ content: 'mine', revision: 'r1', changedOnServer: false })
+    landWrite({ ok: true, value: { revision: 'r2', size: 4 } })
+    expect(await save).toBe(true)
+    expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'mine', revision: 'r2', changedOnServer: false })
+  })
+
+  it('close asks only for unsaved text and drops the buffer', async () => {
+    const s = setup({ confirm: false })
+    const id = await opened(s)
+    expect(await s.flow.close(id)).toBe(true)
+    expect(s.confirmClose).not.toHaveBeenCalled()
+    expect(s.flow.getState().tabs).toEqual([])
+    expect(s.buf(id)).toBeUndefined()
+    const id2 = await opened(s)
+    s.flow.setContent(id2, 'unsaved')
+    expect(await s.flow.close(id2)).toBe(false)
+    expect(s.confirmClose).toHaveBeenCalledWith('a.ts')
+    expect(s.buf(id2)).toBeDefined()
+    expect(await s.flow.close(id2, { confirmed: true })).toBe(true)
+    expect(s.buf(id2)).toBeUndefined()
+  })
+
+  it('a save that fails says why and keeps the text unsaved', async () => {
+    const s = setup()
+    const id = await opened(s)
+    s.flow.setContent(id, 'mine')
+    s.src.reply('write', fail(403, 'RUNTIME_PERMISSION_DENIED', { message: 'read-only pairing' }))
+    expect(await s.flow.save(id)).toBe(false)
+    expect(s.toasts).toEqual(['files.save.failed{"detail":"read-only pairing"}'])
+    expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one' })
+  })
+
+  it('reload after a conflict takes the server text', async () => {
+    const s = setup({ choices: ['reload'] })
+    const id = await opened(s)
+    s.flow.setContent(id, 'mine')
+    s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+    s.src.reply('read', read({ revision: 'r2', content: 'theirs' }))
+    expect(await s.flow.save(id)).toBe(true)
+    expect(s.buf(id)).toMatchObject({ content: 'theirs', revision: 'r2' })
+    expect(s.deps.onReloaded).toHaveBeenCalledTimes(1)
+  })
+})
