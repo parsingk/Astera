@@ -933,7 +933,7 @@ button.source-chip:hover { color: var(--accent); border-color: var(--accent); }
 .tab-server {
   flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 0 5px; border-radius: 7px; font-size: 10px; line-height: 14px;
-  color: var(--text-dim); background: var(--bg-hover, rgba(127, 127, 127, .15));
+  color: var(--text-dim); background: var(--surface-hover);
 }
 /* A record tab's status glyph. Same rule as the sidebar's .hiw-g — shape says the status, colour only
    supports it. **The colour is not decided here** — it varies by status, and comes inline from one
@@ -4640,7 +4640,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .server-git-note { margin: 0; padding: 6px 10px; font-size: 11.5px; color: var(--text-faint); }
 .server-git-files { list-style: none; margin: 0; padding: 0 0 6px; }
 .server-git-file { display: flex; align-items: baseline; gap: 6px; padding: 3px 10px; cursor: pointer; font-size: 12.5px; }
-.server-git-file:hover { background: var(--bg-hover, rgba(127, 127, 127, .12)); }
+.server-git-file:hover { background: var(--surface-hover); }
 .server-git-name { white-space: nowrap; }
 .server-git-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-faint); }
 .server-git-add { font-family: var(--mono); font-size: 11px; color: var(--git-new); }
@@ -4694,7 +4694,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .server-chip {
   flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 0 6px; border-radius: 8px; font-size: 10.5px; line-height: 16px;
-  color: var(--text-dim); background: var(--bg-hover, rgba(127, 127, 127, .15));
+  color: var(--text-dim); background: var(--surface-hover);
 }
 .server-explorer .fx-tree { overflow: auto; }
 /* The header is a column: the chip hugs its name instead of stretching across it */

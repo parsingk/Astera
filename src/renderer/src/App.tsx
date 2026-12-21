@@ -96,6 +96,7 @@ import { pollWhileVisible } from './lib/visiblePoll'
 import {
   heldRemoteAfter,
   readHeldRemote,
+  sameRoot,
   serverProjectOfCwd,
   stillPaired,
   workspaceRootOf,
@@ -7700,6 +7701,9 @@ export default function App(): React.JSX.Element {
                 refreshKey={serverRefreshKey}
                 onOpenFile={(rel, o) => openServerFile(explorerServerRoot, rel, undefined, o)}
                 onClose={() => void closeExplorer()}
+                onChanges={(c) => {
+                  if (sameRoot(explorerServerRoot, workspaceServerRoot)) setWorkspaceServerBranch(c.git?.branch ?? null)
+                }}
               />
             ) : sidebarPane === 'explorer' ? (
               <FileExplorer

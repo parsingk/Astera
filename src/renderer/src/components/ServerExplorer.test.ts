@@ -3,6 +3,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 import type { ServerSource } from '../lib/serverSource'
 
@@ -90,5 +92,26 @@ describe('ServerExplorer', () => {
       React.createElement(ServerExplorer, { root: box, source, platform: 'linux', picker, refreshKey: 0, onOpenFile: () => {}, onClose: () => {}, initial: { tree, files: [] } })
     )
     expect(html).toContain('workspace.server.picker.offline')
+  })
+})
+
+describe('ServerExplorer reads (review M4, M13, M11)', () => {
+  const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+  it('a new root resets and reads once; a refresh key moved since reads the open folders; a mount with a moved key reads once', async () => {
+    const { explorerReads } = await import('./ServerExplorer')
+    expect(explorerReads(null, { rootKey: 'k', refreshKey: 3 })).toBe('reset')
+    expect(explorerReads({ rootKey: 'k', refreshKey: 3 }, { rootKey: 'k', refreshKey: 4 })).toBe('refresh')
+    expect(explorerReads({ rootKey: 'k', refreshKey: 3 }, { rootKey: 'k2', refreshKey: 4 })).toBe('reset')
+    expect(explorerReads({ rootKey: 'k', refreshKey: 3 }, { rootKey: 'k', refreshKey: 3 })).toBe('none')
+    // one effect decides, and a reset empties the tree the next refresh reads from before it lists
+    expect(src).toMatch(/const what = explorerReads\(lastReads\.current, next\)/)
+    expect(src).toMatch(/treeRef\.current = empty\s*setTree\(empty\)/)
+    expect(src).not.toMatch(/\}, \[refreshKey\]\)/)
+  })
+  it('each changes answer reaches onChanges', () => {
+    expect(src).toContain('onChangesRef.current?.(a.value)')
+  })
+  it('the server chips and rows use the theme hover token, not one no theme sets', () => {
+    expect(readFileSync(join(__dirname, '..', 'styles.css'), 'utf8')).not.toContain('--bg-hover')
   })
 })

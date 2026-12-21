@@ -82,4 +82,7 @@ describe('App and server file tabs', () => {
     expect(between('const knownRemoteRoot = ', '\n  }\n')).toMatch(/^[^\n]*\n\s*if \(runtimeGone\(runtimeId\)\) return null/)
     expect(app).toContain('gone={runtimeGone(d.root.runtimeId)}')
   })
+  it("the server explorer's changes answer keeps the status bar's branch fresh when it shows the workspace project", () => {
+    expect(between('<ServerExplorer', '/>')).toMatch(/onChanges=\{\(c\) => \{\s*if \(sameRoot\(explorerServerRoot, workspaceServerRoot\)\) setWorkspaceServerBranch\(c\.git\?\.branch \?\? null\)\s*\}\}/)
+  })
 })

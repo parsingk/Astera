@@ -13,7 +13,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { pollWhileVisible } from '../lib/visiblePoll'
 import { serverPathOf } from '../lib/serverPath'
 import { useServerLink } from '../lib/serverLinks'
-import type { ServerSource } from '../lib/serverSource'
+import type { ServerChanges, ServerSource } from '../lib/serverSource'
 import { changeMarks, emptyServerTree, foldersToRefresh, rowsOf, toggled, withListing, type ServerRow, type ServerTree } from '../lib/serverTree'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
@@ -37,6 +37,16 @@ export function serverMenuItems(
   ]
 }
 
+/** What one run of the explorer's read effect sends (review M4): a new root (or the first run) empties the tree and
+ *  reads the top and the changes once; a refresh key moved since reads the open folders again; nothing else reads. */
+export function explorerReads(
+  prev: { rootKey: string; refreshKey: number } | null,
+  next: { rootKey: string; refreshKey: number }
+): 'reset' | 'refresh' | 'none' {
+  if (prev === null || prev.rootKey !== next.rootKey) return 'reset'
+  return prev.refreshKey !== next.refreshKey ? 'refresh' : 'none'
+}
+
 export function ServerExplorer({
   root,
   source,
@@ -46,6 +56,7 @@ export function ServerExplorer({
   refreshKey,
   onOpenFile,
   onClose,
+  onChanges,
   initial
 }: {
   root: RemoteRoot
@@ -58,6 +69,8 @@ export function ServerExplorer({
   refreshKey: number
   onOpenFile(rel: string, o: { outside: boolean }): void
   onClose(): void
+  /** Each changes answer for the shown project (review M13: the status bar's branch reads it too). */
+  onChanges?: (c: ServerChanges) => void
   /** What is drawn before the first answers: the tests' tree and changes. */
   initial?: { tree: ServerTree; files: ChangedFile[] }
 }): React.JSX.Element {
@@ -72,6 +85,8 @@ export function ServerExplorer({
   treeRef.current = tree
   const linkRef = useRef(link)
   linkRef.current = link
+  const onChangesRef = useRef(onChanges)
+  onChangesRef.current = onChanges
   /** The root these answers are for: one that lands after the explorer moved to another project changes nothing. */
   const rootKey = `${root.runtimeId}:${root.projectId}`
   const current = useRef(rootKey)
@@ -85,7 +100,9 @@ export function ServerExplorer({
   const readChanges = async (): Promise<void> => {
     const asked = rootKey
     const a = await source.changes()
-    if (current.current === asked && a.ok) setFiles(a.value.git?.files ?? [])
+    if (current.current !== asked || !a.ok) return
+    setFiles(a.value.git?.files ?? [])
+    onChangesRef.current?.(a.value)
   }
   const refresh = async (): Promise<void> => {
     setRefreshing(true)
@@ -93,22 +110,27 @@ export function ServerExplorer({
     if (current.current === rootKey) setRefreshing(false)
   }
 
-  // Another project: nothing of the last one stays
+  // Another project: nothing of the last one stays, and its top and changes are read once; a save since reads the open
+  // folders again (explorerReads). One effect for both, so a mount after a save does not read twice
+  const lastReads = useRef<{ rootKey: string; refreshKey: number } | null>(null)
   useEffect(() => {
-    if (initial) return
-    setTree(emptyServerTree())
+    const next = { rootKey, refreshKey }
+    const what = explorerReads(lastReads.current, next)
+    lastReads.current = next
+    if (initial || what === 'none') return
+    if (what === 'refresh') return void refresh()
+    // The tree a refresh in this same turn reads its folders from is the new, empty one
+    const empty = emptyServerTree()
+    treeRef.current = empty
+    setTree(empty)
     setFiles([])
     setSelected(null)
     setRefreshing(false)
     void listDir('')
     void readChanges()
-    // A new root is the whole reason to read
+    // The root and the refresh key are the whole reason to read
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rootKey])
-  useEffect(() => {
-    if (refreshKey > 0) void refresh()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshKey])
+  }, [rootKey, refreshKey])
   useEffect(() => {
     const onFocus = (): void => void refresh()
     window.addEventListener('focus', onFocus)

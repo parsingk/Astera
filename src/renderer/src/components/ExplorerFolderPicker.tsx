@@ -270,7 +270,13 @@ export function ExplorerFolderPicker({
       {open && (
         <div className="git-picker-pop" ref={popRef}>
           <ExplorerFolderMenu
-            picker={{ ...picker, onFollow: close(picker.onFollow), onChoose: close(picker.onChoose), onOpenOther: close(picker.onOpenOther) }}
+            picker={{
+              ...picker,
+              onFollow: close(picker.onFollow),
+              onChoose: close(picker.onChoose),
+              onOpenOther: close(picker.onOpenOther),
+              onChooseServer: close(picker.onChooseServer)
+            }}
             follow
             openOther
           />

@@ -411,3 +411,9 @@ describe('the picker styles', () => {
     expect(styles).toMatch(/\n\.fx-empty \{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto;/)
   })
 })
+
+describe('the server choice in the explorer picker', () => {
+  it('choosing a server project closes the menu', () => {
+    expect(picker).toContain('onChooseServer: close(picker.onChooseServer)')
+  })
+})
