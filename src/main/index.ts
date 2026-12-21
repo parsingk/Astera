@@ -12,7 +12,8 @@ import {
   // Squirrel.Mac itself, not electron-updater's wrapper around it. Only listened to — see the
   // staging block below for why its verdict has to be read separately from electron-updater's.
   autoUpdater as squirrel,
-  clipboard
+  clipboard,
+  dialog
 } from 'electron'
 import { clearUpdateHold, UPDATE_HOLD_MS, writeUpdateHold } from '../core/remote/updateHold'
 import path from 'node:path'
@@ -29,6 +30,7 @@ import { clearAppRunning, markAppRunning } from '../core/host/pidFile'
 import { flushAllLogsSync, lineLog } from '../core/log/logWriter'
 import { createHeldNotifications } from './heldNotifications'
 import { watchLeaving } from './leaving'
+import { quitGuard } from './quitGuard'
 import { applyLoginPath } from './loginPath'
 import { startUp, startingPageUrl, loadInto, storedTheme } from './startup'
 import type { Theme } from '../core/theme/themes'
@@ -204,8 +206,13 @@ const resumeTextDep = (
       ? (tabResumeTextRef?.(sessionId, form) ?? Promise.resolve(null))
       : Promise.resolve(null)
 let tray: Tray | null = null
+// Asked first, before every other before-quit listener: a quit with files not saved waits for the person (quitGuard.ts).
+// Refused, it is no quit at all, and the listeners below stand aside.
+app.prependListener('before-quit', (e) => {
+  if (!quitGuard.confirm()) e.preventDefault()
+})
 // On its way out: a quit, or an update's install, which on macOS closes the windows before before-quit (leaving.ts)
-const isLeaving = watchLeaving(app, squirrel)
+const isLeaving = watchLeaving(app, squirrel, quitGuard.held)
 let mainWindow: BrowserWindow | null = null // focus target for the single-instance second-instance event
 // Notifications currently on screen, held so a collected one does not lose its click (heldNotifications.ts).
 const liveNotifications = createHeldNotifications()
@@ -380,6 +387,8 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
     return { action: 'deny' }
   })
   const indexFileUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html')).toString()
+  // A renderer that died took its unsaved files with it: the quit guard has nothing left to ask about
+  win.webContents.on('render-process-gone', () => quitGuard.setUnsaved(0))
   win.webContents.on('will-navigate', (e, url) => {
     // a reload of the app's own document (dev server or the production file://) — let it through
     if (isOwnDocument(url, process.env['ELECTRON_RENDERER_URL'], indexFileUrl)) return
@@ -418,7 +427,11 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   // cleanup still runs. The cost is deliberate — rolling and the scheduler stop when the window
   // closes on Linux, so minimizing is what keeps them alive.
   win.on('close', (e) => {
-    if (process.platform === 'linux') return
+    // Linux's close is the quit itself, so its question is asked here, before the window is gone
+    if (process.platform === 'linux') {
+      if (!quitGuard.confirm()) e.preventDefault()
+      return
+    }
     if (!isLeaving()) {
       e.preventDefault()
       win.hide()
@@ -440,6 +453,8 @@ function trayMenuTemplate(win: BrowserWindow): Electron.MenuItemConstructorOptio
     {
       label: t(core!.lang, 'common.trayQuitEnding'),
       click: () => {
+        // Asked before the Host's sessions end: a quit refused afterwards would have ended them for nothing
+        if (!quitGuard.confirm()) return
         void (async () => {
           try {
             await hostClientRetireRef?.()
@@ -486,6 +501,24 @@ function focusMainWindow(): void {
   mainWindow.show()
   mainWindow.focus()
 }
+
+// How the quit guard asks: the window comes forward (a tray quit finds it hidden), and the native box waits for the
+// answer, so every quit path can ask in its own step. Cancel is the default: Enter or Esc keeps the files.
+quitGuard.setAsk((count) => {
+  focusMainWindow()
+  const lang = core?.lang ?? 'en'
+  const options: Electron.MessageBoxSyncOptions = {
+    type: 'warning',
+    buttons: [t(lang, 'common.quitUnsaved.quit'), t(lang, 'common.cancel')],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    message: t(lang, 'common.quitUnsaved.message', { count }),
+    detail: t(lang, 'common.quitUnsaved.detail')
+  }
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  return (win ? dialog.showMessageBoxSync(win, options) : dialog.showMessageBoxSync(options)) === 0
+})
 
 app.on('second-instance', () => {
   focusMainWindow()
@@ -1631,6 +1664,9 @@ app.whenReady().then(async () => {
             }
           }
 
+          // The app quits from here on: files not saved are asked about first, and a refusal touches nothing
+          if (!quitGuard.confirm()) return { mode: 'cancelled' }
+
           // **The Host is left running wherever it can be.** That is the point of having one: its
           // sessions carry on through the install and the new version takes them back. macOS and
           // Linux replace a running binary without complaint, so this was always true there.
@@ -1701,6 +1737,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  if (quitGuard.held()) return
   slackOwnershipRef?.dispose() // no hand-back may open a socket while quitting
   slackOwnershipRef = null
   void slackInboxControllerRef?.stop() // Slack inbound socket cleanup — a failure must not block quit

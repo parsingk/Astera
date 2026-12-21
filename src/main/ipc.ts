@@ -1,4 +1,5 @@
 import { dialog, app, shell, session, webContents, clipboard, type BrowserWindow, type WebContents } from 'electron'
+import { quitGuard } from './quitGuard'
 // Every handler here answers only the app's own window (ipcGuard.ts)
 import { ipcMain, trustPluginGuest, untrustPluginGuest } from './ipcGuard'
 import { randomBytes } from 'node:crypto'
@@ -1496,6 +1497,7 @@ export function registerIpc(
    *  way out and `will-quit` decides what happens to the Host's ptys then. */
   let quittingForHost = false
   app.on('before-quit', () => {
+    if (quitGuard.held()) return
     quittingForHost = true
   })
   /** Settles `hostSessionsTakenBack`. `startHostClient` owns it and must call it on **every** path it
@@ -9317,11 +9319,15 @@ export function registerIpc(
   // 'Quit' in the forced-update gate. On win32/macOS win.close only minimises to the tray, so app.quit
   // is the only real exit — before-quit sets quitting=true, which lets it through the window close guard.
   ipcMain.on('app.quit', () => app.quit())
+  // How many open files are not saved, this computer's and a server's: what the quit guard asks about
+  ipcMain.on('app.unsaved', (_e, n: unknown) => quitGuard.setUnsaved(typeof n === 'number' ? n : 0))
   // Quit *and* end what the Host is keeping. The tray's "Quit and end sessions" and the Linux close
   // confirmation's checkbox both land here (design §6). Retire first: `will-quit` skips every pty the
   // Host owns, by design, so this is the one path that reaches them. Awaited, and a failure is not
   // one — a Host that never answered has nothing to end — and quit follows either way.
   ipcMain.on('app.quitEndingSessions', () => {
+    // Asked before the Host's sessions end (quitGuard.ts), not at before-quit after they already have
+    if (!quitGuard.confirm()) return
     void (async () => {
       try {
         await hostClient?.retire()

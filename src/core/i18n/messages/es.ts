@@ -1397,6 +1397,9 @@ export const es: Catalog = {
   'common.resizeHistory': 'Ajustar la altura del historial',
   'common.or': 'o',
   'common.quitConfirm.title': 'Cerrar y salir de Astera',
+  'common.quitUnsaved.message': '{count} archivo(s) con cambios sin guardar',
+  'common.quitUnsaved.detail': 'Al salir se pierden los cambios sin guardar.',
+  'common.quitUnsaved.quit': 'Salir',
   'common.quitConfirm.body':
     'Al cerrar la ventana, Astera se cierra y se finalizarán las sesiones en curso ({count}). ¿Continuar?',
   'common.quitConfirm.bodyKept':

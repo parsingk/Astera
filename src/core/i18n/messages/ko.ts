@@ -1481,6 +1481,9 @@ export const ko = {
   // App.tsx picks between the three by counting, through host.sessionsOutlivingApp() — see
   // `quitConfirmBody`. `bodyKept` is every session surviving, `bodyMixed` is some of them.
   'common.quitConfirm.title': '닫고 Astera 종료',
+  'common.quitUnsaved.message': '저장하지 않은 파일이 {count}개 있습니다',
+  'common.quitUnsaved.detail': '종료하면 저장하지 않은 변경이 사라집니다.',
+  'common.quitUnsaved.quit': '종료',
   'common.quitConfirm.body': '창을 닫으면 Astera가 종료되고 진행 중인 세션 {count}개도 함께 종료됩니다. 계속할까요?',
   'common.quitConfirm.bodyKept':
     '창을 닫으면 Astera가 종료됩니다. 진행 중인 세션 {count}개는 계속 실행되고, 다시 열면 그대로 돌아옵니다. 계속할까요?',

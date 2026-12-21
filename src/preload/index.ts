@@ -558,7 +558,9 @@ const api = {
   app: {
     // The 'quit app' of the forced-update gate. win.close cannot be used: on win32/macOS it only minimises to the tray
     quit: () => ipcRenderer.send('app.quit'),
-    quitEndingSessions: () => ipcRenderer.send('app.quitEndingSessions')
+    quitEndingSessions: () => ipcRenderer.send('app.quitEndingSessions'),
+    // How many open files are not saved, this computer's and a server's: main asks about them before it quits (quitGuard.ts)
+    setUnsaved: (n: number) => ipcRenderer.send('app.unsaved', n)
   },
   keys: {
     get: invoke('keys.get'),

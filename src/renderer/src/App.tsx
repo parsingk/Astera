@@ -1557,7 +1557,7 @@ export default function App(): React.JSX.Element {
       outcome = { mode: 'failed', message: (e as Error)?.message ?? String(e) }
     }
     const notice = installOutcomeNotice(outcome)
-    if (!notice) return // the automatic path — the app is already on its way out
+    if (!notice) return // the automatic path (the app is already on its way out), or the person kept their unsaved files
 
     if (outcome.mode === 'failed') {
       await confirmModal({
@@ -3788,6 +3788,12 @@ export default function App(): React.JSX.Element {
   const dirtyIds = new Set(
     fileTabs.filter((t) => { const b = fileBuffers[t.id]; return b && !b.readOnly && b.content !== b.savedContent }).map((t) => t.id)
   )
+  // What main asks about before the app quits (main/quitGuard.ts): this computer's files and a server's, not saved
+  const unsavedCount =
+    dirtyIds.size + serverFileTabs.filter((f) => serverBuffers[f.id] !== undefined && isServerDirty(serverBuffers[f.id])).length
+  useEffect(() => {
+    window.api.app.setUnsaved(unsavedCount)
+  }, [unsavedCount])
 
   // Project Run/Stop: run configurations, the active run, the list of all active runs, and whether the panel is open
   const [runConfigs, setRunConfigs] = useState<RunConfig[]>([])

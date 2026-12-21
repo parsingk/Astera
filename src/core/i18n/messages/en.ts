@@ -1461,6 +1461,9 @@ export const en: Record<keyof typeof ko, string> = {
   'common.resizeHistory': 'Resize history',
   'common.or': 'or',
   'common.quitConfirm.title': 'Close and quit Astera',
+  'common.quitUnsaved.message': '{count} file(s) have unsaved changes',
+  'common.quitUnsaved.detail': 'Quitting discards the unsaved changes.',
+  'common.quitUnsaved.quit': 'Quit',
   'common.quitConfirm.body':
     'Closing the window quits Astera, and {count} running session(s) will be terminated. Continue?',
   'common.quitConfirm.bodyKept':

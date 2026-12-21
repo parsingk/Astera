@@ -2426,6 +2426,8 @@ export type InstallOutcome =
   /** The new app was unpacked and revealed in Finder; the person drags it into /Applications. */
   | { mode: 'manual'; appPath: string }
   | { mode: 'failed'; message: string }
+  /** The person kept their unsaved files when asked (main/quitGuard.ts): nothing was done, and there is nothing to say. */
+  | { mode: 'cancelled' }
 
 /**
  * An update campaign. A value is present only when this app falls inside the target version range
@@ -2500,6 +2502,9 @@ export interface AppControlApi {
   /** Quit and end what the Host is keeping alive, instead of leaving it running. The Host is retired
    *  first — `will-quit` skips its ptys by design, so this is the one path that reaches them. */
   quitEndingSessions(): void
+  /** How many open files are not saved, this computer's and a server's. Main asks about them before the app quits
+   *  (main/quitGuard.ts); 0 asks nothing. */
+  setUnsaved(n: number): void
 }
 
 /**

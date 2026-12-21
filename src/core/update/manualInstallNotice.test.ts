@@ -13,6 +13,10 @@ describe('installOutcomeNotice — 설치 버튼을 누른 뒤 사람에게 할 
     })
   })
 
+  it('저장하지 않은 파일 때문에 취소했으면 할 말이 없다 — 사람이 방금 고른 것이다', () => {
+    expect(installOutcomeNotice({ mode: 'cancelled' })).toBeNull()
+  })
+
   it('실패하면 이유를 말한다 — 침묵이 이 버그의 절반이었다', () => {
     expect(installOutcomeNotice({ mode: 'failed', message: 'ditto: 공간 부족' })).toEqual({
       key: 'update.manual.failed',

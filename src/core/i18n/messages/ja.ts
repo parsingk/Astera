@@ -1390,6 +1390,9 @@ export const ja: Catalog = {
   'common.resizeHistory': '履歴のサイズ変更',
   'common.or': 'または',
   'common.quitConfirm.title': '閉じて Astera を終了',
+  'common.quitUnsaved.message': '保存していないファイルが {count} 件あります',
+  'common.quitUnsaved.detail': '終了すると保存していない変更は失われます。',
+  'common.quitUnsaved.quit': '終了',
   'common.quitConfirm.body':
     'ウィンドウを閉じると Astera が終了し、進行中のセッション {count} 件も終了します。続行しますか？',
   'common.quitConfirm.bodyKept':
