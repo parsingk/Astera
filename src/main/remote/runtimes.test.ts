@@ -136,6 +136,27 @@ describe('createRemoteRuntimes (remote runtime design §2.7, D1.1)', () => {
     await c.projects()
     await vi.waitFor(async () => expect((await r.list())[0]).toMatchObject({ asteraVersion: '1.5.0', platform: 'darwin' }), { timeout: 10_000 })
   })
+  // Remote workspace screens design §2.1: the folder picker says to update a Runtime whose last hello lacks remote.files
+  it('list() carries the kept capabilities, and none before a hello was kept', async () => {
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: helloing().open })
+    expect((await r.list())[0]).not.toHaveProperty('capabilities')
+    const c = await r.client('rt_a')
+    if ('code' in c) throw new Error(c.code)
+    await c.projects()
+    await vi.waitFor(async () => expect((await r.list())[0]).toMatchObject({ capabilities: ['pty.seq'] }), { timeout: 10_000 })
+  })
+  it('a client opened later decides by the kept capabilities until its own hello', async () => {
+    const first = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: helloing().open })
+    const c = await first.client('rt_a')
+    if ('code' in c) throw new Error(c.code)
+    await c.projects()
+    await vi.waitFor(async () => expect((await first.list())[0]).toMatchObject({ capabilities: ['pty.seq'] }), { timeout: 10_000 })
+    const o = opener()
+    const later = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: o.open })
+    const c2 = await later.client('rt_a')
+    if ('code' in c2) throw new Error(c2.code)
+    expect(await c2.command('files-list', { root: 'p1' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+  })
   // Remote governance design §9.1: only the CLI saved lastSeenAt, so a Runtime the app used every day read as never
   // reached, and stale, 30 days after it was paired.
   it('a Runtime the app reached yesterday raises no stale-runtime', async () => {

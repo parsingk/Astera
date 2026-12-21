@@ -85,8 +85,19 @@ const replyOf = (e: RemoteError, change: boolean): { status: number; body: { err
   body: { error: e.message, code: e.code }
 })
 
-/** Commands a Runtime serves only when its hello names the capability (remote runtime design §3.2, Phase 10). */
-const CAPABILITY_OF: Record<string, string> = { 'runs-changed-files': 'remote.changed-files', 'runs-diff': 'remote.diff' }
+/** Commands a Runtime serves only when its hello names the capability (remote runtime design §3.2, Phase 10): the files
+ *  commands too, which no released build serves (remote workspace screens design §2.1). */
+const CAPABILITY_OF: Record<string, string> = {
+  'runs-changed-files': 'remote.changed-files',
+  'runs-diff': 'remote.diff',
+  'files-list': 'remote.files',
+  'files-read': 'remote.files',
+  'files-write': 'remote.files',
+  'files-search': 'remote.files',
+  'files-changes': 'remote.files',
+  'files-diff': 'remote.files',
+  'files-find': 'remote.files-find'
+}
 
 export function createRemoteRuntimeClient(a: {
   runtimeId: string
@@ -97,6 +108,9 @@ export function createRemoteRuntimeClient(a: {
   lang?(): string
   /** After every answered call, of any status (remote governance design §4.2: last seen). Must not throw. */
   onHeard?(): void
+  /** The capabilities the Runtime's last hello named, as the registry kept them: what decides before this link's own
+   *  hello, so a Runtime from a released build is told to update before the first call too. Null when none were kept. */
+  known?(): readonly string[] | null
 }): RemoteRuntimeClient {
   const now = a.now ?? Date.now
   const mint = a.mintRequest ?? (() => `desk_${randomUUID()}`)
@@ -264,7 +278,7 @@ export function createRemoteRuntimeClient(a: {
       // A read the Runtime's hello does not offer (one from before it, Phase 10 review): said here, not sent to be
       // refused by its gate in words the person cannot act on.
       const needs = CAPABILITY_OF[cmd]
-      const offered = a.link.hello()?.capabilities
+      const offered = a.link.hello()?.capabilities ?? a.known?.() ?? undefined
       if (needs && offered && !offered.includes(needs))
         return { status: 501, body: { error: `this Runtime does not offer ${cmd}; update Astera there`, code: 'RUNTIME_CAPABILITY_MISSING' } }
       const change = remoteMutation(cmd)

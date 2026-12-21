@@ -366,6 +366,35 @@ describe('remote sessions through the client', () => {
     expect((await createRemoteRuntimeClient({ runtimeId: 'rt_a', link: fresh.link }).command('runs-changed-files', { runId: 'r' })).status).toBe(200)
   })
 
+  // Remote workspace screens design §2.1: the files commands are served by a Runtime whose hello says so; one from a
+  // released build is told to update, before any call.
+  it('a files command a Runtime does not offer is refused here, before any call', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.jobs'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff', 'files-find'])
+      expect(await c.command(cmd, { root: 'p1', query: 'a' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+  })
+  it('remote.files without remote.files-find opens files and refuses only find', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect((await c.command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
+    expect(await c.command('files-find', { root: 'p1', query: 'a' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['files-read'])
+  })
+  it('before any hello, the capabilities kept from the last one decide; with none kept the call is sent', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => null
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, known: () => ['remote.jobs'] })
+    expect(await c.command('files-read', { root: 'p1', path: 'a.ts' })).toMatchObject({ status: 501 })
+    expect(f.calls).toEqual([])
+    const g = fakeLink(async () => ({ status: 200, body: {} }))
+    g.link.hello = () => null
+    expect((await createRemoteRuntimeClient({ runtimeId: 'rt_a', link: g.link, known: () => null }).command('files-read', { root: 'p1', path: 'a.ts' })).status).toBe(200)
+  })
+
   // Performance audit M2: a Run detail read the Runtime's whole state on every open and every refetch. The second read
   // on the same boot says which version it holds, and an unchanged Runtime answers without the state.
   it('asks for the state only when it moved: the version it holds goes along on the same boot', async () => {

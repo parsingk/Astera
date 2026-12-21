@@ -995,6 +995,9 @@ export interface RemoteRuntimeInfo {
   platform?: string
   /** Whether that version is older than this app's (§4.3); absent with it. */
   older?: boolean
+  /** What its last hello said it serves (remote workspace screens design §2.1): `remote.files`, `remote.files-find`, …;
+   *  absent with it. */
+  capabilities?: string[]
   /** Paired over SSH (managed SSH design §4): the destination its links go through, and nothing else of the route. */
   ssh?: { destination: string }
 }

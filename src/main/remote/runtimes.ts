@@ -132,7 +132,14 @@ export function createRemoteRuntimes(a: {
       a.open ??
       ((t, o) => openRemoteLink({ target: t, client: { name: 'astera app', version: a.version, surface: 'desktop' }, reconnectForMs: APP_RECONNECT_FOR_MS, ...o }))
     )(target, { onHello })
-    const client = createRemoteRuntimeClient({ runtimeId: found.runtimeId, link, ...(a.lang ? { lang: a.lang } : {}), onHeard: () => void seen() })
+    const keptCapabilities = found.facts?.capabilities ?? null
+    const client = createRemoteRuntimeClient({
+      runtimeId: found.runtimeId,
+      link,
+      ...(a.lang ? { lang: a.lang } : {}),
+      onHeard: () => void seen(),
+      known: () => keptCapabilities
+    })
     clients.set(found.runtimeId, { client, link, seen, pairing, stamp })
     // After this lookup settles, so the owner's own client() finds the new client rather than this pending lookup.
     if (kept) setTimeout(() => a.onClientChange?.(found.runtimeId), 0)
@@ -222,7 +229,13 @@ export function createRemoteRuntimes(a: {
           // Unknown until this app asked it something; then whether the last call was answered.
           offline: c ? c.status().offline : null,
           // What its last hello said, by any surface (remote governance design §4.1).
-          ...(p.facts && { asteraVersion: p.facts.asteraVersion, platform: p.facts.platform, older: runtimeIsOlder(p.facts.asteraVersion, a.version) }),
+          ...(p.facts && {
+            asteraVersion: p.facts.asteraVersion,
+            platform: p.facts.platform,
+            older: runtimeIsOlder(p.facts.asteraVersion, a.version),
+            // What it serves, so the folder picker can say to update one that has no files (remote workspace screens §2.3)
+            capabilities: [...p.facts.capabilities]
+          }),
           // The destination only: the remote command and the host key stay in main (§1.1)
           ...(p.ssh && { ssh: { destination: p.ssh.destination } })
         }
