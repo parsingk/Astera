@@ -683,17 +683,35 @@ export function humanFor(
       return asList(data, 'lines')
         .map((l) => `${str(l.level).padEnd(6)}${str(l.text)}`)
         .join('\n')
-    // Remote governance design §8.2 to §8.4: what the unpairing did to the controller's scheduled Jobs, in the catalog's
-    // English, then each Job whose pause was refused. An older Host answers without the counts: the envelope as before
-    // Headless Host package design §4: the Runtime in three lines, then one line per check and its fix under it. A body
-    // with no checks (an older CLI's shape) keeps the envelope.
+    // Headless Host package design §4: the Runtime's own fields (what Remote listens on, its identity, the Host and its
+    // Gateway, the paired clients, the health counters that are not zero), then one line per check and its fix under it.
+    // A body with no checks (an older CLI's shape) keeps the envelope.
     case 'runtime-status': {
       if (!Array.isArray(data.checks)) return null
       const gw = (data.gateway ?? null) as Record<string, unknown> | null
       const inst = (data.install ?? null) as Record<string, unknown> | null
+      const health = (data.health ?? null) as Record<string, unknown> | null
+      const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+      const gateway =
+        gw === null || typeof gw.state !== 'string'
+          ? ''
+          : gw.state === 'failed'
+            ? `, gateway failed: ${str(gw.code)}: ${str(gw.message)}`
+            : `, gateway ${gw.state}`
+      const burned = health && typeof health.burnedCodes === 'number' ? health.burnedCodes : 0
+      const unsaved = health && Array.isArray(health.unsavedRevocations) ? health.unsavedRevocations.length : 0
       const lines = [
-        `remote: ${data.enabled === true ? 'on' : 'off'}${data.listen !== undefined ? `, listening on ${str(data.listen)}:${str(data.port)}` : ''}`,
-        `host: ${str(data.host)}${gw && typeof gw.state === 'string' ? `, gateway ${gw.state}` : ''}`,
+        data.enabled === true ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}` : 'remote: off',
+        ...(typeof data.runtimeId === 'string' ? [`runtime: ${str(data.displayName)} (${data.runtimeId}), fingerprint ${str(data.fingerprint)}`] : []),
+        ...(typeof data.identityError === 'string' ? [`runtime: the identity cannot be read: ${data.identityError}`] : []),
+        `host: ${str(data.host)}${gateway}`,
+        ...(Array.isArray(data.clients)
+          ? [`clients: ${data.clients.length === 0 ? 'none paired' : asList(data, 'clients').map((c) => str(c.name ?? c.id)).join(', ')}`]
+          : []),
+        ...(Array.isArray(data.pairings) && data.pairings.length > 0 ? [`pairing codes waiting: ${data.pairings.length}`] : []),
+        ...(burned + unsaved > 0
+          ? [`health: ${[...(burned > 0 ? [plural(burned, 'burned code')] : []), ...(unsaved > 0 ? [plural(unsaved, 'unsaved revocation')] : [])].join(', ')}`]
+          : []),
         ...(inst ? [`install: ${str(inst.kind)} ${str(inst.version)} (node ${str(inst.node)}, ${str(inst.arch)})`] : [])
       ]
       for (const c of asList(data, 'checks')) {
@@ -702,6 +720,8 @@ export function humanFor(
       }
       return lines.join('\n')
     }
+    // Remote governance design §8.2 to §8.4: what the unpairing did to the controller's scheduled Jobs, in the catalog's
+    // English, then each Job whose pause was refused. An older Host answers without the counts: the envelope as before
     case 'runtime-revoke': {
       if (typeof data.pausedJobs !== 'number' || typeof data.unrecordedScheduled !== 'number') return null
       // The controller's name, which the record kept; a Host that sends none is named by the id (ruling R8-3)

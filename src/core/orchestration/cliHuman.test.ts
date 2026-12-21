@@ -84,6 +84,7 @@ describe('humanFor', () => {
       port: 47831,
       host: 'running',
       gateway: { state: 'ready' },
+      clients: [],
       install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
       checks: [
         { id: 'terminal', status: 'ok', message: 'm1' },
@@ -95,6 +96,7 @@ describe('humanFor', () => {
     expect(text?.split('\n')).toEqual([
       'remote: on, listening on 127.0.0.1:47831',
       'host: running, gateway ready',
+      'clients: none paired',
       'install: host-package 1.5.11 (node 24.15.0, x64)',
       'ok       terminal  m1',
       'warn     settings  m2',
@@ -103,6 +105,47 @@ describe('humanFor', () => {
       '                   fix: f3',
       'skipped  desk      m4'
     ])
+  })
+
+  // Final review: the Runtime's own fields come before the checks (design §4, "after the existing fields"), so a Gateway
+  // that failed says why, and the fingerprint, the paired clients and the health counters stay in view.
+  it('runtime-status keeps the Runtime fields: identity, a failed Gateway with its reason, clients, health', () => {
+    const text = humanFor('runtime-status', {
+      enabled: true,
+      listen: '0.0.0.0',
+      port: 47831,
+      runtimeId: 'rt_1',
+      displayName: 'build-box',
+      fingerprint: 'FP1',
+      host: 'running',
+      gateway: { state: 'failed', code: 'BIND_IN_USE', message: '0.0.0.0:47831 is in use' },
+      clients: [{ id: 'c1', name: 'laptop' }, { id: 'c2' }],
+      health: { burnedCodes: 2, unsavedRevocations: ['c9'] },
+      pairings: [{ code: 'x' }],
+      install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
+      checks: []
+    })
+    expect(text?.split('\n')).toEqual([
+      'remote: on, listening on 0.0.0.0:47831',
+      'runtime: build-box (rt_1), fingerprint FP1',
+      'host: running, gateway failed: BIND_IN_USE: 0.0.0.0:47831 is in use',
+      'clients: laptop, c2',
+      'pairing codes waiting: 1',
+      'health: 2 burned codes, 1 unsaved revocation',
+      'install: host-package 1.5.11 (node 24.15.0, x64)'
+    ])
+  })
+
+  it('runtime-status with Remote off says off alone, and an unreadable identity says so', () => {
+    const text = humanFor('runtime-status', {
+      enabled: false,
+      listen: '127.0.0.1',
+      port: 47831,
+      identityError: 'identity.json is not JSON',
+      host: 'not running',
+      checks: []
+    })
+    expect(text?.split('\n')).toEqual(['remote: off', 'runtime: the identity cannot be read: identity.json is not JSON', 'host: not running'])
   })
 
   it('runtime-status from an older body with no checks keeps the envelope', () => {
