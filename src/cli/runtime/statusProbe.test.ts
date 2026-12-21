@@ -102,17 +102,24 @@ describe('probeLocal: the facts runtime status judges (Host package design §4)'
     const dir = path.join(profile, 'claude-a')
     await fs.mkdir(dir)
     const gone = path.join(profile, 'gone')
-    const acct = (id: string, configDir: string) => ({ id, label: id, configDir, provider: 'claude', color: '#888', createdAt: '2026-12-21T00:00:00Z' })
-    await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [acct('a1', dir), acct('a2', gone)] }))
+    const acct = (id: string, configDir: string, provider: string) => ({ id, label: id, configDir, provider, color: '#888', createdAt: '2026-12-21T00:00:00Z' })
+    await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [acct('a1', dir, 'claude'), acct('a2', gone, 'codex')] }))
     const p = await probeLocal(rig({ stat: async (q) => (q === dir ? { mode: 0o40755 } : null) }).deps)
     expect(p.settings).toEqual({ state: 'missing' })
     expect(p.accounts).toEqual({
       state: 'ok',
       list: [
-        { id: 'a1', dir, exists: true, mode: 0o40755 },
-        { id: 'a2', dir: gone, exists: false, mode: null }
+        { id: 'a1', provider: 'claude', dir, exists: true, mode: 0o40755 },
+        { id: 'a2', provider: 'codex', dir: gone, exists: false, mode: null }
       ]
     })
+  })
+
+  // Final review: the sandbox runs on socat and rg too, so all three are looked up on the shell's PATH.
+  it('on Linux the sandbox names which of bwrap, socat and rg the PATH lacks', async () => {
+    const { deps } = rig({ findTool: async (_p, name) => (name === 'socat' || name === 'rg' ? null : `/usr/bin/${name}`) })
+    const p = await probeLocal(deps)
+    expect(p.sandbox).toEqual({ missing: ['socat', 'rg'], usernsRestricted: false })
   })
 
   it('on Windows: no systemctl is asked, no sandbox, and modes are not read', async () => {

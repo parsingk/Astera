@@ -9,10 +9,16 @@ const well = (): StatusCheckInput => ({
   install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
   terminal: { ok: true },
   settings: { state: 'ok', summary: { permissionMode: 'ask', jobContinuity: true, dispatchGate: 'migrated' } },
-  accounts: { state: 'ok', list: [{ id: 'a1', dir: '/home/u/.claude', exists: true, mode: 0o700 }] },
+  accounts: {
+    state: 'ok',
+    list: [
+      { id: 'a1', provider: 'claude', dir: '/home/u/.claude', exists: true, mode: 0o700 },
+      { id: 'a2', provider: 'codex', dir: '/home/u/.codex', exists: true, mode: 0o700 }
+    ]
+  },
   tools: { shell: ALL, host: ALL, unit: ALL },
   service: { state: 'ok', installed: true, enabled: true, active: true, linger: true },
-  sandbox: { bwrap: true, usernsRestricted: false },
+  sandbox: { missing: [], usernsRestricted: false },
   hostVersion: '1.5.11'
 })
 
@@ -54,10 +60,10 @@ describe('statusChecks: what a fresh server still needs (Host package design §4
     const none = check({ accounts: { state: 'ok', list: [] } }, 'accounts')
     expect(none.status).toBe('warn')
     expect(none.fix).toContain('astera accounts add')
-    const gone = check({ accounts: { state: 'ok', list: [{ id: 'gone1', dir: '/home/u/x', exists: false, mode: null }] } }, 'accounts')
+    const gone = check({ accounts: { state: 'ok', list: [{ id: 'gone1', provider: 'claude', dir: '/home/u/x', exists: false, mode: null }] } }, 'accounts')
     expect(gone.status).toBe('fail')
     expect(gone.message).toContain('gone1')
-    const open = check({ accounts: { state: 'ok', list: [{ id: 'a1', dir: '/home/u/.claude', exists: true, mode: 0o755 }] } }, 'accounts')
+    const open = check({ accounts: { state: 'ok', list: [{ id: 'a1', provider: 'claude', dir: '/home/u/.claude', exists: true, mode: 0o755 }] } }, 'accounts')
     expect(open.status).toBe('warn')
     expect(open.fix).toBe('chmod 700 /home/u/.claude')
     const bad = check({ accounts: { state: 'unreadable', error: 'accounts.json is not JSON' } }, 'accounts')
@@ -86,6 +92,49 @@ describe('statusChecks: what a fresh server still needs (Host package design §4
     expect(c.message).toContain('codex')
   })
 
+  // Final review: a server with Claude accounts only never needs codex, and a check that always warns about it is one a
+  // person learns to ignore.
+  it('agents: a tool no account uses is not a warn, and the message says it was not found', () => {
+    const claudeOnly: StatusCheckInput['accounts'] = { state: 'ok', list: [{ id: 'a1', provider: 'claude', dir: '/home/u/.claude', exists: true, mode: 0o700 }] }
+    const noCodex = { ...ALL, codex: null }
+    const c = check({ accounts: claudeOnly, tools: { shell: noCodex, host: noCodex, unit: noCodex } }, 'agents')
+    expect(c.status).toBe('ok')
+    expect(c.message).toMatch(/codex.*no account uses it/)
+  })
+
+  it('agents: with no account at all only git is needed', () => {
+    const gitOnly = { claude: null, codex: null, git: '/usr/bin/git' }
+    expect(check({ accounts: { state: 'ok', list: [] }, tools: { shell: gitOnly, host: null, unit: null } }, 'agents').status).toBe('ok')
+    const none = { claude: null, codex: null, git: null }
+    const c = check({ accounts: { state: 'ok', list: [] }, tools: { shell: none, host: null, unit: null } }, 'agents')
+    expect(c.status).toBe('warn')
+    expect(c.fix).toContain('install git')
+  })
+
+  // Final review: with no unit the running Host is the reference, and its fix is a Host started again, not the unit.
+  it("agents: with the running Host as the reference the fix starts the Host again, and names no unit", () => {
+    const shell = { ...ALL, claude: '/home/u/.npm-global/bin/claude' }
+    const c = check({ tools: { shell, host: { ...ALL, claude: null }, unit: null } }, 'agents')
+    expect(c.status).toBe('warn')
+    expect(c.message).toContain("the running Host's PATH")
+    expect(c.fix).toContain('/home/u/.npm-global/bin')
+    expect(c.fix).toContain('astera host stop')
+    expect(c.fix).not.toContain('systemctl')
+  })
+
+  it("agents: a tool missing everywhere names the PATHs that were read", () => {
+    const c = check({ tools: { shell: { ...ALL, codex: null }, host: ALL, unit: { ...ALL, codex: null } } }, 'agents')
+    expect(c.status).toBe('warn')
+    expect(c.message).toContain("the shell's PATH")
+    expect(c.message).toContain("the astera-runtime unit's PATH")
+  })
+
+  it('agents: off Linux, reading the shell alone mentions no systemd unit', () => {
+    const c = check({ platform: 'darwin', tools: { shell: ALL, host: null, unit: null } }, 'agents')
+    expect(c.message).toMatch(/only the shell's PATH/)
+    expect(c.message).not.toContain('unit')
+  })
+
   it('agents: a tool nobody finds is a warn that names it', () => {
     const none = { ...ALL, codex: null }
     const c = check({ tools: { shell: none, host: null, unit: null } }, 'agents')
@@ -109,10 +158,20 @@ describe('statusChecks: what a fresh server still needs (Host package design §4
 
   it('sandbox: not Linux is skipped; no bwrap names bubblewrap; a restricted namespace warns', () => {
     expect(check({ sandbox: null }, 'sandbox').status).toBe('skipped')
-    const bw = check({ sandbox: { bwrap: false, usernsRestricted: false } }, 'sandbox')
+    const bw = check({ sandbox: { missing: ['bwrap'], usernsRestricted: false } }, 'sandbox')
     expect(bw.status).toBe('warn')
     expect(bw.fix).toContain('bubblewrap')
-    expect(check({ sandbox: { bwrap: true, usernsRestricted: true } }, 'sandbox').status).toBe('warn')
+    expect(check({ sandbox: { missing: [], usernsRestricted: true } }, 'sandbox').status).toBe('warn')
+  })
+
+  // Final review: the sandbox runs on socat and rg as well, and a check that saw bwrap alone said ok while sandboxed
+  // Tasks failed.
+  it('sandbox: a missing socat or rg warns, and the fix installs only what is missing', () => {
+    const c = check({ sandbox: { missing: ['socat', 'rg'], usernsRestricted: false } }, 'sandbox')
+    expect(c.status).toBe('warn')
+    expect(c.message).toContain('socat')
+    expect(c.message).toContain('rg')
+    expect(c.fix).toBe('sudo apt install socat ripgrep')
   })
 
   it('version: skipped with no Host; another version warns with astera host stop', () => {

@@ -6,6 +6,10 @@ import type { SettingsSummary } from '../settings/headlessSettings'
 import type { InstallInfo } from './installKind'
 
 export type ToolName = 'claude' | 'codex' | 'git'
+/** What a sandboxed Claude Task runs on (src/core/i18n/messages/en.ts session.spawn.sandbox.runtimeMissing). */
+export type SandboxTool = 'bwrap' | 'socat' | 'rg'
+export const SANDBOX_TOOLS: readonly SandboxTool[] = ['bwrap', 'socat', 'rg']
+const SANDBOX_PACKAGE: Record<SandboxTool, string> = { bwrap: 'bubblewrap', socat: 'socat', rg: 'ripgrep' }
 export type ToolLookup = Record<ToolName, string | null>
 const TOOLS: readonly ToolName[] = ['claude', 'codex', 'git']
 
@@ -15,7 +19,7 @@ export interface StatusCheckInput {
   terminal: { ok: true } | { ok: false; error: string }
   settings: { state: 'ok'; summary: SettingsSummary } | { state: 'missing' } | { state: 'unreadable'; error: string }
   accounts:
-    | { state: 'ok'; list: Array<{ id: string; dir: string; exists: boolean; mode: number | null }> }
+    | { state: 'ok'; list: Array<{ id: string; provider: string; dir: string; exists: boolean; mode: number | null }> }
     | { state: 'unreadable'; error: string }
   /** Where each tool was found: on the shell's PATH, the running Host's (null: no Host answered) and the installed
    *  astera-runtime unit's (null: no unit). */
@@ -24,8 +28,8 @@ export interface StatusCheckInput {
     | { state: 'no-systemd' }
     | { state: 'no-bus'; error: string }
     | { state: 'ok'; installed: boolean; enabled: boolean; active: boolean; linger: boolean }
-  /** Linux only; null elsewhere. */
-  sandbox: { bwrap: boolean; usernsRestricted: boolean } | null
+  /** Linux only; null elsewhere. `missing`: which of the programs the sandbox runs are not on the PATH. */
+  sandbox: { missing: SandboxTool[]; usernsRestricted: boolean } | null
   /** The running Host's version; null when none answered. */
   hostVersion: string | null
 }
@@ -91,28 +95,45 @@ function accounts(i: StatusCheckInput): StatusCheck {
 
 function agents(i: StatusCheckInput): StatusCheck {
   const { shell, host, unit } = i.tools
+  // git always; claude and codex when an account uses them: a server with Claude accounts only never runs codex, and a
+  // warning that is always there is one a person learns to skip.
+  const providers = new Set(i.accounts.state === 'ok' ? i.accounts.list.map((a) => a.provider) : [])
+  const needed = TOOLS.filter((t) => t === 'git' || providers.has(t))
+  const unused = TOOLS.filter((t) => !needed.includes(t))
   // The unit's PATH counts once it is installed: a Host started from the shell first keeps the shell's PATH only
   // until the unit starts the next one.
   const seen = unit ?? host
   const where = unit ? "the astera-runtime unit's PATH" : host ? "the running Host's PATH" : null
-  if (!seen) {
-    const absent = TOOLS.filter((t) => !shell[t])
-    const scope = "only the shell's PATH was read (no running Host told its PATH, and no astera-runtime unit is installed)"
-    if (absent.length === 0) return ok('agents', `claude, codex and git found; ${scope}`)
-    return warn('agents', `not found: ${list(absent)}; ${scope}`, `install ${list(absent)}, or add ${absent.length === 1 ? 'its' : 'their'} folder to PATH`)
+  const notUsed = (lookup: ToolLookup, there: string): string[] => {
+    const gone = unused.filter((t) => !lookup[t])
+    return gone.length === 0 ? [] : [`${list(gone)} not found${there}, and no account uses ${gone.length === 1 ? 'it' : 'them'}`]
   }
-  const hidden = TOOLS.filter((t) => !seen[t] && shell[t])
-  const absent = TOOLS.filter((t) => !seen[t] && !shell[t])
-  if (hidden.length === 0 && absent.length === 0) return ok('agents', `claude, codex and git found on ${where}`)
+  if (!seen) {
+    const scope =
+      i.platform === 'linux'
+        ? "only the shell's PATH was read (no running Host told its PATH, and no astera-runtime unit is installed)"
+        : "only the shell's PATH was read (no running Host told its PATH)"
+    const absent = needed.filter((t) => !shell[t])
+    const found = needed.filter((t) => shell[t])
+    if (absent.length === 0) return ok('agents', [`found: ${list(found)}`, ...notUsed(shell, ''), scope].join('; '))
+    return warn('agents', [`not found: ${list(absent)}`, scope].join('; '), `install ${list(absent)}, or add ${absent.length === 1 ? 'its' : 'their'} folder to PATH`)
+  }
+  const hidden = needed.filter((t) => !seen[t] && shell[t])
+  const absent = needed.filter((t) => !seen[t] && !shell[t])
+  if (hidden.length === 0 && absent.length === 0) return ok('agents', [`found on ${where}: ${list(needed)}`, ...notUsed(seen, ' there')].join('; '))
   const parts: string[] = []
   const fixes: string[] = []
   if (hidden.length > 0) {
     parts.push(`${list(hidden)} found by the shell but not on ${where}`)
-    const folders = [...new Set(hidden.map((t) => folderOf(shell[t] as string)))]
-    fixes.push(`add ${list(folders)} to the unit's PATH (systemctl --user edit astera-runtime), then restart it`)
+    const folders = list([...new Set(hidden.map((t) => folderOf(shell[t] as string)))])
+    fixes.push(
+      unit
+        ? `add ${folders} to the unit's PATH (systemctl --user edit astera-runtime), then systemctl --user restart astera-runtime`
+        : `start the Host again where ${folders} is on PATH: astera runtime stop, astera host stop, then astera runtime start`
+    )
   }
   if (absent.length > 0) {
-    parts.push(`not found: ${list(absent)}`)
+    parts.push(`not found on the shell's PATH or ${where}: ${list(absent)}`)
     fixes.push(`install ${list(absent)}`)
   }
   return warn('agents', parts.join('; '), fixes.join('; '))
@@ -139,15 +160,15 @@ function sandbox(i: StatusCheckInput): StatusCheck {
   if (!s) return skipped('sandbox', 'checked on Linux only')
   const issues: string[] = []
   const fixes: string[] = []
-  if (!s.bwrap) {
-    issues.push('bubblewrap (bwrap) is not on the PATH, so sandboxed Claude Tasks cannot run')
-    fixes.push('sudo apt install bubblewrap socat ripgrep')
+  if (s.missing.length > 0) {
+    issues.push(`not on the PATH: ${list(s.missing)}, so sandboxed Claude Tasks cannot run`)
+    fixes.push(`sudo apt install ${s.missing.map((t) => SANDBOX_PACKAGE[t]).join(' ')}`)
   }
   if (s.usernsRestricted) {
     issues.push("Ubuntu's AppArmor profile for bubblewrap keeps a sandboxed Claude Task from running commands")
     fixes.push('an AppArmor profile that grants userns to the binaries the sandbox runs; see the Ubuntu note in the README of @anthropic-ai/sandbox-runtime')
   }
-  if (issues.length === 0) return ok('sandbox', 'bubblewrap is there and user namespaces are not restricted')
+  if (issues.length === 0) return ok('sandbox', 'bwrap, socat and rg are there, and user namespaces are not restricted')
   return warn('sandbox', issues.join('; '), fixes.join('; '))
 }
 

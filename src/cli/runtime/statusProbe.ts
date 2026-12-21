@@ -8,13 +8,14 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { readAccountEntries } from '../../core/accounts/accountsFile'
+import { providerOf } from '../../core/providers/meta'
 import { readSettingsSummary } from '../../core/settings/headlessSettings'
 import { readAppSettingsObject } from '../../core/settings/settingsObject'
 import { ubuntuBwrapRestricted } from '../../core/sandbox/startWarnings'
 import { installOf } from '../../core/runtime/installKind'
 import { findTool } from '../../core/runtime/toolLookup'
 import { defaultProbe } from '../../core/sessions/pathProbe'
-import type { StatusCheckInput, ToolLookup, ToolName } from '../../core/runtime/statusChecks'
+import { SANDBOX_TOOLS, type SandboxTool, type StatusCheckInput, type ToolLookup, type ToolName } from '../../core/runtime/statusChecks'
 
 export type LocalProbe = Omit<StatusCheckInput, 'tools' | 'hostVersion'> & { shellTools: ToolLookup; unitTools: ToolLookup | null }
 
@@ -105,7 +106,7 @@ async function accounts(d: ProbeDeps): Promise<StatusCheckInput['accounts']> {
         list.map(async (a) => {
           const st = await d.stat(a.configDir).catch(() => null)
           // Never a credential file: the folder's own mode is all this reads.
-          return { id: a.id, dir: a.configDir, exists: st !== null, mode: st === null || d.platform === 'win32' ? null : st.mode }
+          return { id: a.id, provider: providerOf(a), dir: a.configDir, exists: st !== null, mode: st === null || d.platform === 'win32' ? null : st.mode }
         })
       )
     }
@@ -125,13 +126,14 @@ function terminal(d: ProbeDeps): StatusCheckInput['terminal'] {
 
 export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
   const shellPath = d.env.PATH ?? ''
-  const [svc, set, acc, shellTools, bwrap] = await Promise.all([
+  const [svc, set, acc, shellTools, sandboxFound] = await Promise.all([
     service(d),
     settings(d),
     accounts(d),
     toolsOn(d, shellPath),
-    d.platform === 'linux' ? d.findTool(shellPath, 'bwrap') : Promise.resolve(null)
+    d.platform === 'linux' ? Promise.all(SANDBOX_TOOLS.map((t) => d.findTool(shellPath, t))) : Promise.resolve(null)
   ])
+  const sandboxMissing: SandboxTool[] = sandboxFound === null ? [] : SANDBOX_TOOLS.filter((_, n) => sandboxFound[n] === null)
   return {
     platform: d.platform,
     install: installOf({ cliEntry: d.cliEntry, version: d.version, nodeVersion: process.versions.node, arch: process.arch, electron: d.electron, readFile: d.readFileSync }),
@@ -139,7 +141,7 @@ export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
     settings: set,
     accounts: acc,
     service: svc.service,
-    sandbox: d.platform === 'linux' ? { bwrap: bwrap !== null, usernsRestricted: ubuntuBwrapRestricted(d.readFileSync) } : null,
+    sandbox: d.platform === 'linux' ? { missing: sandboxMissing, usernsRestricted: ubuntuBwrapRestricted(d.readFileSync) } : null,
     shellTools,
     unitTools: svc.unitPath === null ? null : await toolsOn(d, svc.unitPath)
   }

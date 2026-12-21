@@ -12,9 +12,9 @@ const wellProbe = (): LocalProbe => ({
   install: { kind: 'host-package', version: '1.5.11', node: '24.15.0', arch: 'x64' },
   terminal: { ok: true },
   settings: { state: 'ok', summary: { permissionMode: 'ask', jobContinuity: true, dispatchGate: 'migrated' } },
-  accounts: { state: 'ok', list: [{ id: 'a1', dir: '/home/u/.claude', exists: true, mode: 0o700 }] },
+  accounts: { state: 'ok', list: [{ id: 'a1', provider: 'claude', dir: '/home/u/.claude', exists: true, mode: 0o700 }] },
   service: { state: 'ok', installed: true, enabled: true, active: true, linger: true },
-  sandbox: { bwrap: true, usernsRestricted: false },
+  sandbox: { missing: [], usernsRestricted: false },
   shellTools: TOOLS,
   unitTools: TOOLS
 })
@@ -90,7 +90,7 @@ describe('astera runtime status checks (Host package design §4)', () => {
     const m = machine({
       hostUp: true,
       probe: { ...wellProbe(), unitTools: null },
-      hostExtra: { tools: { ...TOOLS, codex: null }, hostVersion: '1.5.10' }
+      hostExtra: { tools: { ...TOOLS, claude: null }, hostVersion: '1.5.10' }
     })
     const r = await runRuntimeCommand('runtime-status', {}, m.deps)
     const body = (r as { body: unknown }).body
