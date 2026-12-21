@@ -40,8 +40,9 @@ const sshError = (reason: SshReason, message: string): RemoteError => new Remote
 const missing = (program: string): RemoteError =>
   sshError('ssh-missing', `OpenSSH (${program}) was not found on this computer; install the OpenSSH client to reach a Runtime over SSH`)
 
-/** The environment ssh runs in: its messages in English where the platform has a C locale, which classifySsh reads. */
-const sshEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LC_ALL: 'C', LANG: 'C' })
+/** The environment ssh runs in: this process's own. Not a C locale: ssh sends LANG and LC_* to a server that accepts
+ *  them, and a Host `--start` starts there keeps them. classifySsh reads ssh's own English words, never the system's. */
+const sshEnv = (): NodeJS.ProcessEnv => ({ ...process.env })
 
 type Ran = { code: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException; timedOut?: boolean }
 
@@ -254,6 +255,7 @@ async function probeHostKeys(r: SshRunner, cfg: SshConfig, timeoutMs: number): P
     }
     return lines.join('\n')
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    // A probe killed at its deadline can hold its file a moment longer on Windows: what was read stands either way
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
   }
 }

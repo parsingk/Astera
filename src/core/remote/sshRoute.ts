@@ -62,6 +62,10 @@ export interface SshConfig {
   port: number
   /** Null when there is no jump host (`proxyjump none`, or no line). */
   proxyJump: string | null
+  /** Null when no command carries the connection (`proxycommand none`, or no line). */
+  proxyCommand: string | null
+  /** The name ssh looks the host key up by, as it is (no port), or null. */
+  hostKeyAlias: string | null
   knownHostsFiles: string[]
 }
 
@@ -79,17 +83,23 @@ export function parseSshG(stdout: string): SshConfig {
     if (!got.has(key)) got.set(key, raw.slice(i + 1).trim())
   }
   const files: string[] = []
-  for (const word of (got.get('userknownhostsfile') ?? '').split(' ').filter((w) => w !== '')) {
+  const userFiles = got.get('userknownhostsfile') ?? ''
+  for (const word of (userFiles.toLowerCase() === 'none' ? '' : userFiles).split(' ').filter((w) => w !== '')) {
     if (files.length > 0 && !PATH_START.test(word)) files[files.length - 1] += ` ${word}`
     else files.push(word)
   }
-  const jump = got.get('proxyjump')
+  const set = (key: string): string | null => {
+    const v = got.get(key)
+    return v === undefined || v === '' || v.toLowerCase() === 'none' ? null : v
+  }
   const port = Number(got.get('port') ?? '22')
   return {
     hostname: got.get('hostname') ?? '',
     user: got.get('user') ?? '',
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 22,
-    proxyJump: jump === undefined || jump === '' || jump.toLowerCase() === 'none' ? null : jump,
+    proxyJump: set('proxyjump'),
+    proxyCommand: set('proxycommand'),
+    hostKeyAlias: set('hostkeyalias'),
     knownHostsFiles: files
   }
 }
@@ -106,6 +116,9 @@ export function sshOptions(o: { knownHostsFiles: string[]; connectTimeoutS: numb
     'PermitLocalCommand=no',
     'BatchMode=yes',
     'StrictHostKeyChecking=yes',
+    // On by default before OpenSSH 8.5 (Windows 10's own ssh): it would write the server's address into the first
+    // known_hosts file, the person's own
+    'CheckHostIP=no',
     `UserKnownHostsFile=${o.knownHostsFiles.map(optionWord).join(' ')}`,
     'UpdateHostKeys=no',
     'RemoteCommand=none',

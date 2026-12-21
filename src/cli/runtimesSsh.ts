@@ -224,11 +224,13 @@ async function confirmHostKey(
   if (changed && (hostKey === undefined || c.args.replace !== true)) return refusal(failed)
   const reason = changed ? 'ssh-host-key-changed' : 'ssh-host-key-unknown'
   const code = changed ? 'RUNTIME_IDENTITY_CHANGED' : 'RUNTIME_AUTH_FAILED'
-  // ssh-keyscan cannot pass a jump host: the person's own terminal can, and its known_hosts then counts
-  if (cfg.proxyJump !== null)
+  // ssh-keyscan cannot pass a jump host or a ProxyCommand (it would dial the address behind it directly, maybe another
+  // machine): the person's own terminal can, and its known_hosts then counts
+  const via = cfg.proxyJump ?? (cfg.proxyCommand !== null ? 'a ProxyCommand' : null)
+  if (via !== null)
     return failure(
       code,
-      `${destination}'s SSH host key is not known here, and it is reached through ${cfg.proxyJump}, past which Astera cannot read its keys: connect once with ssh ${destination} in a terminal and confirm the key there, then run this again`,
+      `${destination}'s SSH host key is not known here, and it is reached through ${via}, past which Astera cannot read its keys: connect once with ssh ${destination} in a terminal and confirm the key there, then run this again`,
       { reason }
     )
   const keys = await c.ssh.scan(cfg, c.ms)
@@ -245,6 +247,8 @@ async function confirmHostKey(
     )
   const match = keys.find((k) => k.fingerprint === hostKey)
   if (match === undefined) return failure(code, `none of the keys ${destination} offers is ${hostKey} (it offers ${offered}), so Astera did not connect`, { reason, fingerprints })
-  await c.ssh.pin(c.profileDir, cfg.hostname, cfg.port, knownHostsLine(cfg.hostname, cfg.port, match), { replace: changed })
+  // ssh looks the key up under HostKeyAlias as it is, with no port; else under the host and its port
+  const as = cfg.hostKeyAlias !== null ? { name: cfg.hostKeyAlias, port: 22 } : { name: cfg.hostname, port: cfg.port }
+  await c.ssh.pin(c.profileDir, as.name, as.port, knownHostsLine(as.name, as.port, match), { replace: changed })
   return hostKey
 }

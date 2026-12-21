@@ -226,7 +226,7 @@ files. A key that changed is refused with `RUNTIME_IDENTITY_CHANGED`, `ssh-host-
 know why (the server was reinstalled), `--host-key SHA256:<new> --replace` confirms the new key; a changed key in your
 own `known_hosts` is yours to fix (`ssh-keygen -R <host>`).
 
-**Jump hosts.** A destination reached through `ProxyJump` cannot be scanned from here: connect once with
+**Jump hosts.** A destination reached through `ProxyJump` or a `ProxyCommand` cannot be scanned from here: connect once with
 `ssh <destination>` in a terminal and confirm its key there, then pair. OpenSSH checks each jump host as your own
 config says, as it does in your terminal. The destination's key is still checked as above, end to end through the jump.
 

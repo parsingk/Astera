@@ -35,10 +35,13 @@ describe('sshOptions (managed SSH design §1)', () => {
       'ServerAliveInterval=15',
       'ServerAliveCountMax=3',
       'ConnectTimeout=10',
+      // Before OpenSSH 8.5 it is on by default and writes the server's address into the first known_hosts file, the
+      // person's own (final review I-1)
+      'CheckHostIP=no',
       'UserKnownHostsFile="/home/u/.ssh/known_hosts" "/p/runtimes/ssh_known_hosts"'
     ])
       expect(o.filter((x) => x === want), want).toHaveLength(1)
-    expect(opts.length).toBe(3 + 2 * 12)
+    expect(opts.length).toBe(3 + 2 * 13)
   })
   it('a known_hosts path with a space stays one file', () => {
     const o = sshOptions({ knownHostsFiles: ['~/.ssh/known_hosts', 'C:/Users/Jane Doe/AppData/Roaming/astera/runtimes/ssh_known_hosts'], connectTimeoutS: 10 })
@@ -80,6 +83,8 @@ describe('parseSshG', () => {
       user: 'bob',
       port: 2222,
       proxyJump: 'jump@j1:2200',
+      proxyCommand: null,
+      hostKeyAlias: null,
       knownHostsFiles: ['/home/bob/.ssh/known_hosts', '/home/bob/.ssh/known_hosts2']
     })
   })
@@ -90,11 +95,21 @@ describe('parseSshG', () => {
       user: 'u',
       port: 22,
       proxyJump: null,
+      proxyCommand: null,
+      hostKeyAlias: null,
       knownHostsFiles: ['C:/Users/Jane Doe/.ssh/known_hosts', 'C:/Users/Jane Doe/.ssh/known_hosts2']
     })
     expect(parseSshG('hostname h\nport 22\nuserknownhostsfile /tmp/a b/known /tmp/c ~/k').knownHostsFiles).toEqual(['/tmp/a b/known', '/tmp/c', '~/k'])
     expect(parseSshG('hostname h\nport 22\nuserknownhostsfile C:\\Users\\q r\\.ssh/known_hosts').knownHostsFiles).toEqual(['C:\\Users\\q r\\.ssh/known_hosts'])
     expect(parseSshG('hostname h\nport 22').proxyJump).toBeNull()
+  })
+  // Final review I-3 and M-5: a host reached through a ProxyCommand, a key looked up under HostKeyAlias, and no known_hosts
+  // of the person's own
+  it('reads a ProxyCommand, a HostKeyAlias and UserKnownHostsFile none', () => {
+    const g = parseSshG(['hostname 10.1.2.3', 'port 22', 'proxycommand ssh -W %h:%p bastion', 'hostkeyalias box-alias', 'userknownhostsfile none', ''].join('\n'))
+    expect(g).toMatchObject({ proxyCommand: 'ssh -W %h:%p bastion', hostKeyAlias: 'box-alias', knownHostsFiles: [] })
+    expect(parseSshG('hostname h\nport 22\nproxycommand none\nhostkeyalias none')).toMatchObject({ proxyCommand: null, hostKeyAlias: null })
+    expect(parseSshG('hostname h\nport 22')).toMatchObject({ proxyCommand: null, hostKeyAlias: null })
   })
 })
 

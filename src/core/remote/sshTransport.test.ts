@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import net from 'node:net'
 import { PassThrough } from 'node:stream'
@@ -217,7 +217,7 @@ describe('runOverSsh (managed SSH design §3)', () => {
 })
 
 describe('scanHostKeys (managed SSH design §2)', () => {
-  const cfg: SshConfig = { hostname: '127.0.0.1', user: 'u', port: 47822, proxyJump: null, knownHostsFiles: [] }
+  const cfg: SshConfig = { hostname: '127.0.0.1', user: 'u', port: 47822, proxyJump: null, proxyCommand: null, hostKeyAlias: null, knownHostsFiles: [] }
   const KEY = 'AAAAC3NzaC1lZDI1NTE5AAAAINDrlqDOMrLWriT3/Oo3ItU+y25NB4MFwl6BR5+V739M'
   const FPR = 'SHA256:gUvS73naWf3p4Jty+GiqqrdVJBhG7k2ZkbjUWeSAszY'
   const optionValue = (argv: string[], name: string): string | undefined => argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -253,5 +253,52 @@ describe('scanHostKeys (managed SSH design §2)', () => {
     }
     // The throwaway known_hosts goes with the scan
     expect(existsSync(path.dirname(JSON.parse(optionValue(probes[0].argv, 'UserKnownHostsFile') ?? '""') as string))).toBe(false)
+  })
+  // Final review M-6, graded up: on Windows a probe killed at its deadline can still hold its file for a moment
+  it('a throwaway folder that cannot be removed does not replace the keys read', async () => {
+    const rm = vi.spyOn(fsp, 'rm').mockRejectedValue(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }))
+    try {
+      const h = runner((c, argv) => {
+        if (!argv.includes('-N')) return c.finish(1, 'choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com\r\n')
+        if (optionValue(argv, 'HostKeyAlgorithms') !== 'ssh-ed25519') return c.finish(255, 'no matching host key type found\r\n')
+        const file = JSON.parse(optionValue(argv, 'UserKnownHostsFile') ?? '""') as string
+        void fsp.writeFile(file, `[127.0.0.1]:47822 ssh-ed25519 ${KEY}\n`).then(() => c.finish(255, 'Permission denied (publickey).\r\n'))
+      })
+      expect(await scanHostKeys(h.r, cfg, 5000)).toEqual([{ type: 'ssh-ed25519', key: KEY, fingerprint: FPR }])
+    } finally {
+      rm.mockRestore()
+    }
+  })
+})
+
+// Final review I-2: ssh sends LANG and LC_* to a server that accepts them (Debian's and macOS's ssh_config, Ubuntu's
+// sshd_config), and a Host started with --start keeps them: a forced C locale garbled every terminal there
+describe('the environment ssh runs in', () => {
+  it("is this process's own, its locale untouched", async () => {
+    const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL }
+    process.env.LANG = 'ko_KR.UTF-8'
+    delete process.env.LC_ALL
+    try {
+      const envs: NodeJS.ProcessEnv[] = []
+      const r: SshRunner = {
+        program: (name) => `/usr/bin/${name}`,
+        spawn: ((cmd: string, argv: string[], opts: { env?: NodeJS.ProcessEnv }) => {
+          envs.push(opts.env ?? process.env)
+          const c = new FakeChild()
+          setImmediate(() => {
+            c.emit('spawn')
+            c.stdout.write(G)
+            c.finish(0)
+          })
+          return c
+        }) as unknown as SshRunner['spawn']
+      }
+      await sshConfigOf(r, 'build-box')
+      expect(envs).toHaveLength(1)
+      expect(envs[0].LANG).toBe('ko_KR.UTF-8')
+      expect(envs[0].LC_ALL).toBeUndefined()
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    }
   })
 })

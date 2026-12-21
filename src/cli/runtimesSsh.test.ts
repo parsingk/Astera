@@ -35,6 +35,8 @@ function server(o: {
   listen?: string
   key?: 'known' | 'unknown' | 'changed'
   proxyJump?: string
+  proxyCommand?: string
+  hostKeyAlias?: string
   protocol?: number
   missing?: boolean
   checks?: typeof CHECKS
@@ -45,7 +47,15 @@ function server(o: {
   let scans = 0
   let key = o.key ?? 'known'
   let enabled = o.enabled ?? true
-  const cfg: SshConfig = { hostname: 'build-box.lan', user: 'u', port: 22, proxyJump: o.proxyJump ?? null, knownHostsFiles: ['/home/u/.ssh/known_hosts'] }
+  const cfg: SshConfig = {
+    hostname: 'build-box.lan',
+    user: 'u',
+    port: 22,
+    proxyJump: o.proxyJump ?? null,
+    proxyCommand: o.proxyCommand ?? null,
+    hostKeyAlias: o.hostKeyAlias ?? null,
+    knownHostsFiles: ['/home/u/.ssh/known_hosts']
+  }
   const ssh: SshPairDeps = {
     config: async () => cfg,
     run: async (t, args) => {
@@ -188,6 +198,22 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     expect((r as { error: { message: string } }).error.message).toContain('ssh build-box')
     expect(s.scans()).toBe(0)
     expect(s.pins).toEqual([])
+  })
+  // Final review I-3: ssh-keyscan and the probe would dial the address past the ProxyCommand directly, and might read
+  // another machine's keys at the step where the person is asked to confirm one
+  it('behind a ProxyCommand the answer says to connect once in a terminal, and reads no key', async () => {
+    const s = server({ key: 'unknown', proxyCommand: 'ssh -W %h:%p bastion' })
+    const r = await add({ ssh: 'build-box', hostKey: ED_FP }, deps(s).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_AUTH_FAILED', details: { reason: 'ssh-host-key-unknown' } } })
+    expect((r as { error: { message: string } }).error.message).toContain('ssh build-box')
+    expect(s.scans()).toBe(0)
+    expect(s.pins).toEqual([])
+  })
+  // Final review M-5, graded up: under any other name ssh never finds the pin, and the person loops on "unknown key"
+  it('with a HostKeyAlias the key is pinned under the alias as it is, which is the name ssh looks it up by', async () => {
+    const s = server({ key: 'unknown', hostKeyAlias: 'box-alias' })
+    expect(await add({ ssh: 'build-box', hostKey: ED_FP }, deps(s).d)).toMatchObject({ ok: true })
+    expect(s.pins).toEqual([{ profile: dir, hostname: 'box-alias', port: 22, line: `box-alias ssh-ed25519 ${ED}`, replace: false }])
   })
   it('a changed host key is refused, and re-confirmed only with --host-key and --replace', async () => {
     const s = server({ key: 'changed' })
