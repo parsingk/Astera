@@ -1,0 +1,180 @@
+import { describe, it, expect } from 'vitest'
+import {
+  classifySsh,
+  destinationError,
+  knownHostsLine,
+  parseKeyscan,
+  parseSshG,
+  quoteSh,
+  remoteLine,
+  SSH_REASON_CODE,
+  sshOptions,
+  sshProgram
+} from './sshRoute'
+
+// One generated key each (ssh-keygen -t ed25519 / -t ecdsa), with what `ssh-keygen -lf` says of it.
+const ED = 'AAAAC3NzaC1lZDI1NTE5AAAAINDrlqDOMrLWriT3/Oo3ItU+y25NB4MFwl6BR5+V739M'
+const ED_FP = 'SHA256:gUvS73naWf3p4Jty+GiqqrdVJBhG7k2ZkbjUWeSAszY'
+const EC = 'AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEUPSFRW1K7UJrMT9Xcs6s0WKBeWcE3MWEQnXgDvCJc7AQ855HGDCDIxyuBp9cKpNufQ7baO/nDPctAKYeuRwGQ='
+const EC_FP = 'SHA256:N0P+qjRRyxrW4PMBUJyseQ087GJNJ++p/HY8ARwnvkw'
+
+describe('sshOptions (managed SSH design §1)', () => {
+  const opts = sshOptions({ knownHostsFiles: ['/home/u/.ssh/known_hosts', '/p/runtimes/ssh_known_hosts'], connectTimeoutS: 10 })
+  it('sshOptions carries every required option', () => {
+    for (const flag of ['-T', '-a', '-x']) expect(opts.filter((o) => o === flag)).toHaveLength(1)
+    const o = opts.filter((_, i) => opts[i - 1] === '-o')
+    for (const want of [
+      'ClearAllForwardings=yes',
+      'PermitLocalCommand=no',
+      'BatchMode=yes',
+      'StrictHostKeyChecking=yes',
+      'UpdateHostKeys=no',
+      'RemoteCommand=none',
+      'ControlMaster=no',
+      'ControlPath=none',
+      'ServerAliveInterval=15',
+      'ServerAliveCountMax=3',
+      'ConnectTimeout=10',
+      'UserKnownHostsFile="/home/u/.ssh/known_hosts" "/p/runtimes/ssh_known_hosts"'
+    ])
+      expect(o.filter((x) => x === want), want).toHaveLength(1)
+    expect(opts.length).toBe(3 + 2 * 12)
+  })
+  it('a known_hosts path with a space stays one file', () => {
+    const o = sshOptions({ knownHostsFiles: ['~/.ssh/known_hosts', 'C:/Users/Jane Doe/AppData/Roaming/astera/runtimes/ssh_known_hosts'], connectTimeoutS: 10 })
+    expect(o).toContain('UserKnownHostsFile="~/.ssh/known_hosts" "C:/Users/Jane Doe/AppData/Roaming/astera/runtimes/ssh_known_hosts"')
+  })
+  it("a backslash or a quote in a path is escaped as ssh's own option parser reads it", () => {
+    const o = sshOptions({ knownHostsFiles: ['C:\\Users\\q r\\k', 'a"b'], connectTimeoutS: 10 })
+    expect(o).toContain('UserKnownHostsFile="C:\\\\Users\\\\q r\\\\k" "a\\"b"')
+  })
+})
+
+describe('quoting a remote command for a POSIX shell (managed SSH design §1)', () => {
+  it('quoteSh makes every word inert', () => {
+    expect(quoteSh("it's $(rm -rf ~) a b")).toBe(`'it'\\''s $(rm -rf ~) a b'`)
+    expect(quoteSh('')).toBe(`''`)
+    expect(quoteSh('`x` ; y | z & $HOME')).toBe("'`x` ; y | z & $HOME'")
+  })
+  it('remoteLine quotes the program and every argument', () => {
+    expect(remoteLine('/opt/my tools/astera', ['runtime', 'pair', '--name', "Jane's PC"])).toBe(
+      `'/opt/my tools/astera' 'runtime' 'pair' '--name' 'Jane'\\''s PC'`
+    )
+  })
+})
+
+describe('destinationError (managed SSH design §1)', () => {
+  it('a destination that could be read as an option is refused', () => {
+    for (const bad of ['-oProxyCommand=x', '-', 'a b', 'a\nb', 'a\tb', '', 'a\u0000b', 'a\u007fb'])
+      expect(destinationError(bad), JSON.stringify(bad)).toMatch(/./)
+    for (const ok of ['build-box', 'u@h', 'ssh://u@h:2222', 'u@10.0.0.2', 'h.example.com'])
+      expect(destinationError(ok), ok).toBeNull()
+  })
+})
+
+describe('parseSshG', () => {
+  it('ssh -G is read for the host, the user, the port, ProxyJump and the known_hosts files', () => {
+    const out = ['user bob', 'hostname build-box', 'port 2222', 'proxyjump jump@j1:2200', 'userknownhostsfile /home/bob/.ssh/known_hosts /home/bob/.ssh/known_hosts2', 'batchmode no', ''].join('\n')
+    expect(parseSshG(out)).toEqual({
+      hostname: 'build-box',
+      user: 'bob',
+      port: 2222,
+      proxyJump: 'jump@j1:2200',
+      knownHostsFiles: ['/home/bob/.ssh/known_hosts', '/home/bob/.ssh/known_hosts2']
+    })
+  })
+  it('reads CRLF output, no ProxyJump, and paths with spaces, which ssh -G prints unquoted', () => {
+    const out = ['user u', 'hostname 10.0.0.2', 'port 22', 'proxyjump none', 'userknownhostsfile C:/Users/Jane Doe/.ssh/known_hosts C:/Users/Jane Doe/.ssh/known_hosts2', ''].join('\r\n')
+    expect(parseSshG(out)).toEqual({
+      hostname: '10.0.0.2',
+      user: 'u',
+      port: 22,
+      proxyJump: null,
+      knownHostsFiles: ['C:/Users/Jane Doe/.ssh/known_hosts', 'C:/Users/Jane Doe/.ssh/known_hosts2']
+    })
+    expect(parseSshG('hostname h\nport 22\nuserknownhostsfile /tmp/a b/known /tmp/c ~/k').knownHostsFiles).toEqual(['/tmp/a b/known', '/tmp/c', '~/k'])
+    expect(parseSshG('hostname h\nport 22\nuserknownhostsfile C:\\Users\\q r\\.ssh/known_hosts').knownHostsFiles).toEqual(['C:\\Users\\q r\\.ssh/known_hosts'])
+    expect(parseSshG('hostname h\nport 22').proxyJump).toBeNull()
+  })
+})
+
+describe('classifySsh: real OpenSSH lines (Ubuntu 22.04 OpenSSH 8.9, Windows OpenSSH 9.5)', () => {
+  const at = (stderr: string, exitCode = 255) => classifySsh({ exitCode, stderr, destination: 'build-box' })?.reason ?? null
+  it('tells each failure apart', () => {
+    expect(at('ssh: Could not resolve hostname nope: Name or service not known\r\n')).toBe('ssh-dns')
+    expect(at('ssh: Could not resolve hostname nope: Temporary failure in name resolution\n')).toBe('ssh-dns')
+    // Windows says the rest in the system's language; only ssh's own words are read
+    expect(at('ssh: Could not resolve hostname nope.invalid: \xbe\xcb\xb7\xc1\xc1\xf8 \xc8\xa3\xbd\xba\xc6\xae\xb0\xa1 \xbe\xf8\xbd\xc0\xb4\xcf\xb4\xd9.\r\n')).toBe('ssh-dns')
+    expect(at('ssh: connect to host 10.0.0.9 port 22: Connection refused\n')).toBe('ssh-network')
+    expect(at('ssh: connect to host 10.0.0.9 port 22: Connection timed out\n')).toBe('ssh-network')
+    expect(at('ssh: connect to host 10.0.0.9 port 22: No route to host\n')).toBe('ssh-network')
+    expect(at('ssh: connect to host 10.0.0.9 port 22: Network is unreachable\n')).toBe('ssh-network')
+    expect(at('kex_exchange_identification: Connection closed by remote host\nConnection closed by 10.0.0.9 port 22\n')).toBe('ssh-network')
+    expect(at('Timeout, server 10.0.0.9 not responding.\n')).toBe('ssh-network')
+    expect(at('No ED25519 host key is known for [127.0.0.1]:47822 and you have requested strict checking.\nHost key verification failed.\n')).toBe('ssh-host-key-unknown')
+    expect(
+      at(
+        '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\nOffending ED25519 key in /p/runtimes/ssh_known_hosts:1\nHost key for [127.0.0.1]:47822 has changed and you have requested strict checking.\nHost key verification failed.\n'
+      )
+    ).toBe('ssh-host-key-changed')
+    expect(at('u@build-box: Permission denied (publickey,password).\r\n')).toBe('ssh-auth')
+    expect(at('Received disconnect from 10.0.0.9 port 22:2: Too many authentication failures\nDisconnected from 10.0.0.9 port 22\n')).toBe('ssh-auth')
+    expect(at('channel 0: open failed: administratively prohibited: open failed\nstdio forwarding failed\n')).toBe('ssh-forwarding-refused')
+    expect(at('channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed\n')).toBe('gateway-closed')
+    expect(at('sh: 1: astera: not found\n', 127)).toBe('not-installed')
+    expect(at('bash: line 1: astera: command not found\n', 127)).toBe('not-installed')
+    expect(at('bash: line 1: /opt/x/astera: No such file or directory\n', 127)).toBe('not-installed')
+    expect(at('', 0)).toBeNull()
+    // The program's own failure is its answer to read, not ssh's
+    expect(at('{"error":{"code":"FAILED"}}', 1)).toBeNull()
+    expect(at('something ssh never said\n')).toBe('ssh-network')
+  })
+  it('every reason has the code its exit needs', () => {
+    expect(SSH_REASON_CODE).toEqual({
+      'ssh-missing': 'RUNTIME_OFFLINE',
+      'ssh-dns': 'RUNTIME_OFFLINE',
+      'ssh-network': 'RUNTIME_OFFLINE',
+      'ssh-host-key-unknown': 'RUNTIME_AUTH_FAILED',
+      'ssh-host-key-changed': 'RUNTIME_IDENTITY_CHANGED',
+      'ssh-auth': 'RUNTIME_AUTH_FAILED',
+      'ssh-forwarding-refused': 'RUNTIME_PERMISSION_DENIED',
+      'gateway-closed': 'RUNTIME_OFFLINE',
+      'not-installed': 'RUNTIME_NOT_FOUND',
+      'remote-off': 'RUNTIME_OFFLINE',
+      'cli-protocol': 'RUNTIME_PROTOCOL_MISMATCH',
+      sandboxed: 'RUNTIME_PERMISSION_DENIED'
+    })
+  })
+  it('a message names the destination, quotes no byte that is not plain text, and says what to do', () => {
+    const dns = classifySsh({ exitCode: 255, stderr: 'ssh: Could not resolve hostname nope: \xbe\xcb\n', destination: 'nope' })
+    expect(dns?.message).toContain('nope')
+    expect(dns?.message).not.toMatch(/[^\x20-\x7e]/)
+    expect(classifySsh({ exitCode: 255, stderr: 'u@h: Permission denied (publickey).\n', destination: 'h' })?.message).toMatch(/ssh-agent/)
+    expect(classifySsh({ exitCode: 127, stderr: 'sh: 1: astera: not found\n', destination: 'h' })?.message).toMatch(/--remote-command/)
+  })
+})
+
+describe('host keys from ssh-keyscan (managed SSH design §2)', () => {
+  it('keyscan output gives each key and its SHA256 fingerprint', () => {
+    const out = `# build-box:22 SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.16\nbuild-box ssh-ed25519 ${ED}\n[build-box]:2222 ecdsa-sha2-nistp256 ${EC}\n\n`
+    expect(parseKeyscan(out)).toEqual([
+      { type: 'ssh-ed25519', key: ED, fingerprint: ED_FP },
+      { type: 'ecdsa-sha2-nistp256', key: EC, fingerprint: EC_FP }
+    ])
+    expect(parseKeyscan('garbage\nh ssh-ed25519 not*base64\n')).toEqual([])
+  })
+  it('knownHostsLine writes the host as ssh looks it up', () => {
+    expect(knownHostsLine('h', 22, { type: 'ssh-ed25519', key: ED })).toBe(`h ssh-ed25519 ${ED}`)
+    expect(knownHostsLine('h', 2222, { type: 'ssh-ed25519', key: ED })).toBe(`[h]:2222 ssh-ed25519 ${ED}`)
+  })
+})
+
+describe('sshProgram (managed SSH design, constraints)', () => {
+  it("Windows' own OpenSSH first, then the name on PATH", () => {
+    expect(sshProgram('win32', { SystemRoot: 'C:\\Windows' }, (p) => p === 'C:\\Windows\\System32\\OpenSSH\\ssh.exe', 'ssh')).toBe('C:\\Windows\\System32\\OpenSSH\\ssh.exe')
+    expect(sshProgram('win32', { SystemRoot: 'C:\\Windows' }, (p) => p.endsWith('ssh-keyscan.exe'), 'ssh-keyscan')).toBe('C:\\Windows\\System32\\OpenSSH\\ssh-keyscan.exe')
+    expect(sshProgram('win32', { SystemRoot: 'C:\\Windows' }, () => false, 'ssh')).toBe('ssh')
+    expect(sshProgram('linux', {}, () => true, 'ssh')).toBe('ssh')
+    expect(sshProgram('darwin', {}, () => true, 'ssh-keyscan')).toBe('ssh-keyscan')
+  })
+})
