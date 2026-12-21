@@ -34,6 +34,8 @@ describe('App and server file tabs', () => {
     expect(body).toContain('path={f.id}')
     expect(body).toContain('readOnly={buf.lock !== null || buf.loading || buf.error !== null}')
     expect(body).toContain('onRetire={retireServerEditorState}')
+    // a gone tab shows its gone line, not the error its last read met
+    expect(body).toContain("{!buf.loading && buf.error && buf.lock !== 'gone' && <div className=\"file-overlay\">{buf.error}</div>}")
   })
   it('saves through the flow, whose save is tested by what it does (serverFileFlow.test.ts), and reads the tree again after', () => {
     expect(app).toContain('onSave={(fromId) => void serverFlow.save(fromId)}')
@@ -73,5 +75,11 @@ describe('App and server file tabs', () => {
   })
   it('a remote session on a Runtime that serves no files does not make its server project the workspace', () => {
     expect(between('const activeWorkspaceRoot', 'const activeRootKey')).toMatch(/if \(!servesFiles\(runtime\)\) return null/)
+  })
+  it('follows the paired list: a read list goes to the flow, a removal reads it at once, and a gone Runtime keeps no root', () => {
+    expect(between('const takeWorkspacePaired = ', '\n  }\n')).toContain('serverFlow.takePaired(list)')
+    expect(app).toMatch(/pollWhileVisible\(\(\) => void window\.api\.remote\.list\(\)\.then\(takeWorkspacePaired, \(\) => \{\}\), 10_000\)[\s\S]{0,200}\}, \[anyServerRoot, pairedChanged\]\)/)
+    expect(between('const knownRemoteRoot = ', '\n  }\n')).toMatch(/^[^\n]*\n\s*if \(runtimeGone\(runtimeId\)\) return null/)
+    expect(app).toContain('gone={runtimeGone(d.root.runtimeId)}')
   })
 })

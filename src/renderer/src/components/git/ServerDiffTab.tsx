@@ -11,7 +11,8 @@ export function ServerDiffTab({
   target,
   source,
   visible,
-  initial
+  initial,
+  gone = false
 }: {
   target: RemoteDiffTarget
   /** The tab's project's source; null until the project is known again. */
@@ -19,6 +20,8 @@ export function ServerDiffTab({
   visible: boolean
   /** The answer drawn before asking (the markup test's). */
   initial?: ServerAnswer<ServerDiff>
+  /** Its Runtime is no longer paired (review M7): the tab says so and asks nothing. */
+  gone?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const [answer, setAnswer] = useState<ServerAnswer<ServerDiff> | null>(initial ?? null)
@@ -28,13 +31,14 @@ export function ServerDiffTab({
   sourceRef.current = source
   useEffect(() => {
     const s = sourceRef.current
-    if (!visible || s === null || initial) return
+    if (!visible || s === null || initial || gone) return
     const n = ++asked.current
     void s.diff(target.fileId).then((a) => {
       if (n === asked.current) setAnswer(a)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, source === null, target.fileId])
+  }, [visible, source === null, target.fileId, gone])
+  if (gone) return <div className="file-overlay">{t('workspace.server.file.gone')}</div>
   if (answer === null) return <div className="file-overlay">{t('files.editor.loading')}</div>
   if (!answer.ok)
     return <div className="file-overlay">{answer.failure.offline ? t('workspace.server.picker.offline') : answer.failure.message || answer.failure.code}</div>

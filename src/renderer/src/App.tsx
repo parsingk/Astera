@@ -3911,6 +3911,10 @@ export default function App(): React.JSX.Element {
   pairedRuntimesRef.current = pairedRuntimes
   /** Bumped when Settings pairs or removes a Runtime: the paired list is read again (review minor). */
   const [pairedChanged, setPairedChanged] = useState(0)
+  /** The Runtimes of the last paired list that was read (takeWorkspacePaired), null before one: a Runtime it lacks is
+   *  gone (review M7), so its diff tabs say so and none of its records is a workspace root. A failed read changes nothing. */
+  const [pairedReadIds, setPairedReadIds] = useState<ReadonlySet<string> | null>(null)
+  const runtimeGone = (runtimeId: string): boolean => pairedReadIds !== null && !pairedReadIds.has(runtimeId)
   /** Which Runtime `remoteProject` is a project of: the poll never asks one Runtime for another's (review minor). */
   const [remoteProjectFor, setRemoteProjectFor] = useState<string | null>(null)
   const [remoteProjects, setRemoteProjects] = useState<Array<{ id: string; name: string | null; path: string | null }> | null>(null)
@@ -4119,6 +4123,7 @@ export default function App(): React.JSX.Element {
   const activeRemoteSession = activeTab?.kind === 'session' ? remoteSessions.find((r) => r.key === activeTab.id) : undefined
   /** The root of a server project this app already knows by its ids: held, pinned, or in its Runtime's project list. */
   const knownRemoteRoot = (runtimeId: string, projectId: string): RemoteRoot | null => {
+    if (runtimeGone(runtimeId)) return null
     const held = [heldRemote, explorerPinRemote].find((r) => r !== null && r.runtimeId === runtimeId && r.projectId === projectId)
     if (held) return held
     const row = serverProjects[runtimeId]?.find((p) => p.id === projectId)
@@ -4221,7 +4226,13 @@ export default function App(): React.JSX.Element {
    *  whose Runtime is gone dropped. Only a list that was read does this: a failed read drops nothing. */
   const takeWorkspacePaired = (list: RemoteRuntimeInfo[]): void => {
     setPairedRuntimes((prev) => sameOrNext(prev, list))
+    setPairedReadIds((prev) => {
+      const ids = new Set(list.map((r) => r.runtimeId))
+      return prev !== null && prev.size === ids.size && [...ids].every((id) => prev.has(id)) ? prev : ids
+    })
     noteServerList(list)
+    // The server file tabs follow it: gone, back, and each permission's lock (review M7, M8)
+    serverFlow.takePaired(list)
     setHeldRemote((h) => {
       const kept = stillPaired(h, list)
       if (kept !== h) writeHeldRemote(kept)
@@ -4237,10 +4248,11 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!anyServerRoot) return
     // Every 10 s while a server root is in use and the window is shown: a Runtime pushes nothing to this app
+    // A pairing removed or made in Settings is read at once, not at the next turn (review M7)
     return pollWhileVisible(() => void window.api.remote.list().then(takeWorkspacePaired, () => {}), 10_000)
-    // takeWorkspacePaired holds only setters
+    // takeWorkspacePaired holds only setters and the flow
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anyServerRoot])
+  }, [anyServerRoot, pairedChanged])
   /** 탐색기 메뉴의 '예전에 연 폴더'(main 의 목록과 지금 있는지). 탐색기가 보일 때, 메뉴를 열 때, 목록을 바꾼 뒤에만
    *  읽는다 — 있는지 묻는 일이 잠든 공유 폴더에서는 느릴 수 있어 주기적으로 묻지 않는다. */
   const [explorerOpened, setExplorerOpened] = useState<ExplorerFolder[]>([])
@@ -5173,7 +5185,7 @@ export default function App(): React.JSX.Element {
             onInteract={() => dropReveal(f.id)}
           />
           {buf.loading && <div className="file-overlay">{buf.lock === 'waiting' ? t('workspace.server.file.waiting') : t('files.editor.loading')}</div>}
-          {!buf.loading && buf.error && <div className="file-overlay">{buf.error}</div>}
+          {!buf.loading && buf.error && buf.lock !== 'gone' && <div className="file-overlay">{buf.error}</div>}
         </div>
       </div>
     )
@@ -8018,7 +8030,7 @@ export default function App(): React.JSX.Element {
                 renderServerDiff={(_paneId, tabId, visible) => {
                   const d = serverDiffTabs.find((x) => x.id === tabId)
                   const target = parseRemoteDiffTab(tabId.slice('rdiff:'.length))
-                  return d && target ? <ServerDiffTab target={target} source={serverSource(d.root)} visible={visible} /> : null
+                  return d && target ? <ServerDiffTab target={target} source={serverSource(d.root)} visible={visible} gone={runtimeGone(d.root.runtimeId)} /> : null
                 }}
                 renderRecord={renderRecord}
                 renderBrowser={renderBrowser}

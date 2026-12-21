@@ -1010,6 +1010,7 @@ export const es: Catalog = {
   'workspace.server.conflict.title': 'Este archivo cambió en el servidor',
   'workspace.server.conflict.reload': 'Usar la versión del servidor',
   'workspace.server.conflict.overwrite': 'Sobrescribir con la mía',
+  'workspace.server.overwrite.unreadable': 'No se pudo leer el archivo del servidor, así que no se sobrescribió: {detail}',
   'workspace.server.conflict.cancel': 'Cancelar',
   'workspace.server.quickOpen.update': 'Actualiza Astera en este servidor para buscar archivos por nombre',
   'workspace.server.git.note': 'En un proyecto del servidor solo ves los cambios desde el último commit. Deja los commits a la terminal del servidor o a un agente.',

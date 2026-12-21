@@ -10,6 +10,7 @@ import {
   afterWrite,
   bufferAfterRead,
   canSaveServer,
+  goneFor,
   isServerDirty,
   lockedForLink,
   onServerRevision,
@@ -17,6 +18,7 @@ import {
   rootOfServerTab,
   serverFileTabOf,
   waitingBuffer,
+  withPairing,
   type Permission,
   type ServerBuffer,
   type ServerFileTab
@@ -25,7 +27,7 @@ import type { ServerLink } from './serverLinks'
 import type { ServerFailure, ServerSource } from './serverSource'
 import type { RemoteRoot } from './workspaceRoot'
 
-export type FlowState = { tabs: ServerFileTab[]; buffers: Record<string, ServerBuffer>; gone: ReadonlySet<string> }
+export type FlowState = { tabs: ServerFileTab[]; buffers: Record<string, ServerBuffer> }
 
 export type FlowDeps = {
   source(root: RemoteRoot): ServerSource
@@ -64,10 +66,13 @@ export interface ServerFileFlow {
   onLinks(): void
   /** The 10 s retry of the tabs still waiting, links down or not: a link that went down comes back only by an answer. */
   readWaiting(): void
+  /** A paired list that was read (review M7, M8): a tab whose Runtime it lacks is gone, its text kept; one whose
+   *  Runtime is back is lifted and, unless its text is unsaved, read again; each permission lock follows the list. */
+  takePaired(list: ReadonlyArray<{ runtimeId: string; permission: Permission }>): void
 }
 
 export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
-  let state: FlowState = { tabs: [], buffers: {}, gone: new Set() }
+  let state: FlowState = { tabs: [], buffers: {} }
   const listeners = new Set<() => void>()
   const set = (next: FlowState): void => {
     if (next === state) return
@@ -137,6 +142,14 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     // A save asked meanwhile is the choice's to make now (the conflict dialog) or nothing's (a failure)
     saveAgain.delete(id)
     if (a.ok) return true
+    // An overwrite of a file deleted on the server meets one made again meanwhile: read once and write over that
+    // revision, or say the file cannot be read rather than leave the person guessing
+    if (over && 'create' in over && a.failure.code === 'FILE_EXISTS') {
+      const r = await source.read(tab.rel)
+      if (r.ok) return save(id, { expect: r.value.revision })
+      deps.toastError(deps.t('workspace.server.overwrite.unreadable', { detail: deps.describe(r.failure) }))
+      return false
+    }
     if (outcome === 'failed') {
       deps.toastError(deps.t('files.save.failed', { detail: deps.describe(a.failure) }))
       return false
@@ -225,7 +238,26 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       if (next) setBuffers(next)
       readWaitingTabs(false)
     },
-    readWaiting: () => readWaitingTabs(true)
+    readWaiting: () => readWaitingTabs(true),
+    takePaired: (list) => {
+      // A lock redraws the editor from this text: what is typed goes in first (R2-1)
+      deps.flush()
+      const permission = new Map(list.map((r) => [r.runtimeId, r.permission]))
+      let next: Record<string, ServerBuffer> | null = null
+      const regained: ServerFileTab[] = []
+      for (const t of state.tabs) {
+        const b: ServerBuffer | undefined = state.buffers[t.id]
+        if (!b) continue
+        const present = permission.has(t.runtimeId)
+        const moved = lockedForLink(withPairing(goneFor(b, present), permission.get(t.runtimeId)), deps.linkOf(t.runtimeId).down)
+        if (moved === b) continue
+        next = { ...(next ?? state.buffers), [t.id]: moved }
+        // Paired again: a tab with nothing unsaved (or never read) takes the server's text; typed text stays
+        if (b.lock === 'gone' && moved.lock !== 'gone' && (b.content === b.savedContent || b.revision === null)) regained.push(t)
+      }
+      if (next) setBuffers(next)
+      for (const t of regained) read(t)
+    }
   }
 }
 

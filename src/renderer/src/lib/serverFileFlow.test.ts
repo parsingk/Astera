@@ -264,4 +264,75 @@ describe('server file flow', () => {
     expect(s.buf(id)).toMatchObject({ content: 'theirs', revision: 'r2' })
     expect(s.deps.onReloaded).toHaveBeenCalledTimes(1)
   })
+
+  const full = [{ runtimeId: 'rt', permission: 'full-control' as const }]
+  const reads = (s: ReturnType<typeof setup>): number => s.src.sent.filter((x) => x.op === 'read').length
+
+  it("a list without the tab's Runtime makes the tab gone; the same Runtime back lifts it and reads a clean tab again", async () => {
+    const s = setup()
+    const id = await opened(s)
+    s.flow.takePaired([])
+    expect(s.buf(id).lock).toBe('gone')
+    s.src.reply('read', read({ revision: 'r2', content: 'again' }))
+    s.flow.takePaired(full)
+    await settle()
+    expect(s.buf(id)).toMatchObject({ lock: null, content: 'again', revision: 'r2' })
+  })
+
+  it('a dirty tab regained keeps its text and is not read over', async () => {
+    const s = setup()
+    const id = await opened(s)
+    s.flow.setContent(id, 'typed')
+    s.flow.takePaired([])
+    const before = reads(s)
+    s.flow.takePaired(full)
+    await settle()
+    expect(s.buf(id)).toMatchObject({ lock: null, content: 'typed', savedContent: 'one' })
+    expect(reads(s)).toBe(before)
+  })
+
+  it('a full-control pairing unlocks a tab opened before the list was read', async () => {
+    const s = setup({ permission: undefined })
+    const id = await opened(s)
+    expect(s.buf(id).lock).toBe('pairing')
+    s.flow.takePaired(full)
+    expect(s.buf(id).lock).toBeNull()
+    s.flow.takePaired([{ runtimeId: 'rt', permission: 'read-only' }])
+    expect(s.buf(id).lock).toBe('pairing')
+  })
+
+  it('a tab opened offline waits and is read when its link answers', async () => {
+    const s = setup()
+    s.links.rt = { down: true, lastReadAt: 1 }
+    const id = await opened(s, fail(503, 'RUNTIME_OFFLINE', { offline: true }))
+    expect(s.buf(id)).toMatchObject({ lock: 'waiting', error: null })
+    s.links.rt = { down: false, lastReadAt: 2 }
+    s.src.reply('read', read({ content: 'back' }))
+    s.flow.onLinks()
+    await settle()
+    expect(s.buf(id)).toMatchObject({ lock: null, content: 'back' })
+  })
+
+  it('an overwrite that meets FILE_EXISTS reads once: with a revision it writes over it, without one it says it could not', async () => {
+    const s = setup({ choices: ['overwrite'] })
+    const id = await opened(s)
+    s.flow.setContent(id, 'mine')
+    s.src.reply('write', fail(404, 'FILE_NOT_FOUND'))
+    s.src.reply('write', fail(409, 'FILE_EXISTS'))
+    s.src.reply('read', read({ revision: 'r9', content: 'theirs' }))
+    s.src.reply('write', { ok: true, value: { revision: 'r10', size: 4 } })
+    expect(await s.flow.save(id)).toBe(true)
+    expect(s.src.sent.filter((x) => x.op === 'write').map((x) => x.o)).toEqual([{ expect: 'r1' }, { create: true }, { expect: 'r9' }])
+    expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'mine', revision: 'r10' })
+
+    const s2 = setup({ choices: ['overwrite'] })
+    const id2 = await opened(s2)
+    s2.flow.setContent(id2, 'mine')
+    s2.src.reply('write', fail(404, 'FILE_NOT_FOUND'))
+    s2.src.reply('write', fail(409, 'FILE_EXISTS'))
+    s2.src.reply('read', fail(400, 'NOT_A_FILE', { message: 'not a file' }))
+    expect(await s2.flow.save(id2)).toBe(false)
+    expect(s2.toasts).toEqual(['workspace.server.overwrite.unreadable{"detail":"not a file"}'])
+    expect(s2.buf(id2)).toMatchObject({ content: 'mine', savedContent: 'one' })
+  })
 })

@@ -1006,6 +1006,7 @@ export const ja: Catalog = {
   'workspace.server.conflict.title': 'サーバーでこのファイルが変わりました',
   'workspace.server.conflict.reload': 'サーバーの内容にする',
   'workspace.server.conflict.overwrite': '自分の内容で上書き',
+  'workspace.server.overwrite.unreadable': 'サーバーのファイルを読めないため上書きできませんでした: {detail}',
   'workspace.server.conflict.cancel': 'キャンセル',
   'workspace.server.quickOpen.update': 'このサーバーの Astera を更新するとファイル名で探せます',
   'workspace.server.git.note': 'サーバーのプロジェクトでは最後のコミットとの差分だけを見ます。コミットはサーバーのターミナルかエージェントに任せてください。',

@@ -31,4 +31,12 @@ describe('ServerDiffTab', () => {
     expect(html).toContain('diff-add')
     expect(html).toContain('new')
   })
+  it("a gone Runtime's diff tab says so and asks nothing", () => {
+    const diff = vi.fn()
+    const source = { diff } as never
+    const html = renderToStaticMarkup(React.createElement(ServerDiffTab, { target, source, visible: true, gone: true }))
+    expect(html).toContain('workspace.server.file.gone')
+    expect(html).not.toContain('files.editor.loading')
+    expect(diff).not.toHaveBeenCalled()
+  })
 })
