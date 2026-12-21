@@ -25,7 +25,7 @@ import { isPathWithin, sortEntries } from './tree'
 import { isGitSegment, relPathRefusal, relSegments } from './relPath'
 import { OUTSIDE_ROOT, TMP_TAKEN, writeWithinRoot } from './atomicWrite'
 import { readBounded, statFile } from './fileStat'
-import type { FileIndex } from './fileIndex'
+import { QUICK_OPEN_MATCHES, type FileIndex, type FileIndexAnswer } from './fileIndex'
 import {
   isCredentialFile,
   looksBinary,
@@ -439,7 +439,42 @@ async function searchOnDisk(
   return { matches, truncated, partial: listed.truncated }
 }
 
+/** What `files-find` answers: the project's files whose names match, best first, as the local Quick Open answers. */
+export interface FindAnswer {
+  /** Root-relative with `/`, at most QUICK_OPEN_MATCHES. */
+  paths: string[]
+  indexing: boolean
+  unavailable?: true
+  refreshing?: true
+  truncated?: true
+}
+
+/** The project's files by name (remote workspace screens design §2.1), over the same index text search walks. `refresh`
+ *  makes this ask walk the project again, the list held so far answering meanwhile, as the local box's first ask does.
+ *  Credential files are left out for an agent (`credentials` false), by the whole real path as the other commands judge. */
+async function findOnDisk(
+  root: string,
+  query: string,
+  o: { index: Pick<FileIndex, 'lookup' | 'expire'>; refresh?: boolean; credentials: boolean }
+): Promise<FindAnswer | Refused> {
+  if (query.trim() === '' || query.length > TEXT_SEARCH_MAX_QUERY)
+    return refuse(400, 'QUERY_REFUSED', `a query is 1 to ${TEXT_SEARCH_MAX_QUERY} characters`)
+  const realRoot = await realRootOf(root)
+  if (typeof realRoot !== 'string') return realRoot
+  if (o.refresh === true) o.index.expire(realRoot)
+  const found: FileIndexAnswer = await o.index.lookup(realRoot, query, QUICK_OPEN_MATCHES)
+  const paths = o.credentials ? found.paths : found.paths.filter((rel) => !isCredentialFile(path.join(realRoot, ...rel.split('/'))))
+  return {
+    paths,
+    indexing: found.indexing,
+    ...(found.unavailable === true ? { unavailable: true as const } : {}),
+    ...(found.refreshing === true ? { refreshing: true as const } : {}),
+    ...(found.truncated === true ? { truncated: true as const } : {})
+  }
+}
+
 export const listFiles: typeof listOnDisk = (root, rel, o) => answering(rel, () => listOnDisk(root, rel, o))
 export const readFile: typeof readOnDisk = (root, rel, o) => answering(rel, () => readOnDisk(root, rel, o))
 export const writeFile: typeof writeOnDisk = (root, rel, text, o) => answering(rel, () => writeOnDisk(root, rel, text, o))
 export const searchFiles: typeof searchOnDisk = (root, query, o) => answering(o.dir ?? '', () => searchOnDisk(root, query, o))
+export const findFiles: typeof findOnDisk = (root, query, o) => answering('', () => findOnDisk(root, query, o))

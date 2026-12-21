@@ -244,7 +244,7 @@ describe('openMcpRuntimes', () => {
   it('refuses every files command at every MCP access level', async () => {
     for (const mcpAccess of ['off', 'read', 'control']) {
       await write({ mcpAccess, mcpSessions: true })
-      for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'])
+      for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff'])
         expect(await rts().refusal(cmd), `${cmd} ${mcpAccess}`).toMatch(/./)
     }
   })

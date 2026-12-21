@@ -2373,7 +2373,7 @@ export function sandboxedCaller(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, 
   return sessionInSandbox(deps, caller.sessionId)
 }
 
-type FilesCommand = 'files-list' | 'files-read' | 'files-write' | 'files-search' | 'files-changes' | 'files-diff'
+type FilesCommand = 'files-list' | 'files-read' | 'files-write' | 'files-search' | 'files-find' | 'files-changes' | 'files-diff'
 
 /** A file service refusal as the reply: its status, its code, and a conflict's current revision. */
 const filesRefused = (r: Refused): Reply => ({
@@ -2398,7 +2398,7 @@ const changedCredential = (root: string, f: ChangedFile): boolean =>
 
 /**
  * **The `files` commands** (remote files design): a registered project's files listed, read, written on the revision the
- * caller read, searched, and its uncommitted changes with one file's diff, answered where the project lives. The rules,
+ * caller read, searched, found by name, and its uncommitted changes with one file's diff, answered where the project lives. The rules,
  * in this order: no service here (409); a sandboxed session (403, its sandbox decides what it reaches); the project, by
  * id or a name only it has; the path's lexical rules; credential files closed to an agent (`agentCaller`). The service
  * checks the real path on every call. A write leaves one log line, with no content in it.
@@ -2452,6 +2452,11 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
       const query = typeof args.query === 'string' ? args.query : ''
       const r = await port.search(project.path, query, dir !== '' ? { dir } : {})
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-find': {
+      const query = typeof args.query === 'string' ? args.query : ''
+      const r = await port.find(project.path, query, { refresh: args.refresh === true, credentials })
       return 'refused' in r ? filesRefused(r) : okBody(r)
     }
     case 'files-changes': {
@@ -4200,6 +4205,7 @@ export async function handleCommand(
     case 'files-read':
     case 'files-write':
     case 'files-search':
+    case 'files-find':
     case 'files-changes':
     case 'files-diff':
       return filesCommand(deps, caller, routed, args, s)

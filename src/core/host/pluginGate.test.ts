@@ -10,7 +10,7 @@ const plugin = (granted: string[]) => ({ id: 'astera-hello', granted: new Set(gr
 // Remote files design, Permissions: a plugin gets no file command, whatever it was granted
 describe('pluginRefusal: the files commands', () => {
   it('refuses every files command to a plugin granted everything', () => {
-    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'])
+    for (const cmd of ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff'])
       expect(pluginRefusal(cmd, plugin([...PLUGIN_PERMISSIONS]))?.status, cmd).toBe(403)
   })
 })

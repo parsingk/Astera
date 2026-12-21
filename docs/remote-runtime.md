@@ -379,8 +379,8 @@ What a Runtime offers is the same list its pairing is checked against:
   command line of an external agent), questions, run configurations, checks and output, `runs wait`, `jobs wait`, `runs follow`, a Run's changed files and diffs, sessions (list, read and their
   facts), GitHub reads, a GitHub lifecycle Run's GitHub side (`runs get`), the New Job window's check of a folder
   inside one of the Runtime's projects (`github-preflight`), `requests show` for your own requests, and a project's
-  files listed, read and searched with its uncommitted changes and one file's diff (`files list`, `read`, `search`,
-  `changes`, `diff`).
+  files listed, read, searched and found by name with its uncommitted changes and one file's diff (`files list`,
+  `read`, `search`, `find`, `changes`, `diff`).
 - **Changes**, with a full-control pairing only: creating, running, stopping, resuming and deleting Jobs and runs
   (`runs delete`), adding tasks,
   answering questions, creating, typing into, resizing and ending sessions, writing a file in a project on the revision
@@ -663,7 +663,7 @@ renames and Unicode names included.
   registered on the Runtime (`files`): by a path relative to that project, checked on the Runtime against the real path
   on every call, so a link out of the project, `..` and `.git` in any case are refused, list, read and write never
   name a link's target, and a name is taken only as its folder lists it (another case, or a Windows short name, is
-  not found). A read-only pairing lists, reads and searches files and reads a project's changes; writing needs full
+  not found). A read-only pairing lists, reads, searches and finds files and reads a project's changes; writing needs full
   control, and a write lands only on the revision the controller read, checked again just before the file is
   replaced (a program on the Runtime that writes the file between that check and the replace is not seen). A
   controller that does not say it is a person (an MCP client, a CLI in an agent session, an older CLI) gets no

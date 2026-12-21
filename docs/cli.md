@@ -1010,6 +1010,7 @@ astera files   list    --root <projectId|name> [--path <dir>]
 astera files   read    --root <projectId|name> --path <path>
 astera files   write   --root <projectId|name> --path <path> --text <text|-> [--expect <revision>] [--create]
 astera files   search  --root <projectId|name> --query <text> [--path <dir>]
+astera files   find    --root <projectId|name> --query <text> [--refresh]
 astera files   changes --root <projectId|name>
 astera files   diff    --root <projectId|name> --file <fileId>
 
@@ -1301,6 +1302,11 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
   never the content. The revision is checked again just before the file is replaced, but a program that
   writes the file between that check and the replace is not seen: its change is lost.
 - `files search` is the editor's text search, with paths relative to the project.
+- `files find` is the editor's quick open: the files whose names match, best first, at most 50, with
+  paths relative to the project. The first ask walks the project and answers what it has found so far
+  with `indexing: true` until the walk is done, so ask again while it says so. `--refresh` walks the
+  project again, the list held so far answering meanwhile with `refreshing: true`. `unavailable: true`
+  says the project could not be walked.
 - `files changes` lists the project's changes since its last commit, untracked files included, with an
   id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
   sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.
@@ -1309,8 +1315,8 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
 
 An agent's session, an MCP client and a remote controller that does not say it is a person get no
 credential file (the files the editor's search skips, such as `.env` or a private key): it is refused
-with 5 and left out of lists, search and changes. A sandboxed session gets no `files` command at all: its
-sandbox decides what it reaches. A remote controller paired read-only can list, read, search and read
+with 5 and left out of lists, search, find and changes. A sandboxed session gets no `files` command at all: its
+sandbox decides what it reaches. A remote controller paired read-only can list, read, search, find and read
 changes, and needs full control to write.
 
 With `--runtime`, the paths are the Runtime's project's and every check is made there. A sandboxed session's

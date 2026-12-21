@@ -27,6 +27,11 @@ const GRACE_MS = 150
 /** How long a first walk may run before `lookup` stops saying "indexing" and says the list is
  *  unavailable: a readdir stuck on a dead share never settles, and the menu must not wait on it. The
  *  walk itself is not stopped (Node cannot cancel an fs call); if it finishes later, its list is kept. */
+/** How many files Quick Open lists for one query, here and on a server (`files-find`). More than the composer's `@` menu
+ *  (30): this box is the whole way to a file, not a hint beside a sentence. Past a screen of rows a person types another
+ *  letter rather than scrolls. */
+export const QUICK_OPEN_MATCHES = 50
+
 export const WALK_TIMEOUT_MS = 20_000
 /** How many roots keep their list (performance audit M6): each holds up to MAX_FILES paths, and an app that opened a
  *  few dozen projects in a week held every one. The least recently searched goes first; it is walked again if asked. */

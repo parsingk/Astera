@@ -1,9 +1,7 @@
 import path from 'node:path'
-import type { FileIndex } from '../core/files/fileIndex'
+import { QUICK_OPEN_MATCHES, type FileIndex } from '../core/files/fileIndex'
 
-/** How many files Quick Open lists for one query. More than the composer's `@` menu (30): this box is the whole way to
- *  a file, not a hint beside a sentence. Past a screen of rows a person types another letter rather than scrolls. */
-export const QUICK_OPEN_MATCHES = 50
+export { QUICK_OPEN_MATCHES }
 
 /** The longest query looked up. File names are far shorter, so anything longer matches nothing and is answered so
  *  without walking a list. */

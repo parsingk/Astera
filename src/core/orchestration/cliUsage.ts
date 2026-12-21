@@ -704,6 +704,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'path', value: '<dir>', about: 'only this folder, relative to the project' }
     ]
   },
+  'files-find': {
+    summary: 'the files in a project whose names match some text',
+    detail:
+      'The editor\'s quick open: `paths` relative to the project, written with /, best match first, at most 50, the project\'s ignore rules applied. The first ask walks the project; while that walk runs, `indexing` is true and `paths` is what it has found so far, so ask again. `--refresh` walks the project again, the list held so far answering meanwhile with `refreshing`. `unavailable` says the project could not be walked. An agent does not see credential files.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'query', value: '<text>', required: true, about: 'the text to find in file names, 1 to 256 characters' },
+      { name: 'refresh', about: 'walk the project again before answering' }
+    ]
+  },
   'files-changes': {
     summary: 'the files changed in a project since its last commit',
     detail:

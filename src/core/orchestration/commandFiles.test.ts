@@ -6,13 +6,13 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { handleCommand, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
-import { listFiles, readFile, searchFiles, writeFile } from '../files/remoteFiles'
+import { findFiles, listFiles, readFile, searchFiles, writeFile } from '../files/remoteFiles'
 import { createFileIndex } from '../files/fileIndex'
 import { readProjectChanges, readProjectFileDiff } from '../git/projectChanges'
 import { gitSync, makeRepo } from '../worktrees/testRepo'
 
 const NOW = '2026-12-20T00:00:00.000Z'
-const COMMANDS = ['files-list', 'files-read', 'files-write', 'files-search', 'files-changes', 'files-diff'] as const
+const COMMANDS = ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff'] as const
 
 let roots: string[] = []
 afterEach(async () => {
@@ -20,14 +20,18 @@ afterEach(async () => {
   roots = []
 })
 
-const port = (): NonNullable<OrchServerDeps['files']> => ({
+const port = (): NonNullable<OrchServerDeps['files']> => {
+  const index = createFileIndex()
+  return {
   list: listFiles,
   read: readFile,
   write: writeFile,
-  search: (root, query, o) => searchFiles(root, query, { ...o, index: createFileIndex() }),
+  search: (root, query, o) => searchFiles(root, query, { ...o, index }),
+  find: (root, query, o) => findFiles(root, query, { ...o, index }),
   changes: readProjectChanges,
   diff: readProjectFileDiff
-})
+  }
+}
 
 const setup = async (extra: Partial<OrchServerDeps> = {}) => {
   const root = await makeRepo('astera-cmdfiles-')
@@ -99,6 +103,47 @@ describe('files commands: through the port', { timeout: 30_000 }, () => {
     const diff = await handleCommand(deps, person, 'files-diff', { root: 'web', file: a.id })
     expect(diff.status).toBe(200)
     expect(body(diff).diff).toContain('+changed')
+  })
+
+  it('files-find answers relative paths with /, best first, at most 50', async () => {
+    const { deps, root } = await setup()
+    for (let i = 0; i < 60; i++) await fs.writeFile(path.join(root, 'src', `needle${i}.ts`), '')
+    const r = await handleCommand(deps, person, 'files-find', { root: 'web', query: 'needle', refresh: true })
+    expect(r.status).toBe(200)
+    const b = body(r) as unknown as { paths: string[]; indexing: boolean }
+    expect(b.paths.length).toBeGreaterThan(0)
+    expect(b.paths.length).toBeLessThanOrEqual(50)
+    expect(b.paths.every((p) => p.startsWith('src/') && !p.includes('\\'))).toBe(true)
+  })
+
+  it('files-find shows a person credential files by name, and an agent none', async () => {
+    const { deps } = await setup()
+    const asked = async (c: Caller) =>
+      (body(await handleCommand(deps, c, 'files-find', { root: 'web', query: 'env', refresh: true })) as unknown as { paths: string[] }).paths
+    expect(await asked(person)).toContain('.env')
+    expect(await asked(agentSession)).not.toContain('.env')
+  })
+
+  it('files-find with refresh finds a file added after the first ask', async () => {
+    const { deps, root } = await setup()
+    await handleCommand(deps, person, 'files-find', { root: 'web', query: 'late', refresh: true })
+    await fs.writeFile(path.join(root, 'src', 'late.ts'), '')
+    const again = async () => (body(await handleCommand(deps, person, 'files-find', { root: 'web', query: 'late', refresh: true })) as unknown as { paths: string[]; indexing: boolean; refreshing?: true })
+    let b = await again()
+    for (let i = 0; i < 50 && (b.indexing || b.refreshing); i++) {
+      await new Promise((r) => setTimeout(r, 50))
+      b = (body(await handleCommand(deps, person, 'files-find', { root: 'web', query: 'late' })) as unknown as typeof b)
+    }
+    expect(b.paths).toContain('src/late.ts')
+  })
+
+  it('files-find refuses an empty or 257-character query', async () => {
+    const { deps } = await setup()
+    for (const query of ['', '   ', 'x'.repeat(257)]) {
+      const r = await handleCommand(deps, person, 'files-find', { root: 'web', query })
+      expect(r.status, JSON.stringify(query)).toBe(400)
+      expect(body(r).code).toBe('QUERY_REFUSED')
+    }
   })
 
   it('answers 404 FILE_NOT_CHANGED for an id no longer listed', async () => {
@@ -205,6 +250,8 @@ describe('files commands: who may', { timeout: 30_000 }, () => {
     const forAgent = body(await handleCommand(deps, agentSession, 'files-changes', { root: 'aws' }))
     expect((forAgent.git as { files: unknown[]; total: number }).files).toEqual([])
     expect((forAgent.git as { total: number }).total).toBe(0)
+    const found = body(await handleCommand(deps, agentSession, 'files-find', { root: 'aws', query: 'config', refresh: true }))
+    expect((found as unknown as { paths: string[] }).paths).toEqual([])
     const forPerson = body(await handleCommand(deps, person, 'files-changes', { root: 'aws' }))
     expect((forPerson.git as { files: Array<{ path: string }> }).files.map((f) => f.path)).toEqual(['config'])
   })

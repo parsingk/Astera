@@ -34,11 +34,12 @@ export const CONTROLLER_READ_COMMANDS = [
   // Phase 10: a Run's changed files and one file's diff by id, from the Runtime's git.
   'runs-changed-files',
   'runs-diff',
-  // Remote files design: a project's files listed, read and searched, its uncommitted changes and one file's diff. Credential
+  // Remote files design: a project's files listed, read, searched and found by name, its uncommitted changes and one file's diff. Credential
   // files stay closed to a controller that is not a person (command.ts filesCommand)
   'files-list',
   'files-read',
   'files-search',
+  'files-find',
   'files-changes',
   'files-diff',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
