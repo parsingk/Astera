@@ -41,12 +41,15 @@ type Made = { pairing: string; expiresAt: string; permission: string; pairingId?
  *  token stays in main. */
 export function RemoteRuntimesSettings({
   onChanged,
-  focusRuntimeId
+  focusRuntimeId,
+  onOpenProjects
 }: {
   /** A Runtime was paired or removed: the Jobs view reads its list again. */
   onChanged?: () => void
   /** The Runtime a finding's button opened this tab for (remote governance design §6.3): its detail opens. */
   focusRuntimeId?: string
+  /** 프로젝트 열기 after connecting (remote workspace screens design §2.3): the App shows the explorer's picker there. */
+  onOpenProjects?: (runtimeId: string) => void
 } = {}): React.JSX.Element {
   const { t } = useI18n()
   const [mine, setMine] = useState<ThisMachine | undefined>(undefined)
@@ -456,6 +459,7 @@ export function RemoteRuntimesSettings({
           reload()
           onChanged?.()
         }}
+        {...(onOpenProjects !== undefined && { onOpenProjects })}
       />
     </div>
   )

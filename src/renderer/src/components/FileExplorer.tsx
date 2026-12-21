@@ -3,7 +3,7 @@ import { parentDir } from '../../../core/files/paths'
 import { validateName, isSubPath, canMove, canCopy } from '../../../core/files/ops'
 import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
-import { ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker } from './ExplorerFolderPicker'
+import { ExplorerFolderMenu, ExplorerFolderPicker, type ExplorerPicker, type PickerRequest } from './ExplorerFolderPicker'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { LocalHistoryDialog } from './LocalHistoryDialog'
 import { RootReading, FileOpStatusLine, ROOT_SLOW_MS } from './ExplorerLoading'
@@ -184,7 +184,8 @@ export function FileExplorer({
   kubeFailed,
   revealFolder,
   onRevealDone,
-  picker
+  picker,
+  pickerRequest
 }: {
   root: string | null
   /** The current tab's project. It differs from `root` while a folder is pinned; the explorer then watches it too, for
@@ -228,6 +229,8 @@ export function FileExplorer({
   /** The header's folder picker: what the explorer could show besides `root`, and what choosing does. The App holds
    *  the pin; the explorer only shows the choice. */
   picker: ExplorerPicker
+  /** Opens the picker at a paired Runtime's section (프로젝트 열기 after connecting, remote workspace screens §2.3). */
+  pickerRequest?: PickerRequest | null
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry | null } | null>(null)
@@ -1061,7 +1064,7 @@ export function FileExplorer({
           <p className="empty">{t('explorer.empty.note')}</p>
           {/* The heading names the folders opened before, so it is left off a list that also holds open tabs' projects */}
           {picker.opened.length > 0 && picker.tabProjects.length === 0 && <span className="fx-empty-sub">{t('explorer.empty.recent')}</span>}
-          {(picker.opened.length > 0 || picker.tabProjects.length > 0) && <ExplorerFolderMenu picker={picker} follow={false} openOther={false} />}
+          {(picker.opened.length > 0 || picker.tabProjects.length > 0 || picker.servers.length > 0) && <ExplorerFolderMenu picker={picker} follow={false} openOther={false} />}
           <button type="button" className="primary" onClick={picker.onOpenOther}>
             {t('explorer.empty.open')}
           </button>
@@ -1127,7 +1130,7 @@ export function FileExplorer({
       }}
     >
       <header className="panel-header">
-        <ExplorerFolderPicker root={root} picker={picker} />
+        <ExplorerFolderPicker root={root} picker={picker} request={pickerRequest ?? null} />
         <div className="panel-actions">
           <button
             className="icon-btn"

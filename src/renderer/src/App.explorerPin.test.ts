@@ -74,7 +74,7 @@ describe('App and the explorer pin', () => {
   // The presence of an opened folder (a share gone to sleep) changes while the explorer stays open: the menu asks
   // again as it opens. Nothing asks on a timer.
   it('reads the list again each time the menu opens, and never on a timer', () => {
-    expect(pickerObject()).toMatch(/onMenuOpen: loadExplorerOpened\b/)
+    expect(pickerObject()).toMatch(/onMenuOpen: \(\) => \{\s*loadExplorerOpened\(\)/)
     expect(app.match(/window\.api\.explorer\.folders\(/g)).toHaveLength(1)
     expect(between('const [explorerOpened, setExplorerOpened]', 'const explorerPicker: ExplorerPicker = {')).not.toMatch(/set(?:Interval|Timeout)\(/)
     expect(pickerObject()).not.toMatch(/set(?:Interval|Timeout)\(/)

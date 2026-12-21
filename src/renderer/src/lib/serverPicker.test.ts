@@ -1,0 +1,41 @@
+// Remote workspace screens design §2.1, §2.3: the folder picker's server sections, one per paired Runtime.
+import { describe, expect, it } from 'vitest'
+import { serverSections } from './serverPicker'
+import type { RemoteRuntimeInfo } from '../../../core/types'
+
+const rt = (runtimeId: string, over: Partial<RemoteRuntimeInfo> = {}): RemoteRuntimeInfo => ({
+  runtimeId,
+  name: runtimeId.replace('rt_', ''),
+  address: '127.0.0.1',
+  port: 1,
+  permission: 'read-only',
+  lastSeenAt: null,
+  offline: null,
+  ...over
+})
+
+describe('serverSections', () => {
+  it('a Runtime without remote.files says to update it, an offline one that it cannot be reached, and neither lists projects', () => {
+    const s = serverSections(
+      [rt('rt_old', { capabilities: ['remote.jobs'], offline: false }), rt('rt_off', { offline: true, capabilities: ['remote.files'] }), rt('rt_ok', { ssh: { destination: 'dev@box' }, capabilities: ['remote.files'], offline: false })],
+      {
+        rt_old: [{ id: 'p0', name: 'x', path: '/x' }],
+        rt_off: [{ id: 'p0', name: 'x', path: '/x' }],
+        rt_ok: [{ id: 'p1', name: 'repo', path: '/srv/repo' }, { id: 'unregistered', name: null, path: null }]
+      }
+    )
+    expect(s.map((x) => [x.runtimeId, x.note, x.method, x.state, x.projects.length])).toEqual([
+      ['rt_old', 'update', 'direct', 'up', 0],
+      ['rt_off', 'offline', 'direct', 'down', 0],
+      ['rt_ok', null, 'ssh', 'up', 1]
+    ])
+    expect(s[2].projects).toEqual([{ id: 'p1', name: 'repo', path: '/srv/repo' }])
+  })
+  it('a Runtime whose capabilities were never heard is asked for its projects, and a project with no name is named by its id', () => {
+    const [s] = serverSections([rt('rt_new')], { rt_new: [{ id: 'p7', name: null, path: '/srv/p7' }, { id: 'p8', name: 'nopath', path: null }] })
+    expect(s).toMatchObject({ note: null, state: 'unknown', projects: [{ id: 'p7', name: 'p7', path: '/srv/p7' }] })
+  })
+  it('a Runtime whose projects were not read yet lists none, without a note', () => {
+    expect(serverSections([rt('rt_a')], {})[0]).toMatchObject({ note: null, projects: [] })
+  })
+})

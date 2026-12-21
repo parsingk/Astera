@@ -4644,6 +4644,13 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .git-picker-item .git-picker-name { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-picker-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: 11px; }
 .git-picker-row.missing .git-picker-item { opacity: .55; cursor: default; }
+/* A paired Runtime's section in the explorer's folder picker (remote workspace screens design §2.3): its name with a dot
+   for its state, not a row to choose */
+.git-picker-row.server-head .git-picker-item { cursor: default; }
+.git-picker-row.server-head .git-picker-name { font-weight: 600; }
+.server-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--text-faint); }
+.server-dot.is-up { background: var(--ok); }
+.server-dot.is-down { background: var(--danger); }
 .git-picker-forget { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; padding: 0; background: none; border: 0; color: var(--text-faint); }
 .git-picker-forget:hover { background: none; color: var(--text); }
 .git-picker-sep { height: 1px; margin: 4px 6px; background: var(--line-soft); }

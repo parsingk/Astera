@@ -107,6 +107,26 @@ describe('RuntimeConnectView', () => {
     expect(h).toContain('<code>systemctl --user restart astera-runtime</code>')
     expect(h).not.toContain('settings.remote.connect.done.open')
   })
+  // Remote workspace screens design §1.3, §2.3: 프로젝트 열기 opens the explorer's picker at that Runtime
+  it('done offers 프로젝트 열기 when the card can open projects, for the Runtime it connected', () => {
+    const onOpenProjects = vi.fn()
+    const step: ConnectStep = { kind: 'done', seconds: 1, runtime: { runtimeId: 'rt_box', name: 'build-box', permission: 'read-only' } }
+    const h = renderToStaticMarkup(React.createElement(RuntimeConnectView, { form: FORM, step, ...NOOPS, onOpenProjects }))
+    expect(h).toContain('settings.remote.connect.done.open')
+    const view = RuntimeConnectView({ form: FORM, step, ...NOOPS, onOpenProjects }) as unknown as { props: { children: unknown } }
+    const found: Array<{ props: Record<string, unknown> }> = []
+    const walk = (n: unknown): void => {
+      if (Array.isArray(n)) n.forEach(walk)
+      else if (n && typeof n === 'object' && 'props' in n) {
+        const e = n as { props: Record<string, unknown> }
+        if (e.props.children === 'settings.remote.connect.done.open') found.push(e)
+        walk(e.props.children)
+      }
+    }
+    walk(view)
+    ;(found[0].props.onClick as () => void)()
+    expect(onOpenProjects).toHaveBeenCalledWith('rt_box')
+  })
   it.each([
     ['ssh-network', 'settings.remote.connect.fail.retry'],
     ['not-installed', 'settings.remote.connect.fail.install'],

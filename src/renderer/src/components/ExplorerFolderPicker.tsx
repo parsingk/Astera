@@ -8,6 +8,8 @@ import type { ExplorerFolder } from '../../../core/types'
 import { resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
 import { samePath } from '../lib/explorerPin'
+import type { ServerPickerSection } from '../lib/serverPicker'
+import type { RemoteRoot } from '../lib/workspaceRoot'
 import { useI18n } from '../i18n/I18nProvider'
 
 /** What the App gives the picker: what the explorer could show, and what each choice does. */
@@ -30,6 +32,12 @@ export interface ExplorerPicker {
   /** The menu is opening: the App reads the opened folders again, since whether each is there changes while the
    *  explorer stays open (a share going to sleep). */
   onMenuOpen(): void
+  /** One section per paired Runtime, after this computer's folders (remote workspace screens design §2.3). */
+  servers: ServerPickerSection[]
+  /** The server project the explorer is pinned to, or null. */
+  pinRemote: RemoteRoot | null
+  /** A server project was chosen: the explorer is pinned to it. */
+  onChooseServer(root: RemoteRoot): void
 }
 
 /** A folder's last name, as the header has always shown the root. */
@@ -67,7 +75,7 @@ export function ExplorerFolderMenu({
     follow && picker.following !== null
       ? [
           <li key="follow" role="none" className="git-picker-row">
-            <button type="button" role="menuitemradio" aria-checked={picker.pin === null} className="git-picker-item" title={picker.following} onClick={picker.onFollow}>
+            <button type="button" role="menuitemradio" aria-checked={picker.pin === null && picker.pinRemote === null} className="git-picker-item" title={picker.following} onClick={picker.onFollow}>
               <Folder />
               <span className="git-picker-name">{t('explorer.picker.follow')}</span>
               <span className="git-picker-meta">{folderName(picker.following)}</span>
@@ -109,6 +117,37 @@ export function ExplorerFolderMenu({
         </li>
       )
     }),
+    // A paired Runtime's projects. A section with a note (offline, or a Runtime to update) lists none
+    ...picker.servers.map((s) => [
+      <li key={`server:${s.runtimeId}`} role="none" data-runtime={s.runtimeId} className={s.state === 'down' ? 'git-picker-row server-head missing' : 'git-picker-row server-head'}>
+        <span className="git-picker-item">
+          <span className={`server-dot is-${s.state}`} aria-hidden="true" />
+          <span className="git-picker-name">{s.name}</span>
+          <span className="git-picker-meta">{t(s.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
+        </span>
+      </li>,
+      ...(s.note !== null
+        ? [
+            <li key={`server:${s.runtimeId}:note`} role="none" className="git-picker-row missing">
+              <span className="git-picker-item">
+                <span className="git-picker-meta">{t(s.note === 'offline' ? 'workspace.server.picker.offline' : 'workspace.server.picker.update')}</span>
+              </span>
+            </li>
+          ]
+        : s.projects.map((p) => {
+            const root: RemoteRoot = { kind: 'remote', runtimeId: s.runtimeId, runtimeName: s.name, projectId: p.id, projectName: p.name, path: p.path }
+            const pinned = picker.pinRemote !== null && picker.pinRemote.runtimeId === s.runtimeId && picker.pinRemote.projectId === p.id
+            return (
+              <li key={`server:${s.runtimeId}:${p.id}`} role="none" className="git-picker-row">
+                <button type="button" role="menuitemradio" aria-checked={pinned} className="git-picker-item" title={p.path} onClick={() => picker.onChooseServer(root)}>
+                  <Folder />
+                  <span className="git-picker-name">{p.name}</span>
+                  <span className="git-picker-meta">{p.path}</span>
+                </button>
+              </li>
+            )
+          }))
+    ]),
     openOther
       ? [
           <li key="openOther" role="none" className="git-picker-row">
@@ -131,10 +170,41 @@ export function ExplorerFolderMenu({
   )
 }
 
-/** The header's root: its name as a button that opens the menu, and the pin while the explorer stays on a folder. */
-export function ExplorerFolderPicker({ root, picker }: { root: string; picker: ExplorerPicker }): React.JSX.Element {
+/** Asks the picker to open at a paired Runtime's section (프로젝트 열기 after connecting): a new `n` opens it again. */
+export type PickerRequest = { runtimeId: string; n: number }
+
+/** The header's root: its name as a button that opens the menu, and the pin while the explorer stays on a folder.
+ *  `label` is shown in place of the root's last name: a server project's name, never split by this computer's rules. */
+export function ExplorerFolderPicker({
+  root,
+  picker,
+  label,
+  request
+}: {
+  root: string
+  picker: ExplorerPicker
+  label?: string
+  request?: PickerRequest | null
+}): React.JSX.Element {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  // 프로젝트 열기 (remote workspace screens design §2.3): the menu opens scrolled to that Runtime's section
+  const scrollTo = useRef<string | null>(null)
+  useEffect(() => {
+    if (!request) return
+    scrollTo.current = request.runtimeId
+    picker.onMenuOpen()
+    setOpen(true)
+    // A new request number is a new ask; the picker's handlers are the App's
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.n])
+  useEffect(() => {
+    if (!open || scrollTo.current === null) return
+    const id = scrollTo.current
+    scrollTo.current = null
+    const row = [...(popRef.current?.querySelectorAll<HTMLElement>('[data-runtime]') ?? [])].find((e) => e.dataset.runtime === id)
+    row?.scrollIntoView({ block: 'start' })
+  })
   const rowRef = useRef<HTMLSpanElement>(null)
   const popRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -166,7 +236,7 @@ export function ExplorerFolderPicker({ root, picker }: { root: string; picker: E
     if (!open) picker.onMenuOpen()
     setOpen(!open)
   }
-  const name = folderName(root)
+  const name = label ?? folderName(root)
   return (
     <>
       {/* The button sits in the h2 to keep the header's type. The menu is the h2's sibling in the header, so the
@@ -190,7 +260,7 @@ export function ExplorerFolderPicker({ root, picker }: { root: string; picker: E
               ▾
             </span>
           </button>
-          {picker.pin !== null && (
+          {(picker.pin !== null || picker.pinRemote !== null) && (
             <button type="button" className="fx-pin" title={t('explorer.pin')} aria-label={t('explorer.pin')} onClick={close(picker.onFollow)}>
               <Pin size={12} />
             </button>

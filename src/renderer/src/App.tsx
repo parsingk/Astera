@@ -27,7 +27,8 @@ import { flushPendingEdits } from './lib/editCoalescer'
 import { writeThrough } from './lib/writeThrough'
 import { mirrorFrames, takeWorkspaceEvent } from './lib/mirrorFrames'
 import { FileExplorer, type ExplorerTreeState } from './components/FileExplorer'
-import type { ExplorerPicker } from './components/ExplorerFolderPicker'
+import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderPicker'
+import { serverSections } from './lib/serverPicker'
 import { JobsView } from './components/JobsView'
 import { jobsStall, jobsStallRecheckInMs } from '../../core/orchestration/jobsView'
 import { UnderstandingView } from './components/UnderstandingView'
@@ -4082,10 +4083,32 @@ export default function App(): React.JSX.Element {
       }
     )
   }
+  /** The paired Runtimes and the projects of each that can open them, for the picker's server sections (remote workspace
+   *  screens design §2.3): read when the explorer shows and when its menu opens. */
+  const readPickerServers = async (): Promise<void> => {
+    const list = await window.api.remote.list().catch(() => null)
+    if (!list) return
+    takeWorkspacePaired(list)
+    await Promise.all(serverSections(list, {}).filter((s) => s.note === null).map((s) => readServerProjects(s.runtimeId)))
+  }
+  /** 프로젝트 열기 after connecting: the explorer's picker opens at that Runtime (FileExplorer pickerRequest). */
+  const [explorerPickerRequest, setExplorerPickerRequest] = useState<PickerRequest | null>(null)
+  const openServerProjects = (runtimeId: string): void => {
+    setShowSettings(false)
+    showExplorer()
+    void readPickerServers()
+    setExplorerPickerRequest((r) => ({ runtimeId, n: (r?.n ?? 0) + 1 }))
+  }
   const explorerShown = sidebarOpen && explorerOpen
   useEffect(() => {
     if (explorerShown) loadExplorerOpened()
     // loadExplorerOpened 는 렌더의 값을 읽지 않는다: IPC 와 상태 setter 뿐이다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [explorerShown])
+  // The picker's server sections are read when the explorer shows, as the opened folders are
+  useEffect(() => {
+    if (explorerShown) void readPickerServers()
+    // readPickerServers holds IPC calls and setters
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [explorerShown])
   /** 고정과 풀기는 상태와 저장소를 언제나 함께 바꾼다 — 한쪽만 바뀌면 다시 켰을 때 다른 폴더가 나온다. */
@@ -4098,6 +4121,12 @@ export default function App(): React.JSX.Element {
     explorerPinStore.clear()
     setExplorerPin(null)
     setExplorerPinRemote(null)
+  }
+  /** Pins the explorer to a server project (remote workspace screens design §2.3); a local pin goes. */
+  const pinServerProject = (root: RemoteRoot): void => {
+    followExplorerTab()
+    explorerPinStore.write(root)
+    setExplorerPinRemote(root)
   }
   /** 메뉴에서 고른 마지막 선택의 번호. 고른 폴더를 확인하는 사이(잠든 공유 폴더는 몇 초 걸린다) 다른 것을 고르면 늦게 온
    *  옛 확인의 답은 버린다 — 사람의 마지막 선택이 이긴다. 그 폴더를 목록에서 빼는 것(×)도 기다리던 확인을 버린다. */
@@ -4228,7 +4257,17 @@ export default function App(): React.JSX.Element {
         (err: unknown) => void toast.error(errText(err))
       )
     },
-    onMenuOpen: loadExplorerOpened
+    onMenuOpen: () => {
+      loadExplorerOpened()
+      void readPickerServers()
+    },
+    servers: serverSections(pairedRuntimes, serverProjects),
+    pinRemote: explorerPinRemote,
+    onChooseServer: (root) => {
+      // 확인을 기다리던 선택보다 이 선택이 이긴다
+      dropExplorerCheck()
+      pinServerProject(root)
+    }
   }
 
   /** Kubernetes kind of the open file tabs (tab icons now, the editor toolbar later). One instance here,
@@ -7436,6 +7475,7 @@ export default function App(): React.JSX.Element {
                 revealFolder={explorerReveal}
                 onRevealDone={(seq) => setExplorerReveal((r) => (r !== null && r.seq === seq ? null : r))}
                 picker={explorerPicker}
+                pickerRequest={explorerPickerRequest}
               />
             ) : sidebarPane === 'jobs' ? (
               <>
@@ -8796,7 +8836,11 @@ export default function App(): React.JSX.Element {
                 {settingsTab === 'kubernetes' && <KubernetesSettings />}
                 {settingsTab === 'lsp' && <LanguageServerSettings project={currentProject} />}
                 {settingsTab === 'remote' && (
-                  <RemoteRuntimesSettings onChanged={() => setPairedChanged((n) => n + 1)} {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})} />
+                  <RemoteRuntimesSettings
+                    onChanged={() => setPairedChanged((n) => n + 1)}
+                    onOpenProjects={openServerProjects}
+                    {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})}
+                  />
                 )}
                 {settingsTab === 'plugins' && <PluginsSettings rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
                 {settingsTab === 'extensions' && <ExtensionsSettings accounts={accounts} />}

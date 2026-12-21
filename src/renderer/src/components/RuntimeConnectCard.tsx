@@ -29,6 +29,9 @@ export interface RuntimeConnectViewProps {
   onClose(): void
   onCopy(text: string): void
   onOpenDocs(): void
+  /** 프로젝트 열기 on the done card: the explorer's picker opens at this Runtime (remote workspace screens design §2.3).
+   *  Without it the button is not shown. */
+  onOpenProjects?(runtimeId: string): void
 }
 
 /** The name the card calls the server by: the one typed, else the destination's host. */
@@ -146,6 +149,11 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
             <button className="ghost" onClick={p.onClose}>
               {tt('settings.remote.connect.done.close')}
             </button>
+            {p.onOpenProjects !== undefined && typeof r.runtimeId === 'string' && (
+              <button className="primary" onClick={() => p.onOpenProjects?.(r.runtimeId as string)}>
+                {tt('settings.remote.connect.done.open')}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -290,7 +298,7 @@ function FailureCard(p: { step: Extract<ConnectStep, { kind: 'failed' }>; host: 
 }
 
 /** The card with its step: one request in flight at a time, and only its answer moves the step (Review Focus 1). */
-export function RuntimeConnectCard(p: { onConnected(): void }): React.JSX.Element {
+export function RuntimeConnectCard(p: { onConnected(): void; onOpenProjects?(runtimeId: string): void }): React.JSX.Element {
   const { t } = useI18n()
   const [form, setForm] = useState<ConnectForm>(EMPTY_FORM)
   const [step, setStep] = useState<ConnectStep>({ kind: 'form' })
@@ -349,6 +357,13 @@ export function RuntimeConnectCard(p: { onConnected(): void }): React.JSX.Elemen
         toast.success(t('settings.remote.newPair.copied'))
       }}
       onOpenDocs={() => void window.api.system.openExternal(INSTALL_DOCS)}
+      {...(p.onOpenProjects !== undefined && {
+        onOpenProjects: (runtimeId: string) => {
+          setForm(EMPTY_FORM)
+          setStep({ kind: 'form' })
+          p.onOpenProjects?.(runtimeId)
+        }
+      })}
     />
   )
 }
