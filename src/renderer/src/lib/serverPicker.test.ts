@@ -33,7 +33,12 @@ describe('serverSections', () => {
   })
   it('a Runtime whose capabilities were never heard is asked for its projects, and a project with no name is named by its id', () => {
     const [s] = serverSections([rt('rt_new')], { rt_new: [{ id: 'p7', name: null, path: '/srv/p7' }, { id: 'p8', name: 'nopath', path: null }] })
-    expect(s).toMatchObject({ note: null, state: 'unknown', projects: [{ id: 'p7', name: 'p7', path: '/srv/p7' }] })
+    expect(s).toMatchObject({ note: null, state: 'up', projects: [{ id: 'p7', name: 'p7', path: '/srv/p7' }] })
+  })
+  it('a Runtime not heard from by the list yet is up once its projects answered, and still down when the list says so', () => {
+    expect(serverSections([rt('rt_a')], {})[0].state).toBe('unknown')
+    expect(serverSections([rt('rt_a')], { rt_a: [] })[0].state).toBe('up')
+    expect(serverSections([rt('rt_a', { offline: true })], { rt_a: [{ id: 'p1', name: 'p', path: '/p' }] })[0].state).toBe('down')
   })
   it('a Runtime whose projects were not read yet lists none, without a note', () => {
     expect(serverSections([rt('rt_a')], {})[0]).toMatchObject({ note: null, projects: [] })

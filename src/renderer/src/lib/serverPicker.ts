@@ -18,7 +18,9 @@ export function serverSections(
   projects: Readonly<Record<string, ReadonlyArray<ServerProjectRow> | null | undefined>>
 ): ServerPickerSection[] {
   return runtimes.map((r) => {
-    const state = r.offline === true ? 'down' : r.offline === false ? 'up' : 'unknown'
+    // The list has not heard from a Runtime just connected; its projects answering this run says it is up
+    const answered = projects[r.runtimeId] !== undefined && projects[r.runtimeId] !== null
+    const state = r.offline === true ? 'down' : r.offline === false || answered ? 'up' : 'unknown'
     const note = r.offline === true ? 'offline' : r.capabilities !== undefined && !r.capabilities.includes('remote.files') ? 'update' : null
     const rows = note === null ? (projects[r.runtimeId] ?? []) : []
     return {

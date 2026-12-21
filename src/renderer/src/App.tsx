@@ -4541,6 +4541,9 @@ export default function App(): React.JSX.Element {
     onMenuOpen: () => {
       loadExplorerOpened()
       void readPickerServers()
+      // A 프로젝트 열기 request is spent once the menu is open: the explorer drawn after a choice (a server project's,
+      // a new component) must not see it and open its menu again
+      setExplorerPickerRequest(null)
     },
     servers: serverSections(pairedRuntimes, serverProjects),
     pinRemote: explorerPinRemote,

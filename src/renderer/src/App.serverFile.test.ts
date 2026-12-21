@@ -72,4 +72,7 @@ describe('App and server file tabs', () => {
     expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner name=\{workspaceServerRoot\.runtimeName\} onReconnect=\{\(\) => void pingServer\(workspaceServerRoot\.runtimeId\)\} \/>/)
     expect(app).toMatch(/\{workspaceServerRoot !== null \? \([\s\S]*serverStatusParts\([\s\S]*\) : \(\s*<GitStatusItem repo=\{projectRepo\} onOpen=\{openGitTab\} \/>\s*\)\}/)
   })
+  it('spends a 프로젝트 열기 request when the menu opens, so an explorer drawn after a choice does not open it again', () => {
+    expect(app).toMatch(/onMenuOpen: \(\) => \{[^}]*setExplorerPickerRequest\(null\)/)
+  })
 })
