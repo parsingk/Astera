@@ -98,6 +98,15 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
   const writes = new Map<string, number>()
   /** Tabs whose save was asked while a write of theirs was on its way: saved once more when it is answered. */
   const saveAgain = new Set<string>()
+  /** Tabs waiting on the conflict choice: a save asked meanwhile is the choice's to make, not a second write. */
+  const deciding = new Set<string>()
+  /** One conflict choice on screen at a time: a second tab's waits for the first to be answered. */
+  let asking: Promise<unknown> = Promise.resolve()
+  const askConflict = (name: string): Promise<ConflictChoice> => {
+    const p = asking.then(() => deps.askConflict(name))
+    asking = p.catch(() => undefined)
+    return p
+  }
 
   /** One read of a tab into its buffer. The pairing's permission is the one known when it answers. */
   const read = (tab: ServerFileTab): void => {
@@ -120,6 +129,7 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     const tab = tabOf(id)
     const buf = state.buffers[id]
     if (!tab || !buf) return true
+    if (deciding.has(id)) return false
     // One write per tab at a time: a second one would carry the revision the first is replacing and meet a conflict
     // that is not one. It goes out once the first is answered, against the revision that brought
     if (writing.has(id)) {
@@ -157,7 +167,8 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       deps.toastError(deps.t('files.save.failed', { detail: deps.describe(a.failure) }))
       return false
     }
-    const choice = await deps.askConflict(tab.title)
+    deciding.add(id)
+    const choice = await askConflict(tab.title).finally(() => deciding.delete(id))
     if (choice === 'overwrite') return save(id, overwriteArgs(a.failure))
     if (choice === 'reload') {
       const r = await source.read(tab.rel)
@@ -207,6 +218,7 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       const { [id]: _drop, ...rest } = state.buffers
       set({ ...state, tabs: state.tabs.filter((t) => t.id !== id), buffers: rest })
       saveAgain.delete(id)
+      writes.delete(id)
       return true
     },
     closeProject: async (root) => {
@@ -220,6 +232,7 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       for (const id of closed) {
         delete buffers[id]
         saveAgain.delete(id)
+        writes.delete(id)
       }
       set({ ...state, tabs: state.tabs.filter((t) => !ofProject(t)), buffers })
       return { closed }

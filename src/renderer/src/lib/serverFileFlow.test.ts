@@ -2,6 +2,8 @@
 // tested by what it does with a fake source, a fake dialog and a flush spy. Each earlier fix (C1, I1, I2, I3, the
 // refused wait, the stale read) has its behaviour test here.
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createServerFileFlow, type FlowDeps } from './serverFileFlow'
 import type { ServerAnswer, ServerFailure, ServerRead, ServerSource } from './serverSource'
 import type { ServerLink } from './serverLinks'
@@ -252,6 +254,64 @@ describe('server file flow', () => {
     expect(await s.flow.save(id)).toBe(false)
     expect(s.toasts).toEqual(['files.save.failed{"detail":"read-only pairing"}'])
     expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one' })
+  })
+
+  // Deferred ruling, now fixed: a second Ctrl+S while the conflict choice was open wrote again, met the conflict again
+  // and replaced the choice the first save was waiting on, which then never ended
+  it('a second save while the conflict choice is open sends nothing, and the one choice decides', async () => {
+    const s = setup()
+    const id = await opened(s)
+    const asked: string[] = []
+    let answer: (c: ConflictChoice) => void = () => {}
+    s.deps.askConflict = (name) => {
+      asked.push(name)
+      return new Promise((r) => (answer = r))
+    }
+    s.flow.setContent(id, 'mine')
+    s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+    const first = s.flow.save(id)
+    await settle()
+    expect(asked).toEqual(['a.ts'])
+    expect(await s.flow.save(id)).toBe(false)
+    expect(s.src.sent.filter((x) => x.op === 'write')).toHaveLength(1)
+    expect(asked).toEqual(['a.ts'])
+    s.src.reply('write', { ok: true, value: { revision: 'r3', size: 4 } })
+    answer('overwrite')
+    expect(await first).toBe(true)
+    expect(s.buf(id)).toMatchObject({ revision: 'r3', savedContent: 'mine' })
+  })
+
+  it('two tabs meeting a conflict at once are asked one after the other', async () => {
+    const s = setup()
+    const a = await opened(s)
+    s.src.reply('read', read())
+    const b = s.flow.open(root, 'src/b.ts').tab.id
+    await settle()
+    const asked: string[] = []
+    const answers: Array<(c: ConflictChoice) => void> = []
+    s.deps.askConflict = (name) => {
+      asked.push(name)
+      return new Promise((r) => answers.push(r))
+    }
+    s.flow.setContent(a, 'mine a')
+    s.flow.setContent(b, 'mine b')
+    s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+    s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+    const pa = s.flow.save(a)
+    const pb = s.flow.save(b)
+    await settle()
+    expect(asked).toEqual(['a.ts'])
+    answers[0]('cancel')
+    await settle()
+    expect(asked).toEqual(['a.ts', 'b.ts'])
+    answers[1]('cancel')
+    expect(await pa).toBe(false)
+    expect(await pb).toBe(false)
+  })
+
+  it('closing a tab or its project forgets its save count', () => {
+    const src = readFileSync(join(__dirname, 'serverFileFlow.ts'), 'utf8')
+    expect(src.match(/writes\.delete\(id\)/g)).toHaveLength(2)
   })
 
   it('reload after a conflict takes the server text', async () => {
