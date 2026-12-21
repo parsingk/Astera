@@ -1156,7 +1156,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', REPORT_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,

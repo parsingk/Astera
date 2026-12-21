@@ -106,6 +106,15 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     expect(controllerRefusal('files-write', p('full-control'))).toBeNull()
   })
 
+  // Server file operations design, Permissions
+  it('a read-only controller may send files-history, files-watch and files-chunk, not files-mkdir, files-rename, files-rm or files-restore', () => {
+    for (const cmd of ['files-history', 'files-watch', 'files-chunk']) expect(controllerRefusal(cmd, p('read-only')), cmd).toBeNull()
+    for (const cmd of ['files-mkdir', 'files-rename', 'files-rm', 'files-restore']) {
+      expect(controllerRefusal(cmd, p('read-only'))?.body.code, cmd).toBe('RUNTIME_PERMISSION_DENIED')
+      expect(controllerRefusal(cmd, p('full-control')), cmd).toBeNull()
+    }
+  })
+
   // Remote governance design §5.1: the Runtime report is a read; that it answers only a person is the Host's own check
   it('control-plane-report is open at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('control-plane-report')

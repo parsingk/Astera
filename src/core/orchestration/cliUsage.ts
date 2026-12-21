@@ -723,6 +723,72 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'path', value: '<path>', required: true, about: 'the picture, relative to the project, written with /' }
     ]
   },
+  'files-mkdir': {
+    summary: 'make a folder in a project',
+    detail:
+      'One folder, in a folder that is there: a missing parent is 4 (`FOLDER_NOT_FOUND`), and a name already there, under any spelling the disk takes for it, is 6 (`FILE_EXISTS`). The same rules as `files write`: a path in `.git` or one leading out of the project is refused, and an agent makes no credential file.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the new folder, relative to the project, written with /' }
+    ]
+  },
+  'files-rename': {
+    summary: 'rename or move a file or folder in a project',
+    detail:
+      'Inside the project only. A link is renamed as the link, and what it points to stays. A destination already there is 6 (`FILE_EXISTS`), except the same entry spelled with other capitals. A folder cannot go into itself. An agent renames no folder (5, `FOLDER_REFUSED`) and no credential file on either side.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'what to rename, relative to the project, written with /' },
+      { name: 'to', value: '<path>', required: true, about: 'the new path, relative to the project, written with /' }
+    ]
+  },
+  'files-rm': {
+    summary: 'delete a file or folder in a project, keeping a copy first',
+    detail:
+      'The copy goes to the history `files history` lists: `history` is its `id`, or `skipped` (too-large past 5000 entries, or failed) when the delete went on without one. A link is deleted as the link, never what it points to. An agent deletes no folder (5, `FOLDER_REFUSED`) and no credential file. A large folder can take minutes.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'what to delete, relative to the project, written with /' }
+    ]
+  },
+  'files-history': {
+    summary: 'what was deleted in a project and can be restored',
+    detail:
+      '`entries`, newest first: each `id` (what `files restore` takes), `path` relative to the project, `deletedAt`, `size` and `isDir`. An agent does not see credential files.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'files-restore': {
+    summary: 'put a deleted file or folder back',
+    detail:
+      'Where it was, its parent folders made again; when that place is taken, beside it under a new name. `path` says where it went. An id no longer listed is 4 (`HISTORY_NOT_FOUND`). An agent restores no folder and no credential file.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'id', value: '<id>', required: true, about: 'the id from files history' }
+    ]
+  },
+  'files-watch': {
+    summary: 'wait until folders or files in a project change (machine-facing)',
+    detail:
+      'For the app\'s explorer. `--dirs` is a JSON array of `{ path, stamp }` (the stamp `files list` gave; null for a folder known missing) and `--files` one of `{ path, revision }`; at most 256 folders and 64 files (2, `TOO_MANY`). It answers at once with what already differs, else when something changes, else after `--wait` ms (at most 25000) with `timedOut`. A new call with the same `--watch` id ends the one still waiting. Too many waiting calls is `BUSY`, and a Host that cannot watch more is `WATCH_FAILED`.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'watch', value: '<id>', required: true, about: 'the id of the caller\'s watch loop' },
+      { name: 'dirs', value: '<json>', about: 'the folders and the stamps the caller knows' },
+      { name: 'files', value: '<json>', about: 'the files and the revisions the caller knows' },
+      { name: 'wait', value: '<ms>', about: 'how long to wait, at most 25000 (the default)' }
+    ]
+  },
+  'files-chunk': {
+    summary: 'read a piece of a file in a project (machine-facing)',
+    detail:
+      'For a download: at most 4 MiB from `--offset`, as `base64` with its `sha256`, and the file\'s `identity` and `size` now. An offset past the end or a longer piece is 2 (`BAD_RANGE`). With `since` (the identity and size the first piece gave), another file under the name is 6 (`FILE_REPLACED`) and a smaller one 6 (`FILE_SHRANK`). The same rules as `files read`.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },
+      { name: 'offset', value: '<bytes>', required: true, about: 'where the piece starts' },
+      { name: 'length', value: '<bytes>', required: true, about: 'how much to read, at most 4194304' }
+    ]
+  },
   'files-changes': {
     summary: 'the files changed in a project since its last commit',
     detail:

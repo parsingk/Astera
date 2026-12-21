@@ -3758,7 +3758,9 @@ export function registerIpc(
       },
       // The files commands (remote files design), from this machine's disk and git as the Host answers them, searching over
       // the index the editor's own search keeps
-      files: createFilesPort(fileIndex),
+      // Server file operations design: a delete through it keeps its copy in this app's Local History, so the explorer's
+      // history window lists it beside the editor's own deletes
+      files: createFilesPort(fileIndex, { history: core.localHistory }),
       // The files this profile's observe audit saw a Task write (Phase 3 Part 4): "confirmed by observe audit"
       auditWrites: (a) => auditWriteTargets(app.getPath('userData'), a),
       // Passed in a form that is definitely awaited — the caller's await contract stays. save() itself

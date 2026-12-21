@@ -2373,7 +2373,25 @@ export function sandboxedCaller(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, 
   return sessionInSandbox(deps, caller.sessionId)
 }
 
-type FilesCommand = 'files-list' | 'files-read' | 'files-write' | 'files-search' | 'files-find' | 'files-changes' | 'files-diff' | 'files-image'
+type FilesCommand =
+  | 'files-list'
+  | 'files-read'
+  | 'files-write'
+  | 'files-search'
+  | 'files-find'
+  | 'files-changes'
+  | 'files-diff'
+  | 'files-image'
+  | 'files-mkdir'
+  | 'files-rename'
+  | 'files-rm'
+  | 'files-history'
+  | 'files-restore'
+  | 'files-watch'
+  | 'files-chunk'
+
+/** Whether a file service answer is a refusal: `'refused' in r` does not narrow an answer that is `{}`. */
+const isRefused = (r: object): r is Refused => 'refused' in r
 
 /** A file service refusal as the reply: its status, its code, and a conflict's current revision. */
 const filesRefused = (r: Refused): Reply => ({
@@ -2402,6 +2420,10 @@ const changedCredential = (root: string, f: ChangedFile): boolean =>
  * in this order: no service here (409); a sandboxed session (403, its sandbox decides what it reaches); the project, by
  * id or a name only it has; the path's lexical rules; credential files closed to an agent (`agentCaller`). The service
  * checks the real path on every call. A write leaves one log line, with no content in it.
+ *
+ * Server file operations design: a folder made, an entry renamed, deleted (after a snapshot) or restored leaves one log
+ * line too, naming the paths and nothing they hold; an agent removes, renames or restores no folder. A member the port
+ * does not have is 409 NOT_OFFERED.
  */
 async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: FilesCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
   const port = deps.files
@@ -2421,7 +2443,84 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
     return r ? coded(r.status, r.message, 'PATH_REFUSED') : { rel }
   }
   const credentials = !agentCaller(caller)
+  const folders = credentials
+  const notOffered = (): Reply => coded(409, `${cmd} is not offered where this project lives`, 'NOT_OFFERED')
+  const who = fileWriterOf(caller)
   switch (cmd) {
+    case 'files-mkdir': {
+      if (!port.mkdir) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.mkdir(project.path, p.rel, { credentials, folders })
+      if (isRefused(r)) return filesRefused(r)
+      deps.log?.(`files-mkdir ${who} ${project.id} ${p.rel}`)
+      return okBody(r)
+    }
+    case 'files-rename': {
+      if (!port.rename) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const to = typeof args.to === 'string' ? args.to : ''
+      if (to === '') return bad('--to is required: the new path, relative to the project, written with /')
+      const lex = relPathRefusal(to, { allowEmpty: false })
+      if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
+      const r = await port.rename(project.path, p.rel, to, { credentials, folders })
+      if (isRefused(r)) return filesRefused(r)
+      deps.log?.(`files-rename ${who} ${project.id} ${p.rel} ${to}`)
+      return okBody(r)
+    }
+    case 'files-rm': {
+      if (!port.rm) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const r = await port.rm(project.path, p.rel, { credentials, folders })
+      if ('refused' in r) return filesRefused(r)
+      deps.log?.(`files-rm ${who} ${project.id} ${p.rel}`)
+      return okBody(r)
+    }
+    case 'files-history': {
+      if (!port.history) return notOffered()
+      const r = await port.history(project.path, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-restore': {
+      if (!port.restore) return notOffered()
+      const id = str(args.id)
+      if (!id) return bad('--id is required: an id from files history')
+      const r = await port.restore(project.path, id, { credentials, folders })
+      if ('refused' in r) return filesRefused(r)
+      deps.log?.(`files-restore ${who} ${project.id} ${r.path}`)
+      return okBody(r)
+    }
+    case 'files-watch': {
+      if (!port.watch) return notOffered()
+      const watch = str(args.watch)
+      if (!watch) return bad('--watch is required: the id of the caller\'s watch loop')
+      const dirs = args.dirs ?? []
+      const files = args.files ?? []
+      if (!Array.isArray(dirs) || !Array.isArray(files)) return bad('--dirs and --files are JSON arrays')
+      const wait = typeof args.wait === 'number' ? args.wait : 25_000
+      const r = await port.watch(project.path, { watch, dirs: dirs as never, files: files as never, wait }, { credentials })
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
+    case 'files-chunk': {
+      if (!port.chunk) return notOffered()
+      const p = pathOf(false)
+      if ('status' in p) return p
+      const since = args.since
+      if (
+        since !== undefined &&
+        (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
+      )
+        return bad('--since is the identity and size the first piece gave')
+      const r = await port.chunk(
+        project.path,
+        p.rel,
+        { offset: args.offset as number, length: args.length as number, ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}) },
+        { credentials }
+      )
+      return 'refused' in r ? filesRefused(r) : okBody(r)
+    }
     case 'files-list': {
       const p = pathOf(true)
       if ('status' in p) return p
@@ -4215,6 +4314,13 @@ export async function handleCommand(
     case 'files-changes':
     case 'files-diff':
     case 'files-image':
+    case 'files-mkdir':
+    case 'files-rename':
+    case 'files-rm':
+    case 'files-history':
+    case 'files-restore':
+    case 'files-watch':
+    case 'files-chunk':
       return filesCommand(deps, caller, routed, args, s)
     // **회차를 낸다, 계획이 아니라.** `--job` 은 한 계획의 회차만 추린다. 번호순으로 내보내는
     // 것은 배열에 들어간 순서가 곧 시간순이 아니기 때문이다 — 예약은 발화마다 뒤에 붙지만

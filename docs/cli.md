@@ -1014,6 +1014,13 @@ astera files   find    --root <projectId|name> --query <text> [--refresh]
 astera files   changes --root <projectId|name>
 astera files   diff    --root <projectId|name> --file <fileId>
 astera files   image   --root <projectId|name> --path <path>
+astera files   mkdir   --root <projectId|name> --path <path>
+astera files   rename  --root <projectId|name> --path <path> --to <path>
+astera files   rm      --root <projectId|name> --path <path>
+astera files   history --root <projectId|name>
+astera files   restore --root <projectId|name> --id <id>
+astera files   watch   --root <projectId|name> --watch <id> [--dirs <json>] [--files <json>] [--wait <ms>]
+astera files   chunk   --root <projectId|name> --path <path> --offset <bytes> --length <bytes>
 
 astera jobs    list   [--status <pending|paused|scheduled|waiting|running|completed|failed>] [--project <path>]
 astera jobs    get    --id <jobId | runId>
@@ -1310,6 +1317,17 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
   says the project could not be walked.
 - `files image` is the markdown preview's picture: `mime`, `size` and the bytes as `base64`, for picture
   types only (a 2 otherwise) and at most 5 MB (a 6 over that), by the same rules as `files read`.
+- `files mkdir` makes one folder in a folder that is there (a 4 otherwise); a name already there is a 6.
+- `files rename --to <path>` renames or moves a file or folder inside the project. A link is renamed as
+  the link. A destination already there is a 6, except the same entry spelled with other capitals.
+- `files rm` keeps a copy before it deletes: `history` is its `id`, or `skipped` (`too-large` past 5000
+  entries, or `failed`) when the delete went on without one. A link is deleted as the link, never what it
+  points to. `files history` lists what was deleted in the project, newest first, and `files restore --id`
+  puts one back where it was, its folders made again, or beside it under a new name when that place is
+  taken. On this machine the copies are the editor's Local History; a Runtime keeps its own.
+- `files watch` and `files chunk` are for the app: a call that waits until the folders and files it names
+  change (`--dirs`, `--files` as JSON, at most 25 s), and a piece of a file (at most 4 MiB) for a download,
+  a 6 when the file was replaced or became smaller since the first piece.
 - `files changes` lists the project's changes since its last commit, untracked files included, with an
   id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
   sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.
@@ -1318,9 +1336,10 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
 
 An agent's session, an MCP client and a remote controller that does not say it is a person get no
 credential file (the files the editor's search skips, such as `.env` or a private key): it is refused
-with 5 and left out of lists, search, find and changes. A sandboxed session gets no `files` command at all: its
-sandbox decides what it reaches. A remote controller paired read-only can list, read, search, find and read
-changes, and needs full control to write.
+with 5 and left out of lists, search, find, changes and history. It deletes, renames and restores no folder
+(a 5 with `details.code: FOLDER_REFUSED`). A sandboxed session gets no `files` command at all: its
+sandbox decides what it reaches. A remote controller paired read-only can list, read, search, find, read
+changes and history, watch and read pieces, and needs full control to write, make, rename, delete or restore.
 
 With `--runtime`, the paths are the Runtime's project's and every check is made there. A sandboxed session's
 `files` commands are refused with 5 on this machine before anything is sent, reads included. A call larger than

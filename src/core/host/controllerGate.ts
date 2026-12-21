@@ -43,6 +43,10 @@ export const CONTROLLER_READ_COMMANDS = [
   'files-changes',
   'files-diff',
   'files-image',
+  // Server file operations design: what was deleted, a watch on what the explorer shows, a file read in pieces
+  'files-history',
+  'files-watch',
+  'files-chunk',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -105,7 +109,12 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   // S5 Task 10: an ACP agent session resumed, or restarted from its record (remoteSessions.ts): it starts an agent
   'sessions-resume',
   // Remote files design: a file written in a project, on the revision the controller read
-  'files-write'
+  'files-write',
+  // Server file operations design: a folder made, an entry renamed, deleted after a snapshot, or restored
+  'files-mkdir',
+  'files-rename',
+  'files-rm',
+  'files-restore'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

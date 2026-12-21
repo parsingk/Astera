@@ -95,6 +95,12 @@ describe('parseArgs', () => {
     expect(parseArgs(['plugins', 'audit'])).toMatchObject({ cmd: 'plugins-audit', args: {} })
     expect(parseArgs(['plugins', 'audit', '--id', 'gone', '--lines', '5'])).toMatchObject({ cmd: 'plugins-audit', args: { id: 'gone', lines: '5' } })
   })
+  it('files chunk takes --offset and --length as numbers, files watch --dirs as a JSON array', () => {
+    const chunk = parseArgs(['files-chunk', '--root', 'p1', '--path', 'a.log', '--offset', '4096', '--length', '1024']) as { args: Record<string, unknown> }
+    expect(chunk.args).toMatchObject({ offset: 4096, length: 1024 })
+    const watch = parseArgs(['files-watch', '--root', 'p1', '--watch', 'w', '--dirs', '[{"path":"","stamp":null}]', '--files', '[]', '--wait', '25000']) as { args: Record<string, unknown> }
+    expect(watch.args).toMatchObject({ dirs: [{ path: '', stamp: null }], files: [], wait: 25000 })
+  })
   it('--deps는 JSON 배열로 파싱한다', () => {
     const r = parseArgs(['task-create', '--deps', '["tsk_1","tsk_2"]']) as {
       args: Record<string, unknown>

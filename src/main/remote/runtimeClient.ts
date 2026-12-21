@@ -97,7 +97,23 @@ const CAPABILITY_OF: Record<string, string> = {
   'files-changes': 'remote.files',
   'files-diff': 'remote.files',
   'files-find': 'remote.files-find',
-  'files-image': 'remote.files-image'
+  'files-image': 'remote.files-image',
+  // Server file operations design
+  'files-mkdir': 'remote.files-ops',
+  'files-rename': 'remote.files-ops',
+  'files-rm': 'remote.files-ops',
+  'files-history': 'remote.files-ops',
+  'files-restore': 'remote.files-ops',
+  'files-watch': 'remote.files-watch',
+  'files-chunk': 'remote.files-chunk'
+}
+
+/** How long a call may take past the link's default (server file operations design): a delete copies a large folder into
+ *  history first, and a watch waits by design. */
+export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): number | undefined => {
+  if (cmd === 'files-rm') return 10 * 60_000
+  if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
+  return undefined
 }
 
 export function createRemoteRuntimeClient(a: {
@@ -284,11 +300,13 @@ export function createRemoteRuntimeClient(a: {
         return { status: 501, body: { error: `this Runtime does not offer ${cmd}; update Astera there`, code: 'RUNTIME_CAPABILITY_MISSING' } }
       const change = remoteMutation(cmd)
       const request = change ? mint() : undefined
-      const r = heard(await a.link.call(cmd, args, request !== undefined ? { request } : {}))
+      const timeoutMs = callTimeoutOf(cmd, args)
+      const r = heard(await a.link.call(cmd, args, { ...(request !== undefined ? { request } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) }))
       if (r instanceof RemoteError) return replyOf(r, change)
       // The change ran: a refresh that fails after it must not turn its answer into "could not be asked" (review M-2).
-      // A session command (Phase 9b) changes no orchestration state: a keystroke must not cost a state read.
-      if (r.status >= 200 && r.status < 300 && change && !cmd.startsWith('sessions-')) await refresh().catch(() => undefined)
+      // A session command (Phase 9b) changes no orchestration state: a keystroke must not cost a state read, and a files
+      // command changes a project's folder, not the orchestration state
+      if (r.status >= 200 && r.status < 300 && change && !cmd.startsWith('sessions-') && !cmd.startsWith('files-')) await refresh().catch(() => undefined)
       return { status: r.status, body: r.body }
     },
     subscribePty: (ptyId, h) => a.link.subscribe(ptyId, h),

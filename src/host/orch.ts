@@ -90,6 +90,7 @@ import { defaultPrGit } from '../core/github/prCreate'
 import { parseJournalOps } from '../core/continuity/journalOps'
 import { createFilesPort } from '../core/files/filesPort'
 import { createFileIndex } from '../core/files/fileIndex'
+import { LocalHistoryStore } from '../core/localHistory/store'
 
 /** One reply — today's HTTP status and body, the shape `OrchCall.call` already answers with. Named
  *  only because the receipt store below holds one. */
@@ -943,7 +944,23 @@ export function createHostOrch(a: {
   }
   // The files commands (remote files design) read and write this machine's project folders and git, so the Host answers
   // them with no app. Built once, not per call: its file index keeps each project's walk between searches
-  const filesPort = createFilesPort(createFileIndex())
+  // Server file operations design: what a delete keeps, in this profile, read once when a delete or a history first needs
+  // it. A read that failed is tried again by the next call
+  let fileHistory: Promise<LocalHistoryStore> | null = null
+  const fileHistoryOf = (): Promise<LocalHistoryStore> => {
+    if (!fileHistory) {
+      const store = new LocalHistoryStore(path.join(a.profileDir, 'host', 'file-history'))
+      fileHistory = store.load().then(
+        () => store,
+        (e: unknown) => {
+          fileHistory = null
+          throw e
+        }
+      )
+    }
+    return fileHistory
+  }
+  const filesPort = createFilesPort(createFileIndex(), { history: fileHistoryOf })
   const depsFor = (marks: CallMarks, actor: JournalActor, use?: { caller: UseCaller; background: boolean }, controllerKind?: ControllerKind): OrchServerDeps => {
     // Who answered a Gate or forced a completion in this commit, as a group (run report design §4.4).
     const group = actorGroupOf(actor, controllerKind)

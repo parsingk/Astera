@@ -3,16 +3,35 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
+import os from 'node:os'
 import path from 'node:path'
 import { handleCommand, type OrchServerDeps } from './command'
 import { emptyState, type OrchState } from './state'
 import { findFiles, listFiles, readFile, readImage, searchFiles, writeFile } from '../files/remoteFiles'
 import { createFileIndex } from '../files/fileIndex'
+import { createFilesPort } from '../files/filesPort'
+import { LocalHistoryStore } from '../localHistory/store'
 import { readProjectChanges, readProjectFileDiff } from '../git/projectChanges'
 import { gitSync, makeRepo } from '../worktrees/testRepo'
 
 const NOW = '2026-12-20T00:00:00.000Z'
-const COMMANDS = ['files-list', 'files-read', 'files-write', 'files-search', 'files-find', 'files-changes', 'files-diff', 'files-image'] as const
+const COMMANDS = [
+  'files-list',
+  'files-read',
+  'files-write',
+  'files-search',
+  'files-find',
+  'files-changes',
+  'files-diff',
+  'files-image',
+  'files-mkdir',
+  'files-rename',
+  'files-rm',
+  'files-history',
+  'files-restore',
+  'files-watch',
+  'files-chunk'
+] as const
 
 let roots: string[] = []
 afterEach(async () => {
@@ -336,6 +355,83 @@ describe('files commands: the write record', { timeout: 30_000 }, () => {
     await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/a.ts', text: 'x', expect: sha('stale') })
     await handleCommand(deps, person, 'files-read', { root: 'web', path: 'src/a.ts' })
     expect(log).not.toHaveBeenCalled()
+  })
+})
+
+// Server file operations design: make, rename, delete with a snapshot, history, restore, watch and pieces, on the port the
+// Host and the app build (createFilesPort with a history store)
+describe('files commands: changes to the tree, the watch and pieces', { timeout: 30_000 }, () => {
+  const withHistory = async (): Promise<{ root: string; deps: OrchServerDeps; log: ReturnType<typeof vi.fn> }> => {
+    const historyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-cmdhist-'))
+    roots.push(historyDir)
+    const history = new LocalHistoryStore(historyDir, process.platform)
+    await history.load()
+    return setup({ files: createFilesPort(createFileIndex(), { history }) })
+  }
+
+  it('files-mkdir, files-rename, files-rm and files-restore each leave one log line without content', async () => {
+    const { root, deps, log } = await withHistory()
+    expect((await handleCommand(deps, person, 'files-mkdir', { root: 'web', path: 'docs' })).status).toBe(200)
+    expect((await handleCommand(deps, person, 'files-rename', { root: 'web', path: 'src/a.ts', to: 'src/b.ts' })).status).toBe(200)
+    const rm = await handleCommand(deps, person, 'files-rm', { root: 'web', path: 'src/b.ts' })
+    expect(rm.status).toBe(200)
+    const id = (body(rm).history as { id: string }).id
+    const restored = await handleCommand(deps, person, 'files-restore', { root: 'web', id })
+    expect(body(restored)).toEqual({ path: 'src/b.ts' })
+    expect(log.mock.calls.map((c) => String(c[0]))).toEqual([
+      'files-mkdir person p1 docs',
+      'files-rename person p1 src/a.ts src/b.ts',
+      'files-rm person p1 src/b.ts',
+      'files-restore person p1 src/b.ts'
+    ])
+    expect(log.mock.calls.join('\n')).not.toContain('needle')
+    expect(await fs.readFile(path.join(root, 'src', 'b.ts'), 'utf8')).toBe('export const needle = 1\n')
+  })
+
+  it('an agent cannot remove a folder (403 FOLDER_REFUSED)', async () => {
+    const { deps } = await withHistory()
+    const r = await handleCommand(deps, agentSession, 'files-rm', { root: 'web', path: 'src' })
+    expect(r.status).toBe(403)
+    expect(body(r).code).toBe('FOLDER_REFUSED')
+  })
+
+  it('files-rename without --to is 400', async () => {
+    const { deps } = await withHistory()
+    expect((await handleCommand(deps, person, 'files-rename', { root: 'web', path: 'src/a.ts' })).status).toBe(400)
+  })
+
+  it('files-restore without --id is 400', async () => {
+    const { deps } = await withHistory()
+    expect((await handleCommand(deps, person, 'files-restore', { root: 'web' })).status).toBe(400)
+  })
+
+  it("files-history answers the project's entries", async () => {
+    const { deps } = await withHistory()
+    await handleCommand(deps, person, 'files-rm', { root: 'web', path: 'src/a.ts' })
+    const r = await handleCommand(deps, person, 'files-history', { root: 'web' })
+    expect(r.status).toBe(200)
+    expect((body(r).entries as Array<{ path: string }>).map((e) => e.path)).toEqual(['src/a.ts'])
+  })
+
+  it('files-watch with a changed stamp answers at once', async () => {
+    const { deps } = await withHistory()
+    const r = await handleCommand(deps, person, 'files-watch', { root: 'web', watch: 'w1', dirs: [{ path: 'src', stamp: 'old' }], files: [], wait: 1000 })
+    expect(r.status).toBe(200)
+    expect(body(r)).toEqual({ dirs: ['src'], files: [], timedOut: false })
+  })
+
+  it('files-chunk answers a piece', async () => {
+    const { deps } = await withHistory()
+    const r = await handleCommand(deps, person, 'files-chunk', { root: 'web', path: 'src/a.ts', offset: 7, length: 5 })
+    expect(r.status).toBe(200)
+    expect(Buffer.from(String(body(r).base64), 'base64').toString()).toBe('const')
+  })
+
+  it('a port without rm answers 409 NOT_OFFERED', async () => {
+    const { deps } = await setup()
+    const r = await handleCommand(deps, person, 'files-rm', { root: 'web', path: 'src/a.ts' })
+    expect(r.status).toBe(409)
+    expect(body(r).code).toBe('NOT_OFFERED')
   })
 })
 
