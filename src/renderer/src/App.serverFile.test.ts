@@ -86,8 +86,8 @@ describe('App and server file tabs', () => {
     expect(between('<ServerExplorer', '/>')).toMatch(/onChanges=\{\(c\) => \{\s*if \(sameRoot\(explorerServerRoot, workspaceServerRoot\)\) setWorkspaceServerBranch\(c\.git\?\.branch \?\? null\)\s*\}\}/)
   })
   it('an outside link opens no tab: the explorer and openServerFile both say why', () => {
-    expect(between('<ServerExplorer', '/>')).toContain("onOutside={() => toast.error(t('workspace.server.outsideLink'))}")
-    expect(between('const openServerFile = ', '\n  }\n')).toMatch(/if \(o\.outside\) \{\s*toast\.error\(t\('workspace\.server\.outsideLink'\)\)\s*return\s*\}/)
+    expect(between('<ServerExplorer', '/>')).toContain("onOutside={() => toast.info(t('workspace.server.outsideLink'))}")
+    expect(between('const openServerFile = ', '\n  }\n')).toMatch(/if \(o\.outside\) \{\s*toast\.info\(t\('workspace\.server\.outsideLink'\)\)\s*return\s*\}/)
   })
   it("the server explorer's close ends that server project's tabs, its hold and its pin, and nothing of this computer's", () => {
     expect(between('<ServerExplorer', '/>')).toContain('onClose={() => void closeServerExplorer(explorerServerRoot)}')
@@ -111,7 +111,7 @@ describe('App and server file tabs', () => {
     expect(body).toContain('onViewChange={(view) => setServerMdViews((prev) => ({ ...prev, [paneId]: view }))}')
     const link = between('const openServerLink = ', '\n  }\n')
     expect(link).toContain('const rel = relOfServerPath(rootOfServerTab(f), abs, runtimePlatformOf(f.runtimeId))')
-    expect(link).toMatch(/if \(rel === null\) \{\s*toast\.error\(t\('workspace\.server\.outsideLink'\)\)\s*return\s*\}/)
+    expect(link).toMatch(/if \(rel === null\) \{\s*toast\.info\(t\('workspace\.server\.outsideLink'\)\)\s*return\s*\}/)
     expect(link).toContain('openServerFile(rootOfServerTab(f), rel)')
   })
   it("a server tab that took the server's text, closed, or whose project closed lets go of that project's pictures", () => {

@@ -2834,7 +2834,7 @@ export default function App(): React.JSX.Element {
   const openServerFile = (root: RemoteRoot, rel: string, at?: { line: number; col?: number }, o: { outside?: boolean } = {}): void => {
     // A link out of the project opens nothing (review M9): the server refuses to read through it anyway
     if (o.outside) {
-      toast.error(t('workspace.server.outsideLink'))
+      toast.info(t('workspace.server.outsideLink'))
       return
     }
     const { tab, existed } = serverFlow.open(root, rel, o)
@@ -2881,7 +2881,7 @@ export default function App(): React.JSX.Element {
   const openServerLink = (f: ServerFileTab, abs: string): void => {
     const rel = relOfServerPath(rootOfServerTab(f), abs, runtimePlatformOf(f.runtimeId))
     if (rel === null) {
-      toast.error(t('workspace.server.outsideLink'))
+      toast.info(t('workspace.server.outsideLink'))
       return
     }
     openServerFile(rootOfServerTab(f), rel)
@@ -7786,7 +7786,7 @@ export default function App(): React.JSX.Element {
                 onChanges={(c) => {
                   if (sameRoot(explorerServerRoot, workspaceServerRoot)) setWorkspaceServerBranch(c.git?.branch ?? null)
                 }}
-                onOutside={() => toast.error(t('workspace.server.outsideLink'))}
+                onOutside={() => toast.info(t('workspace.server.outsideLink'))}
               />
             ) : sidebarPane === 'explorer' ? (
               <FileExplorer
