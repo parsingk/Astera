@@ -1,6 +1,7 @@
 // Server terminals (server terminal and Git writes design, Part 1): a shell a paired computer opens on the server, in a
 // registered project, that its Host holds in a pty of kind `shell` and only that pairing reads, types into and ends. Shared
 // by the Host (host/serverShells.ts, the `terminals-*` commands, the link's subscribe gate) and the app.
+import { resolveShellAsync, type ShellSpawn } from '../terminal/shell'
 
 /** What a Host that serves the `terminals-*` commands names in its hello. */
 export const SERVER_SHELL_CAPABILITY = 'remote.terminal'
@@ -26,4 +27,32 @@ export const shellOwnerOf = (meta: { kind: string; restore: Record<string, unkno
   if (!meta || meta.kind !== 'shell') return null
   const owner = meta.restore.owner
   return typeof owner === 'string' && owner !== '' ? owner : null
+}
+
+/** What `open` answers: the new shell, or why there is none (429 and 500 on the wire). */
+export type ServerShellOpen = { ok: true; row: ServerShellRow } | { ok: false; code: 'RUNTIME_BUSY' | 'SPAWN_FAILED'; message: string }
+
+/** The Host's server shells, by the pairing (`owner`, its clientId) that asks. A shell of another pairing is answered as
+ *  one that is not there. */
+export interface ServerShellsPort {
+  open(o: { owner: string; projectId: string; root: string; title: string; cols: number; rows: number }): Promise<ServerShellOpen>
+  /** This pairing's shells in the order they were opened, those that ended too while the registry keeps them. */
+  list(owner: string): ServerShellRow[]
+  input(owner: string, id: string, data: string): 'ok' | 'not-found' | 'ended'
+  resize(owner: string, id: string, cols: number, rows: number): 'ok' | 'not-found' | 'ended'
+  /** Ends the shell if it runs, and forgets it; false for one this pairing does not have. */
+  close(owner: string, id: string): boolean
+  /** A revoked pairing: every shell it has is ended and forgotten. How many were. */
+  endAllOf(owner: string): number
+}
+
+/** The shell a server terminal starts: on Linux and macOS the server user's login shell (its passwd entry, then $SHELL,
+ *  then /bin/sh) as a login shell, so it reads the profile an SSH login would; on Windows what a local terminal starts
+ *  there (core/terminal/shell.ts). */
+export async function loginShellSpawn(
+  platform: NodeJS.Platform,
+  o: { userShell?: string | null; envShell?: string; locate: (file: string) => Promise<string | null> }
+): Promise<ShellSpawn> {
+  if (platform === 'win32') return resolveShellAsync('win32', o.locate)
+  return { file: o.userShell || o.envShell || '/bin/sh', args: ['-l'] }
 }
