@@ -15,17 +15,17 @@ const reg = (id: string): AgentRow['instances'][number] => ({ kind: 'external', 
 describe('guideAgentsOf', () => {
   it('lists Claude without an account as no account', () => {
     const rows = [row('claude', { name: 'Claude Code', kind: 'native', state: 'no-account' }), row('codex', { name: 'Codex', kind: 'native', state: 'accounts' }), row('x', { name: 'Gone', kind: 'native', state: 'not-installed' })]
-    expect(guideAgentsOf(rows, new Set())).toEqual([{ name: 'Claude Code', noAccount: true }, { name: 'Codex', noAccount: false }])
+    expect(guideAgentsOf(rows, new Set())).toEqual([{ name: 'Claude Code', noAccount: true, agentId: 'claude', native: true }, { name: 'Codex', noAccount: false, agentId: 'codex', native: true }])
   })
 
   it('lists an ACP agent only when one of its registrations is pickable, under its screen name', () => {
     const rows = [row('gemini-cli', { name: 'Gemini CLI', instances: [reg('ext_1')] }), row('opencode', { instances: [reg('ext_2')] })]
-    expect(guideAgentsOf(rows, new Set(['ext_1']))).toEqual([{ name: 'Gemini', noAccount: false }])
+    expect(guideAgentsOf(rows, new Set(['ext_1']))).toEqual([{ name: 'Gemini', noAccount: false, agentId: 'gemini-cli', native: false }])
   })
 
   it('lists Antigravity or Copilot found with no account as no account, as Claude is', () => {
-    expect(guideAgentsOf([row('github-copilot-cli', { name: 'GitHub Copilot CLI', state: 'found' })], new Set())).toEqual([{ name: 'GitHub Copilot', noAccount: true }])
-    expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'found' })], new Set())).toEqual([{ name: 'Antigravity', noAccount: true }])
+    expect(guideAgentsOf([row('github-copilot-cli', { name: 'GitHub Copilot CLI', state: 'found' })], new Set())).toEqual([{ name: 'GitHub Copilot', noAccount: true, agentId: 'github-copilot-cli', native: false }])
+    expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'found' })], new Set())).toEqual([{ name: 'Antigravity', noAccount: true, agentId: 'google-antigravity', native: false }])
     expect(guideAgentsOf([row('google-antigravity', { name: 'Google Antigravity', state: 'not-installed' })], new Set())).toEqual([])
     expect(guideAgentsOf([row('gemini-cli', { name: 'Gemini CLI', state: 'found' })], new Set())).toEqual([])
   })
@@ -37,8 +37,8 @@ describe('guideAgentsOf', () => {
   })
 
   it('lists DeepSeek found with no account as one to add an account of, and a pickable DeepSeek registration', () => {
-    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', state: 'found' })], new Set())).toEqual([{ name: 'DeepSeek', noAccount: true }])
-    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', instances: [reg('ext_2')] })], new Set(['ext_2']))).toEqual([{ name: 'DeepSeek', noAccount: false }])
+    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', state: 'found' })], new Set())).toEqual([{ name: 'DeepSeek', noAccount: true, agentId: 'deepseek-harness', native: false }])
+    expect(guideAgentsOf([row('deepseek-harness', { name: 'DeepSeek', instances: [reg('ext_2')] })], new Set(['ext_2']))).toEqual([{ name: 'DeepSeek', noAccount: false, agentId: 'deepseek-harness', native: false }])
   })
 })
 
@@ -76,7 +76,7 @@ describe('readGuideAgents', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(calls).toEqual(['state'])
     search.resolve(NONE)
-    expect(await out).toEqual([{ name: 'OpenCode', noAccount: false }])
+    expect(await out).toEqual([{ name: 'OpenCode', noAccount: false, agentId: 'opencode', native: false }])
     expect(calls).toEqual(['state', 'regs', 'list'])
   })
 

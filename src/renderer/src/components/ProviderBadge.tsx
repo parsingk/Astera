@@ -1,6 +1,6 @@
 import { Bot, Puzzle } from 'lucide-react'
 import type { Provider } from '../../../core/types'
-import type { AgentBadgeKind } from '../lib/agentStatusBar'
+import { agentBadgeKindOf, type AgentBadgeKind } from '../lib/agentStatusBar'
 import { PICK_KIND_LABEL } from '../lib/sessionPick'
 import { useDeclaredAgentList } from '../lib/pluginRows'
 
@@ -99,6 +99,15 @@ export function AgentBadge({ kind, agentId }: { kind: AgentBadgeKind; agentId?: 
       </svg>
     </span>
   )
+}
+
+/** An agent's mark by its catalog id, as the agent list's tiles and the empty screen's first-session guide draw it: Claude's
+ *  and Codex's as their accounts show them (`native`), every other one's own mark, a declared agent's from its plugin, a
+ *  bot for one Astera has no mark for. The element itself, not a component around it, so a caller's tree still holds a
+ *  ProviderBadge or an AgentBadge. */
+export function agentMarkOf(agentId: string, native: boolean): React.JSX.Element {
+  if (native) return <ProviderBadge provider={agentId === 'codex' ? 'codex' : 'claude'} />
+  return <AgentBadge kind={agentBadgeKindOf(agentId) ?? 'custom'} agentId={agentId} />
 }
 
 /** A declared agent's badge (provider plugin SDK §11): the one path its plugin declares, in currentColor as the built-in

@@ -11,6 +11,10 @@ import type { CoreApi } from '../../../core/types'
 export interface GuideAgent {
   name: string
   noAccount: boolean
+  /** The row's catalog id, which picks the agent's mark (ProviderBadge.tsx agentMarkOf). */
+  agentId: string
+  /** A native row (Claude, Codex), whose mark is its account badge. */
+  native: boolean
 }
 
 /** Natives in state `accounts` or `no-account` (`noAccount` for the latter); ACP agents with a registration in
@@ -19,11 +23,11 @@ export function guideAgentsOf(rows: readonly AgentRow[], pickable: ReadonlySet<s
   const out: GuideAgent[] = []
   for (const row of rows) {
     if (row.kind === 'native') {
-      if (row.state === 'accounts' || row.state === 'no-account') out.push({ name: screenNameOf(row), noAccount: row.state === 'no-account' })
+      if (row.state === 'accounts' || row.state === 'no-account') out.push({ name: screenNameOf(row), noAccount: row.state === 'no-account', agentId: row.agentId, native: true })
     } else if (row.instances.some((i) => i.kind === 'external' && pickable.has(i.id))) {
-      out.push({ name: screenNameOf(row), noAccount: false })
+      out.push({ name: screenNameOf(row), noAccount: false, agentId: row.agentId, native: false })
     } else if (signsInInSession(row.agentId) && row.instances.length === 0 && row.state === 'found') {
-      out.push({ name: screenNameOf(row), noAccount: true })
+      out.push({ name: screenNameOf(row), noAccount: true, agentId: row.agentId, native: false })
     }
   }
   return out

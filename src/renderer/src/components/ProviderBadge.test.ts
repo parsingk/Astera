@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ProviderBadge, AgentBadge } from './ProviderBadge'
+import { ProviderBadge, AgentBadge, agentMarkOf } from './ProviderBadge'
 import { declaredAgentsOf, setDeclaredAgents } from '../../../core/agents/declared'
 
 describe('ProviderBadge and AgentBadge', () => {
@@ -53,5 +53,18 @@ describe('ProviderBadge and AgentBadge', () => {
   it('OpenCode draws its logo-mark, the outer O evenodd and the inner shade', () => {
     const html = renderToStaticMarkup(React.createElement(AgentBadge, { kind: 'opencode' }))
     for (const s of ['title="OpenCode"', 'viewBox="0 0 16 20"', 'd="M12 4H4V16H12V4ZM16 20H0V0H16V20Z"', 'fill-rule="evenodd"', 'd="M12 16H4V8H12V16Z"']) expect(html).toContain(s)
+  })
+})
+
+// One rule for an agent's mark, read by the agent list's tiles and the empty screen's first-session guide
+describe('agentMarkOf', () => {
+  it('draws Claude and Codex as their accounts show them', () => {
+    expect([agentMarkOf('claude', true).type, agentMarkOf('claude', true).props]).toEqual([ProviderBadge, { provider: 'claude' }])
+    expect([agentMarkOf('codex', true).type, agentMarkOf('codex', true).props]).toEqual([ProviderBadge, { provider: 'codex' }])
+  })
+  it('draws any other agent by its catalog id: its own mark, a plugin’s, or a bot', () => {
+    expect([agentMarkOf('github-copilot-cli', false).type, agentMarkOf('github-copilot-cli', false).props]).toEqual([AgentBadge, { kind: 'copilot', agentId: 'github-copilot-cli' }])
+    expect(agentMarkOf('acme-tools:helper', false).props).toEqual({ kind: 'plugin', agentId: 'acme-tools:helper' })
+    expect(agentMarkOf('custom.ext_1', false).props).toEqual({ kind: 'custom', agentId: 'custom.ext_1' })
   })
 })

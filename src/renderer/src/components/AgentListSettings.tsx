@@ -18,12 +18,11 @@ import {
   type AgentFilter, type RowAction
 } from '../lib/agentListView'
 import { agentInUseText } from '../lib/agentAccounts'
-import { agentBadgeKindOf } from '../lib/agentStatusBar'
 import { arrowStep } from '../lib/arrowStep'
 import { useDeclaredAgentList } from '../lib/pluginRows'
 import { toast } from '../lib/toast'
 import { AgentDetailsDialog } from './AgentDetailsDialog'
-import { AgentBadge, ProviderBadge } from './ProviderBadge'
+import { agentMarkOf } from './ProviderBadge'
 
 type External = Extract<AgentInstance, { kind: 'external' }>
 
@@ -37,8 +36,7 @@ const WIDE_DETAILS: ReadonlySet<MessageKey> = new Set<MessageKey>(['agentList.de
 /** The agent's logo in its line's tile: Claude's and Codex's as their accounts show them, every other one's own mark, a
  *  plugin's from its plugin, a bot for one Astera has no mark for. */
 function markOf(row: AgentRow): React.JSX.Element {
-  if (row.kind === 'native') return <ProviderBadge provider={row.agentId === 'codex' ? 'codex' : 'claude'} />
-  return <AgentBadge kind={agentBadgeKindOf(row.agentId) ?? 'custom'} agentId={row.agentId} />
+  return agentMarkOf(row.agentId, row.kind === 'native')
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
