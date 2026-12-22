@@ -119,12 +119,16 @@ export function CommitBox({
     setMessage(text)
     setDraft(root, text)
   }
+  /** Which tick an amend answer belongs to: one that comes after an untick, a new tick or a commit is not used. */
+  const amendAsk = useRef(0)
   const toggleAmend = (on: boolean): void => {
+    const n = ++amendAsk.current
     setAmend(on)
     setInfo(null)
     if (!on) return
     void amendInfo().then(
       (i) => {
+        if (amendAsk.current !== n) return
         setInfo(i)
         if (i !== null && messageRef.current.trim() === '') write(i.message)
       },
@@ -148,6 +152,7 @@ export function CommitBox({
       return
     }
     write(messageAfterCommit(text, messageRef.current))
+    amendAsk.current++
     setAmend(false)
     setInfo(null)
     if (push && pushAfter !== null && onPush) await onPush(pushAfter)

@@ -202,4 +202,13 @@ describe('CommitBox for the server Git view', () => {
     const run = SOURCE.slice(SOURCE.indexOf('const run = async'), SOURCE.indexOf('const busy ='))
     expect(run).toMatch(/if \(onFailed\) \{\s*onFailed\(answer\)\s*return\s*\}/)
   })
+  // Real check (R2b Part 2): the box was unticked before the last commit's message came, and the message still filled
+  // the box, which then read as an amend that was not going to happen
+  it("an amend answer that comes after the box was unticked, ticked again or a commit was made is not used", () => {
+    const toggle = SOURCE.slice(SOURCE.indexOf('const toggleAmend'), SOURCE.indexOf('const run = async'))
+    expect(toggle).toMatch(/const n = \+\+amendAsk\.current/)
+    expect(toggle).toMatch(/\(i\) => \{\s*if \(amendAsk\.current !== n\) return\s*setInfo\(i\)/)
+    const run = SOURCE.slice(SOURCE.indexOf('const run = async'), SOURCE.indexOf('const busy ='))
+    expect(run).toMatch(/amendAsk\.current\+\+\s*setAmend\(false\)/)
+  })
 })
