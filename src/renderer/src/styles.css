@@ -693,6 +693,10 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .first-session-dot.need { background: var(--warn); }
 .first-session-guide button { height: 26px; padding: 0 10px; font-size: 12px; }
 .first-session-guide + .placeholder.primary { align-self: stretch; margin: 0 0 0 34px; height: 40px; font-size: 14px; border-radius: 8px; }
+/* The empty pane grid takes the free height (.panes is flex: 1), which put the guide and its start button at the bottom
+   edge. The guide shows only with no layout, so then the grid holds nothing and takes no height, and the block's own
+   margin: auto stands it in the middle as the mockup does. Without the guide the empty screen is as it was. */
+.session-view:has(.first-session-guide) > .panes { flex: none; height: 0; }
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
 /* Provider plugin SDK §8: what stands in the way of a confirm (the sessions of a plugin's agents its removal would end), in
