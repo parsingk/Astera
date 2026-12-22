@@ -40,3 +40,23 @@ describe('ServerDiffTab', () => {
     expect(diff).not.toHaveBeenCalled()
   })
 })
+
+// Server Git writes (design Part 2): a diff opened from the Git view names its side, staged or unstaged
+describe('ServerDiffTab by side', () => {
+  it('says the side of a git diff, and nothing for a files-changes id', () => {
+    const side = renderToStaticMarkup(
+      React.createElement(ServerDiffTab, {
+        target: { runtimeId: 'rt', projectId: 'p1', fileId: 'staged:src/a.js' },
+        source: null,
+        visible: true,
+        initial: { ok: true, value: { diff: '@@ -1 +1 @@\n-a\n+b\n', truncated: false, binary: false } }
+      })
+    )
+    expect(side).toContain('serverGit.diff.staged')
+    expect(side).toContain('src/a.js')
+    const plain = renderToStaticMarkup(
+      React.createElement(ServerDiffTab, { target, source: null, visible: true, initial: { ok: true, value: { file: { id: 'f1', path: 'a.ts', status: 'modified' }, diff: '', truncated: false } } })
+    )
+    expect(plain).not.toContain('serverGit.diff')
+  })
+})

@@ -161,6 +161,20 @@ export function parseRemoteDiffTab(rest: string): RemoteDiffTarget | null {
   return p ? { runtimeId: p[0], projectId: p[1], fileId: p[2] } : null
 }
 
+/** A server change's staged or unstaged diff from the Git view (server Git writes, design Part 2), carried in a server diff
+ *  tab's file id: `staged:<path>` or `working:<path>`. A `files-changes` id is base64url and holds no colon, so the two
+ *  never meet. */
+export const remoteGitDiffKey = (side: 'staged' | 'working', path: string): string => `${side}:${path}`
+/** The side and path a git diff key names; null for a `files-changes` id or anything remoteGitDiffKey did not make. */
+export function parseRemoteGitDiffKey(fileId: string): { side: 'staged' | 'working'; path: string } | null {
+  const i = fileId.indexOf(':')
+  if (i < 0) return null
+  const side = fileId.slice(0, i)
+  const path = fileId.slice(i + 1)
+  if ((side !== 'staged' && side !== 'working') || path === '') return null
+  return { side, path }
+}
+
 /** 탭 id가 아닌 문자열은 null — 던지지 않는다. 저장된 옛 상태나 다른 종류의 id를 만나도 화면이 죽지
  *  않아야 한다. Windows 경로의 드라이브 콜론 때문에 쪼개기는 첫 콜론에서만 한다. */
 export function parseTab(tabId: string): TabRef | null {

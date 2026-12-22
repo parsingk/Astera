@@ -20,7 +20,17 @@ const src: ServerSource = {
   rm: never,
   history: never,
   restore: never,
-  watch: never
+  watch: never,
+  gitStatus: never,
+  gitDiff: never,
+  gitAmendInfo: never,
+  gitStage: never,
+  gitUnstage: never,
+  gitDiscard: never,
+  gitCommit: never,
+  gitFetch: never,
+  gitPull: never,
+  gitPush: never
 }
 
 describe('findAsk', () => {

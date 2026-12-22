@@ -150,3 +150,51 @@ describe('serverSource', () => {
     expect(serverLinkOf('rt_shape').down).toBe(false)
   })
 })
+
+// Server Git writes (design Part 2): the Git view's commands, with the project's id; a write whose call fails may have
+// landed, and a refused discard names the file it could not keep
+describe('serverSource git', () => {
+  it('sends the git commands with the project and treats an unanswered write as unknown', async () => {
+    const call = vi.fn(async (_runtimeId: string, _cmd: string, _args: Record<string, unknown>) => ({ status: 200, body: { ok: true } }))
+    const s = serverSource(box(), call)
+    await s.gitStage(['a'])
+    await s.gitUnstage('all')
+    await s.gitDiscard(['b c'])
+    await s.gitCommit({ message: 'm', amend: true })
+    await s.gitFetch()
+    await s.gitPull()
+    await s.gitPush()
+    expect(call.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      ['git-stage', { root: 'p1', paths: ['a'] }],
+      ['git-unstage', { root: 'p1', paths: 'all' }],
+      ['git-discard', { root: 'p1', paths: ['b c'] }],
+      ['git-commit', { root: 'p1', message: 'm', amend: true }],
+      ['git-fetch', { root: 'p1' }],
+      ['git-pull', { root: 'p1' }],
+      ['git-push', { root: 'p1' }],
+    ])
+    const lost = serverSource(
+      box('rt_lost'),
+      vi.fn(async () => {
+        throw new Error('gone')
+      })
+    )
+    expect(await lost.gitCommit({ message: 'm', amend: false })).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OUTCOME_UNKNOWN' } })
+    expect(await lost.gitStatus()).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OFFLINE' } })
+  })
+  it('reads status, a diff by side and amend info, and a body of the wrong shape is BAD_ANSWER', async () => {
+    const call = vi.fn(async (_r: string, cmd: string) => ({ status: 200, body: cmd === 'git-diff' ? { diff: '', truncated: false, binary: false } : cmd === 'git-amend-info' ? { info: null } : { status: { entries: [] } } }))
+    const s = serverSource(box(), call)
+    expect(await s.gitStatus()).toMatchObject({ ok: true })
+    expect(await s.gitDiff('src/a.js', 'staged')).toMatchObject({ ok: true })
+    expect(call).toHaveBeenCalledWith('rt_box', 'git-diff', { root: 'p1', path: 'src/a.js', side: 'staged' })
+    expect(await s.gitAmendInfo()).toEqual({ ok: true, value: { info: null } })
+    const bad = serverSource(box('rt_badgit'), reply(200, { branch: 'main' }))
+    expect(await bad.gitStatus()).toMatchObject({ ok: false, failure: { code: 'BAD_ANSWER' } })
+    expect(await bad.gitStage(['a'])).toMatchObject({ ok: false, failure: { code: 'BAD_ANSWER' } })
+  })
+  it('a refused discard keeps the path it names', async () => {
+    const s = serverSource(box(), reply(413, { error: 'too large', code: 'TOO_LARGE', path: 'big.bin' }))
+    expect(await s.gitDiscard(['big.bin'])).toEqual({ ok: false, failure: { status: 413, code: 'TOO_LARGE', message: 'too large', path: 'big.bin', offline: false } })
+  })
+})

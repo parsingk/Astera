@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteDiffTab, parseRemoteDiffTab } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteDiffTab, parseRemoteDiffTab, remoteGitDiffKey, parseRemoteGitDiffKey } from './tabId'
 import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
@@ -202,5 +202,20 @@ describe('gitBlameTab', () => {
     expect(parseGitBlameTab('/b%3Aworking/a/')).toBeNull()
     expect(parseGitBlameTab('%2Fr/b%3Aworking//')).toBeNull()
     expect(parseGitBlameTab('%2Fr/b%3Aworking/a')).toBeNull()
+  })
+})
+
+// Server Git writes (design Part 2): a server change's staged or unstaged diff rides in the diff tab's file id, a key a
+// files-changes id (base64url, no colon) never is
+describe('remoteGitDiffKey', () => {
+  it('round-trips a side and a path with colons and Korean, and reads a files-changes id as none', () => {
+    for (const side of ['staged', 'working'] as const)
+      for (const path of ['src/a.js', 'a:b/c:d.txt', '한글 파일.txt']) expect(parseRemoteGitDiffKey(remoteGitDiffKey(side, path))).toEqual({ side, path })
+    expect(remoteGitDiffKey('staged', 'src/a.js')).toBe('staged:src/a.js')
+    expect(parseRemoteGitDiffKey('aGVsbG8td29ybGQx')).toBeNull()
+    expect(parseRemoteGitDiffKey('head:src/a.js')).toBeNull()
+    expect(parseRemoteGitDiffKey('staged:')).toBeNull()
+    const tab = remoteDiffTab({ runtimeId: 'rt', projectId: 'p1', fileId: remoteGitDiffKey('working', 'a:b.txt') })
+    expect(parseRemoteDiffTab(tab.slice('rdiff:'.length))?.fileId).toBe('working:a:b.txt')
   })
 })

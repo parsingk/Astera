@@ -428,6 +428,19 @@ describe('remote sessions through the client', () => {
     const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
     expect((await d.command('terminals-list', {})).status).toBe(200)
   })
+  // Server Git writes (design Part 2): a Runtime whose hello lacks remote.git-write is asked for no git command, read or
+  // write: an older one keeps the read-only view files-changes gives
+  it('the server Git commands need remote.git-write', async () => {
+    const all = ['git-status', 'git-diff', 'git-amend-info', 'git-stage', 'git-unstage', 'git-discard', 'git-commit', 'git-fetch', 'git-pull', 'git-push']
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops', 'remote.terminal'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of all) expect(await c.command(cmd, { root: 'p1' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.git-write'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
+    expect((await d.command('git-status', { root: 'p1' })).status).toBe(200)
+  })
   // Server file operations design: the new commands need the capability of the build that serves them
   it('says to update a Runtime without remote.files-ops, remote.files-watch or remote.files-chunk', async () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))

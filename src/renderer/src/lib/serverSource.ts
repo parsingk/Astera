@@ -3,12 +3,15 @@
  *  it, written with `/`. A reply never throws; it reads as a value or a failure, and every one tells the link store
  *  whether the Runtime could be reached. */
 import type { ChangedFile } from '../../../core/git/changedFile'
+import type { GitAmendInfo, GitDiffReply, GitWriteReply } from '../../../core/git/panelTypes'
+import type { ServerGitStatus } from '../../../core/remote/serverGit'
 import type { TextMatch } from '../../../core/files/textMatch'
 import { remoteCall } from './remoteSessions'
 import { isHostOff, noteServerAnswer } from './serverLinks'
 import type { RemoteRoot } from './workspaceRoot'
 
-export type ServerFailure = { status: number; code: string; message: string; current?: string; offline: boolean }
+/** `path`: the file a refusal names (a discard too large to keep a copy of, server Git writes). */
+export type ServerFailure = { status: number; code: string; message: string; current?: string; path?: string; offline: boolean }
 export type ServerAnswer<T> = { ok: true; value: T } | { ok: false; failure: ServerFailure }
 
 export type ServerEntry = { name: string; kind: 'file' | 'dir' | 'link'; size?: number; mtime: string; target?: 'file' | 'dir'; outside?: true }
@@ -43,11 +46,35 @@ export interface ServerSource {
   history(): Promise<ServerAnswer<{ entries: HistoryRow[] }>>
   restore(id: string): Promise<ServerAnswer<{ path: string }>>
   watch(a: WatchAsk): Promise<ServerAnswer<WatchHeard>>
+  // Server Git writes (design Part 2): the Git view's reads and writes, paths relative to the project
+  gitStatus(): Promise<ServerAnswer<{ status: ServerGitStatus }>>
+  gitDiff(path: string, side: 'staged' | 'working'): Promise<ServerAnswer<GitDiffReply>>
+  gitAmendInfo(): Promise<ServerAnswer<{ info: GitAmendInfo | null }>>
+  gitStage(paths: string[] | 'all'): Promise<ServerAnswer<GitWriteReply>>
+  gitUnstage(paths: string[] | 'all'): Promise<ServerAnswer<GitWriteReply>>
+  gitDiscard(paths: string[]): Promise<ServerAnswer<GitWriteReply>>
+  gitCommit(req: { message: string; amend: boolean }): Promise<ServerAnswer<GitWriteReply>>
+  gitFetch(): Promise<ServerAnswer<GitWriteReply>>
+  gitPull(): Promise<ServerAnswer<GitWriteReply>>
+  gitPush(): Promise<ServerAnswer<GitWriteReply>>
 }
 
 /** The commands that change the server's files: a call to one that never answered may have landed, so it is said as
  *  RUNTIME_OUTCOME_UNKNOWN and never as a read the Runtime could not get. */
-const MUTATIONS: ReadonlySet<string> = new Set(['files-write', 'files-mkdir', 'files-rename', 'files-rm', 'files-restore'])
+const MUTATIONS: ReadonlySet<string> = new Set([
+  'files-write',
+  'files-mkdir',
+  'files-rename',
+  'files-rm',
+  'files-restore',
+  'git-stage',
+  'git-unstage',
+  'git-discard',
+  'git-commit',
+  'git-fetch',
+  'git-pull',
+  'git-push'
+])
 
 type Call = (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
 
@@ -60,7 +87,7 @@ function failureOf(status: number, body: unknown): ServerFailure {
   const code = typeof b.code === 'string' ? b.code : ''
   const message = typeof b.error === 'string' ? b.error : ''
   const offline = OFFLINE_CODES.has(code) || (code === '' && (status === 503 || status === 504))
-  return { status, code, message, ...(typeof b.current === 'string' ? { current: b.current } : {}), offline }
+  return { status, code, message, ...(typeof b.current === 'string' ? { current: b.current } : {}), ...(typeof b.path === 'string' ? { path: b.path } : {}), offline }
 }
 
 /** What a screen reads from each answer (review M6): a 2xx body without it is a Runtime answering in a shape this app
@@ -80,7 +107,11 @@ const SHAPES = {
   rm: (b) => typeof b.history === 'object' && b.history !== null,
   history: (b) => Array.isArray(b.entries),
   restore: (b) => isString(b.path),
-  watch: (b) => Array.isArray(b.dirs) && Array.isArray(b.files) && typeof b.timedOut === 'boolean'
+  watch: (b) => Array.isArray(b.dirs) && Array.isArray(b.files) && typeof b.timedOut === 'boolean',
+  gitStatus: (b) => typeof b.status === 'object' && b.status !== null && Array.isArray((b.status as Record<string, unknown>).entries),
+  gitDiff: (b) => isString(b.diff),
+  gitAmendInfo: (b) => 'info' in b,
+  gitWrite: (b) => typeof b.ok === 'boolean'
 } satisfies Record<string, Shape>
 const BAD_ANSWER: ServerFailure = { status: 502, code: 'BAD_ANSWER', message: '', offline: false }
 
@@ -125,6 +156,16 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
     rm: (rel) => ask('files-rm', { path: rel }, SHAPES.rm),
     history: () => ask('files-history', {}, SHAPES.history),
     restore: (id) => ask('files-restore', { id }, SHAPES.restore),
-    watch: (a) => ask('files-watch', { ...a }, SHAPES.watch)
+    watch: (a) => ask('files-watch', { ...a }, SHAPES.watch),
+    gitStatus: () => ask('git-status', {}, SHAPES.gitStatus),
+    gitDiff: (path, side) => ask('git-diff', { path, side }, SHAPES.gitDiff),
+    gitAmendInfo: () => ask('git-amend-info', {}, SHAPES.gitAmendInfo),
+    gitStage: (paths) => ask('git-stage', { paths }, SHAPES.gitWrite),
+    gitUnstage: (paths) => ask('git-unstage', { paths }, SHAPES.gitWrite),
+    gitDiscard: (paths) => ask('git-discard', { paths }, SHAPES.gitWrite),
+    gitCommit: (req) => ask('git-commit', { message: req.message, amend: req.amend }, SHAPES.gitWrite),
+    gitFetch: () => ask('git-fetch', {}, SHAPES.gitWrite),
+    gitPull: () => ask('git-pull', {}, SHAPES.gitWrite),
+    gitPush: () => ask('git-push', {}, SHAPES.gitWrite)
   }
 }

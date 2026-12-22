@@ -113,7 +113,18 @@ const CAPABILITY_OF: Record<string, string> = {
   'terminals-list': 'remote.terminal',
   'terminals-input': 'remote.terminal',
   'terminals-resize': 'remote.terminal',
-  'terminals-close': 'remote.terminal'
+  'terminals-close': 'remote.terminal',
+  // Server Git writes (design Part 2): the reads too, so an older Runtime keeps the files-changes view
+  'git-status': 'remote.git-write',
+  'git-diff': 'remote.git-write',
+  'git-amend-info': 'remote.git-write',
+  'git-stage': 'remote.git-write',
+  'git-unstage': 'remote.git-write',
+  'git-discard': 'remote.git-write',
+  'git-commit': 'remote.git-write',
+  'git-fetch': 'remote.git-write',
+  'git-pull': 'remote.git-write',
+  'git-push': 'remote.git-write'
 }
 
 /** How long a call may take past the link's default (server file operations design): a delete copies a large folder into
