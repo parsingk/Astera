@@ -3,6 +3,8 @@
 // An ended tab stays, with its screen, until it is closed. The servers with a live tab are remembered across a restart,
 // so their tabs come back. Pure: App keeps the list and asks the Runtimes.
 import { SERVER_SHELL_CAPABILITY, type ServerShellRow } from '../../../core/remote/serverShells'
+import type { RemoteSessionRef } from '../../../core/remote/sessions'
+import { remoteSessionKey } from '../../../core/panes/tabId'
 
 /** How a shell ended: its exit (a code, or none), or `gone`, unknown to its server any more (its Astera restarted). */
 export type ShellEnd = { kind: 'exit'; code: number | null } | { kind: 'gone' }
@@ -27,6 +29,27 @@ export const serverShellTabKey = (runtimeId: string, shellId: string): string =>
 export const isServerShellTabKey = (id: string): boolean => id.startsWith(PREFIX)
 
 export const addServerShellTab = (tabs: readonly ServerShellTab[], tab: ServerShellTab): ServerShellTab[] => [...tabs, tab]
+
+const isStr = (v: unknown): v is string => typeof v === 'string'
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+
+/** A `terminals-open` answer's body, or null for one in a shape this app does not know. */
+export function openedShellOf(body: unknown): { id: string; ptyId: string; projectId: string; title: string } | null {
+  if (!isObj(body) || !isStr(body.id) || !isStr(body.ptyId) || !isStr(body.projectId) || !isStr(body.title)) return null
+  return { id: body.id, ptyId: body.ptyId, projectId: body.projectId, title: body.title }
+}
+
+/** A `terminals-list` answer's rows, or null for a body in a shape this app does not know. */
+export function shellRowsOf(body: unknown): ServerShellRow[] | null {
+  if (!isObj(body) || !Array.isArray(body.shells)) return null
+  const rows: ServerShellRow[] = []
+  for (const r of body.shells as unknown[]) {
+    if (!isObj(r) || !isStr(r.id) || !isStr(r.ptyId) || !isStr(r.projectId) || !isStr(r.title) || typeof r.alive !== 'boolean') return null
+    if (r.exitCode !== null && typeof r.exitCode !== 'number') return null
+    rows.push({ id: r.id, ptyId: r.ptyId, projectId: r.projectId, title: r.title, alive: r.alive, exitCode: r.exitCode })
+  }
+  return rows
+}
 
 const endOf = (r: ServerShellRow): ShellEnd | null => (r.alive ? null : { kind: 'exit', code: r.exitCode })
 
@@ -65,6 +88,19 @@ export function serverShellLabel(tabs: readonly ServerShellTab[], tab: ServerShe
   const n = same.findIndex((t) => t.key === tab.key) + 1
   return n <= 1 ? tab.title : `${tab.title} ${n}`
 }
+
+/** The tab as the remote terminal view takes it: the shell's pty on its server's stream, under a key of its own. */
+export const serverShellSession = (tab: ServerShellTab): RemoteSessionRef => ({
+  runtimeId: tab.runtimeId,
+  sessionId: tab.shellId,
+  key: remoteSessionKey(tab.runtimeId, tab.shellId),
+  kind: 'terminal',
+  title: tab.title,
+  accountId: null,
+  cwd: null,
+  alive: tab.ended === null,
+  ptyId: tab.ptyId
+})
 
 /** Where the servers with a live tab are kept between runs. */
 export const REMEMBERED_SERVERS_KEY = 'cm.serverTerminalRuntimes'

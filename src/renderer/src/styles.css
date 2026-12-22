@@ -3971,6 +3971,21 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .bottom-tab-close:hover { opacity: 1; }
 .bottom-tab-new { background: transparent; border: 0; color: var(--text-dim); padding: 2px 6px; font-size: 12px; cursor: pointer; }
 .bottom-tab-new:hover { color: var(--text); }
+/* A terminal on a paired server (server terminal design 1.3): a dot for its state, its server as a chip, and a word once
+   it ended. The + menu with a server project in view drops from the button, over the panel. */
+.server-shell-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.server-shell-dot.is-down { background: var(--warn); }
+.server-shell-dot.is-ended { background: var(--text-faint); }
+.server-shell-chip { padding: 0 6px; border-radius: 999px; background: var(--elevated); color: var(--text-dim); font-size: 10.5px; }
+.server-shell-ended { color: var(--text-faint); }
+.server-shell-host { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.new-terminal-menu-anchor { display: inline-flex; }
+.new-terminal-menu { position: fixed; z-index: 210; display: flex; flex-direction: column; gap: 2px; min-width: 240px; padding: 3px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); font-size: 12px; }
+.new-terminal-menu[hidden] { display: none; }
+.new-terminal-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.new-terminal-menu button:hover:not(:disabled), .new-terminal-menu button:focus-visible { background: var(--elevated); outline: none; }
+.new-terminal-menu button:disabled { color: var(--text-faint); cursor: default; }
+.new-terminal-menu-sub { color: var(--text-faint); font-size: 11px; }
 /* The bodies are stacked and only the active one is visible — the inactive ones stay mounted so xterm state is preserved */
 .bottom-bodies { flex: 1; min-height: 0; display: flex; }
 .bottom-body { flex: 1; min-width: 0; min-height: 0; }

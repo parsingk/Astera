@@ -12,7 +12,7 @@ import { NOTE_RESERVE_PX, PaneSize, showOwn, showPty, wantedOf } from '../lib/te
 import { pinCursorBlinkOff } from '../lib/cursorBlink'
 import * as sessionBus from '../lib/sessionBus'
 import { useI18n } from '../i18n/I18nProvider'
-import { pingServer, reconnectingKey, useServerLink } from '../lib/serverLinks'
+import { noteServerAnswer, pingServer, reconnectingKey, useServerLink } from '../lib/serverLinks'
 import { useTerminalFont } from '../lib/terminalFont'
 import { useTheme } from '../lib/theme'
 import { copyTextFor } from '../../../core/terminal/copy'
@@ -75,6 +75,17 @@ export function RemoteTerminalView({
   const { key, runtimeId, sessionId, ptyId } = session
   // Whether the server's Astera is off, for the reconnecting note (R3 re-check)
   const serverLink = useServerLink(runtimeId)
+  /** A server shell's stream is its server's link (server terminal design 1.3): its drop marks the link down, and its
+   *  return from a drop marks it up, so the tab's dot, a close held meanwhile and a failed restore follow it. A session
+   *  tab tells nobody, as before. */
+  const wasReconnecting = useRef(false)
+  useEffect(() => {
+    if (shellRef.current === undefined) return
+    const now = banner?.kind === 'reconnecting'
+    if (now && !wasReconnecting.current) noteServerAnswer(runtimeId, true)
+    if (!now && wasReconnecting.current) noteServerAnswer(runtimeId, false)
+    wasReconnecting.current = now
+  }, [banner?.kind, runtimeId])
 
   useEffect(() => {
     if (!ptyId) {

@@ -45,6 +45,8 @@ describe('shownBottomTab', () => {
 
   it('keeps a shell tab shown without a project', () => {
     expect(shownBottomTab({ ...home, wanted: 'kubeshell:1', terminalIds: ['t1'] })).toBe('kubeshell:1')
+    // A server terminal tab belongs to no local project either (server terminal design 1.3)
+    expect(shownBottomTab({ ...home, wanted: 'servershell:r1:sh_1', terminalIds: ['t1'] })).toBe('servershell:r1:sh_1')
   })
 
   it('at home, shows the terminal asked for, and for Run the first terminal', () => {
@@ -65,7 +67,7 @@ describe('shownBottomTab', () => {
 // terminal.
 describe('tabAfterProjectChange', () => {
   it('keeps the tabs that belong to no project', () => {
-    for (const id of ['run', 'kube', 'git', 'problems', 'tests', 'kubelog:1', 'kubeshell:1']) expect(tabAfterProjectChange(id, [])).toBe(id)
+    for (const id of ['run', 'kube', 'git', 'problems', 'tests', 'kubelog:1', 'kubeshell:1', 'servershell:r1:sh_1']) expect(tabAfterProjectChange(id, [])).toBe(id)
   })
 
   it('keeps a terminal of the new project and drops one of the old', () => {

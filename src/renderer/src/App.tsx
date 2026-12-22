@@ -318,6 +318,9 @@ import { ClusterView } from './components/kube/cluster/ClusterView'
 import { ClusterDetail } from './components/kube/cluster/ClusterDetail'
 import { KubeLogView } from './components/kube/logs/KubeLogView'
 import { KubeShellView } from './components/kube/shell/KubeShellView'
+import { RemoteTerminalView } from './components/RemoteTerminalView'
+import { useServerShells, type ShellPlace } from './hooks/useServerShells'
+import { serverShellSession, serverTerminalOff } from './lib/serverShellTabs'
 import { useClusterView } from './hooks/useClusterView'
 import type { ManifestMatch, ObjectRef } from '../../core/kube/cluster/types'
 import type { GitBlameTarget, GitDiffTarget } from '../../core/git/panelTypes'
@@ -4320,6 +4323,24 @@ export default function App(): React.JSX.Element {
    *  down the Runtime is asked every 10 s, so "다시 연결하는 중" is what happens: a link comes back only by an answer. */
   const workspaceServerLink = useServerLink(workspaceServerRoot?.runtimeId ?? null)
   const workspaceServerDown = workspaceServerRoot !== null && workspaceServerLink.down
+  /** Terminals on paired servers, in the bottom panel after the Kubernetes shells (server terminal design 1.3). */
+  const serverShells = useServerShells({
+    paired: pairedRuntimes,
+    pairedRead: pairedReadIds !== null,
+    t: (key, params) => t(key as Parameters<typeof t>[0], params),
+    onShow: (key) => {
+      setBottomTab(key)
+      setRunPanelOpen(true)
+    },
+    onClosed: (key) => setBottomTab((cur) => (cur === key ? 'run' : cur))
+  })
+  /** Why a terminal cannot open on the workspace server, said, or null when it can. */
+  const workspaceShellOff = ((): string | null => {
+    if (workspaceServerRoot === null) return null
+    const off = serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId), workspaceServerDown)
+    return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
+  })()
+  const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
   /** The server whose Astera the banner is turning on (R3 gap 2), one at a time. */
   const [turningOnServer, setTurningOnServer] = useState<string | null>(null)
   /** "켜기": the server's Astera turned on over its SSH route, then what it answered noted for every screen on it. Only
@@ -7241,7 +7262,7 @@ export default function App(): React.JSX.Element {
     const remaining = runs.filter((r) => r.runId !== runId)
     setRuns(remaining)
     if (selectedRunId === runId) setSelectedRunId(pickRunToShow(remaining))
-    if (remaining.length === 0 && terminals.length === 0 && logTabs.length === 0 && shellTabs.length === 0) setRunPanelOpen(false)
+    if (remaining.length === 0 && terminals.length === 0 && logTabs.length === 0 && shellTabs.length === 0 && serverShells.tabs.length === 0) setRunPanelOpen(false)
   }
   /** Opens the two-pane manager, snapshotting the current project the way managerFor's own comment
    *  explains. Shared by the toolbar's ⋮ item and the configuration menu's "Edit '<name>'…" row — the
@@ -7352,6 +7373,21 @@ export default function App(): React.JSX.Element {
 
   // The rail terminal button: opens the panel, creates a terminal if this project has none, and otherwise just focuses
   const openTerminal = async (): Promise<void> => {
+    // A server project in view (server terminal design 1.3): its live server terminal is shown, else one is opened there;
+    // where none can open (a read-only pairing, a link that is down, an older server) a local one opens, as it always has
+    if (workspaceServerRoot !== null) {
+      const root = workspaceServerRoot
+      const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
+      if (live !== undefined) {
+        setBottomTab(live.key)
+        setRunPanelOpen(true)
+        return
+      }
+      if (workspaceShellOff === null) {
+        await serverShells.open(workspaceShellPlace(root))
+        return
+      }
+    }
     // bottomRoot — 프로젝트가 없으면 홈에서 연다
     if (!bottomRoot) return
     const root = bottomRoot
@@ -8527,6 +8563,20 @@ export default function App(): React.JSX.Element {
                     onCloseShellTab={closeShell}
                     shellHost={shellHostOf}
                     onShellAction={(id, what) => setShellTabs((prev) => bumpShellTab(prev, id, what))}
+                    serverShellTabs={serverShells.tabs}
+                    serverShellHost={serverShells.hostOf}
+                    onCloseServerShellTab={serverShells.close}
+                    newTerminalMenu={
+                      workspaceServerRoot === null
+                        ? null
+                        : {
+                            serverLabel: t('serverTerminal.menu.server', { server: workspaceServerRoot.runtimeName }),
+                            serverSub: t('serverTerminal.menu.serverSub', { project: workspaceServerRoot.projectName }),
+                            off: workspaceShellOff,
+                            onServer: () => void serverShells.open(workspaceShellPlace(workspaceServerRoot)),
+                            onLocal: () => void newTerminal()
+                          }
+                    }
                   />
                 )}
                 {/* The logs views live here, outside the panel's mount: collapsing the panel unmounts it, and a view's
@@ -8594,6 +8644,23 @@ export default function App(): React.JSX.Element {
                     />,
                     shellHostOf(tab.id),
                     tab.id
+                  )
+                )}
+                {/* The server terminals live here for the same reason: each shell's stream lasts as long as its tab, and
+                    the shell itself runs on its server until the tab is closed. */}
+                {serverShells.tabs.map((tab) =>
+                  createPortal(
+                    <RemoteTerminalView
+                      session={serverShellSession(tab)}
+                      readOnly={false}
+                      active={runPanelOpen && bottomTabShown === tab.key}
+                      shell={{
+                        onEnded: (end) => serverShells.end(tab.key, end),
+                        onReopen: () => void serverShells.open({ runtimeId: tab.runtimeId, serverName: tab.serverName, projectId: tab.projectId }, tab.key)
+                      }}
+                    />,
+                    serverShells.hostOf(tab.key),
+                    tab.key
                   )
                 )}
               </div>

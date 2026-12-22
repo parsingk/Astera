@@ -25,6 +25,13 @@ describe('RemoteTerminalView for a server shell', () => {
     expect(src).toContain("if (accepts()) input.push('\\x1b\\r')")
     expect(src).toContain('if (text && accepts()) term.paste(text)')
   })
+  // A shell's stream is the server's link: its drop and its return are the link store's, so the tab's dot, a close held
+  // while it was down, and a restore that failed all follow it (server terminal design 1.3)
+  it("tells the link store when a shell's stream drops and comes back", () => {
+    expect(src).toContain('noteServerAnswer(runtimeId, true)')
+    expect(src).toContain('noteServerAnswer(runtimeId, false)')
+    expect(src).toMatch(/if \(shellRef\.current === undefined\) return[\s\S]{0,300}noteServerAnswer/)
+  })
   it('tells the tab how its shell ended', () => {
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'gone' })")
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'exit', code: e.code })")

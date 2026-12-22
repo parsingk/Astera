@@ -5,13 +5,16 @@ import {
   closeServerShellTab,
   endServerShellTab,
   isServerShellTabKey,
+  openedShellOf,
   readRememberedServers,
   rememberedServers,
   restoreServerShellTabs,
   serverShellLabel,
+  serverShellSession,
   serverShellTabKey,
   serverTerminalOff,
   serversToRestore,
+  shellRowsOf,
   type ServerShellTab
 } from './serverShellTabs'
 import type { ServerShellRow } from '../../../core/remote/serverShells'
@@ -111,6 +114,22 @@ describe('server shell tabs', () => {
     expect(serverTerminalOff({ permission: 'full-control' }, false)).toBe('update')
     expect(serverTerminalOff({ permission: 'full-control', capabilities: caps }, false)).toBeNull()
     expect(serverTerminalOff(undefined, false)).toBe('update')
+  })
+
+  it('reads an opened shell and a list from the Runtime, or nothing', () => {
+    expect(openedShellOf({ id: 'sh_1', ptyId: 'shell-1', projectId: 'p1', title: 'repo' })).toEqual({ id: 'sh_1', ptyId: 'shell-1', projectId: 'p1', title: 'repo' })
+    expect(openedShellOf({ id: 'sh_1', ptyId: 'shell-1', projectId: 'p1' })).toBeNull()
+    expect(openedShellOf(null)).toBeNull()
+    const good = row('sh_1', { alive: false, exitCode: 0 })
+    expect(shellRowsOf({ shells: [good, row('sh_2')] })).toEqual([good, row('sh_2')])
+    expect(shellRowsOf({ shells: [{ ...good, exitCode: 'x' }] })).toBeNull()
+    expect(shellRowsOf({ shells: 'no' })).toBeNull()
+    expect(shellRowsOf(undefined)).toBeNull()
+  })
+
+  it("is drawn as a terminal on the server's stream, keyed apart from its sessions", () => {
+    expect(serverShellSession(tab('sh_1'))).toEqual({ runtimeId: 'r1', sessionId: 'sh_1', key: 'r1:sh_1', kind: 'terminal', title: 'repo', accountId: null, cwd: null, alive: true, ptyId: 'pty-sh_1' })
+    expect(serverShellSession(tab('sh_1', { ended: { kind: 'gone' } })).alive).toBe(false)
   })
 
   it('holds closes per server until taken', () => {

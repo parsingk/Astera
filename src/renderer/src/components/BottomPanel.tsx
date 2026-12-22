@@ -16,6 +16,8 @@ import { kubeCommandText, kubeFailureCount } from './kube/kubeLogView'
 import type { KubeLogEntry } from '../hooks/useKubeOps'
 import { logTabShowsContainer, type KubeLogTab } from '../lib/kubeLogTabs'
 import { shellTabShowsContainer, type KubeShellTab } from '../lib/kubeShellTabs'
+import { serverShellLabel, type ServerShellTab } from '../lib/serverShellTabs'
+import { useServerLink } from '../lib/serverLinks'
 import { ChevronDown, Delete, Plus, Search, X } from 'lucide-react'
 import { AgentBadge } from './ProviderBadge'
 import { isTerminalPreset } from '../../../core/agents/detect'
@@ -80,7 +82,11 @@ export function BottomPanel({
   shellTabs,
   onCloseShellTab,
   shellHost,
-  onShellAction
+  onShellAction,
+  serverShellTabs = [],
+  serverShellHost,
+  onCloseServerShellTab,
+  newTerminalMenu = null
 }: {
   /** Whether to draw the Run tab. false when no project is set (the panel opened from home) — run
    *  configurations are per project, there is nothing to run at home, and an empty Run tab looks broken.
@@ -167,8 +173,43 @@ export function BottomPanel({
   onCloseShellTab: (id: string) => void
   shellHost: (id: string) => HTMLElement
   onShellAction: (id: string, what: 'clear' | 'find') => void
+  /** Terminals on paired servers (server terminal design 1.3), after the Kubernetes shells, kept the same way: App holds
+   *  each one's view in the element `serverShellHost` gives. */
+  serverShellTabs?: ServerShellTab[]
+  serverShellHost?: (key: string) => HTMLElement
+  onCloseServerShellTab?: (key: string) => void
+  /** With a server project in view, + opens this menu: the server first (disabled with `off`, why it cannot open), then
+   *  this computer. Null: + opens a local terminal at once, as it always has. */
+  newTerminalMenu?: NewTerminalMenu | null
 }): React.JSX.Element {
   const { t } = useI18n()
+  /** Where the + menu is open, under the button: fixed, as the tab list scrolls sideways and would clip it. */
+  const [menuAt, setMenuAt] = useState<{ left: number; top: number } | null>(null)
+  const menuOpen = menuAt !== null
+  const setMenuOpen = (open: boolean): void => {
+    const r = open ? menuRef.current?.getBoundingClientRect() : undefined
+    setMenuAt(r === undefined ? null : { left: r.left, top: r.bottom + 4 })
+  }
+  const menuRef = useRef<HTMLSpanElement>(null)
+  // The menu closes on a click outside it or Escape
+  useEffect(() => {
+    if (!menuOpen) return
+    const away = (e: MouseEvent): void => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+    }
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [menuOpen])
+  useEffect(() => {
+    if (newTerminalMenu === null) setMenuOpen(false)
+  }, [newTerminalMenu === null])
   // Clear means emptying a body's xterm — bump a per-body counter (a runId or a terminal id) and let the
   // body clear itself. Scroll-to-end works the same way for runs.
   const [clearNonces, setClearNonces] = useState<Record<string, number>>({})
@@ -400,14 +441,81 @@ export function BottomPanel({
               </button>
             </span>
           ))}
-          <button
-            className="bottom-tab-new"
-            aria-label={t('terminal.tab.new')}
-            title={t('terminal.tab.new')}
-            onClick={onNewTerminal}
-          >
-            <Plus size={13} />
-          </button>
+          {serverShellTabs.map((tab) => (
+            <span
+              key={tab.key}
+              role="tab"
+              data-tab-id={tab.key}
+              aria-selected={activeTab === tab.key}
+              tabIndex={0}
+              className={'bottom-tab server-shell-tab' + (activeTab === tab.key ? ' on' : '') + (tab.ended !== null ? ' ended' : '')}
+              onClick={() => onSelectTab(tab.key)}
+              onKeyDown={tabKeyDown(tab.key)}
+            >
+              <ServerShellDot runtimeId={tab.runtimeId} ended={tab.ended !== null} />
+              {serverShellLabel(serverShellTabs, tab)}
+              <span className="server-shell-chip">{tab.serverName}</span>
+              {tab.ended !== null && <span className="server-shell-ended">· {t('serverTerminal.tab.ended')}</span>}
+              <button
+                className="bottom-tab-close"
+                aria-label={t('terminal.tab.close')}
+                title={t('terminal.tab.close')}
+                onClick={(e) => {
+                  e.stopPropagation() // keeps close from also selecting the tab it closes
+                  onCloseServerShellTab?.(tab.key)
+                }}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+          {newTerminalMenu === null ? (
+            <button
+              className="bottom-tab-new"
+              aria-label={t('terminal.tab.new')}
+              title={t('terminal.tab.new')}
+              onClick={onNewTerminal}
+            >
+              <Plus size={13} />
+            </button>
+          ) : (
+            <span className="new-terminal-menu-anchor" ref={menuRef}>
+              <button
+                className="bottom-tab-new"
+                aria-label={t('terminal.tab.new')}
+                title={t('terminal.tab.new')}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
+                <Plus size={13} />
+              </button>
+              <span className="new-terminal-menu" role="menu" hidden={!menuOpen} style={menuAt ?? undefined}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={newTerminalMenu.off !== null}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    newTerminalMenu.onServer()
+                  }}
+                >
+                  {newTerminalMenu.serverLabel}
+                  <span className="new-terminal-menu-sub">{newTerminalMenu.off ?? newTerminalMenu.serverSub}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    newTerminalMenu.onLocal()
+                  }}
+                >
+                  {t('serverTerminal.menu.local')}
+                </button>
+              </span>
+            </span>
+          )}
         </span>
         <span className="run-panel-actions">
           {/* On the Run tab, stop and clear live in the rail beside the console; the header keeps them
@@ -527,6 +635,8 @@ export function BottomPanel({
         {shellTabs.map((tab) => (
           <HostedBody key={tab.id} host={shellHost(tab.id)} shown={activeTab === tab.id} />
         ))}
+        {serverShellHost !== undefined &&
+          serverShellTabs.map((tab) => <HostedBody key={tab.key} host={serverShellHost(tab.key)} shown={activeTab === tab.key} />)}
         {terminals.map((term) => (
           <div
             key={term.id}
@@ -561,6 +671,21 @@ export function holdHost(body: Node | null, host: Node): void {
 /** A logs, shell or Git tab's body. The view is not mounted here: App keeps it in `host`, so the panel's own mount and
  *  unmount (a collapse) leave its kubectl or shell and lines alone, and the body only holds that element while it is
  *  drawn. */
+/** The + menu while a server project is in view (server terminal design 1.3). */
+export interface NewTerminalMenu {
+  serverLabel: string
+  serverSub: string
+  off: string | null
+  onServer: () => void
+  onLocal: () => void
+}
+
+/** A server terminal tab's state: grey once ended, amber while its server cannot be reached, green otherwise. */
+function ServerShellDot({ runtimeId, ended }: { runtimeId: string; ended: boolean }): React.JSX.Element {
+  const link = useServerLink(runtimeId)
+  return <span className={'server-shell-dot ' + (ended ? 'is-ended' : link.down ? 'is-down' : 'is-live')} aria-hidden="true" />
+}
+
 function HostedBody({ host, shown, className }: { host: HTMLElement; shown: boolean; className?: string }): React.JSX.Element {
   const hold = useCallback((el: HTMLDivElement | null) => holdHost(el, host), [host])
   return <div ref={hold} className={className ? `bottom-body ${className}` : 'bottom-body'} style={{ display: shown ? 'flex' : 'none' }} />
