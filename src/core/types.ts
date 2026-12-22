@@ -638,6 +638,9 @@ export interface JobConvergence {
 /** One Task row of the Jobs sidebar. A projection of the orchestration Task, folded in main —
  *  OrchState itself never crosses the bridge (it carries messages, deliveries and dispatch records
  *  the view has no use for, and it would make the renderer re-derive what main already computed). */
+/** What a worker waiting on a person waits for (R3 gap 1). */
+export type NeedsPersonKind = 'permission' | 'question' | 'input'
+
 export interface JobTask {
   id: string
   title: string
@@ -700,6 +703,10 @@ export interface JobTask {
    *  `resetsAt` 이 없는 대기도 있다 — `'waiting'` 이어도 provider 가 시각을 주지 않는 경우가 있다.
    *  화면은 시각 없이 "기다리는 중" 만 그린다. */
   waiting?: { accountId: string; reason: 'waiting' | 'switching'; resetsAt?: string }
+  /** Its open attempt's worker waits on a person (R3 gap 1): a permission prompt, a question, or a turn that ended with
+   *  the agent at its prompt. Injected by whoever folds the snapshot (the Host from `sessionTurn`, main from the attention
+   *  verdict), never stored. Not `waiting`: that one is the usage-limit wait above. */
+  needsPerson?: { kind: NeedsPersonKind }
   /** **지금 도는 Dispatch** 가 몇 번 이어졌는가 — 그 Dispatch 의 **닫힌** 이력 항목의 수다. 0 이면
    *  이 칸이 없다. Task 전체의 합이 아니다: 재시도는 새 Dispatch 를 열므로 이 숫자가 0 으로
    *  돌아가고, 그때도 앞선 Dispatch 의 정지·재개는 상세 창의 타임라인에 그대로 남는다

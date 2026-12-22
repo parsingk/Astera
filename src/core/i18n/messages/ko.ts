@@ -3691,6 +3691,9 @@ export const ko = {
   // 화면에서 만든 Run 에는 그 글을 읽는 코디네이터가 아예 없다. 코디네이터가 있는 Run 에서는
   // 여전히 질문으로 읽히므로 잃는 것이 없다(가이드: a decision block for deciding the task DAG)
   'jobs.permissionAsk.meta': '{agent} 권한 요청을 기다림',
+  'jobs.needsPerson.permission': '권한을 묻는 중',
+  'jobs.needsPerson.question': '질문하는 중',
+  'jobs.needsPerson.input': '답을 기다리는 중',
   'jobs.permissionAsk.title': '권한 요청',
   'jobs.permissionAsk.who': '{agent} 에이전트가 {task} 작업 중에 허락을 기다립니다. 고른 답이 에이전트에게 그대로 갑니다.',
   'jobs.permissionAsk.failed': '답을 보내지 못했습니다',

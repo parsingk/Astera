@@ -1365,3 +1365,45 @@ describe('snapshotFor: an external agent working a Task (Phase 5 A1)', () => {
     expect('permissionAsk' in answered).toBe(false)
   })
 })
+
+// R3 gap 1 (2026-12-22 design): a worker that waits on a person is a fact the Host or main injects, never a stored one
+describe('snapshotFor — a worker waiting on a person', () => {
+  const fold = (s: OrchState, known: (id: string) => boolean, needs: (id: string) => 'permission' | 'question' | 'input' | null): JobTask[] =>
+    snapshotFor(s, absPath('p'), known, noWorktrees, noFires, allExist, Date.now(), () => [], needs).runs[0].tasks
+
+  it('marks an open attempt whose session waits on a person', () => {
+    const s: OrchState = {
+      ...withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'dispatched')]),
+      dispatches: [dispatch('d1', 't1', 's1', '2026-08-18T01:00:00.000Z')]
+    }
+    expect(fold(s, anySession, (id) => (id === 's1' ? 'question' : null))[0].needsPerson).toEqual({ kind: 'question' })
+  })
+
+  it('does not mark an ended attempt, a reported Task or an unknown session', () => {
+    const s: OrchState = {
+      ...withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'dispatched'), task('t2', 'r1', 'dispatched'), task('t3', 'r1', 'dispatched')]),
+      dispatches: [
+        { ...dispatch('d1', 't1', 's1', '2026-08-18T01:00:00.000Z'), endedAt: '2026-08-18T02:00:00.000Z' },
+        { ...dispatch('d2', 't2', 's2', '2026-08-18T01:00:00.000Z'), outcome: 'succeeded' },
+        dispatch('d3', 't3', 's3', '2026-08-18T01:00:00.000Z')
+      ]
+    }
+    const tasks = fold(s, (id) => id !== 's3', () => 'permission')
+    expect(tasks.map((t) => t.needsPerson)).toEqual([undefined, undefined, undefined])
+  })
+
+  it('leaves the usage-limit waiting field alone', () => {
+    const s: OrchState = {
+      ...withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'dispatched')]),
+      dispatches: [
+        {
+          ...dispatch('d1', 't1', 's1', '2026-08-18T01:00:00.000Z'),
+          resumes: [{ stoppedAt: '2026-08-18T02:00:00.000Z', reason: 'waiting', resetsAt: '2026-08-19T00:00:00.000Z', fromAccountId: 'acc-1' }]
+        }
+      ]
+    }
+    const t = fold(s, anySession, () => 'input')[0]
+    expect(t.waiting).toEqual({ accountId: 'acc-1', reason: 'waiting', resetsAt: '2026-08-19T00:00:00.000Z' })
+    expect(t.needsPerson).toEqual({ kind: 'input' })
+  })
+})

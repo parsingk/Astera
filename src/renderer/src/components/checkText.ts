@@ -83,6 +83,8 @@ export const eventTitleOf = (
 /** nodeMetaOf 의 판정을 문장으로. 우선순위는 그쪽에 있다 — 여기는 kind 마다 문구 하나다. undefined 면 줄을 그리지 않는다 */
 export function nodeMetaText(m: NodeMeta, t: Translate): string | undefined {
   switch (m.kind) {
+    case 'needs-person':
+      return t(`jobs.needsPerson.${m.ask}`)
     case 'gate':
       return m.question
     case 'stopped':
