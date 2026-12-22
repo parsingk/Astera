@@ -2742,6 +2742,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .lh-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; transition: background var(--ease), box-shadow var(--ease); }
 .lh-row:hover { background: var(--elevated); }
 .lh-row.selected { background: var(--line-soft); box-shadow: inset var(--marker-w) 0 0 var(--accent); }
+.lh-row:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.lh-row.selected:focus-visible { box-shadow: inset var(--marker-w) 0 0 var(--accent), 0 0 0 2px var(--ring); }
 .lh-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lh-name { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lh-path { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

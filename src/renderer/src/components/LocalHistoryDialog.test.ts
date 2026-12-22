@@ -23,4 +23,24 @@ describe('LocalHistoryDialog', () => {
     expect(html).toMatch(/<button[^>]*class="primary"[^>]*disabled=""/)
     expect(html).toContain('title="workspace.server.history.readOnly"')
   })
+  // Real check (R2b Part 2): restore waits for a row to be chosen, and the rows took only a click, so the keyboard and
+  // a screen reader could never reach restore
+  it('offers its rows as a list of options the keyboard can reach', async () => {
+    vi.stubGlobal('window', { api: { platform: 'linux' } })
+    const { LocalHistoryDialog } = await import('./LocalHistoryDialog')
+    const entries = [{ id: 'h1', originalPath: '/srv/repo/a.ts', deletedAt: 1, size: 3, isDir: false }]
+    const source = { list: async () => entries, restore: async () => '/srv/repo/a.ts', canRestore: true }
+    const html = renderToStaticMarkup(
+      React.createElement(LocalHistoryDialog, { projectPath: '/srv/repo', source, title: 'History', onRestored: () => {}, onClose: () => {}, initial: entries })
+    )
+    expect(html).toMatch(/<ul class="lh-list" role="listbox" aria-label="History">/)
+    expect(html).toMatch(/<li class="lh-row" role="option" aria-selected="false" tabindex="0">/)
+  })
+  it('chooses a row with Enter or Space', async () => {
+    const { rowKeyChooses } = await import('./LocalHistoryDialog')
+    expect(rowKeyChooses('Enter')).toBe(true)
+    expect(rowKeyChooses(' ')).toBe(true)
+    expect(rowKeyChooses('a')).toBe(false)
+  })
 })
+

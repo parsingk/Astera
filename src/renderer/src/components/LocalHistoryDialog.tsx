@@ -43,6 +43,11 @@ function baseName(p: string): string {
  *  or a server project's history. `canRestore` false (a read-only pairing) shows the list with restore disabled. */
 export type HistorySource = { list(): Promise<LocalHistoryEntry[]>; restore(id: string): Promise<string>; canRestore: boolean }
 
+/** A row is chosen by Enter or Space as well as a click, so the keyboard reaches restore. */
+export function rowKeyChooses(key: string): boolean {
+  return key === 'Enter' || key === ' '
+}
+
 export function LocalHistoryDialog({
   projectPath,
   source,
@@ -133,7 +138,7 @@ export function LocalHistoryDialog({
         ) : entries.length === 0 ? (
           <p className="empty">{t('localHistory.empty')}</p>
         ) : (
-          <ul className="lh-list">
+          <ul className="lh-list" role="listbox" aria-label={title ?? 'Local History'}>
             {entries.map((entry) => {
               const name = baseName(entry.originalPath) + (entry.isDir ? '/' : '')
               const relPath = entry.originalPath.slice(projectPath.length).replace(/^[\\/]/, '')
@@ -141,7 +146,15 @@ export function LocalHistoryDialog({
                 <li
                   key={entry.id}
                   className={`lh-row${selectedId === entry.id ? ' selected' : ''}`}
+                  role="option"
+                  aria-selected={selectedId === entry.id}
+                  tabIndex={0}
                   onClick={() => setSelectedId(entry.id)}
+                  onKeyDown={(e) => {
+                    if (!rowKeyChooses(e.key)) return
+                    e.preventDefault()
+                    setSelectedId(entry.id)
+                  }}
                 >
                   <div className="lh-main">
                     <span className="lh-name">{name}</span>
