@@ -3,10 +3,10 @@
 // every network call here runs with GIT_TERMINAL_PROMPT=0, and ssh in batch mode unless the person set an ssh command of
 // their own. A fetch can be cancelled; pull and push are writes and run to the end. Remote names reach here checked
 // against `git remote` (a new one, and ref names, against badRefName; a URL in ipc.ts). None throws.
-import { git, GIT_WRITE_TIMEOUT_MS } from '../../core/worktrees/git'
-import { QUOTEPATH_OFF } from '../../core/git/changes'
-import { pushFailure } from '../../core/git/writeReply'
-import type { GitPullRequest, GitPushRequest, GitRemoteAdd, GitRemoteRef, GitWriteReply } from '../../core/git/panelTypes'
+import { git, GIT_WRITE_TIMEOUT_MS } from '../worktrees/git'
+import { QUOTEPATH_OFF } from './changes'
+import { pushFailure } from './writeReply'
+import type { GitPullRequest, GitPushRequest, GitRemoteAdd, GitRemoteRef, GitWriteReply } from './panelTypes'
 import { startStopping, thrown, write, type Run } from './writes'
 
 const OK: GitWriteReply = { ok: true }
@@ -92,8 +92,9 @@ export async function pull(root: string, req: GitPullRequest, run: Run = git): P
   }
 }
 
-/** Each local branch's upstream, as `for-each-ref` reads it: its remote's name and the branch there, empty when none. */
-async function upstreams(root: string, run: Run): Promise<Map<string, { remote: string; ref: string }> | null> {
+/** Each local branch's upstream, as `for-each-ref` reads it: its remote's name and the branch there, empty when none.
+ *  Exported for the server's Pull (R2b Part 2), which pulls what the current branch follows. */
+export async function readUpstreams(root: string, run: Run = git): Promise<Map<string, { remote: string; ref: string }> | null> {
   const r = await run(['for-each-ref', '--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)', 'refs/heads'], { cwd: root, timeoutMs: GIT_WRITE_TIMEOUT_MS })
   if (!r.ok) return null
   const out = new Map<string, { remote: string; ref: string }>()
@@ -116,7 +117,7 @@ function destination(branch: string, up: { remote: string; ref: string } | undef
 export async function push(root: string, req: GitPushRequest, run: Run = git): Promise<GitWriteReply> {
   try {
     const env = await networkEnv(root, run)
-    const ups = await upstreams(root, run)
+    const ups = await readUpstreams(root, run)
     if (ups === null) return { ok: false, reason: 'failed', output: '' }
     const dest = new Map(req.branches.map((b) => [b, destination(b, ups.get(b), req.remote)]))
     const specs = [...req.branches.map((b) => `${HEADS}${b}:${dest.get(b)}`), ...(req.tags === 'all' ? [] : req.tags.map((t) => `refs/tags/${t}:refs/tags/${t}`))]

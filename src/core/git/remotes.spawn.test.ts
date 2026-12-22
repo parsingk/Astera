@@ -2,7 +2,7 @@
 // terminal to prompt on, ssh never waits on a hidden console, pull starts no editor, push speaks porcelain, and only a
 // fetch carries a signal. A recording `run` answers.
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import type { GitResult } from '../../core/worktrees/git'
+import type { GitResult } from '../worktrees/git'
 import { addRemote, deleteRemoteRef, fetch, pull, push, removeRemote, renameRemote } from './remotes'
 
 type Opts = { cwd?: string; timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal }

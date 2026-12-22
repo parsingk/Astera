@@ -23,9 +23,9 @@ describe('Git panel wiring', () => {
   })
 
   it('gives the writes, the system trash and the running-write event', () => {
-    expect(ipc).toContain("import * as gitPanelWrites from './git/writes'")
+    expect(ipc).toContain("import * as gitPanelWrites from '../core/git/writes'")
     expect(ipc).toContain('writes: gitPanelWrites,')
-    expect(ipc).toContain("import * as gitPanelRemotes from './git/remotes'")
+    expect(ipc).toContain("import * as gitPanelRemotes from '../core/git/remotes'")
     expect(ipc).toContain("import * as gitPanelRefWrites from './git/refWrites'")
     expect(ipc).toContain('remotes: gitPanelRemotes,')
     expect(ipc).toContain('refWrites: gitPanelRefWrites,')

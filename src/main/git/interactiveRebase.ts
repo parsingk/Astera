@@ -13,7 +13,7 @@ import { GIT_REBASE_MAX, type GitRebaseCommit, type GitRebasePlan, type GitRebas
 import { rebaseTodo, shq } from '../../core/git/rebaseTodo'
 import { NO_EDITOR } from './operations'
 import { readOperation } from './reads'
-import { startStopping, thrown, write, type Run } from './writes'
+import { startStopping, thrown, write, type Run } from '../../core/git/writes'
 
 const NUL = String.fromCharCode(0)
 const READ = { timeoutMs: 30_000 }

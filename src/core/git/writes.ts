@@ -4,12 +4,12 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { git, GIT_WRITE_TIMEOUT_MS } from '../../core/worktrees/git'
-import { QUOTEPATH_OFF } from '../../core/git/changes'
-import { PatchSplitError, buildPartialPatch, patchable } from '../../core/git/partialPatch'
-import { parseStatusV2 } from '../../core/git/statusV2'
-import { writeFailure } from '../../core/git/writeReply'
-import type { GitLinesRequest, GitStatusEntry, GitWriteReply } from '../../core/git/panelTypes'
+import { git, GIT_WRITE_TIMEOUT_MS } from '../worktrees/git'
+import { QUOTEPATH_OFF } from './changes'
+import { PatchSplitError, buildPartialPatch, patchable } from './partialPatch'
+import { parseStatusV2 } from './statusV2'
+import { writeFailure } from './writeReply'
+import type { GitLinesRequest, GitStatusEntry, GitWriteReply } from './panelTypes'
 import { readPatchSource } from './reads'
 
 export type Run = typeof git
@@ -153,8 +153,16 @@ export async function unstage(root: string, paths: string[] | 'all', run: Run = 
 
 /** A tracked file's work-tree change goes (`git restore --worktree`); an untracked file goes to the system trash, and so
  *  does an intent-to-add one (`git add -N`, whose content no git object holds), which then leaves the index; its rename
- *  brings the old name back. A path with no work-tree change, or a conflicted one, is left alone. */
-export async function discard(root: string, paths: string[], trash: (abs: string) => Promise<void>, run: Run = git): Promise<GitWriteReply> {
+ *  brings the old name back. A path with no work-tree change, or a conflicted one, is left alone.
+ *  `keep` (server Git writes, R2b Part 2: the server's deleted-items store) hears each file about to be restored that is
+ *  there, all of them before the restore; a throw from it restores and trashes nothing. */
+export async function discard(
+  root: string,
+  paths: string[],
+  trash: (abs: string) => Promise<void>,
+  run: Run = git,
+  keep?: (abs: string) => Promise<void>
+): Promise<GitWriteReply> {
   const entries = await statusOf(root, run)
   if (!entries) return failed()
   const byPath = new Map(entries.map((e) => [e.path, e]))
@@ -173,6 +181,21 @@ export async function discard(root: string, paths: string[], trash: (abs: string
       if (w === 'renamed' && e.oldPath !== undefined) restore.push(e.oldPath)
     } else {
       restore.push(p)
+    }
+  }
+  if (keep) {
+    for (const p of restore) {
+      const abs = path.join(root, p)
+      const there = await fs.lstat(abs).then(
+        () => true,
+        () => false
+      )
+      if (!there) continue
+      try {
+        await keep(abs)
+      } catch (e) {
+        return thrown(e)
+      }
     }
   }
   if (restore.length > 0) {

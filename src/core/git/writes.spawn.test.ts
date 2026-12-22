@@ -1,7 +1,7 @@
 // The flags every Git panel write passes to git (design §7): paths literal and after `--`, the long write deadline that
 // never cuts a write short, and a commit message from a file, never `-m`. A recording `run` answers.
 import { describe, it, expect } from 'vitest'
-import { GIT_WRITE_TIMEOUT_MS, type GitResult } from '../../core/worktrees/git'
+import { GIT_WRITE_TIMEOUT_MS, type GitResult } from '../worktrees/git'
 import { applyLines, commit, discard, stage, unstage } from './writes'
 
 type Call = { args: string[]; opts?: { cwd?: string; timeoutMs?: number } }

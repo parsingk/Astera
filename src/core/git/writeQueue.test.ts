@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { GitWriteEvent } from '../../core/git/panelTypes'
+import type { GitWriteEvent } from './panelTypes'
 import { createWriteQueue } from './writeQueue'
 
 /** A job that runs until its release() is called. */

@@ -5,8 +5,8 @@ import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { git } from '../../core/worktrees/git'
-import { gitSync, makeRepo, tempDir } from '../../core/worktrees/testRepo'
+import { git } from '../worktrees/git'
+import { gitSync, makeRepo, tempDir } from '../worktrees/testRepo'
 import { readDiff } from './reads'
 import { applyLines, commit, discard, stage, unstage } from './writes'
 
@@ -389,3 +389,47 @@ async function conflicted(): Promise<string> {
   expect(await porcelain(r)).toEqual(['UU c.txt'])
   return r
 }
+
+// Server Git writes (R2b Part 2): the server's Host keeps a copy of each changed tracked file before it is restored, in
+// the project's deleted-items store. The app's own panel passes no keep and discards as before.
+describe('discard keeps a copy when asked', { timeout: 60_000 }, () => {
+  async function changed(): Promise<string> {
+    const r = await repo()
+    await write(r, 'a.txt', 'a\n')
+    await write(r, 'gone.txt', 'g\n')
+    commitAll(r, 'two')
+    await write(r, 'a.txt', 'new')
+    await fs.rm(path.join(r, 'gone.txt'))
+    await write(r, 'u.txt', 'u\n')
+    return r
+  }
+
+  it('calls keep with each changed tracked file before restoring it', async () => {
+    const r = await changed()
+    const kept: Array<[string, string]> = []
+    const trashed: string[] = []
+    const keep = async (abs: string): Promise<void> => void kept.push([abs, await fs.readFile(abs, 'utf8')])
+    expect(await discard(r, ['a.txt', 'gone.txt', 'u.txt'], async (p) => void trashed.push(p), git, keep)).toEqual({ ok: true })
+    expect(kept).toEqual([[path.join(r, 'a.txt'), 'new']])
+    expect(trashed).toEqual([path.join(r, 'u.txt')])
+    expect(await read(r, 'a.txt')).toBe('a\n')
+    expect(await read(r, 'gone.txt')).toBe('g\n')
+  })
+
+  it('restores nothing when keep throws', async () => {
+    const r = await changed()
+    const trashed: string[] = []
+    const keep = async (): Promise<void> => {
+      throw new Error('no room')
+    }
+    expect(await discard(r, ['a.txt', 'u.txt'], async (p) => void trashed.push(p), git, keep)).toEqual({ ok: false, reason: 'failed', output: 'no room' })
+    expect(await read(r, 'a.txt')).toBe('new')
+    expect(trashed).toEqual([])
+  })
+
+  it('without keep discards as before', async () => {
+    const r = await changed()
+    expect(await discard(r, ['a.txt'], async () => {})).toEqual({ ok: true })
+    expect(await read(r, 'a.txt')).toBe('a\n')
+  })
+})

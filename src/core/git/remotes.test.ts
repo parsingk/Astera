@@ -3,8 +3,8 @@
 import { describe, it, expect } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { gitSync, makeRepo, tempDir, addOrigin } from '../../core/worktrees/testRepo'
-import { addRemote, deleteRemoteRef, fetch, pull, push, removeRemote, renameRemote } from './remotes'
+import { gitSync, makeRepo, tempDir, addOrigin } from '../worktrees/testRepo'
+import { addRemote, deleteRemoteRef, fetch, pull, push, readUpstreams, removeRemote, renameRemote } from './remotes'
 
 const write = (repo: string, rel: string, text: string): Promise<void> => fs.writeFile(path.join(repo, rel), text)
 const commitAll = (repo: string, msg: string): void => {
@@ -218,5 +218,15 @@ describe('Git panel remote writes', { timeout: 90_000 }, () => {
     expect(await fetch(repo, { prune: false, remote: 'second' }, live())).toEqual({ ok: true })
     expect(has(repo, 'refs/remotes/second/feat')).toBe(true)
     expect(has(repo, 'refs/remotes/origin/feat')).toBe(false)
+  })
+})
+
+// Server Git writes (R2b Part 2): the server's Pull asks which remote and branch the current branch follows
+describe('readUpstreams', { timeout: 60_000 }, () => {
+  it("names each branch's upstream remote and ref", async () => {
+    const { other } = await pair()
+    const branch = gitSync(other, ['symbolic-ref', '--short', 'HEAD'])
+    const ups = await readUpstreams(other)
+    expect(ups?.get(branch)).toEqual({ remote: 'origin', ref: `refs/heads/${branch}` })
   })
 })

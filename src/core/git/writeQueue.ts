@@ -1,7 +1,7 @@
 // One Git panel write at a time per repository (design §11.4). A second write of the same work tree waits for the first
 // to settle; other repositories run side by side. The panel shows the running write from the events.
-import { comparablePath } from '../../core/files/tree'
-import type { GitWriteEvent, GitWriteKind } from '../../core/git/panelTypes'
+import { comparablePath } from '../files/tree'
+import type { GitWriteEvent, GitWriteKind } from './panelTypes'
 
 export interface WriteQueue {
   run<T>(root: string, kind: GitWriteKind, job: () => Promise<T>): Promise<T>
