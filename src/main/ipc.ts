@@ -120,6 +120,8 @@ import { needsHostAgentCoordinator } from '../core/orchestration/hostAgentCoordi
 import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
+import { sessionKindOf } from '../core/sessions/kind'
+import { localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from '../core/orchestration/hostAcpSessions'
@@ -1672,8 +1674,16 @@ export function registerIpc(
   })
   const orchSnapshotOf = (state: OrchState, projectPath: string): OrchSnapshot => {
     // The set is built once per fold rather than per Task — sessions.list() copies every SessionInfo.
-    const known = new Set(core.sessions.list().map((s) => s.id))
+    const listed = core.sessions.list()
+    const known = new Set(listed.map((s) => s.id))
     const profiles = archivedProfiles.profiles()
+    // R3 gap 1: a Claude terminal or an agent terminal has a prompt a person answers; a Codex terminal or a chat is left out,
+    // as the Host leaves them out
+    const prompted = (id: string): boolean => {
+      if (isAgentTerminalId(id)) return true
+      const s = listed.find((x) => x.id === id)
+      return !!s && sessionKindOf(s) === 'terminal' && providerOfSession(id, listed, (x) => core.accounts.get(x)) === 'claude'
+    }
     // The registry lives here, and runsForProject maps each Run.cwd through it — a Run created inside
     // a registered worktree is owned by the worktree's repository, which is the same mapping this
     // handler applies to the path the renderer sent (repoPathOf, in orch.list below).
@@ -1689,7 +1699,8 @@ export function registerIpc(
       // unreachable(닿지 못했다)은 사라졌다는 증거가 아니다.
       (p) => worktreePresence.peek(p) !== 'missing',
       Date.now(),
-      (jobId) => archivedProfilesOfJob(state, jobId, profiles).map((p) => p.name)
+      (jobId) => archivedProfilesOfJob(state, jobId, profiles).map((p) => p.name),
+      localNeedsPersonOf({ attention, prompted })
     )
   }
   // The push is a notification hung off the awaited setState (below). It folds later in the tick, so a fold that
@@ -1800,6 +1811,11 @@ export function registerIpc(
     orchPushes.push(state)
     problemsPing.onState(state)
   }
+  // R3 gap 1: a local worker that starts or stops waiting on a person changes its Task's mark, and no commit pushes that
+  attention.subscribe((sessionId) => {
+    const current = orch ? orch.deps.getState() : orchPushes.lastPushed()
+    if (current !== null && openAttemptSessions(current).has(sessionId)) pushOrchState(current)
+  })
   /** Why the Jobs view has nothing to draw, when the reason is the Host (see `OrchHostGate`). Null
    *  whenever the snapshot's own emptiness is the honest answer: before `bootOrch` runs at all (every
    *  toggle off — nobody is waiting on anything), and again once it has succeeded. */
