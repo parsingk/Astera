@@ -20,8 +20,8 @@ import { GitWriteError } from './GitWriteError'
 type Failed = Extract<GitWriteReply, { ok: false }>
 
 /** A message that is not blank, nothing running, and something staged or the last commit amended. */
-export function canCommit(a: { message: string; amend: boolean; staged: number; running: boolean }): boolean {
-  return a.message.trim() !== '' && !a.running && (a.staged > 0 || a.amend)
+export function canCommit(a: { message: string; amend: boolean; staged: number; running: boolean; merging?: boolean }): boolean {
+  return a.message.trim() !== '' && !a.running && (a.staged > 0 || a.amend || a.merging === true)
 }
 
 /** Whether amending asks first (design §11.3): when the last commit is on its upstream, and when git could not say. */
@@ -63,6 +63,7 @@ export function CommitBox({
   commit: commitCall,
   amendInfo,
   blocked = null,
+  merging = false,
   onFailed
 }: {
   root: string
@@ -86,6 +87,8 @@ export function CommitBox({
   amendInfo: () => Promise<GitAmendInfo | null>
   /** Why no commit can go now, in one line over the button, which is off; null or absent: nothing stops it. */
   blocked?: string | null
+  /** A merge with no conflict left waits for its commit, which git takes with nothing staged. */
+  merging?: boolean
   /** A failed commit, shown by the caller instead of this box's own line. */
   onFailed?: (reply: Failed) => void
 }): React.JSX.Element {
@@ -158,7 +161,7 @@ export function CommitBox({
     if (push && pushAfter !== null && onPush) await onPush(pushAfter)
   }
   const busy = running || committing
-  const ready = blocked === null && canCommit({ message, amend, staged, running: busy })
+  const ready = blocked === null && canCommit({ message, amend, staged, running: busy, merging })
   /** A press while the amend question is being read or asked is the same press. */
   const asking = useRef(false)
   const commit = async (): Promise<void> => {

@@ -29,6 +29,11 @@ describe('canCommit', () => {
     expect(canCommit({ ...base, staged: 0 })).toBe(false)
     expect(canCommit({ ...base, staged: 0, amend: true })).toBe(true)
   })
+  // Final review (Minor): during a merge with nothing left to stage the band said a commit ends the merge, and the button
+  // stayed off with nothing saying why; git takes that commit
+  it('takes a commit with nothing staged while a merge waits for one', () => {
+    expect(canCommit({ ...base, staged: 0, merging: true })).toBe(true)
+  })
   it('is off while a write runs', () => {
     expect(canCommit({ ...base, running: true })).toBe(false)
   })

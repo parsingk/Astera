@@ -19,6 +19,7 @@ import type { RemoteRoot } from '../../lib/workspaceRoot'
 import { CommitBox } from './CommitBox'
 import { splitPath } from './fileRow'
 import { WorkingChanges } from './WorkingChanges'
+import { coalesce } from '../../lib/coalesce'
 
 const LETTER: Record<ChangedFile['status'], string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' }
 const LETTER_CLASS: Record<ChangedFile['status'], string> = { added: 'git-new', modified: 'git-modified', deleted: 'git-deleted', renamed: 'git-modified' }
@@ -43,7 +44,14 @@ export type ServerGitFailureShown = { kind: 'credential' | 'identity' | 'tooLarg
 const REFUSED: Partial<Record<string, MessageKey>> = {
   STAGED_OUTSIDE_FOLDER: 'serverGit.commit.outside',
   PULL_OUTSIDE_FOLDER: 'serverGit.off.pullSubfolder',
-  DETACHED_HEAD: 'serverGit.off.detached'
+  DETACHED_HEAD: 'serverGit.off.detached',
+  OPERATION_IN_PROGRESS: 'serverGit.fail.operation',
+  DISCARD_OUTSIDE_FOLDER: 'serverGit.discard.outside',
+  PATH_REFUSED: 'serverGit.fail.path',
+  GIT_FAILED: 'serverGit.fail.git',
+  RUNTIME_OUTCOME_UNKNOWN: 'serverGit.fail.unknown',
+  NOT_A_REPOSITORY: 'workspace.server.git.notRepo',
+  RUNTIME_PERMISSION_DENIED: 'serverGit.readOnly'
 }
 
 /** What a write's answer shows: nothing when it went, or stopped on conflicts (the band and the conflict list say that);
@@ -78,8 +86,9 @@ export function ServerGitPanel(p: {
   source: ServerSource
   /** Moved after the person's own save to a server file: read again. */
   refreshKey: number
-  /** write: a full-control pairing whose Runtime serves git-*; read: a read-only pairing; old: a Runtime without them. */
-  mode: 'write' | 'read' | 'old'
+  /** write: a full-control pairing whose Runtime serves git-*; read: a read-only pairing; old: a Runtime without them,
+   *  old-read: that on a read-only pairing, which updating the server would not let commit. */
+  mode: 'write' | 'read' | 'old' | 'old-read'
   /** A change against the last commit (the old view's rows). */
   onOpenDiff(file: ChangedFile): void
   /** A change's staged or unstaged side. */
@@ -90,7 +99,7 @@ export function ServerGitPanel(p: {
   initial?: ServerAnswer<ServerChanges>
   initialStatus?: ServerAnswer<{ status: ServerGitStatus }>
 }): React.JSX.Element {
-  return p.mode === 'old' ? <ServerChangesView {...p} /> : <ServerGitView {...p} mode={p.mode} />
+  return p.mode === 'old' || p.mode === 'old-read' ? <ServerChangesView {...p} readOnly={p.mode === 'old-read'} /> : <ServerGitView {...p} mode={p.mode} />
 }
 
 /** The header every form shares: the project, its server, the branch with its short head, and the refresh button. */
@@ -128,7 +137,8 @@ function useReads<T>(
   const [busy, setBusy] = useState(false)
   const rootKey = `${root.runtimeId}:${root.projectId}`
   const seq = useRef(0)
-  const read = async (): Promise<void> => {
+  /** One read; an answer for a project the view has left is dropped. */
+  const once = async (): Promise<void> => {
     const n = ++seq.current
     setBusy(true)
     const a = await ask()
@@ -136,26 +146,31 @@ function useReads<T>(
     setAnswer(a)
     setBusy(false)
   }
-  const readRef = useRef(read)
-  readRef.current = read
+  const onceRef = useRef(once)
+  onceRef.current = once
+  // One read at a time: a watch answer, a focus or a write that ends while one runs asks for one more after it
+  const reader = useRef(coalesce(() => onceRef.current())).current
+  const read = (): Promise<void> => reader()
   useEffect(() => {
     if (first !== undefined) return
     setAnswer(null)
-    void readRef.current()
+    void reader(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootKey])
   useEffect(() => {
-    if (refreshKey > 0) void readRef.current()
+    if (refreshKey > 0) void reader()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey])
   useEffect(() => {
-    const onFocus = (): void => void readRef.current()
+    const onFocus = (): void => void reader()
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
     if (!watch) return
     // A commit typed in the server terminal shows on the next change the watch hears, or on focus (no polling)
-    return subscribeWatch(watchKeyOf(root), () => void readRef.current())
+    return subscribeWatch(watchKeyOf(root), () => void reader())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootKey, watch])
   return { answer, busy, read }
@@ -167,13 +182,15 @@ function ServerChangesView({
   source,
   refreshKey,
   onOpenDiff,
-  initial
+  initial,
+  readOnly
 }: {
   root: RemoteRoot
   source: ServerSource
   refreshKey: number
   onOpenDiff(file: ChangedFile): void
   initial?: ServerAnswer<ServerChanges>
+  readOnly: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const { answer, busy, read } = useReads(root, () => source.changes(), initial, refreshKey, false)
@@ -194,7 +211,7 @@ function ServerChangesView({
     <div className="server-git">
       <Head root={root} branch={git?.branch ?? null} head={git?.head ?? null} busy={busy} onRefresh={() => void read()} />
       <p className="server-git-note">{t('workspace.server.git.note')}</p>
-      <p className="server-git-note">{t('serverGit.update')}</p>
+      <p className="server-git-note">{t(readOnly ? 'serverGit.readOnly' : 'serverGit.update')}</p>
       {why !== null && <div className="fx-note" role="status">{why}</div>}
       {git && (
         <ul className="server-git-files">
@@ -248,7 +265,9 @@ export function ServerGitFailure({
       : failure.kind === 'identity'
         ? t('serverGit.fail.identity')
         : failure.kind === 'tooLarge'
-          ? t('serverGit.discard.tooLarge', { file: failure.path ?? '' })
+          ? failure.path
+            ? t('serverGit.discard.tooLarge', { file: failure.path })
+            : t('serverGit.discard.tooLargeAll')
           : t('serverGit.fail.other', { action })
   const output = failure.output.trim()
   return (
@@ -456,6 +475,7 @@ function ServerGitView({
                 commit={commit}
                 amendInfo={amendInfo}
                 blocked={blocked !== null ? t(COMMIT_OFF[blocked]) : null}
+                merging={band?.kind === 'mergeReady'}
                 onFailed={(reply) => setFailure(failureOf('commit', { ok: true, value: reply }))}
               />
             ) : undefined

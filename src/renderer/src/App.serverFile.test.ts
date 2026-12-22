@@ -113,7 +113,10 @@ describe('App and server file tabs', () => {
     expect(panel).toContain('mode={serverGitMode}')
     expect(panel).toContain('onOpenGitDiff={(path, side) => openServerGitDiff(serverGitRoot, path, side)}')
     expect(panel).toContain('onOpenTerminal={serverGitTerminal}')
-    expect(between('const serverGitMode = ', '\n  const ')).toMatch(/serverCaps\([\s\S]*\)\.gitWrite[\s\S]*'old'[\s\S]*permission !== 'full-control'[\s\S]*'read'[\s\S]*'write'/)
+    const mode = between('const serverGitMode = ', '\n  const ')
+    expect(mode).toMatch(/const full = [^\n]*permission === 'full-control'/)
+    expect(mode).toMatch(/if \(!serverCaps\(r\)\.gitWrite\) return full \? 'old' : 'old-read'/)
+    expect(mode).toMatch(/return full \? 'write' : 'read'/)
     expect(between('const openServerGitDiff = ', '\n')).toContain('openServerDiffTab(root, remoteGitDiffKey(side, path), path)')
     // The terminal link opens the project's live server terminal, else a new one, and is not offered where none can open
     const term = between('const serverGitTerminal = ', '\n  const ')

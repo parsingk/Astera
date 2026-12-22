@@ -4355,10 +4355,11 @@ export default function App(): React.JSX.Element {
   const serverGitSource = explorerServerRoot !== null ? explorerServerSource : workspaceServerSource
   /** Its view (server Git writes, design Part 2): all of it on a full-control pairing whose Runtime serves git-*, lists
    *  and diffs on a read-only one, and the read-only list it had on an older Runtime. */
-  const serverGitMode = ((): 'write' | 'read' | 'old' => {
+  const serverGitMode = ((): 'write' | 'read' | 'old' | 'old-read' => {
     const r = serverGitRoot === null ? undefined : pairedRuntimes.find((x) => x.runtimeId === serverGitRoot.runtimeId)
-    if (!serverCaps(r).gitWrite) return 'old'
-    return r?.permission !== 'full-control' ? 'read' : 'write'
+    const full = r?.permission === 'full-control'
+    if (!serverCaps(r).gitWrite) return full ? 'old' : 'old-read'
+    return full ? 'write' : 'read'
   })()
   /** The Git view's terminal link: shows the project's live server terminal, else opens one there; null (no link) where
    *  none can open, as the rail terminal button decides. */

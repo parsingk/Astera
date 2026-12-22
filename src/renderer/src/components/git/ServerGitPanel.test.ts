@@ -138,6 +138,25 @@ describe('ServerGitPanel with Git writes', () => {
     expect(html).toContain('serverGit.update')
     expect(html).not.toContain('serverGit.fetch')
   })
+  // Final review (declined to judge, ruled a fix): updating the server lets a read-only pairing commit nothing, so it
+  // hears why instead
+  it('an older server on a read-only pairing says the pairing is read-only, not to update', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ServerGitPanel, {
+        root,
+        source,
+        refreshKey: 0,
+        mode: 'old-read',
+        onOpenDiff: () => {},
+        onOpenGitDiff: () => {},
+        onOpenTerminal: () => {},
+        initial: { ok: true, value: { git: { branch: 'main', head: 'abc1234def', files: [], total: 0 } } }
+      })
+    )
+    expect(html).toContain('workspace.server.git.note')
+    expect(html).toContain('serverGit.readOnly')
+    expect(html).not.toContain('serverGit.update')
+  })
   it('a merge with a conflict shows its band and the commit box says why it is off', () => {
     const html = drawGit({}, status({ entries: [{ path: 'c.txt', index: 'conflicted', worktree: 'conflicted' }], total: 1, operation: { kind: 'merge' } }))
     expect(html).toContain(q('serverGit.op.merge{"count":1}'))
@@ -194,6 +213,11 @@ describe('ServerGitFailure', () => {
     const html = draw({ failure: { kind: 'tooLarge', action: 'git.file.discard', remote: '', output: '', path: 'big.bin' } })
     expect(html).toContain(q('serverGit.discard.tooLarge{"file":"big.bin"}'))
   })
+  it('files too large together to keep copies of are said as a whole', () => {
+    const html = draw({ failure: { kind: 'tooLarge', action: 'git.file.discard', remote: '', output: '', path: '' } })
+    expect(html).toContain('serverGit.discard.tooLargeAll')
+    expect(html).not.toContain('serverGit.discard.tooLarge{')
+  })
   it('without a terminal the links are not drawn', () => {
     const html = draw({ onOpenTerminal: null, failure: { kind: 'credential', action: 'serverGit.fetch', remote: 'origin', output: 'x' } })
     expect(html).not.toContain('server-git-link')
@@ -202,13 +226,18 @@ describe('ServerGitFailure', () => {
 })
 
 // Real check (server Git writes): in the bottom panel the local list's layout squeezed the rows to nothing under the hint
-// and the commit box; here the lists keep their height and the view scrolls
+// and the commit box. Final review: letting the rows grow instead pushed the commit box past hundreds of rows. Looked at
+// in Electron at 600 and 300 px with 60 changes and at 420 px with 2: the list scrolls inside and the box stays in sight;
+// a panel too short for both keeps a few rows and scrolls the view.
 describe('ServerGitPanel layout', () => {
   const css = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
-  it('lets the change lists keep their rows and scrolls the view instead', () => {
+  it('scrolls the list inside, above the hint and the commit box, with a floor of a few rows', () => {
     expect(css).toMatch(/\.server-git \{[^}]*overflow: auto/)
-    expect(css).toMatch(/\.server-git \.git-details \{ flex: 1 0 auto; min-height: 0; \}/)
-    expect(css).toMatch(/\.server-git \.git-files \{ flex: none; overflow: visible; \}/)
+    expect(css).toMatch(/\.server-git \.git-details \{ flex: 1 1 0; min-height: auto; \}/)
+    expect(css).toMatch(/\.server-git \.git-files \{ flex: 1 1 0; min-height: 96px; overflow-y: auto; \}/)
+  })
+  it("styles the diff tab's side line", () => {
+    expect(css).toMatch(/\.server-diff-side \{[^}]*padding/)
   })
 })
 
@@ -234,7 +263,33 @@ describe('serverGitFailure', () => {
     expect(serverGitFailure('discard', refusal('TOO_LARGE', { status: 413, path: 'big.bin' }), s, t)).toMatchObject({ kind: 'tooLarge', path: 'big.bin' })
     expect(serverGitFailure('fetch', { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: 'down', offline: true } }, s, t)).toMatchObject({ output: 'workspace.server.picker.offline' })
     expect(serverGitFailure('stage', refusal('ODD'), s, t)).toMatchObject({ output: 'english' })
+    // Final review (Minor): these came through as the Host's English sentence in every language
+    expect(serverGitFailure('commit', refusal('OPERATION_IN_PROGRESS'), s, t)).toMatchObject({ output: 'serverGit.fail.operation' })
+    expect(serverGitFailure('discard', refusal('DISCARD_OUTSIDE_FOLDER'), s, t)).toMatchObject({ output: 'serverGit.discard.outside' })
+    expect(serverGitFailure('stage', refusal('PATH_REFUSED'), s, t)).toMatchObject({ output: 'serverGit.fail.path' })
+    expect(serverGitFailure('stage', refusal('GIT_FAILED'), s, t)).toMatchObject({ output: 'serverGit.fail.git' })
+    expect(serverGitFailure('push', refusal('RUNTIME_OUTCOME_UNKNOWN'), s, t)).toMatchObject({ output: 'serverGit.fail.unknown' })
+    expect(serverGitFailure('stage', refusal('NOT_A_REPOSITORY'), s, t)).toMatchObject({ output: 'workspace.server.git.notRepo' })
+    expect(serverGitFailure('stage', refusal('RUNTIME_PERMISSION_DENIED'), s, t)).toMatchObject({ output: 'serverGit.readOnly' })
     expect(serverGitFailure('stage', { ok: true, value: { ok: true } }, s, t)).toBeNull()
+  })
+})
+
+describe('ServerGitPanel commit during a merge', () => {
+  const view = readFileSync(fileURLToPath(new URL('./ServerGitPanel.tsx', import.meta.url)), 'utf8')
+  it('tells the commit box a merge waits for its commit', () => {
+    expect(view).toMatch(/merging=\{band\?\.kind === 'mergeReady'\}/)
+  })
+})
+
+describe('ServerGitPanel reads', () => {
+  const view = readFileSync(fileURLToPath(new URL('./ServerGitPanel.tsx', import.meta.url)), 'utf8')
+  const reads = view.slice(view.indexOf('function useReads'), view.indexOf('function ServerChangesView'))
+  // Final review (declined to judge, ruled a fix): every watch answer and focus was a git status of its own
+  it('reads one at a time, the asks that come meanwhile making one more read, and a new project at once', () => {
+    expect(reads).toMatch(/coalesce\(\(\) => onceRef\.current\(\)\)/)
+    expect(reads).toMatch(/setAnswer\(null\)\s*void reader\(true\)/)
+    expect(reads).not.toMatch(/void readRef\.current\(\)/)
   })
 })
 
