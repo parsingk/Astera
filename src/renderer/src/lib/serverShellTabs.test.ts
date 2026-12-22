@@ -13,6 +13,7 @@ import {
   serverShellSession,
   serverShellTabKey,
   serverTerminalOff,
+  shellGoneByRestart,
   serversToRestore,
   shellRowsOf,
   type ServerShellTab
@@ -145,5 +146,16 @@ describe('server shell tabs', () => {
     held.hold('r2', 'sh_4')
     held.hold('r1', 'sh_5')
     expect(held.servers()).toEqual(['r2', 'r1'])
+  })
+})
+
+// Real check: a pairing removed on the server ended its shells, and the tab said the server's Astera had restarted. Only a
+// server that no longer has the shell's pty says that; a refused pairing or another server answering is said as it is
+describe('shellGoneByRestart', () => {
+  it('is a restart only when the server no longer has the pty', () => {
+    expect(shellGoneByRestart('RUNTIME_NOT_FOUND')).toBe(true)
+    expect(shellGoneByRestart('RUNTIME_AUTH_FAILED')).toBe(false)
+    expect(shellGoneByRestart('RUNTIME_IDENTITY_CHANGED')).toBe(false)
+    expect(shellGoneByRestart('RUNTIME_CAPABILITY_MISSING')).toBe(false)
   })
 })

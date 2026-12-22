@@ -34,6 +34,8 @@ describe('RemoteTerminalView for a server shell', () => {
   })
   it('tells the tab how its shell ended', () => {
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'gone' })")
+    // Said as a restart only when the server no longer has the pty; otherwise the reason, as a session's tab says it
+    expect(src).toMatch(/if \(shellGoneByRestart\(e\.code\)\) setBanner\(\{ kind: 'shellGone' \}\)\s*else setBanner\(\{ kind: 'gone', message: e\.message \}\)/)
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'exit', code: e.code })")
   })
 })

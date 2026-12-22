@@ -19,7 +19,7 @@ import { copyTextFor } from '../../../core/terminal/copy'
 import { goneOutcome, InputCoalescer, remoteCall, type RemoteSessionRef } from '../lib/remoteSessions'
 import { activationFocusHeld } from '../lib/focusHold'
 import { ServerShellBanner } from './ServerShellBanner'
-import type { ShellEnd } from '../lib/serverShellTabs'
+import { shellGoneByRestart, type ShellEnd } from '../lib/serverShellTabs'
 
 const RETRY_MS = 5_000
 
@@ -197,10 +197,12 @@ export function RemoteTerminalView({
       const outcome = goneOutcome(e.code, { ended: ended || !aliveRef.current })
       if (outcome === 'ended') return
       if (outcome === 'final') {
-        // A server shell its server no longer has ended with it: its Astera restarted (server terminal design 1.3)
+        // A server shell its server no longer has ended with it: its Astera restarted (server terminal design 1.3). One whose
+        // pairing was refused ended too (removing a pairing ends its shells), and says why as a session's tab does
         if (shellRef.current !== undefined) {
           ended = true
-          setBanner({ kind: 'shellGone' })
+          if (shellGoneByRestart(e.code)) setBanner({ kind: 'shellGone' })
+          else setBanner({ kind: 'gone', message: e.message })
           shellRef.current?.onEnded({ kind: 'gone' })
           return
         }

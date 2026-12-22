@@ -127,6 +127,13 @@ export const serversToRestore = (remembered: readonly string[], paired: Readonly
 
 /** Why a server terminal cannot open on a Runtime, or null when it can: a read-only pairing, a link that is down, or a
  *  Runtime whose hello did not name `remote.terminal` (an older build, or one never heard). */
+/** Whether a server shell's stream ended because its server no longer has the pty, which is its Astera restarting (server
+ *  terminal design 1.3). A pairing the server refuses, or another server answering at the address, is not that, and the tab
+ *  says the reason as a session's tab does (real check: a removed pairing read as a restart). */
+export function shellGoneByRestart(code: string): boolean {
+  return code === 'RUNTIME_NOT_FOUND'
+}
+
 export function serverTerminalOff(r: { permission: string; capabilities?: string[] } | undefined, down: boolean): null | 'readOnly' | 'down' | 'update' {
   if (r === undefined) return 'update'
   if (r.permission !== 'full-control') return 'readOnly'
