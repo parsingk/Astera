@@ -990,6 +990,20 @@ describe('registrySessions — sessionTurn', () => {
     expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
   })
 
+  // R3 re-check: Claude Code sends its permission notification a few seconds after AskUserQuestion goes up, and the
+  // question is still what the person is asked
+  it('the permission notification a question that is up sends is still the question', async () => {
+    const h = withEvents()
+    h.event({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'tu1' }, 1_000_000)
+    h.event({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }, 1_006_000)
+    expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'question' })
+    // Answered, the next permission prompt is a permission
+    h.event({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'tu1' }, 1_010_000)
+    h.event({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tu2' }, 1_011_000)
+    h.event({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }, 1_017_000)
+    expect(await h.sessions.sessionTurn('ses-1')).toEqual({ alive: true, state: 'waiting', prompt: 'permission' })
+  })
+
   it('input after the event leaves it unknown, as state does', async () => {
     const h = withEvents()
     h.event({ hook_event_name: 'Stop' }, 1_000_000)

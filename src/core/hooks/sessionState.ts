@@ -106,6 +106,42 @@ export function hookEventPrompt(payload: unknown): 'permission' | 'question' | n
 }
 
 /**
+ * The prompt a file's last lines leave up: `hookEventPrompt` of the event that happened last, except that the
+ * permission notification Claude Code sends a few seconds after `AskUserQuestion` goes up is that question (R3 re-check:
+ * the latest alone named a question a permission). The question is up from its PreToolUse until its PostToolUse, the
+ * next tool's start, a new prompt or the turn's end, in the order the lines landed.
+ */
+export function latestEventPrompt(lines: readonly string[]): 'permission' | 'question' | null {
+  const latest = latestEventLine(lines)
+  if (latest === null) return null
+  let payload: unknown
+  try {
+    payload = JSON.parse(latest)
+  } catch {
+    return null
+  }
+  const prompt = hookEventPrompt(payload)
+  if (prompt !== 'permission' || (payload as { hook_event_name?: unknown }).hook_event_name !== 'Notification') return prompt
+  let asking: string | null = null
+  for (const line of lines) {
+    if (line === latest) continue
+    let p: { hook_event_name?: unknown; tool_name?: unknown; tool_use_id?: unknown }
+    try {
+      p = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (typeof p !== 'object' || p === null) continue
+    const ev = p.hook_event_name
+    if (ev === 'PreToolUse') asking = p.tool_name === 'AskUserQuestion' ? String(p.tool_use_id ?? '') : null
+    else if (ev === 'PostToolUse' || ev === 'PostToolUseFailure') {
+      if (asking !== null && String(p.tool_use_id ?? '') === asking) asking = null
+    } else if (ev === 'UserPromptSubmit' || ev === 'Stop' || ev === 'StopFailure') asking = null
+  }
+  return asking !== null ? 'question' : prompt
+}
+
+/**
  * The line of the event that happened last, out of a file's last lines in the order they landed.
  * Not simply the last line: the async hooks can land out of order, and the capture's stamp says
  * which came first (core/hooks/eventTime.ts). A line replaces the current pick unless it is known to

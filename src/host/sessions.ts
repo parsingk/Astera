@@ -38,7 +38,7 @@ import type { AgentTerminalsPort, HostSession, SessionScreen, SessionSources } f
 import { TERMINAL_PRESETS } from '../core/agentTerminals/ids'
 import type { TerminalLaunch } from '../core/agentTerminals/launch'
 import type { PresetKey } from '../core/settings/externalReviewers'
-import { hookEventPrompt, hookEventsFileIn, latestEventLine, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
+import { hookEventsFileIn, latestEventLine, latestEventPrompt, sessionStateOf, type SessionState } from '../core/hooks/sessionState'
 import { hookEventAt } from '../core/hooks/eventTime'
 import type { PtyEntry } from '../core/host/protocol'
 import type { Account } from '../core/types'
@@ -164,7 +164,7 @@ const TAIL_WINDOW = 16 * 1024
  *
  * Never rejects: a file that cannot be read is a session with no signal, not a failed `list`.
  */
-async function latestEvent(file: string): Promise<{ line: string; at: number } | null> {
+async function latestEvent(file: string): Promise<{ line: string; at: number; prompt: 'permission' | 'question' | null } | null> {
   let handle: Awaited<ReturnType<typeof fs.open>> | undefined
   try {
     handle = await fs.open(file, 'r')
@@ -181,7 +181,8 @@ async function latestEvent(file: string): Promise<{ line: string; at: number } |
       if (before !== -1 || start === 0) {
         const lines = buf.subarray(0, buf.length - 1).toString('utf8').split('\n')
         if (start !== 0) lines.shift()
-        return { line: latestEventLine(lines) ?? '', at: mtimeMs }
+        // The prompt from the window's lines, not the last one alone (R3 re-check: a question's permission notification)
+        return { line: latestEventLine(lines) ?? '', at: mtimeMs, prompt: latestEventPrompt(lines) }
       }
     }
   } catch {
@@ -359,7 +360,7 @@ export function registrySessions(a: {
       // before, even when it landed after the input (the async hooks land out of order).
       const at = hookEventAt(payload)
       if (since !== undefined && at !== null && at < since) state = 'unknown'
-      return { alive: true, state, prompt: state === 'waiting' ? hookEventPrompt(payload) : null }
+      return { alive: true, state, prompt: state === 'waiting' ? (last?.prompt ?? null) : null }
     },
     readChat: async (id, turns) => {
       const e = chatOf(id)
