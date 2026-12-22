@@ -601,6 +601,17 @@ describe('the last screen of a session that ended badly', () => {
     expect(logs.some((l) => l.includes('last screen'))).toBe(false)
     expect(logs.join('\n')).not.toContain('my private work')
   })
+  // Server terminal design 1.1: a shell's screen is what the person typed and saw on the server, so even one that ends
+  // badly at once logs its exit only.
+  it('a shell that ends badly at once logs its exit, never its screen', () => {
+    const p = fakePty()
+    const { r, logs } = registry({ pty: p })
+    r.open({ id: 'p1', file: 'bash', args: ['-l'], opts, meta: { kind: 'shell', id: 'sh_1', restore: { owner: 'c1', projectId: 'p1', title: 'repo' } } })
+    p.emit('secret-typed\n')
+    p.exit(1)
+    expect(logs.some((l) => l.includes('last screen'))).toBe(false)
+    expect(logs.join('\n')).not.toContain('secret-typed')
+  })
   it('passes the screen it logs through redactSecrets', () => {
     const p = fakePty()
     const { r, logs } = registry({ pty: p })

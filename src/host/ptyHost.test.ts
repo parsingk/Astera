@@ -548,3 +548,91 @@ describe('attachPtyHost: agent terminals reach only an app that yields agent-ter
     expect(h.opened(1)).toEqual([])
   })
 })
+
+// Server terminal design 1.1: a shell a paired computer opened is its opener's alone. The server's own app neither lists
+// it (its reattach sweep would kill a pty whose kind it cannot adopt), nor hears its output, exit or size, nor reaches it
+// by id: each pty message on a shell's id is answered as on an id the Host does not have.
+describe('attachPtyHost: a server shell reaches no local app', () => {
+  const opts = { cwd: '/srv/repo', cols: 80, rows: 24, env: {} }
+  const shellNote = { kind: 'shell' as const, id: 'sh_1', restore: { owner: 'c1', projectId: 'p1', title: 'repo' } }
+  const sessionNote = { kind: 'session' as const, id: 'ses_1', restore: {} }
+  const rig = () => {
+    let pid = 30
+    let next = fakePty()
+    const registry = new PtyRegistry({ spawn: () => next, log: () => {} })
+    const open = (id: string, meta: typeof shellNote | typeof sessionNote): ReturnType<typeof fakePty> => {
+      next = fakePty(pid++)
+      registry.open({ id, file: 'bash', args: [], opts, meta })
+      return next
+    }
+    const yields = new Map<number, ReadonlySet<string>>([
+      [1, new Set(['worktrees'])],
+      [2, new Set(['worktrees', HOST_YIELD_AGENT_TERMINALS])]
+    ])
+    const heard: HostMessage[] = []
+    const handle = attachPtyHost({
+      registry,
+      platform: 'linux',
+      yieldsOf: (socket) => yields.get(socket) ?? null,
+      broadcast: (m, to) => {
+        for (const y of yields.values())
+          for (const f of [new Set<string>(), new Set([HOST_FEATURE_PTY_SEQ])]) if (!to || to(y, f)) heard.push(m)
+      }
+    })
+    const ask = (m: ClientMessage, socket = 2): HostMessage[] => {
+      const replies: HostMessage[] = []
+      expect(handle(m, (r) => replies.push(r), { socket, role: 'app' })).toBe(true)
+      return replies
+    }
+    return { registry, open, heard, ask }
+  }
+
+  it('pty-list never names a shell, to an app that holds agent terminals or not', () => {
+    const h = rig()
+    h.open('p-s', sessionNote)
+    h.open('p-sh', shellNote)
+    for (const socket of [1, 2, 3]) {
+      const [reply] = h.ask({ t: 'pty-list' }, socket)
+      expect((reply as Extract<HostMessage, { t: 'pty-listed' }>).entries.map((e) => e.id)).toEqual(['p-s'])
+    }
+  })
+
+  it("a shell's output, exit and size reach no app socket", () => {
+    const h = rig()
+    const pty = h.open('p-sh', shellNote)
+    pty.emit('secret-typed\r\n')
+    h.registry.resizeFor('p-sh', 'controller:c1', 100, 30, { free: true })
+    pty.exit(0)
+    expect(h.heard.filter((m) => 'id' in m && m.id === 'p-sh')).toEqual([])
+    expect(h.heard.filter((m) => m.t === 'pty-opened')).toEqual([])
+    // A session's still do
+    const s = h.open('p-s', sessionNote)
+    s.emit('hello')
+    expect(h.heard.some((m) => m.t === 'pty-data' && m.id === 'p-s')).toBe(true)
+  })
+
+  it("an app's pty-write, pty-resize, pty-kill and pty-attach to a shell are answered as to an unknown id", () => {
+    const h = rig()
+    const pty = h.open('p-sh', shellNote)
+    pty.emit('on screen')
+    let killed = 0
+    pty.kill = () => void (killed += 1)
+    const messages = (id: string): ClientMessage[] => [
+      { t: 'pty-write', id, data: 'rm -rf ~\r' },
+      { t: 'pty-resize', id, cols: 10, rows: 5 },
+      { t: 'pty-attach', id },
+      { t: 'pty-pause', id },
+      { t: 'pty-resume', id },
+      { t: 'pty-note', id, patch: { title: 'x' } },
+      { t: 'pty-kill', id }
+    ]
+    const toShell = messages('p-sh').map((m) => h.ask(m))
+    const toNone = messages('p-none').map((m) => h.ask(m))
+    expect(toShell).toEqual(toNone)
+    expect(pty.sent).toEqual([])
+    expect(pty.sizes).toEqual([])
+    expect(killed).toBe(0)
+    expect(h.registry.metaOf('p-sh')).toEqual(shellNote)
+    expect(h.registry.list().find((e) => e.id === 'p-sh')?.alive).toBe(true)
+  })
+})

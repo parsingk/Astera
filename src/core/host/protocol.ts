@@ -373,8 +373,11 @@ export const HOST_ACT_SLACK_ANSWER = 'slackChatAnswer'
  *  them. */
 export interface PtyMeta {
   /** `agent`: an Antigravity or OpenCode terminal session the Host itself started (S5b, host/agentTerminals.ts): `id` is
-   *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`. */
-  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent'
+   *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`.
+   *  `shell`: a shell a paired computer opened on this machine (server terminal design 1.1, host/serverShells.ts): `id` is
+   *  its `sh_` id and `restore` is `{ owner, projectId, title }`, `owner` the pairing's clientId. No local app is told of
+   *  one or reaches it (host/ptyHost.ts). */
+  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent' | 'shell'
   /** The app's own id for this thing, not the Host's id for the pty. */
   id: string
   restore: Record<string, unknown>

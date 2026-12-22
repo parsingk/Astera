@@ -383,7 +383,8 @@ export class PtyRegistry {
       // whether the command was not found, refused to run, or printed something and gave up.
       // Only an unclean exit: a 0 is the ordinary end of a session, and its screen belongs to the
       // person who was reading it, not to a log that outlives them.
-      if (exitCode !== 0 && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
+      // A server shell's screen is what the person typed and saw there (server terminal design 1.1): never logged.
+      if (exitCode !== 0 && entry.meta?.kind !== 'shell' && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
         // Redacted whole, then cut (final review M-8): a cut inside the word "token" would leave the secret after it.
         this.deps.log(`pty ${a.id} last screen: ${lastScreen(redactSecrets(entry.ring?.text() ?? ''))}`)
       // The scrollback goes with the session. The Host outlives the app, so an entry kept for the rest

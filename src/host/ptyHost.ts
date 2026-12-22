@@ -62,19 +62,29 @@ export function attachPtyHost(a: {
    *  is listed only to an app that yields HOST_YIELD_AGENT_TERMINALS. Absent, no socket is shown one. */
   yieldsOf?(socket: number): ReadonlySet<string> | null
 }): PtyHandler {
+  /** **A server shell is its opener's alone** (server terminal design 1.1): a paired computer reads it over the link, and
+   *  no local app hears, lists or reaches it. The app's sweep kills a live pty whose kind it cannot adopt, so an app
+   *  running on this machine would end the person's shell on the server. */
+  const isShell = (id: string): boolean => a.registry.metaOf(id)?.kind === 'shell'
   // Each chunk as today to a client without `pty-seq`; each ring event with its seq to one with it (a chunk over the
   // ring's piece size is several events there).
-  a.registry.onData((id, data) => a.broadcast({ t: 'pty-data', id, data }, (_y, f) => !f.has(HOST_FEATURE_PTY_SEQ)))
-  a.registry.onEvent((id, e) => {
-    if (e.kind === 'data') a.broadcast({ t: 'pty-data', id, data: e.data, seq: e.seq }, (_y, f) => f.has(HOST_FEATURE_PTY_SEQ))
+  a.registry.onData((id, data) => {
+    if (!isShell(id)) a.broadcast({ t: 'pty-data', id, data }, (_y, f) => !f.has(HOST_FEATURE_PTY_SEQ))
   })
-  a.registry.onExit((id, exitCode) => a.broadcast({ t: 'pty-exit', id, exitCode }))
+  a.registry.onEvent((id, e) => {
+    if (e.kind === 'data' && !isShell(id)) a.broadcast({ t: 'pty-data', id, data: e.data, seq: e.seq }, (_y, f) => f.has(HOST_FEATURE_PTY_SEQ))
+  })
+  a.registry.onExit((id, exitCode) => {
+    if (!isShell(id)) a.broadcast({ t: 'pty-exit', id, exitCode })
+  })
   /** A pty's size as the apps hear it, with its session, so the tab can show it whole when it does not own it. */
   const sizeMessage = (id: string, size: { cols: number; rows: number }): HostMessage => {
     const session = a.registry.metaOf(id)?.id
     return { t: 'pty-size', id, ...(session !== undefined ? { session } : {}), cols: size.cols, rows: size.rows, owned: a.registry.localOwns(id) }
   }
-  a.registry.onSize((id, size) => a.broadcast(sizeMessage(id, size)))
+  a.registry.onSize((id, size) => {
+    if (!isShell(id)) a.broadcast(sizeMessage(id, size))
+  })
   // **An agent terminal is for an app that can hold one** (S5b Task 8). Its pty is opened on this registry by the agent
   // terminals' manager, not through a spawner, so it is announced here, at its opening (a start, or a resume on the same
   // session id), and only to the apps that yield `agent-terminals`: an older app's sweep kills every live pty whose note
@@ -98,6 +108,9 @@ export function attachPtyHost(a: {
       if (m.t === 'pty-spawn') send({ t: 'pty-failed', id: m.id, error: PTY_SPAWN_APP_ONLY })
       return true
     }
+    // A message on a shell's id is answered as one on an id this Host does not have: nothing typed, sized, read, noted,
+    // paused or ended, and nothing said. A spawn reusing its id is refused by the registry as any reused id is.
+    if (PTY_MESSAGES.has(m.t) && m.t !== 'pty-spawn' && 'id' in m && typeof m.id === 'string' && isShell(m.id)) return true
     switch (m.t) {
       case 'pty-spawn': {
         // Any program, with any arguments, environment and folder, outside every sandbox: the app's own connection asks
@@ -158,7 +171,9 @@ export function attachPtyHost(a: {
         // kill each one it found alive.
         const entries = a.registry.list()
         const yields = from ? a.yieldsOf?.(from.socket) : null
-        send({ t: 'pty-listed', entries: yields && holdsAgents(yields) ? entries : entries.filter((e) => e.meta?.kind !== 'agent') })
+        // A shell is listed to no app at all (above).
+        const shown = entries.filter((e) => e.meta?.kind !== 'shell')
+        send({ t: 'pty-listed', entries: yields && holdsAgents(yields) ? shown : shown.filter((e) => e.meta?.kind !== 'agent') })
         return true
       }
       case 'pty-attach': {
