@@ -80,9 +80,16 @@ function runKind(run: JobRow): RunIconKind {
 /** 지금 도는 Task — 열린 Dispatch 가 있는 것들(view.ts 의 jobTaskOf 가 그때만 이 둘을 넣는다).
  *  술어로 좁히는 이유는 타입이다: 둘은 항상 함께 오지만 JobTask 는 각각을 optional 로 적고 있어서,
  *  filter 만으로는 아래에서 startedAt 과 provider 를 다시 검사해야 한다. */
-type RunningTask = JobTask & { provider: Provider; startedAt: string }
+export type RunningTask = JobTask & { provider: Provider; startedAt: string }
 const isRunning = (t: JobTask): t is RunningTask =>
   t.provider !== undefined && t.startedAt !== undefined
+
+/** The running rows a Run card draws, at most `max`: those whose worker waits on a person first (R3 gap 1), so the row
+ *  limit never hides the one a person has to answer. */
+export function runRows(tasks: JobTask[], max: number): RunningTask[] {
+  const running = tasks.filter(isRunning)
+  return [...running.filter((t) => t.needsPerson), ...running.filter((t) => !t.needsPerson)].slice(0, max)
+}
 
 /** provider 뒤에 오는 문구. **리셋을 기다리는 중이면 경과 대신 이것을 적는다** — `startedAt` 이
  *  있어도 그 경과는 지금 벌어지는 일(한도에 걸려 멈춰 있다)을 말해 주지 않는다. `waiting`·`resumes`
@@ -173,7 +180,8 @@ function RunCardImpl({
   // 줄은 열린 Dispatch 기반이다 — 줄에는 provider 배지와 경과 시간이 있고 둘 다 열린
   // Dispatch 에서만 온다. 숫자는 그것과 다른 질문이라 core 의 runningCount 가 답한다
   // (running.ts — 상태와 열린 Dispatch 중 어느 하나로도 답이 안 되는 이유가 거기 있다).
-  const rows = run.tasks.filter(isRunning).slice(0, MAX_ROWS)
+  const rows = runRows(run.tasks, MAX_ROWS)
+  const needsPerson = run.tasks.filter((tk) => tk.needsPerson).length
   const running = runningCount(run.tasks)
   // 줄을 세우지 못한 것도 여기 접힌다 — 넷째부터 넘친 것뿐 아니라, validating 처럼 애초에 줄로
   // 세울 수 없는 것도 folded 로만 나타난다.
@@ -308,6 +316,7 @@ function RunCardImpl({
                     {taskTitleOf(task, t as never)}
                   </span>
                   <span className="jobs-task-meta" title={`${externalNameOf(task) ?? task.provider} · ${taskMeta(task, nowMs, t)}`}>
+                    {task.needsPerson && `${t(`jobs.needsPerson.${task.needsPerson.kind}`)} · `}
                     {externalNameOf(task) !== undefined ? reviewerChipName(externalNameOf(task) ?? '') : task.provider} · {taskMeta(task, nowMs, t)}
                   </span>
                 </span>
@@ -359,6 +368,12 @@ function RunCardImpl({
               <span>{n}</span>
             </span>
           ))}
+          {needsPerson > 0 && (
+            <span className="jobs-count">
+              <TaskIcon status="blocked" />
+              <span>{t('jobs.needsPerson.count', { n: needsPerson })}</span>
+            </span>
+          )}
           {/* 물러나게 하기. **자동 정리가 손대지 못하는 것을 위해 있다** — store.ts 의 TTL 은
               모든 Task 가 끝난 Run 만, 그것도 30일 뒤에 버리므로 중단한 작업이나 워커가 죽어
               dispatched 에 멈춘 Task 를 가진 Run 은 영원히 남는다.

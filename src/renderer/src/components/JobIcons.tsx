@@ -81,10 +81,13 @@ export function TaskIcon({
  *
  *  판정 자체는 core 에 있다 — 렌더러에 두면 이 질문의 답이 화면마다 한 벌씩 생기고, 도는 개수가
  *  정확히 그렇게 두 화면에 복사되어 똑같이 틀렸다. */
-const glyphOf = (task: JobTask): { key: MessageKey; still: boolean } =>
-  isStoppedWorker(task)
-    ? { key: 'jobs.state.dispatchedStopped', still: true }
-    : { key: STATE_KEY[task.status], still: false }
+const glyphOf = (task: JobTask): { key: MessageKey; still: boolean; status: TaskStatus } =>
+  // A worker waiting on a person (R3 gap 1) is drawn as a Gate is, the shape that calls for a person, and does not spin
+  task.needsPerson
+    ? { key: `jobs.needsPerson.${task.needsPerson.kind}`, still: true, status: 'blocked' }
+    : isStoppedWorker(task)
+      ? { key: 'jobs.state.dispatchedStopped', still: true, status: task.status }
+      : { key: STATE_KEY[task.status], still: false, status: task.status }
 
 /** 한 Task 의 상태 글리프. **Task 를 그리는 자리는 전부 이것을 쓴다** — 사이드바의 줄, 상세 창의
  *  그래프 노드, 그 아래 칸의 필터 표시. 문구를 여기서 직접 풀기 때문에 호출부가 문구와 회전 중
@@ -96,7 +99,7 @@ const glyphOf = (task: JobTask): { key: MessageKey; still: boolean } =>
 export function TaskGlyph({ task, size }: { task: JobTask; size?: number }): React.JSX.Element {
   const { t } = useI18n()
   const g = glyphOf(task)
-  return <TaskIcon status={task.status} label={t(g.key)} still={g.still} size={size} />
+  return <TaskIcon status={g.status} label={t(g.key)} still={g.still} size={size} />
 }
 
 /** 자물쇠 둘 — Gate 를 걸고 푸는 노드 버튼이 쓴다.
