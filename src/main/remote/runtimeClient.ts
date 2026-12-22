@@ -127,10 +127,14 @@ const CAPABILITY_OF: Record<string, string> = {
   'git-push': 'remote.git-write'
 }
 
+/** The git writes, which the Host lets run ten minutes (a first push of a large branch, a slow hook, a write queued
+ *  behind a stalled fetch): the link waits as long, rather than calling the server gone while git goes on. */
+const GIT_WRITE_CALLS: ReadonlySet<string> = new Set(['git-stage', 'git-unstage', 'git-discard', 'git-commit', 'git-fetch', 'git-pull', 'git-push'])
+
 /** How long a call may take past the link's default (server file operations design): a delete copies a large folder into
- *  history first, and a watch waits by design. */
+ *  history first, a git write may run as long as the Host lets it, and a watch waits by design. */
 export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): number | undefined => {
-  if (cmd === 'files-rm') return 10 * 60_000
+  if (cmd === 'files-rm' || GIT_WRITE_CALLS.has(cmd)) return 10 * 60_000
   if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
   return undefined
 }

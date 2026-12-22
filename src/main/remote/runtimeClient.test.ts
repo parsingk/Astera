@@ -463,6 +463,21 @@ describe('remote sessions through the client', () => {
       ['files-read', undefined]
     ])
   })
+  // Final review (Important): the Host lets a git write run ten minutes, the link gave it the default minute and then
+  // said the server was gone while the push or the hook went on
+  it('gives a git write ten minutes and a git read the default', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { ok: true } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.git-write'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-x' })
+    const writes = ['git-stage', 'git-unstage', 'git-discard', 'git-commit', 'git-fetch', 'git-pull', 'git-push']
+    for (const cmd of [...writes, 'git-status', 'git-diff', 'git-amend-info']) await c.command(cmd, { root: 'p1' })
+    expect(f.calls.filter((x) => x.cmd.startsWith('git-')).map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ...writes.map((w) => [w, 600_000]),
+      ['git-status', undefined],
+      ['git-diff', undefined],
+      ['git-amend-info', undefined]
+    ])
+  })
   it('reads no state after a files command', async () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))
     f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops'] })
