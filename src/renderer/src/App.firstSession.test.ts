@@ -35,8 +35,12 @@ describe('first-session guide in App', () => {
     expect(body).toContain('if (alive && agents !== null) setGuideAgents(agents)')
   })
 
-  it('draws the guide above the start button only while the flag is false, the layout is empty and the list has arrived', () => {
-    const g = app.indexOf('firstSessionMade === false && guideAgents !== null')
+  // Final review of the tidy: the guide drawn only once its agents arrived pushed the centred start button down and widened
+  // it seconds after start. Its frame is drawn as soon as the flag reads false; only the agent lines arrive later
+  it('draws the guide above the start button while the flag is false and the layout is empty, before its agents arrive', () => {
+    const g = app.indexOf('{firstSessionMade === false && (')
+    expect(app).toMatch(/\{firstSessionMade === false && \(\s*<FirstSessionGuide\s*agents=\{guideAgents \?\? \[\]\}/)
+    expect(app).not.toContain('guideAgents !== null')
     const b = app.indexOf("t('session.placeholder.start')")
     expect(g).toBeGreaterThan(-1)
     expect(b).toBeGreaterThan(g)
@@ -44,11 +48,10 @@ describe('first-session guide in App', () => {
     expect(app).toMatch(/\.getFirstSessionMade\(\)\s*\.then\(setFirstSessionMade\)/)
   })
 
-  // Final review: the empty screen of a new install is marked as soon as the flag reads false, before the guide's agents
-  // arrive, so the start button stands where it will stay instead of jumping when the guide appears (styles.css)
-  it('marks the empty screen of a new install before the guide arrives', () => {
-    const g = app.indexOf('firstSessionMade === false && guideAgents !== null')
+  // Every empty screen is marked, with or without the guide, so styles.css stands it in the middle (not at the bottom edge)
+  it('marks every empty screen, with or without the guide', () => {
+    const g = app.indexOf('{firstSessionMade === false && (')
     const wrapper = app.slice(app.lastIndexOf('<div', g), g)
-    expect(wrapper).toContain("className={firstSessionMade === false ? 'first-session-empty' : undefined}")
+    expect(wrapper.trim()).toBe('<div className="session-empty">')
   })
 })

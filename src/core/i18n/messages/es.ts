@@ -4950,5 +4950,6 @@ export const es: Catalog = {
   'firstSession.firstChat': 'Primera conversación',
   'firstSession.agentList': 'Lista de agentes',
   'firstSession.addAccount': 'Añadir cuenta',
+  'firstSession.addAccountFor': 'Añadir cuenta de {name}',
   'agentSearch.searching': 'Buscando agentes…'
 }

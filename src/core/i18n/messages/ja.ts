@@ -4920,5 +4920,6 @@ export const ja: Catalog = {
   'firstSession.firstChat': '最初の会話',
   'firstSession.agentList': 'エージェント一覧',
   'firstSession.addAccount': 'アカウントを追加',
+  'firstSession.addAccountFor': '{name} のアカウントを追加',
   'agentSearch.searching': 'エージェントを探しています…'
 }

@@ -4892,5 +4892,6 @@ export const en: Record<keyof typeof ko, string> = {
   'firstSession.firstChat': 'First chat',
   'firstSession.agentList': 'Agent list',
   'firstSession.addAccount': 'Add account',
+  'firstSession.addAccountFor': 'Add account for {name}',
   'agentSearch.searching': 'Looking for agents…'
 }

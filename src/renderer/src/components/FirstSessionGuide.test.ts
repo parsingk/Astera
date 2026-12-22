@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-vi.mock('../i18n/I18nProvider', () => ({ useI18n: () => ({ lang: 'en', t: (key: string) => key }) }))
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'en', t: (key: string, p?: { name?: string }) => (p?.name ? `${key}(${p.name})` : key) })
+}))
 const { FirstSessionGuide } = await import('./FirstSessionGuide')
 const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles.css'), 'utf8')
 
@@ -33,7 +35,7 @@ describe('FirstSessionGuide', () => {
     expect(html).toContain('provider-badge claude')
     expect(html).toContain('provider-badge codex')
     expect(html).toContain('provider-badge custom')
-    expect(html.match(/firstSession\.addAccount/g)).toHaveLength(1)
+    expect(html.match(/>firstSession\.addAccount</g)).toHaveLength(1)
     expect(html).not.toContain('agentList.state.no-account')
     expect(html).not.toContain('agentList.action.accounts')
   })
@@ -52,16 +54,39 @@ describe('FirstSessionGuide', () => {
     for (const r of rules) expect(r).not.toMatch(/#[0-9a-f]{3,8}\b/i)
     expect(css).toMatch(/\.first-session-dot \{[^}]*background: var\(--ok\)/)
     expect(css).toMatch(/\.first-session-dot\.need \{[^}]*background: var\(--warn\)/)
-    expect(css).toMatch(/\.first-session-guide \+ \.placeholder\.primary \{[^}]*margin: 0 0 0 34px[^}]*height: 40px/)
+    // the mockup's 20px between the guide and the start button: the empty screen's 16px gap and 4px of the button's own
+    expect(css).toMatch(/\.first-session-guide \+ \.placeholder\.primary \{[^}]*margin: 4px 0 0 34px[^}]*height: 40px/)
     expect(css).toContain('.placeholder { margin: auto; color: var(--text-faint); font-size: 13px; }')
   })
 
-  // Task 3's look in the app: the empty pane grid takes the free height (.panes is flex: 1), so the guide and its start
-  // button sat at the bottom edge. Final review: keyed on the guide itself, the start button sat at the bottom edge until
-  // the guide's agents arrived (seconds on a new install) and then jumped to the middle; keyed on the new install's empty
-  // screen (App's first-session-empty), it stands in the middle from the start
-  it('lets the guide and its start button stand in the middle of the empty screen from the start, not at its bottom edge', () => {
-    expect(css).toMatch(/\.session-view:has\(> \.first-session-empty\) > \.panes \{[^}]*flex: none;[^}]*height: 0;/)
+  // The empty pane grid takes the free height (.panes is flex: 1), which put the start button at the bottom edge of every
+  // empty screen. App marks its empty screen session-empty (with or without the guide), and the grid then takes none
+  it('stands every empty screen in the middle, with or without the guide, not at its bottom edge', () => {
+    expect(css).toMatch(/\.session-view:has\(> \.session-empty\) > \.panes \{[^}]*flex: none;[^}]*height: 0;/)
+    expect(css).not.toContain('first-session-empty')
     expect(css).not.toContain('.session-view:has(.first-session-guide)')
+  })
+
+  // Review: in a session area narrower than the guide it spilled past the area; with many agents in a short window the start
+  // button was cut off. The empty screen keeps to the area's width and scrolls, with room for a focused button's ring
+  it('keeps the empty screen inside a narrow or short session area, scrolling when it is taller', () => {
+    const rule = css.match(/\n\.session-empty \{([^}]*)\}/)?.[1] ?? ''
+    for (const d of ['margin: auto;', 'display: flex;', 'flex-direction: column;', 'align-items: center;', 'gap: 16px;', 'max-width: 100%;', 'overflow-y: auto;', 'padding: 4px;'])
+      expect(rule).toContain(d)
+    // the look in the app: in a short area the column squeezed the start button (40px to 30px) instead of scrolling
+    expect(css).toMatch(/\n\.session-empty > \* \{ flex: none; \}/)
+  })
+
+  // Review: a name with no break point (a custom agent's id-like name) ran under the Add account button
+  it('wraps an agent name with no break point inside its cell', () => {
+    const html = draw([{ name: 'my_company_internal_coding_agent', noAccount: true, agentId: 'custom.x', native: false }])
+    expect(html).toContain('<span class="first-session-name">my_company_internal_coding_agent</span>')
+    expect(css).toMatch(/\.first-session-name \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/)
+  })
+
+  // Review: a screen reader heard "Add account" once per agent, never whose
+  it('names the agent in each Add account button for a screen reader', () => {
+    const html = draw()
+    expect(html).toContain('aria-label="firstSession.addAccountFor(Claude Code)"')
   })
 })

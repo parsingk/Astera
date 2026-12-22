@@ -5151,5 +5151,6 @@ export const ko = {
   'firstSession.firstChat': '첫 대화',
   'firstSession.agentList': '에이전트 목록',
   'firstSession.addAccount': '계정 추가',
+  'firstSession.addAccountFor': '{name} 계정 추가',
   'agentSearch.searching': '에이전트를 찾는 중…'
 } as const

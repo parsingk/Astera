@@ -686,18 +686,21 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .first-session-step.next, .first-session-title.next { margin-top: 8px; }
 .first-session-hint { grid-column: 2 / 4; margin-top: -4px; font-size: 13px; color: var(--text-dim); }
 .first-session-agent { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.first-session-name { min-width: 0; overflow-wrap: anywhere; } /* a name with no break point wraps inside its cell */
 .first-session-agent .provider-badge { width: 16px; justify-content: center; }
 .first-session-agent .provider-badge svg { width: auto; height: 14px; }
 .first-session-agent .provider-badge.claude { font-size: 14px; }
 .first-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 .first-session-dot.need { background: var(--warn); }
 .first-session-guide button { height: 26px; padding: 0 10px; font-size: 12px; }
-.first-session-guide + .placeholder.primary { align-self: stretch; margin: 0 0 0 34px; height: 40px; font-size: 14px; border-radius: 8px; }
-/* The empty pane grid takes the free height (.panes is flex: 1), which put the guide and its start button at the bottom
-   edge. On a new install's empty screen (App marks it first-session-empty as soon as the flag reads false, before the
-   guide's agents arrive, so the start button does not jump when they do) the grid holds nothing and takes no height,
-   and the block's own margin: auto stands it in the middle as the mockup does. After the first session it is as it was. */
-.session-view:has(> .first-session-empty) > .panes { flex: none; height: 0; }
+.first-session-guide + .placeholder.primary { align-self: stretch; margin: 4px 0 0 34px; height: 40px; font-size: 14px; border-radius: 8px; }
+/* The empty screen (App's .session-empty, drawn while the layout is empty): the start button, and the guide above it on a
+   new install, standing in the middle. Kept to the session area's width (the guide shrinks with it) and scrolling when
+   taller than the area, with 4px of room so a focused button's ring is not clipped. The empty pane grid would take the
+   free height (.panes is flex: 1) and put it at the bottom edge; with no layout it holds nothing, so it takes none. */
+.session-empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 100%; overflow-y: auto; padding: 4px; box-sizing: border-box; }
+.session-empty > * { flex: none; } /* never squeezed: a short area scrolls instead */
+.session-view:has(> .session-empty) > .panes { flex: none; height: 0; }
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
 /* Provider plugin SDK §8: what stands in the way of a confirm (the sessions of a plugin's agents its removal would end), in
