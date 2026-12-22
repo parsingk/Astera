@@ -40,7 +40,15 @@ describe('first-session guide in App', () => {
     const b = app.indexOf("t('session.placeholder.start')")
     expect(g).toBeGreaterThan(-1)
     expect(b).toBeGreaterThan(g)
-    expect(app.slice(g - 200, g)).toContain('!layout')
+    expect(app.slice(g - 300, g)).toContain('!layout')
     expect(app).toMatch(/\.getFirstSessionMade\(\)\s*\.then\(setFirstSessionMade\)/)
+  })
+
+  // Final review: the empty screen of a new install is marked as soon as the flag reads false, before the guide's agents
+  // arrive, so the start button stands where it will stay instead of jumping when the guide appears (styles.css)
+  it('marks the empty screen of a new install before the guide arrives', () => {
+    const g = app.indexOf('firstSessionMade === false && guideAgents !== null')
+    const wrapper = app.slice(app.lastIndexOf('<div', g), g)
+    expect(wrapper).toContain("className={firstSessionMade === false ? 'first-session-empty' : undefined}")
   })
 })

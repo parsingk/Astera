@@ -57,8 +57,11 @@ describe('FirstSessionGuide', () => {
   })
 
   // Task 3's look in the app: the empty pane grid takes the free height (.panes is flex: 1), so the guide and its start
-  // button sat at the bottom edge; while the guide shows (only with no layout) the grid takes none and they stand centred
-  it('lets the guide and its start button stand in the middle of the empty screen, not at its bottom edge', () => {
-    expect(css).toMatch(/\.session-view:has\(\.first-session-guide\) > \.panes \{[^}]*flex: none;[^}]*height: 0;/)
+  // button sat at the bottom edge. Final review: keyed on the guide itself, the start button sat at the bottom edge until
+  // the guide's agents arrived (seconds on a new install) and then jumped to the middle; keyed on the new install's empty
+  // screen (App's first-session-empty), it stands in the middle from the start
+  it('lets the guide and its start button stand in the middle of the empty screen from the start, not at its bottom edge', () => {
+    expect(css).toMatch(/\.session-view:has\(> \.first-session-empty\) > \.panes \{[^}]*flex: none;[^}]*height: 0;/)
+    expect(css).not.toContain('.session-view:has(.first-session-guide)')
   })
 })

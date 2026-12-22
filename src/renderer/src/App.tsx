@@ -8380,7 +8380,7 @@ export default function App(): React.JSX.Element {
                   place. Same guard as a group's '+' (newInGroup): with no CLI, pressing it does not open
                   the dialog */}
               {!layout && (
-                <div style={{ margin: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+                <div className={firstSessionMade === false ? 'first-session-empty' : undefined} style={{ margin: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
                   {firstSessionMade === false && guideAgents !== null && (
                     <FirstSessionGuide
                       agents={guideAgents}
