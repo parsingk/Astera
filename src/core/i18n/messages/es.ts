@@ -3560,6 +3560,7 @@ export const es: Catalog = {
   'jobs.needsPerson.question': 'Hace una pregunta',
   'jobs.needsPerson.input': 'Espera tu respuesta',
   'jobs.needsPerson.count': '{n} esperan respuesta',
+  'jobs.remoteWorker.ended': 'Esa sesión terminó',
   'jobs.permissionAsk.title': 'Solicitud de permiso',
   'jobs.permissionAsk.who': 'El agente {agent} espera tu permiso mientras trabaja en {task}. La respuesta que elijas le llega tal cual.',
   'jobs.permissionAsk.failed': 'No se pudo enviar la respuesta',

@@ -3442,6 +3442,7 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.needsPerson.question': 'Asking a question',
   'jobs.needsPerson.input': 'Waiting for your reply',
   'jobs.needsPerson.count': '{n} waiting for you',
+  'jobs.remoteWorker.ended': 'That session has ended',
   'jobs.permissionAsk.title': 'Permission request',
   'jobs.permissionAsk.who': 'The agent {agent} waits for your permission while it works on {task}. The answer you pick goes to the agent as it is.',
   'jobs.permissionAsk.failed': 'The answer could not be sent',

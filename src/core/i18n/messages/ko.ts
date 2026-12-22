@@ -3695,6 +3695,7 @@ export const ko = {
   'jobs.needsPerson.question': '질문하는 중',
   'jobs.needsPerson.input': '답을 기다리는 중',
   'jobs.needsPerson.count': '답 기다림 {n}',
+  'jobs.remoteWorker.ended': '그 세션은 끝났습니다',
   'jobs.permissionAsk.title': '권한 요청',
   'jobs.permissionAsk.who': '{agent} 에이전트가 {task} 작업 중에 허락을 기다립니다. 고른 답이 에이전트에게 그대로 갑니다.',
   'jobs.permissionAsk.failed': '답을 보내지 못했습니다',

@@ -3534,6 +3534,7 @@ export const ja: Catalog = {
   'jobs.needsPerson.question': '質問しています',
   'jobs.needsPerson.input': '返事を待っています',
   'jobs.needsPerson.count': '返事待ち {n}',
+  'jobs.remoteWorker.ended': 'そのセッションは終了しました',
   'jobs.permissionAsk.title': '権限の確認',
   'jobs.permissionAsk.who': 'エージェント {agent} が {task} の作業中に許可を待っています。選んだ答えがそのままエージェントに届きます。',
   'jobs.permissionAsk.failed': '答えを送れませんでした',

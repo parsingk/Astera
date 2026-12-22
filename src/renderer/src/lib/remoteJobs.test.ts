@@ -41,11 +41,11 @@ describe('the remote Jobs view, review minors', () => {
     ])
   })
   it("polls a Runtime only with that Runtime's own project, never the last Runtime's", () => {
-    const base = { open: true, runtimeId: 'rt_b', project: 'p1', projectFor: 'rt_b' }
+    // R3 gap 1: the Jobs view or sidebar being closed no longer stops it; the Jobs panel's choice does
+    const base = { runtimeId: 'rt_b', project: 'p1', projectFor: 'rt_b' }
     expect(remotePollReady(base)).toBe(true)
     expect(remotePollReady({ ...base, projectFor: 'rt_a' })).toBe(false)
     expect(remotePollReady({ ...base, project: null })).toBe(false)
-    expect(remotePollReady({ ...base, open: false })).toBe(false)
     expect(remotePollReady({ ...base, runtimeId: LOCAL, projectFor: LOCAL })).toBe(false)
   })
   it("a remote detail is asked again only when its own row or the Runtime's reach changes", () => {

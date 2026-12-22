@@ -22,9 +22,13 @@ export function runtimeOptions(paired: Array<{ runtimeId: string; name: string; 
 
 /** Whether the remote list may be asked: the view is open, a paired Runtime is chosen, and the project is that
  *  Runtime's own. In the commit that switches Runtimes the project is still the last one's (review minor). */
-export function remotePollReady(a: { open: boolean; runtimeId: string; project: string | null; projectFor: string | null }): boolean {
-  return a.open && isRemoteRuntime(a.runtimeId) && a.project !== null && a.projectFor === a.runtimeId
+export function remotePollReady(a: { runtimeId: string; project: string | null; projectFor: string | null }): boolean {
+  return isRemoteRuntime(a.runtimeId) && a.project !== null && a.projectFor === a.runtimeId
 }
+
+/** The remote Jobs poll's interval while the window is hidden (R3 gap 1): slower, never stopped, so a worker that starts
+ *  waiting on a person is still heard. Shown, it is App's REMOTE_JOBS_POLL_MS. */
+export const REMOTE_JOBS_HIDDEN_POLL_MS = 15_000
 
 /** What a remote detail is asked again on: its own row and whether the Runtime answers, not every poll's new
  *  snapshot (review minor: each poll asked the Runtime's whole state and timeline again). */

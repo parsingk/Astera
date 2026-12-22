@@ -94,7 +94,8 @@ import type { FindingPlace } from '../../core/findings/types'
 import { jobName } from './lib/jobName'
 import { RuntimeSelector } from './components/RuntimeSelector'
 import { createReplyGate } from './lib/replyGate'
-import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
+import { LOCAL, REMOTE_JOBS_HIDDEN_POLL_MS, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
+import { newWaits, nextBaseline } from './lib/needsPersonWatch'
 import { startSerialPoll } from './lib/serialPoll'
 import { pollWhileVisible } from './lib/visiblePoll'
 import {
@@ -213,7 +214,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseTab, pluginTab, recordTab, remoteDiffTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
@@ -227,7 +228,7 @@ import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
-import { callErrorText, canStartSession, followAction, pollEvery, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef } from './lib/remoteSessions'
+import { callErrorText, canStartSession, followAction, pollEvery, refOf, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef, type RemoteSessionRow } from './lib/remoteSessions'
 import {
   ACP_WATCH_MS,
   acpRefusalMessage,
@@ -1798,6 +1799,10 @@ export default function App(): React.JSX.Element {
       if (acp) return openAcpSessionRef.current(acp)
       // An agent terminal session with no tab (S5b Task 9): main holds it, so it gets one, in front
       if (isAgentTerminalId(sessionId) && !agentTabsRef.current.some((a) => a.sessionId === sessionId)) return void openHeldAgentTerminalRef.current(sessionId, false)
+      // A remote Job worker with no tab (R3 gap 1: the Jobs poll said it waits): opened from its Runtime's list
+      const remote = parseRemoteSessionKey(sessionId)
+      if (remote && pairedRuntimesRef.current.some((r) => r.runtimeId === remote.runtimeId) && !(layoutRef.current && groupOfTab(layoutRef.current, sessionTab(sessionId))))
+        return void openRemoteWorkerRef.current(remote.runtimeId, remote.sessionId)
       selectWorkbenchTabRef.current?.(sessionTab(sessionId))
     })
     // The looks the exit handler below has pending, cleared with the listeners
@@ -2971,6 +2976,19 @@ export default function App(): React.JSX.Element {
     setRemoteSessions((prev) => (prev.some((r) => r.key === ref.key) ? prev.map((r) => (r.key === ref.key ? ref : r)) : [...prev, ref]))
     place(layoutRef.current, ref.key)
   }
+  /** Opens a remote Job worker's session in a tab, or brings its open tab forward (R3 gap 1): found in the Runtime's
+   *  session list, since a Task carries only its id. One the list no longer has has ended, and is said so. */
+  const openRemoteWorker = async (runtimeId: string, sessionId: string): Promise<void> => {
+    const r = await remoteCall(runtimeId, 'sessions-list', {}).catch(() => null)
+    const row = r && r.status === 200 && Array.isArray(r.body) ? (r.body as RemoteSessionRow[]).find((x) => x.id === sessionId) : undefined
+    if (!row) {
+      toast.info(t('jobs.remoteWorker.ended'))
+      return
+    }
+    openRemoteSession(refOf(runtimeId, row))
+  }
+  const openRemoteWorkerRef = useRef(openRemoteWorker)
+  openRemoteWorkerRef.current = openRemoteWorker
   /** Opens one of this computer's Host's ACP agent sessions in a tab, or brings its open tab forward (S5 Task 11). An
    *  open tab keeps the folder its calls go through. */
   /** `background`: one nobody asked for just now (G2: started from a shell or by an agent), placed as session:created places
@@ -6283,29 +6301,36 @@ export default function App(): React.JSX.Element {
   // **The remote list**: asked now and every few seconds, since a Runtime pushes nothing to this app yet, and drawn
   // only through the reply gate. An unreachable Runtime answers with its last list marked offline (main keeps it).
   useEffect(() => {
-    if (!remotePollReady({ open: jobsOpen && sidebarOpen, runtimeId: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor })) return
+    // R3 gap 1: while a remote Runtime is the Jobs panel's choice, the view or sidebar open or not: a person who goes to a
+    // worker's tab to answer often closes them, and a wait is still to be heard
+    if (!remotePollReady({ runtimeId: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor })) return
     const project = remoteProject as string
     let alive = true
+    // The last answered reply, to hear which workers start waiting on a person (R3 gap 1). Afresh for each Runtime and
+    // project: the first reply is a baseline, so the waits already there do not all notify at once.
+    let baseline: OrchSnapshot | null = null
     // One request at a time (review C1): a Runtime slower than the interval still has its offline answer drawn.
-    // Nothing is asked while the window is hidden; the first turn after it shows asks again.
+    // Hidden, it asks every 15 s instead of stopping (R3 gap 1), so a worker that waits is heard when it matters most.
     const stop = startSerialPoll(
       async () => {
         const token = replyGate.begin('jobs', jobsRuntime)
         const snapshot = await window.api.orch.list(project, jobsRuntime)
+        if (!alive) return
+        for (const w of newWaits(baseline, snapshot)) window.api.notify.remoteWaiting({ key: remoteSessionKey(jobsRuntime, w.sessionId), title: w.title })
+        baseline = nextBaseline(baseline, snapshot)
         // An unchanged answer keeps the object App holds (second pass R2-4), so nothing below draws again for it.
-        if (alive && replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
+        if (replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
         // The paired list too: a Runtime's reach and last answer for the choice, and one removed elsewhere.
         const paired = await window.api.remote.list().catch(() => null)
         if (alive && paired) setPairedRuntimes((prev) => sameOrNext(prev, paired))
       },
-      REMOTE_JOBS_POLL_MS,
-      { paused: () => document.hidden }
+      () => (document.hidden ? REMOTE_JOBS_HIDDEN_POLL_MS : REMOTE_JOBS_POLL_MS)
     )
     return () => {
       alive = false
       stop()
     }
-  }, [jobsOpen, sidebarOpen, jobsRuntime, remoteProject, remoteProjectFor, replyGate, remoteRefresh])
+  }, [jobsRuntime, remoteProject, remoteProjectFor, replyGate, remoteRefresh])
 
   // 배경 재생성이 끝나면 main 이 밀어 준다 — 그 결과가 화면에 닿는 유일한 길이다. 재생성은
   // 작업 단위가 닫힐 때 저절로 돌고 수십 초가 걸리므로, 이것이 없으면 새 설명은 사용자가 프로젝트를
@@ -7976,8 +8001,8 @@ export default function App(): React.JSX.Element {
                   hasProject={remoteProject !== null}
                   remote
                   disabledReason={controlReason(remoteViewPermission, t as never) ?? undefined}
-                  canOpenSession={() => false}
-                  onOpenSession={() => {}}
+                  canOpenSession={() => true}
+                  onOpenSession={(sessionId) => void openRemoteWorker(jobsRuntime, sessionId)}
                   onOpenRun={(runId) => {
                     setDetail(null)
                     if (remoteProject) setOpenRun({ projectPath: remoteProject, runId, runtimeId: jobsRuntime })
@@ -9630,10 +9655,12 @@ export default function App(): React.JSX.Element {
           // the tab tree is the only place that knows whether the worker's tab is still open, so a
           // sessions.some(...) check would keep saying yes after the user closed it and the ↗ would
           // silently do nothing.
-          canOpenSession={(sessionId) => !!layout && !!groupOfTab(layout, sessionTab(sessionId))}
+          // A remote worker is opened from its Runtime's list (R3 gap 1): any Task with a session can be
+          canOpenSession={(sessionId) => (openRun.runtimeId ? true : !!layout && !!groupOfTab(layout, sessionTab(sessionId)))}
           onOpenSession={(sessionId) => {
             setOpenRun(null) // 탭으로 가면서 닫는다
-            selectWorkbenchTab(sessionTab(sessionId))
+            if (openRun.runtimeId) void openRemoteWorker(openRun.runtimeId, sessionId)
+            else selectWorkbenchTab(sessionTab(sessionId))
           }}
           onShowOlderJournal={() =>
             setJournalPagesFor((prev) => ({
