@@ -406,6 +406,18 @@ describe('remote sessions through the client', () => {
     expect(await c.command('files-image', { root: 'p1', path: 'a.png' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
     expect(f.calls.map((x) => x.cmd)).toEqual(['files-read'])
   })
+  // Server terminal design 1.2: a Runtime whose hello lacks remote.terminal is asked for no shell
+  it('terminals commands need remote.terminal', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-ops'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['terminals-open', 'terminals-list', 'terminals-input', 'terminals-resize', 'terminals-close'])
+      expect(await c.command(cmd, { root: 'p1' }), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.terminal'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
+    expect((await d.command('terminals-list', {})).status).toBe(200)
+  })
   // Server file operations design: the new commands need the capability of the build that serves them
   it('says to update a Runtime without remote.files-ops, remote.files-watch or remote.files-chunk', async () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))

@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest'
+import {
+  HeldCloses,
+  addServerShellTab,
+  closeServerShellTab,
+  endServerShellTab,
+  isServerShellTabKey,
+  readRememberedServers,
+  rememberedServers,
+  restoreServerShellTabs,
+  serverShellLabel,
+  serverShellTabKey,
+  serverTerminalOff,
+  serversToRestore,
+  type ServerShellTab
+} from './serverShellTabs'
+import type { ServerShellRow } from '../../../core/remote/serverShells'
+
+const row = (id: string, over: Partial<ServerShellRow> = {}): ServerShellRow => ({ id, ptyId: `pty-${id}`, projectId: 'p1', title: 'repo', alive: true, exitCode: null, ...over })
+const tab = (shellId: string, over: Partial<ServerShellTab> = {}): ServerShellTab => ({
+  key: serverShellTabKey(over.runtimeId ?? 'r1', shellId),
+  runtimeId: 'r1',
+  serverName: 'build-box',
+  shellId,
+  ptyId: `pty-${shellId}`,
+  projectId: 'p1',
+  title: 'repo',
+  ended: null,
+  ...over
+})
+
+describe('server shell tabs', () => {
+  it('keys a tab by its server and shell, apart from every other tab', () => {
+    expect(serverShellTabKey('r1', 'sh_1')).toBe('servershell:r1:sh_1')
+    expect(isServerShellTabKey('servershell:r1:sh_1')).toBe(true)
+    expect(isServerShellTabKey('kubeshell:x')).toBe(false)
+    expect(isServerShellTabKey('run')).toBe(false)
+  })
+
+  it('restore adds the server shells it does not show, each as it stands', () => {
+    const r = restoreServerShellTabs([], 'r1', 'build-box', [row('sh_1'), row('sh_2', { alive: false, exitCode: 0 })])
+    expect(r.added).toBe(2)
+    expect(r.tabs.map((t) => [t.key, t.ptyId, t.serverName, t.ended])).toEqual([
+      ['servershell:r1:sh_1', 'pty-sh_1', 'build-box', null],
+      ['servershell:r1:sh_2', 'pty-sh_2', 'build-box', { kind: 'exit', code: 0 }]
+    ])
+  })
+
+  it('restore ends a live tab the server no longer has as gone, and keeps the rest', () => {
+    const other = tab('sh_5', { runtimeId: 'r2' })
+    const shown = [tab('sh_9'), tab('sh_1'), other]
+    const r = restoreServerShellTabs(shown, 'r1', 'build-box', [row('sh_1')])
+    expect(r.added).toBe(0)
+    expect(r.tabs.map((t) => [t.shellId, t.ended])).toEqual([
+      ['sh_9', { kind: 'gone' }],
+      ['sh_1', null],
+      ['sh_5', null]
+    ])
+    // An ended tab stays as it ended
+    const ended = [tab('sh_7', { ended: { kind: 'exit', code: 2 } })]
+    expect(restoreServerShellTabs(ended, 'r1', 'build-box', []).tabs[0].ended).toEqual({ kind: 'exit', code: 2 })
+  })
+
+  it('restore marks a live tab ended when its row says so, with its code', () => {
+    // The person typed exit while the link was down: the tab says the shell ended, not that the server restarted
+    const r = restoreServerShellTabs([tab('sh_1')], 'r1', 'build-box', [row('sh_1', { alive: false, exitCode: 0 })])
+    expect(r.tabs[0].ended).toEqual({ kind: 'exit', code: 0 })
+    expect(r.added).toBe(0)
+  })
+
+  it('adds, ends and closes by key', () => {
+    let tabs = addServerShellTab([tab('sh_1')], tab('sh_2'))
+    expect(tabs.map((t) => t.shellId)).toEqual(['sh_1', 'sh_2'])
+    tabs = endServerShellTab(tabs, 'servershell:r1:sh_1', { kind: 'exit', code: 130 })
+    expect(tabs[0].ended).toEqual({ kind: 'exit', code: 130 })
+    tabs = closeServerShellTab(tabs, 'servershell:r1:sh_1')
+    expect(tabs.map((t) => t.shellId)).toEqual(['sh_2'])
+  })
+
+  it('labels the second shell of a project with its number', () => {
+    const a = tab('sh_1')
+    const b = tab('sh_2')
+    const c = tab('sh_3', { runtimeId: 'r2' })
+    const d = tab('sh_4', { projectId: 'p2', title: 'api' })
+    const tabs = [a, b, c, d]
+    expect(tabs.map((t) => serverShellLabel(tabs, t))).toEqual(['repo', 'repo 2', 'repo', 'api'])
+  })
+
+  it('remembers the servers with a live tab, once each', () => {
+    expect(rememberedServers([tab('sh_1'), tab('sh_2'), tab('sh_3', { runtimeId: 'r2', ended: { kind: 'gone' } })])).toEqual(['r1'])
+    expect(rememberedServers([])).toEqual([])
+  })
+
+  it('reads only a list of ids from storage', () => {
+    expect(readRememberedServers(null)).toEqual([])
+    expect(readRememberedServers('{')).toEqual([])
+    expect(readRememberedServers('{"a":1}')).toEqual([])
+    expect(readRememberedServers('[1,"r1","",null,"r2","r1"]')).toEqual(['r1', 'r2'])
+  })
+
+  it('restores only servers still paired', () => {
+    expect(serversToRestore(['r1', 'r2'], [{ runtimeId: 'r2' }, { runtimeId: 'r3' }])).toEqual(['r2'])
+    expect(serversToRestore([], [{ runtimeId: 'r2' }])).toEqual([])
+  })
+
+  it('says why a server terminal cannot open', () => {
+    const caps = ['remote.files', 'remote.terminal']
+    expect(serverTerminalOff({ permission: 'read-only', capabilities: caps }, false)).toBe('readOnly')
+    expect(serverTerminalOff({ permission: 'full-control', capabilities: caps }, true)).toBe('down')
+    expect(serverTerminalOff({ permission: 'full-control', capabilities: ['remote.files'] }, false)).toBe('update')
+    expect(serverTerminalOff({ permission: 'full-control' }, false)).toBe('update')
+    expect(serverTerminalOff({ permission: 'full-control', capabilities: caps }, false)).toBeNull()
+    expect(serverTerminalOff(undefined, false)).toBe('update')
+  })
+
+  it('holds closes per server until taken', () => {
+    const held = new HeldCloses()
+    held.hold('r1', 'sh_1')
+    held.hold('r1', 'sh_2')
+    held.hold('r2', 'sh_3')
+    held.hold('r1', 'sh_1')
+    expect(held.take('r1')).toEqual(['sh_1', 'sh_2'])
+    expect(held.take('r1')).toEqual([])
+    expect(held.take('r2')).toEqual(['sh_3'])
+  })
+})

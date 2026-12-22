@@ -107,7 +107,13 @@ const CAPABILITY_OF: Record<string, string> = {
   'files-history': 'remote.files-ops',
   'files-restore': 'remote.files-ops',
   'files-watch': 'remote.files-watch',
-  'files-chunk': 'remote.files-chunk'
+  'files-chunk': 'remote.files-chunk',
+  // Server terminal design 1.2
+  'terminals-open': 'remote.terminal',
+  'terminals-list': 'remote.terminal',
+  'terminals-input': 'remote.terminal',
+  'terminals-resize': 'remote.terminal',
+  'terminals-close': 'remote.terminal'
 }
 
 /** How long a call may take past the link's default (server file operations design): a delete copies a large folder into

@@ -1,0 +1,114 @@
+// Server terminal tabs in the bottom panel (server terminal and Git writes design, Part 1): one per shell this app opened
+// on a paired server, app-wide like the Kubernetes shell tabs (kubeShellTabs.ts), whichever local project is current.
+// An ended tab stays, with its screen, until it is closed. The servers with a live tab are remembered across a restart,
+// so their tabs come back. Pure: App keeps the list and asks the Runtimes.
+import { SERVER_SHELL_CAPABILITY, type ServerShellRow } from '../../../core/remote/serverShells'
+
+/** How a shell ended: its exit (a code, or none), or `gone`, unknown to its server any more (its Astera restarted). */
+export type ShellEnd = { kind: 'exit'; code: number | null } | { kind: 'gone' }
+
+export interface ServerShellTab {
+  key: string
+  runtimeId: string
+  serverName: string
+  shellId: string
+  ptyId: string
+  projectId: string
+  /** The project's name on the server. */
+  title: string
+  ended: ShellEnd | null
+}
+
+const PREFIX = 'servershell:'
+
+export const serverShellTabKey = (runtimeId: string, shellId: string): string => `${PREFIX}${runtimeId}:${shellId}`
+
+/** A server shell tab's key, as against the panel's 'run', terminal, logs and Kubernetes shell ids. */
+export const isServerShellTabKey = (id: string): boolean => id.startsWith(PREFIX)
+
+export const addServerShellTab = (tabs: readonly ServerShellTab[], tab: ServerShellTab): ServerShellTab[] => [...tabs, tab]
+
+const endOf = (r: ServerShellRow): ShellEnd | null => (r.alive ? null : { kind: 'exit', code: r.exitCode })
+
+/** What one server's `terminals-list` says of its shells: each this list does not show is added as it stands (`added`
+ *  counts them), a live tab whose shell is no longer there ended `gone`, and a live tab whose shell ended takes its
+ *  exit. Another server's tabs, and tabs already ended, are left as they are. */
+export function restoreServerShellTabs(
+  tabs: readonly ServerShellTab[],
+  runtimeId: string,
+  serverName: string,
+  rows: readonly ServerShellRow[]
+): { tabs: ServerShellTab[]; added: number } {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const next = tabs.map((t): ServerShellTab => {
+    if (t.runtimeId !== runtimeId || t.ended !== null) return t
+    const r = byId.get(t.shellId)
+    if (!r) return { ...t, ended: { kind: 'gone' } }
+    const end = endOf(r)
+    return end ? { ...t, ended: end } : t
+  })
+  const shown = new Set(tabs.filter((t) => t.runtimeId === runtimeId).map((t) => t.shellId))
+  const fresh = rows
+    .filter((r) => !shown.has(r.id))
+    .map((r): ServerShellTab => ({ key: serverShellTabKey(runtimeId, r.id), runtimeId, serverName, shellId: r.id, ptyId: r.ptyId, projectId: r.projectId, title: r.title, ended: endOf(r) }))
+  return { tabs: [...next, ...fresh], added: fresh.length }
+}
+
+export const endServerShellTab = (tabs: readonly ServerShellTab[], key: string, end: ShellEnd): ServerShellTab[] =>
+  tabs.map((t) => (t.key === key ? { ...t, ended: end } : t))
+
+export const closeServerShellTab = (tabs: readonly ServerShellTab[], key: string): ServerShellTab[] => tabs.filter((t) => t.key !== key)
+
+/** The project's name, and from the second tab of the same project on the same server its number: `repo`, `repo 2`. */
+export function serverShellLabel(tabs: readonly ServerShellTab[], tab: ServerShellTab): string {
+  const same = tabs.filter((t) => t.runtimeId === tab.runtimeId && t.projectId === tab.projectId)
+  const n = same.findIndex((t) => t.key === tab.key) + 1
+  return n <= 1 ? tab.title : `${tab.title} ${n}`
+}
+
+/** Where the servers with a live tab are kept between runs. */
+export const REMEMBERED_SERVERS_KEY = 'cm.serverTerminalRuntimes'
+
+export function rememberedServers(tabs: readonly ServerShellTab[]): string[] {
+  return [...new Set(tabs.filter((t) => t.ended === null).map((t) => t.runtimeId))]
+}
+
+/** The stored list, or none: only non-empty strings, each once. */
+export function readRememberedServers(raw: string | null): string[] {
+  if (raw === null) return []
+  let v: unknown
+  try {
+    v = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x !== ''))] : []
+}
+
+/** The remembered servers still paired: one removed meanwhile is not asked. */
+export const serversToRestore = (remembered: readonly string[], paired: ReadonlyArray<{ runtimeId: string }>): string[] =>
+  remembered.filter((id) => paired.some((p) => p.runtimeId === id))
+
+/** Why a server terminal cannot open on a Runtime, or null when it can: a read-only pairing, a link that is down, or a
+ *  Runtime whose hello did not name `remote.terminal` (an older build, or one never heard). */
+export function serverTerminalOff(r: { permission: string; capabilities?: string[] } | undefined, down: boolean): null | 'readOnly' | 'down' | 'update' {
+  if (r === undefined) return 'update'
+  if (r.permission !== 'full-control') return 'readOnly'
+  if (down) return 'down'
+  return r.capabilities?.includes(SERVER_SHELL_CAPABILITY) === true ? null : 'update'
+}
+
+/** Tabs closed while their server could not be reached: each shell is ended when that link comes back (this run only). */
+export class HeldCloses {
+  private readonly held = new Map<string, string[]>()
+  hold(runtimeId: string, shellId: string): void {
+    const list = this.held.get(runtimeId) ?? []
+    if (!list.includes(shellId)) list.push(shellId)
+    this.held.set(runtimeId, list)
+  }
+  take(runtimeId: string): string[] {
+    const list = this.held.get(runtimeId) ?? []
+    this.held.delete(runtimeId)
+    return list
+  }
+}
