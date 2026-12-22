@@ -4701,6 +4701,16 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .server-git-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-faint); }
 .server-git-add { font-family: var(--mono); font-size: 11px; color: var(--git-new); }
 .server-git-del { font-family: var(--mono); font-size: 11px; color: var(--git-deleted); }
+.server-git .git-details { flex: 1 1 auto; min-height: 120px; }
+.server-git-band { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-ink); font-size: 12px; }
+/* The server terminal link, in a sentence or under a failure: a plain-text button, as the app's other links on a screen.
+   In a warning box it takes the box's ink, underlined, so it reads as a link there too. */
+.server-git-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; white-space: nowrap; }
+.server-git-link:hover { text-decoration: underline; }
+.server-git-band .server-git-link, .server-git-fail .server-git-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.server-git-fail-line { display: flex; align-items: flex-start; gap: 6px; }
+.server-git-fail-line .git-write-error-text { flex: 1; min-width: 0; }
+.server-git-fail-note { margin: 4px 0 0; color: var(--text-faint); font-size: 11px; }
 .server-diff { overflow: auto; }
 .git-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); font-size: 12px; }
 .git-toolbar { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }

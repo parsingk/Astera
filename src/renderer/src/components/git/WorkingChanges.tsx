@@ -2,6 +2,7 @@
 // then the staged files and the files not staged, each opening its diff tab against the index or the work tree. An unstaged row stages or discards,
 // a staged row unstages; Ctrl and Shift pick several rows of one list, and a picked row's button acts on all of them.
 // A conflicted row (§9) takes the person's side, the other side, opens in the editor, or is marked resolved as it is.
+// Read only (a server project on a read-only pairing, server Git writes): the rows open their diffs and nothing else.
 import { useEffect, useState } from 'react'
 import { Check, ChevronsLeft, ChevronsRight, FilePen, Minus, Plus, Undo2 } from 'lucide-react'
 import type { GitFileState, GitStatusEntry, GitStatusSummary } from '../../../../core/git/panelTypes'
@@ -28,6 +29,7 @@ type Pickable = { list: GitStatusEntry[]; pick: PickState<string>; setPick: Reac
 export function WorkingChanges({
   status,
   writing,
+  readOnly = false,
   onOpen,
   onStage,
   onUnstage,
@@ -42,6 +44,8 @@ export function WorkingChanges({
   status: GitStatusSummary
   /** A write runs: every button is off. */
   writing: boolean
+  /** No button at all: the rows only open their diffs. */
+  readOnly?: boolean
   onOpen: (e: GitStatusEntry, side: 'staged' | 'working') => void
   onStage: (paths: string[] | 'all') => void
   onUnstage: (paths: string[] | 'all') => void
@@ -85,7 +89,7 @@ export function WorkingChanges({
       oldPath={e.oldPath}
       onOpen={() => onOpen(e, side)}
       onMenu={onFileMenu ? (x, y) => onFileMenu(e, side, x, y) : undefined}
-      {...(p
+      {...(p && !readOnly
         ? {
             picked: p.pick.picked.has(e.path),
             onPick: (mode: 'toggle' | 'range') => p.setPick((cur) => pickIn(cur, p.list.map((x) => x.path), e.path, mode)),
@@ -97,7 +101,7 @@ export function WorkingChanges({
   const head = (key: MessageKey, count: number, all?: { label: MessageKey; run: () => void }) => (
     <div className="git-files-head">
       <span>{t(key, { count })}</span>
-      {all && (
+      {all && !readOnly && (
         <>
           <span className="git-spacer" />
           <button type="button" className="git-act git-act-text" disabled={writing} onClick={all.run}>

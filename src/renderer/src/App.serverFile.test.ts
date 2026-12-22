@@ -103,8 +103,22 @@ describe('App and server file tabs', () => {
     expect(app).toMatch(/gitInstalled && gitMounted && workspaceServerRoot !== null && workspaceServerSource !== null &&\s*createPortal\(\s*<ServerGitPanel/)
     expect(app).toContain("gitHostEl().classList.toggle('is-server', gitServerShown)")
     expect(app).toContain('onOpenDiff={(f) => openServerDiff(workspaceServerRoot, f)}')
-    expect(between('const openServerDiff = ', '\n  }\n')).toContain('placeRemoteDiffTab(layoutRef.current, target')
+    expect(app).toContain('const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => openServerDiffTab(root, file.id, file.path)')
+    expect(between('const openServerDiffTab = ', '\n  }\n')).toContain('placeRemoteDiffTab(layoutRef.current, target')
     expect(between('const closeWorkbenchTab = ', "if (ref.kind === 'record')")).toMatch(/ref\.kind === 'rdiff'\) \{\s*setServerDiffTabs/)
+  })
+  // Server Git writes (design Part 2)
+  it('the server Git view gets its mode, its diff by side and the server terminal', () => {
+    const panel = between('<ServerGitPanel', '/>')
+    expect(panel).toContain('mode={workspaceGitMode}')
+    expect(panel).toContain('onOpenGitDiff={(path, side) => openServerGitDiff(workspaceServerRoot, path, side)}')
+    expect(panel).toContain('onOpenTerminal={workspaceGitTerminal}')
+    expect(between('const workspaceGitMode = ', '\n  const ')).toMatch(/serverCaps\([\s\S]*\)\.gitWrite[\s\S]*'old'[\s\S]*permission !== 'full-control'[\s\S]*'read'[\s\S]*'write'/)
+    expect(between('const openServerGitDiff = ', '\n')).toContain('openServerDiffTab(root, remoteGitDiffKey(side, path), path)')
+    // The terminal link opens the project's live server terminal, else a new one, and is not offered where none can open
+    const term = between('const workspaceGitTerminal = ', '\n  const ')
+    expect(term).toContain('serverTerminalOff(')
+    expect(term).toContain('serverShells.open(workspaceShellPlace(root))')
   })
   it('asks a Runtime whose link is down every 10 s', () => {
     expect(app).toMatch(/return pollWhileVisible\(\(\) => void pingServer\(runtimeId\), 10_000\)/)

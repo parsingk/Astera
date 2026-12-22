@@ -120,3 +120,30 @@ describe('WorkingChanges file menu', () => {
     expect(src).toMatch(/onMenu=\{onFileMenu \? \(x, y\) => onFileMenu\(e, 'working', x, y\) : undefined\}/)
   })
 })
+
+// Server Git writes (design Part 2): on a read-only pairing the server Git view lists and opens diffs, with no button
+describe('WorkingChanges read only', () => {
+  it('draws the rows and their diffs with no button, all-at-once ones included', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingChanges, {
+        status: summary([
+          { path: 'a.ts', index: 'modified', worktree: null },
+          { path: 'b.ts', index: null, worktree: 'modified' }
+        ]),
+        writing: false,
+        readOnly: true,
+        onOpen: noop,
+        onStage: noop,
+        onUnstage: noop,
+        onDiscard: noop
+      })
+    )
+    expect(html).toContain('a.ts')
+    expect(html).toContain('b.ts')
+    // The row is itself a button (it opens the diff); no other is drawn
+    expect(html).not.toContain('git-act')
+    expect(html).not.toContain('git-file-actions')
+    expect(html.match(/<button/g)).toHaveLength(2)
+  })
+})
+

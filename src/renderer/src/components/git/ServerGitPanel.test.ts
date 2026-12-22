@@ -3,8 +3,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ServerGitPanel } from './ServerGitPanel'
+import type { ServerGitStatus } from '../../../../core/remote/serverGit'
 import type { ServerAnswer, ServerChanges, ServerSource } from '../../lib/serverSource'
+
+// The commit box names the platform's key from window.api
+vi.stubGlobal('window', { api: { platform: 'win32' } })
+const { ServerGitFailure, ServerGitPanel } = await import('./ServerGitPanel')
 
 vi.mock('../../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
@@ -14,7 +18,7 @@ const never = <T,>(): Promise<T> => new Promise<T>(() => {})
 const root = { kind: 'remote' as const, runtimeId: 'rt', runtimeName: 'build-box', projectId: 'p1', projectName: 'repo', path: '/srv/repo' }
 const source: ServerSource = { root, list: never, read: never, write: never, find: never, search: never, changes: never, diff: never, image: never, mkdir: never, rename: never, rm: never, history: never, restore: never, watch: never, gitStatus: never, gitDiff: never, gitAmendInfo: never, gitStage: never, gitUnstage: never, gitDiscard: never, gitCommit: never, gitFetch: never, gitPull: never, gitPush: never }
 const draw = (initial: ServerAnswer<ServerChanges>): string =>
-  renderToStaticMarkup(React.createElement(ServerGitPanel, { root, source, refreshKey: 0, onOpenDiff: () => {}, initial }))
+  renderToStaticMarkup(React.createElement(ServerGitPanel, { root, source, refreshKey: 0, mode: 'old', onOpenDiff: () => {}, onOpenGitDiff: () => {}, onOpenTerminal: () => {}, initial }))
 
 describe('ServerGitPanel', () => {
   it('shows the branch, the short head and each change with its letter and counts, and the note', () => {
@@ -45,3 +49,153 @@ describe('ServerGitPanel', () => {
     expect(html).toMatch(/<span class="server-git-name">gone\.txt<\/span><span class="server-git-dir"><\/span>/)
   })
 })
+
+// Server Git writes (design Part 2): on a pairing whose Runtime serves git-*, the view stages, commits, pulls and pushes
+const status = (over: Partial<ServerGitStatus> = {}): ServerGitStatus => ({
+  branch: 'main',
+  head: 'abc1234def',
+  upstream: 'origin/main',
+  ahead: 1,
+  behind: 0,
+  entries: [
+    { path: 'src/a.ts', index: 'modified', worktree: null },
+    { path: 'b.txt', index: null, worktree: 'modified' }
+  ],
+  total: 2,
+  operation: null,
+  remotes: ['origin'],
+  subfolder: false,
+  outsideStaged: 0,
+  outsideConflicts: 0,
+  ...over
+})
+const drawGit = (p: Record<string, unknown> = {}, s: ServerGitStatus = status()): string =>
+  renderToStaticMarkup(
+    React.createElement(ServerGitPanel, {
+      root,
+      source,
+      refreshKey: 0,
+      mode: 'write',
+      onOpenDiff: () => {},
+      onOpenGitDiff: () => {},
+      onOpenTerminal: () => {},
+      initialStatus: { ok: true, value: { status: s } },
+      ...p
+    } as never)
+  )
+/** Text as the markup writes it: quotes escaped. */
+const q = (text: string): string => text.replace(/"/g, '&quot;')
+/** The button whose text holds `label`, from its opening tag to its end. */
+const buttonOf = (html: string, label: string): string => {
+  const at = html.indexOf(label)
+  expect(at).toBeGreaterThan(-1)
+  return html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at))
+}
+
+describe('ServerGitPanel with Git writes', () => {
+  it("draws the mockup's view on a full-control pairing", () => {
+    const html = drawGit()
+    expect(html).toContain('serverGit.fetch')
+    expect(buttonOf(html, 'serverGit.pull')).toContain('↓0')
+    expect(buttonOf(html, 'serverGit.push')).toContain('↑1')
+    expect(html).toContain('git.working.staged')
+    expect(html).toContain('git.working.unstaged')
+    expect(html).toContain('a.ts')
+    expect(html).toContain('b.txt')
+    expect(html).toContain('git-act')
+    expect(html).toContain('git-commit-btn')
+    expect(html).toContain('serverGit.note')
+    expect(buttonOf(html, 'serverGit.terminal')).toContain('server-git-link')
+    expect(html).not.toContain('workspace.server.git.note')
+    expect(html).not.toContain('git.commit.pushAfter')
+  })
+  it('a read-only pairing lists and diffs with no button', () => {
+    const html = drawGit({ mode: 'read' })
+    expect(html).toContain('a.ts')
+    expect(html).not.toContain('serverGit.fetch')
+    expect(html).not.toContain('git-act')
+    expect(html).not.toContain('git-commit')
+    expect(html).toContain('serverGit.readOnly')
+    expect(html).not.toContain('serverGit.note')
+  })
+  it('an older server keeps the view it had and says to update', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ServerGitPanel, {
+        root,
+        source,
+        refreshKey: 0,
+        mode: 'old',
+        onOpenDiff: () => {},
+        onOpenGitDiff: () => {},
+        onOpenTerminal: () => {},
+        initial: { ok: true, value: { git: { branch: 'main', head: 'abc1234def', files: [{ id: 'f1', path: 'src/a.ts', status: 'modified' }], total: 1 } } }
+      })
+    )
+    expect(html).toContain('server-git-files')
+    expect(html).toContain('workspace.server.git.note')
+    expect(html).toContain('serverGit.update')
+    expect(html).not.toContain('serverGit.fetch')
+  })
+  it('a merge with a conflict shows its band and the commit box says why it is off', () => {
+    const html = drawGit({}, status({ entries: [{ path: 'c.txt', index: 'conflicted', worktree: 'conflicted' }], total: 1, operation: { kind: 'merge' } }))
+    expect(html).toContain(q('serverGit.op.merge{"count":1}'))
+    expect(html).toContain('git.working.conflicted')
+    expect(html).toContain('serverGit.commit.conflicts')
+    expect(buttonOf(html, 'git.commit.button')).toContain('disabled')
+  })
+  it("a subfolder project's pull is off with its reason", () => {
+    const pull = buttonOf(drawGit({}, status({ subfolder: true })), 'serverGit.pull')
+    expect(pull).toContain('disabled')
+    expect(pull).toContain('title="serverGit.off.pullSubfolder"')
+  })
+  it('no upstream and two remotes: pull and push are off, each saying why', () => {
+    const html = drawGit({}, status({ upstream: null, ahead: null, behind: null, remotes: ['origin', 'fork'] }))
+    expect(buttonOf(html, 'serverGit.pull')).toContain('title="serverGit.off.pullNoUpstream"')
+    expect(buttonOf(html, 'serverGit.push')).toContain('title="serverGit.off.pushNoUpstream"')
+    expect(buttonOf(html, 'serverGit.pull')).not.toContain('↓')
+  })
+  it('no terminal link where no server terminal can open', () => {
+    const html = drawGit({ onOpenTerminal: null }, status({ operation: { kind: 'rebase', branch: 'main', step: 1, total: 2 } }))
+    expect(html).toContain('serverGit.note')
+    expect(html).toContain('serverGit.op.rebase')
+    expect(html).not.toContain('server-git-link')
+  })
+  it('says a folder that is not a repository is not one', () => {
+    const html = drawGit({ initialStatus: { ok: false, failure: { status: 409, code: 'NOT_A_REPOSITORY', message: 'project p1 is not in a git repository', offline: false } } })
+    expect(html).toContain('workspace.server.git.notRepo')
+    expect(html).not.toContain('serverGit.fetch')
+  })
+})
+
+describe('ServerGitFailure', () => {
+  const draw = (p: Record<string, unknown>): string =>
+    renderToStaticMarkup(React.createElement(ServerGitFailure, { serverName: 'build-box', onOpenTerminal: () => {}, onDismiss: () => {}, ...p } as never))
+  it('a push without credentials names the server and the remote, shows git, links the terminal and says nothing was sent', () => {
+    const html = draw({ failure: { kind: 'credential', action: 'serverGit.push', remote: 'origin', output: 'fatal: could not read Username' } })
+    expect(html).toContain(q('serverGit.fail.credential{"server":"build-box","remote":"origin","action":"serverGit.push"}'))
+    expect(html).toContain('fatal: could not read Username')
+    expect(buttonOf(html, 'serverGit.fail.login')).toContain('server-git-link')
+    expect(html).toContain('serverGit.fail.notSent')
+  })
+  it('no Git identity points to the terminal', () => {
+    const html = draw({ failure: { kind: 'identity', action: 'git.commit.button', remote: '', output: 'Please tell me who you are' } })
+    expect(html).toContain('serverGit.fail.identity')
+    expect(buttonOf(html, 'serverGit.terminal')).toContain('server-git-link')
+  })
+  it("any other failure shows git's words and the terminal link", () => {
+    const html = draw({ failure: { kind: 'other', action: 'serverGit.pull', remote: '', output: 'error: Your local changes would be overwritten' } })
+    expect(html).toContain(q('serverGit.fail.other{"action":"serverGit.pull"}'))
+    expect(html).toContain('error: Your local changes would be overwritten')
+    expect(html).toContain('server-git-link')
+  })
+  it('a file too large to keep a copy of is named', () => {
+    const html = draw({ failure: { kind: 'tooLarge', action: 'git.file.discard', remote: '', output: '', path: 'big.bin' } })
+    expect(html).toContain(q('serverGit.discard.tooLarge{"file":"big.bin"}'))
+  })
+  it('without a terminal the links are not drawn', () => {
+    const html = draw({ onOpenTerminal: null, failure: { kind: 'credential', action: 'serverGit.fetch', remote: 'origin', output: 'x' } })
+    expect(html).not.toContain('server-git-link')
+    expect(html).toContain('serverGit.fail.notSent')
+  })
+})
+

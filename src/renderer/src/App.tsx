@@ -214,7 +214,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteGitDiffKey, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
@@ -2933,15 +2933,19 @@ export default function App(): React.JSX.Element {
     openServerFile(rootOfServerTab(f), rel)
   }
   /** Opens a server change's diff in a tab, or brings its open tab forward (remote workspace screens design §2.7). */
-  const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => {
-    const target = { runtimeId: root.runtimeId, projectId: root.projectId, fileId: file.id }
+  /** A server diff tab, opened or focused: a change against the last commit (`files-changes`' id) or, from the Git view,
+   *  one side of it (server Git writes). */
+  const openServerDiffTab = (root: RemoteRoot, fileId: string, path: string): void => {
+    const target = { runtimeId: root.runtimeId, projectId: root.projectId, fileId }
     const id = remoteDiffTab(target)
-    const title = file.path.slice(file.path.lastIndexOf('/') + 1)
-    setServerDiffTabs((prev) => (prev.some((x) => x.id === id) ? prev : [...prev, { id, root, path: file.path, title }]))
+    const title = path.slice(path.lastIndexOf('/') + 1)
+    setServerDiffTabs((prev) => (prev.some((x) => x.id === id) ? prev : [...prev, { id, root, path, title }]))
     const placed = placeRemoteDiffTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
+  const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => openServerDiffTab(root, file.id, file.path)
+  const openServerGitDiff = (root: RemoteRoot, path: string, side: 'staged' | 'working'): void => openServerDiffTab(root, remoteGitDiffKey(side, path), path)
   /** The save conflict on screen, one at a time: the tab's name and how the person's choice gets back to the save. */
   const [serverConflict, setServerConflict] = useState<{ name: string; resolve: (c: ConflictChoice) => void } | null>(null)
   // The open server tab is read again on window focus and every 10 s while the window has focus and its link is up: a
@@ -4345,6 +4349,28 @@ export default function App(): React.JSX.Element {
     return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
   })()
   const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
+  /** The workspace server project's Git view (server Git writes, design Part 2): all of it on a full-control pairing
+   *  whose Runtime serves git-*, lists and diffs on a read-only one, and the read-only list it had on an older Runtime. */
+  const workspaceGitMode = ((): 'write' | 'read' | 'old' => {
+    const r = workspaceServerRoot === null ? undefined : pairedRuntimes.find((x) => x.runtimeId === workspaceServerRoot.runtimeId)
+    if (!serverCaps(r).gitWrite) return 'old'
+    return r?.permission !== 'full-control' ? 'read' : 'write'
+  })()
+  /** The Git view's terminal link: shows the project's live server terminal, else opens one there; null (no link) where
+   *  none can open, as the rail terminal button decides. */
+  const workspaceGitTerminal = ((): (() => void) | null => {
+    const root = workspaceServerRoot
+    if (root === null || serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === root.runtimeId), workspaceServerLink.down) !== null) return null
+    return () => {
+      const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
+      if (live !== undefined) {
+        setBottomTab(live.key)
+        setRunPanelOpen(true)
+        return
+      }
+      void serverShells.open(workspaceShellPlace(root))
+    }
+  })()
   // A server with a terminal closed while it was down is asked every 10 s while it stays down, as the workspace server
   // is, so its shell is ended once it answers: nothing else may be asking it (real check)
   const shellsWaitingKey = serverShells.waiting.join(' ')
@@ -8642,7 +8668,10 @@ export default function App(): React.JSX.Element {
                       root={workspaceServerRoot}
                       source={workspaceServerSource}
                       refreshKey={serverRefreshKey}
+                      mode={workspaceGitMode}
                       onOpenDiff={(f) => openServerDiff(workspaceServerRoot, f)}
+                      onOpenGitDiff={(path, side) => openServerGitDiff(workspaceServerRoot, path, side)}
+                      onOpenTerminal={workspaceGitTerminal}
                     />,
                     gitHostEl(),
                     'server-git-panel'
