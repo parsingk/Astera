@@ -1,0 +1,32 @@
+// Source pins for a server shell in the remote terminal view (server terminal design 1.3): it types and sizes through the
+// terminals commands, through the same coalescer a session uses (which cuts a long paste at SESSION_INPUT_MAX, in order),
+// and drops what is typed while its link is down rather than sending it later. A session's commands are as they were.
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'RemoteTerminalView.tsx'), 'utf8')
+
+describe('RemoteTerminalView for a server shell', () => {
+  it('types and sizes a shell through the terminals commands, by the same coalescer', () => {
+    expect(src).toContain("'terminals-input'")
+    expect(src).toContain("'terminals-resize'")
+    expect(src).toMatch(/new InputCoalescer\(\(data\) => remoteCall\(runtimeId, commands\.input/)
+  })
+  it('keeps the session commands', () => {
+    expect(src).toContain("'sessions-input'")
+    expect(src).toContain("'sessions-resize'")
+  })
+  it('drops what is typed while a shell is reconnecting, before the coalescer', () => {
+    expect(src).toMatch(/const accepts = \(\): boolean => !readOnlyRef\.current && !\(shellRef\.current !== undefined && reconnectingRef\.current\)/)
+    const typed = src.slice(src.indexOf('const typed = term.onData'))
+    expect(typed.slice(0, 120)).toContain('if (accepts()) input.push(d)')
+    expect(src).toContain("if (accepts()) input.push('\\x1b\\r')")
+    expect(src).toContain('if (text && accepts()) term.paste(text)')
+  })
+  it('tells the tab how its shell ended', () => {
+    expect(src).toContain("shellRef.current?.onEnded({ kind: 'gone' })")
+    expect(src).toContain("shellRef.current?.onEnded({ kind: 'exit', code: e.code })")
+  })
+})
