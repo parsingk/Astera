@@ -4334,10 +4334,14 @@ export default function App(): React.JSX.Element {
     },
     onClosed: (key) => setBottomTab((cur) => (cur === key ? 'run' : cur))
   })
-  /** Why a terminal cannot open on the workspace server, said, or null when it can. */
+  /** The server project in view, where a new terminal opens: the explorer's (a project opened from its list is pinned
+   *  there), else the workspace root's (real check, scene 1). */
+  const shellServerRoot = explorerServerRoot ?? workspaceServerRoot
+  const shellServerLink = useServerLink(shellServerRoot?.runtimeId ?? null)
+  /** Why a terminal cannot open on that server, said, or null when it can. */
   const workspaceShellOff = ((): string | null => {
-    if (workspaceServerRoot === null) return null
-    const off = serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId), workspaceServerDown)
+    if (shellServerRoot === null) return null
+    const off = serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId), shellServerLink.down)
     return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
   })()
   const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
@@ -7373,10 +7377,10 @@ export default function App(): React.JSX.Element {
 
   // The rail terminal button: opens the panel, creates a terminal if this project has none, and otherwise just focuses
   const openTerminal = async (): Promise<void> => {
-    // A server project in view (server terminal design 1.3): its live server terminal is shown, else one is opened there;
+    // A server project in view (server terminal design 1.3; the explorer's, else the workspace root's): its live server terminal is shown, else one is opened there;
     // where none can open (a read-only pairing, a link that is down, an older server) a local one opens, as it always has
-    if (workspaceServerRoot !== null) {
-      const root = workspaceServerRoot
+    if (shellServerRoot !== null) {
+      const root = shellServerRoot
       const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
       if (live !== undefined) {
         setBottomTab(live.key)
@@ -8567,13 +8571,13 @@ export default function App(): React.JSX.Element {
                     serverShellHost={serverShells.hostOf}
                     onCloseServerShellTab={serverShells.close}
                     newTerminalMenu={
-                      workspaceServerRoot === null
+                      shellServerRoot === null
                         ? null
                         : {
-                            serverLabel: t('serverTerminal.menu.server', { server: workspaceServerRoot.runtimeName }),
-                            serverSub: t('serverTerminal.menu.serverSub', { project: workspaceServerRoot.projectName }),
+                            serverLabel: t('serverTerminal.menu.server', { server: shellServerRoot.runtimeName }),
+                            serverSub: t('serverTerminal.menu.serverSub', { project: shellServerRoot.projectName }),
                             off: workspaceShellOff,
-                            onServer: () => void serverShells.open(workspaceShellPlace(workspaceServerRoot)),
+                            onServer: () => void serverShells.open(workspaceShellPlace(shellServerRoot)),
                             onLocal: () => void newTerminal()
                           }
                     }

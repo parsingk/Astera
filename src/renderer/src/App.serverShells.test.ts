@@ -34,6 +34,14 @@ describe('server terminal tabs in App', () => {
     expect(hook).toContain('subscribeServerLinks(')
     expect(hook).toMatch(/held\.take\(/)
   })
+  // Real check, scene 1: a server project opened from the explorer's list is pinned there, not the workspace root (that
+  // follows the active session): the project the person looks at is the explorer's, and the workspace root only without it
+  it('the server project in view is the explorer\'s, else the workspace root', () => {
+    expect(app).toContain('const shellServerRoot = explorerServerRoot ?? workspaceServerRoot')
+    expect(app).toContain('useServerLink(shellServerRoot?.runtimeId ?? null)')
+    expect(app).toMatch(/newTerminalMenu=\{\s*shellServerRoot === null/)
+    expect(app).toMatch(/if \(shellServerRoot !== null\) \{\s*const root = shellServerRoot/)
+  })
   it('App draws each tab in its own element, as a shell, and hands the panel its tabs and menu', () => {
     expect(app).toContain('useServerShells(')
     expect(app).toMatch(/<RemoteTerminalView[\s\S]{0,400}shell=\{/)
