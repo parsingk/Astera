@@ -3626,6 +3626,7 @@ export const en: Record<keyof typeof ko, string> = {
   'chat.mode.auto': 'Auto',
   'remote.session.readOnly': 'This Runtime is paired read-only, so this session takes no input from here.',
   'remote.session.reconnecting': 'Reconnecting to the Runtime. The session keeps running there.',
+  'remote.session.hostOff': "The server's Astera is off, so this session cannot be reached.",
   'remote.session.gone': 'This session\'s output cannot be received: {message}',
   'remote.session.ended': 'The session ended (exit code {code})',
   'remote.session.sizedHost': "Shown at the host computer's window size. Type here to switch to this window's size.",

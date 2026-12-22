@@ -3654,6 +3654,7 @@ export const ja: Catalog = {
   'chat.mode.auto': '自動',
   'remote.session.readOnly': 'この Runtime は読み取り専用でペアリングされているため、ここからは入力できません。',
   'remote.session.reconnecting': 'Runtime に再接続しています。セッションはそちらで動き続けています。',
+  'remote.session.hostOff': 'サーバーの Astera がオフのため、このセッションに届きません。',
   'remote.session.gone': 'このセッションの出力を受け取れません: {message}',
   'remote.session.ended': 'セッションが終了しました (終了コード {code})',
   'remote.session.sizedHost': 'ホストコンピューターのウィンドウサイズで表示しています。入力するとこのウィンドウのサイズに切り替わります。',

@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.8: whether a Runtime's link is down, and when the screen last read from it.
 import { describe, expect, it, vi } from 'vitest'
-import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, noteServerPing, serverLinkOf, subscribeServerLinks } from './serverLinks'
+import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, noteServerPing, reconnectingKey, serverLinkOf, subscribeServerLinks } from './serverLinks'
 
 describe('server links', () => {
   it('an offline answer marks the Runtime down, the next answer up with the time it was read', () => {
@@ -92,6 +92,23 @@ describe('a server whose Astera is off', () => {
     noteServerAnswer('rt_h3', true, 1, true)
     noteServerAnswer('rt_h3', false, 2)
     expect(serverLinkOf('rt_h3')).toEqual({ down: false, lastReadAt: 2, hostOff: false })
+  })
+})
+
+// R3 re-check: an open session tab says the server's Astera is off rather than that the session goes on there
+describe('what an open session says while its link is down', () => {
+  it('names the server being off, and otherwise a link coming back', () => {
+    expect(reconnectingKey({ hostOff: true })).toBe('remote.session.hostOff')
+    expect(reconnectingKey({ hostOff: false })).toBe('remote.session.reconnecting')
+  })
+  it('both remote session views use it', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const f of ['../components/RemoteTerminalView.tsx', '../components/conversation/RemoteConversationPane.tsx']) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf8')
+      expect(src).toContain('reconnectingKey(serverLink)')
+      expect(src).toContain('const serverLink = useServerLink(runtimeId)')
+      expect(src).not.toMatch(/t\(["']remote\.session\.reconnecting["']\)/)
+    }
   })
 })
 

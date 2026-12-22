@@ -285,6 +285,8 @@ describe('acpFactsProblem', () => {
     // A Runtime's session: the link is what is down, and the session keeps running there
     expect(acpFactsProblem({ status: 502, body: { error: 'runtime unreachable' } }, true)).toEqual({ key: 'remote.session.reconnecting' })
     expect(acpFactsProblem({ status: 404, body: { error: 'x' } }, true)).toEqual({ key: 'acp.session.notFound' })
+    // R3 re-check: a server whose Astera is off is not a link that comes back by itself
+    expect(acpFactsProblem({ status: 503, body: { error: 'x', code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' } }, true)).toEqual({ key: 'remote.session.hostOff' })
   })
 })
 

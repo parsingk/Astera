@@ -3684,6 +3684,7 @@ export const es: Catalog = {
   'chat.mode.auto': 'Automático',
   'remote.session.readOnly': 'Este Runtime está emparejado en solo lectura, así que esta sesión no acepta entrada desde aquí.',
   'remote.session.reconnecting': 'Reconectando con el Runtime. La sesión sigue en marcha allí.',
+  'remote.session.hostOff': 'El Astera del servidor está apagado, así que esta sesión no se puede alcanzar.',
   'remote.session.gone': 'No se puede recibir la salida de esta sesión: {message}',
   'remote.session.ended': 'La sesión terminó (código {code})',
   'remote.session.sizedHost': 'Se muestra con el tamaño de ventana del equipo host. Escribe aquí para usar el tamaño de esta ventana.',

@@ -15,6 +15,7 @@ import { ChatRequestCard } from "./ChatRequestCard";
 import { asThreadMessage, composerTextOf, toThreadMessages } from "./ConversationPane";
 import { RunningNotice } from "./PendingBanner";
 import { useI18n } from "../../i18n/I18nProvider";
+import { reconnectingKey, useServerLink } from "../../lib/serverLinks";
 import { toast } from "../../lib/toast";
 import { confirmModal } from "../../lib/confirm";
 import type { ChatAnswer, ChatRequest } from "../../../../core/chat/types";
@@ -103,6 +104,8 @@ export function RemoteConversationPane({
 }): ReactNode {
   const { t, tm } = useI18n();
   const { runtimeId, sessionId, key } = session;
+  // Whether the server's Astera is off, for the reconnecting note (R3 re-check)
+  const serverLink = useServerLink(runtimeId);
   const provider = session.provider ?? null;
   const acp = call !== undefined;
   // Through a ref: a new route each render does not start the polling again.
@@ -535,7 +538,7 @@ export function RemoteConversationPane({
             <>
               <span className={`remote-chat-status is-${status}`}>{t(`remote.session.status.${status}` as never)}</span>
               {headModel && facts?.model && <span className="remote-chat-model">{facts.model}</span>}
-              {offline && <span className="remote-chat-note">{t("remote.session.reconnecting")}</span>}
+              {offline && <span className="remote-chat-note">{t(reconnectingKey(serverLink))}</span>}
               {readOnly && <span className="remote-chat-note">{t("remote.session.readOnly")}</span>}
               <span className="remote-chat-spacer" />
             </>

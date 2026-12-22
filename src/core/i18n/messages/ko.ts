@@ -3884,6 +3884,7 @@ export const ko = {
   'chat.mode.auto': '자동',
   'remote.session.readOnly': '읽기 전용으로 페어링된 Runtime 이라 이 세션에 입력할 수 없습니다.',
   'remote.session.reconnecting': 'Runtime 에 다시 연결하는 중입니다. 세션은 그쪽에서 계속 돌고 있습니다.',
+  'remote.session.hostOff': '서버의 Astera 가 꺼져 있어 이 세션에 닿지 않습니다.',
   'remote.session.gone': '이 세션의 출력을 받을 수 없습니다: {message}',
   'remote.session.ended': '세션이 끝났습니다 (종료 코드 {code})',
   'remote.session.sizedHost': '호스트 컴퓨터의 창 크기로 표시 중입니다. 입력하면 이 창 크기로 바뀝니다.',

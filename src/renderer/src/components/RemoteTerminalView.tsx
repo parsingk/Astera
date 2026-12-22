@@ -12,6 +12,7 @@ import { NOTE_RESERVE_PX, PaneSize, showOwn, showPty, wantedOf } from '../lib/te
 import { pinCursorBlinkOff } from '../lib/cursorBlink'
 import * as sessionBus from '../lib/sessionBus'
 import { useI18n } from '../i18n/I18nProvider'
+import { reconnectingKey, useServerLink } from '../lib/serverLinks'
 import { useTerminalFont } from '../lib/terminalFont'
 import { useTheme } from '../lib/theme'
 import { copyTextFor } from '../../../core/terminal/copy'
@@ -48,6 +49,8 @@ export function RemoteTerminalView({
   const aliveRef = useRef(session.alive)
   aliveRef.current = session.alive
   const { key, runtimeId, sessionId, ptyId } = session
+  // Whether the server's Astera is off, for the reconnecting note (R3 re-check)
+  const serverLink = useServerLink(runtimeId)
 
   useEffect(() => {
     if (!ptyId) {
@@ -253,7 +256,7 @@ export function RemoteTerminalView({
       <div className="terminal-host" ref={hostRef} />
       {(readOnly || sizeNote || banner || inputLost) && (
         <div className="remote-session-banners">
-          {banner?.kind === 'reconnecting' && <div className="remote-session-banner">{t('remote.session.reconnecting')}</div>}
+          {banner?.kind === 'reconnecting' && <div className="remote-session-banner">{t(reconnectingKey(serverLink))}</div>}
           {banner?.kind === 'gone' && <div className="remote-session-banner is-error">{t('remote.session.gone', { message: banner.message })}</div>}
           {readOnly && <div className="remote-session-banner">{t('remote.session.readOnly')}</div>}
           {sizeNote && <div className="remote-session-banner">{t(sizeNote)}</div>}

@@ -9,6 +9,7 @@ import { CHECKPOINT_FROM, NATIVE_RESUME_FROM, type AcpLifecycle } from '../../..
 import { LANGS, t, type Message, type MessageKey } from '../../../core/i18n'
 import type { ChatAnswer } from '../../../core/chat/types'
 import { callErrorText, createFactsReader, forgettingFacts, readFacts, remoteCall, type RemoteFacts } from './remoteSessions'
+import { isHostOff } from './serverLinks'
 import { modelOf, modelProfileRefusalMessage, sameModel, type TabModel } from './modelProfilesText'
 import { acpStartRefusalMessage, agentGateRefusalMessage } from './spawnErrors'
 import type { AcpConfigOptionFact } from './acpModelControl'
@@ -327,6 +328,9 @@ export function acpFactsProblem(r: { status: number; body: unknown }, remote: bo
   if (code === 'HOST_NOT_RUNNING') return { key: 'acp.session.hostDown' }
   if (code === 'FOLDER_UNKNOWN') return { key: 'acp.session.folderUnknown' }
   if (r.status === 404) return { key: 'acp.session.notFound' }
+  // A server whose Astera is off does not come back by itself (R3 re-check)
+  if (remote && isHostOff(typeof code === 'string' ? code : undefined, isRecord(r.body) && typeof r.body.reason === 'string' ? r.body.reason : undefined))
+    return { key: 'remote.session.hostOff' }
   return { key: remote ? 'remote.session.reconnecting' : 'acp.session.unreadable' }
 }
 

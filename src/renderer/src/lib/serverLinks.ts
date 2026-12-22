@@ -18,6 +18,11 @@ export const canTurnOnServer = (r: { permission: string; ssh?: unknown } | undef
 
 export const isHostOff = (code: string | undefined, reason: string | undefined | null): boolean => code === 'RUNTIME_OFFLINE' && reason === 'gateway-closed'
 
+/** What an open session tab says while its link is down (R3 re-check): that the server's Astera is off, which does not
+ *  come back by itself, rather than that the session goes on there. */
+export const reconnectingKey = (link: { hostOff: boolean }): 'remote.session.hostOff' | 'remote.session.reconnecting' =>
+  link.hostOff ? 'remote.session.hostOff' : 'remote.session.reconnecting'
+
 /** What a failure says of the server's Astera: undefined when it gave no reason (a list read before the Runtime was
  *  asked), so the link keeps what it knew and the banner does not flip back and forth (R3 final review). */
 const hostOffOf = (code: string | undefined, reason: string | undefined | null): boolean | undefined =>
