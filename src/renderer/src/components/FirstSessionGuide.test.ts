@@ -7,7 +7,7 @@ const { FirstSessionGuide } = await import('./FirstSessionGuide')
 describe('FirstSessionGuide', () => {
   it('shows the three steps, with an accounts button only for an agent without an account', () => {
     const html = renderToStaticMarkup(
-      FirstSessionGuide({ agents: [{ name: 'Claude Code', noAccount: true }, { name: 'Codex', noAccount: false }], onOpenAgentList: () => {}, onOpenAccounts: () => {} })
+      FirstSessionGuide({ agents: [{ name: 'Claude Code', noAccount: true, agentId: 'claude', native: true }, { name: 'Codex', noAccount: false, agentId: 'codex', native: true }], onOpenAgentList: () => {}, onOpenAccounts: () => {} })
     )
     expect(html).toContain('firstSession.installed')
     expect(html).toContain('firstSession.agentList')
