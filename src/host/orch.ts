@@ -18,7 +18,7 @@ import type { PluginManager } from './plugins/manager'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { readFile, stat } from 'node:fs/promises'
-import { jobsViewOf, runsTimelineOf, type RuntimeFacts } from './remoteReads'
+import { jobsViewOf, needsPersonFromTurn, runsTimelineOf, type RuntimeFacts } from './remoteReads'
 import { archivedProfilesOfJob, profileIdsOfJob } from '../core/orchestration/archivedProfiles'
 import { createPresence } from './presence'
 import { agentCaller, handleCommand, handleExit, outsideSandbox, PENDING_START_WINDOW_MS, sandboxedCaller, withUnsaidNote, type OrchServerDeps } from '../core/orchestration/command'
@@ -57,7 +57,7 @@ import { createCheckWaits } from '../core/orchestration/checkWaits'
 import { readAccountsFile } from '../core/accounts/accountsFile'
 import { isLoggedIn } from '../core/accounts/loginCheck'
 import { makeDescriptors } from '../core/providers/descriptor'
-import type { Account } from '../core/types'
+import type { Account, NeedsPersonKind } from '../core/types'
 import { readRunConfigsFile } from '../core/run/runConfigsFile'
 import type { HostChecks } from './checks'
 import type { HostSessions } from './sessions'
@@ -1364,6 +1364,21 @@ export function createHostOrch(a: {
   /** Which folders still exist, for jobs-view (review I5): asked off this thread and remembered. */
   const folders = createPresence()
 
+  /** Which open attempts' workers wait on a person (R3 gap 1), read before the synchronous fold: each open attempt's turn,
+   *  at once. A read that fails leaves that Task unmarked; a Host that reads no turns marks none. */
+  const needsPersonOfOpen = async (st: OrchState): Promise<(sessionId: string) => NeedsPersonKind | null> => {
+    const turnOf = a.sessions.sessionTurn
+    if (!turnOf) return () => null
+    const ids = [...new Set(st.dispatches.filter((d) => !d.outcome && !d.endedAt).map((d) => d.sessionId))]
+    const read = await Promise.allSettled(ids.map((id) => turnOf(id)))
+    const kinds = new Map<string, NeedsPersonKind>()
+    read.forEach((r, i) => {
+      const kind = r.status === 'fulfilled' ? needsPersonFromTurn(r.value) : null
+      if (kind !== null) kinds.set(ids[i], kind)
+    })
+    return (id) => kinds.get(id) ?? null
+  }
+
   const stateGet = async (
     args: Record<string, unknown>,
     from: OrchCaller | undefined
@@ -2102,7 +2117,8 @@ export function createHostOrch(a: {
             journalTimeline: (id, st, lang) => a.journal?.timeline(id, st, lang) ?? [],
             journalBusy: () => a.journal?.busy?.() ?? false,
             nowMs: Date.parse(a.now()),
-            archivedOf: (id) => archivedProfilesOfJob(store.get(), id, profiles).map((p) => p.name)
+            archivedOf: (id) => archivedProfilesOfJob(store.get(), id, profiles).map((p) => p.name),
+            ...(cmd === 'jobs-view' && { needsPersonOf: await needsPersonOfOpen(st) })
           }
           if (cmd === 'runs-timeline') return runsTimelineOf(store.get(), args, facts)
           // A controller's rows are folded from the state it is pushed (ruling R8-2): whose revoke paused a schedule is

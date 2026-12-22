@@ -10,6 +10,8 @@ import type { OrchCaller } from '../core/host/orchProtocol'
 import type { JobEvent } from '../core/types'
 import { foldsPathCase } from '../core/files/paths'
 import { writeAgentProfiles } from '../core/agentProfiles/store'
+import type { SessionTurn } from './sessions'
+import { needsPersonFromTurn } from './remoteReads'
 
 const NOW = '2026-10-08T00:00:00.000Z'
 let dir: string
@@ -33,7 +35,7 @@ const stateWith = (projects: Array<{ id: string; path: string }>, jobs: Array<{ 
   return s
 }
 
-const host = async (state: OrchState, o: { journal?: (runId: string) => JobEvent[]; alive?: string[] } = {}) => {
+const host = async (state: OrchState, o: { journal?: (runId: string) => JobEvent[]; alive?: string[]; turn?: (id: string) => Promise<SessionTurn | null> } = {}) => {
   await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state), 'utf8')
   const orch = createHostOrch({
     profileDir: dir,
@@ -47,7 +49,7 @@ const host = async (state: OrchState, o: { journal?: (runId: string) => JobEvent
     onState: () => {},
     log: () => {},
     ...(o.journal ? { journal: { committed: () => {}, loaded: () => {}, append: () => ({ status: 200, body: {} }), reload: async () => ({ enabled: true, writer: true }), timeline: (runId: string) => o.journal!(runId) } } : {}),
-    sessions: { listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {}, readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run() }
+    sessions: { listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {}, readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run(), ...(o.turn ? { sessionTurn: o.turn } : {}) }
   })
   const controller: OrchCaller = { role: 'controller', principal: { clientId: 'c1', name: 'laptop', permission: 'read-only' }, toOthers: () => {} } as OrchCaller
   const ask = (cmd: string, args: Record<string, unknown>, from: OrchCaller = controller) => orch.call({ cmd, args, sessionId: '', from })
@@ -241,5 +243,60 @@ describe('jobs-view and runs-timeline, review minors', () => {
     const facts = { aliveSessionIds: new Set<string>(), worktrees: [], nextFireOf: () => null, exists: () => true, journalTimeline: () => [] }
     expect((runsTimelineOf(s, { runId: s.runs[0].id }, { ...facts, journalBusy: () => true }).body as { journalBusy?: boolean }).journalBusy).toBe(true)
     expect((runsTimelineOf(s, { runId: s.runs[0].id }, facts).body as { journalBusy?: boolean }).journalBusy).toBe(false)
+  })
+})
+
+// R3 gap 1 (2026-12-22 design): a remote app sees which workers wait on a person, read from each open attempt's turn
+describe('jobs-view: a worker waiting on a person', () => {
+  it('reads a waiting turn as the kind of answer it needs', () => {
+    expect(needsPersonFromTurn({ alive: true, state: 'waiting', prompt: 'question' })).toBe('question')
+    expect(needsPersonFromTurn({ alive: true, state: 'waiting', prompt: 'permission' })).toBe('permission')
+    expect(needsPersonFromTurn({ alive: true, state: 'waiting', prompt: null })).toBe('input')
+    expect(needsPersonFromTurn({ alive: true, state: 'working', prompt: null })).toBeNull()
+    expect(needsPersonFromTurn({ alive: false, state: 'waiting', prompt: 'question' })).toBeNull()
+    expect(needsPersonFromTurn(null)).toBeNull()
+  })
+
+  /** Two Jobs in /srv/repo, each Task with an open attempt in session s1 and s2. */
+  const twoOpen = (): OrchState => {
+    let s = stateWith([{ id: 'p1', path: '/srv/repo' }], [{ objective: 'one', cwd: '/srv/repo' }, { objective: 'two', cwd: '/srv/repo' }])
+    for (const [i, t] of s.tasks.entries()) {
+      const d = openDispatch(s, { taskId: t.id, provider: 'claude', accountId: 'a', sessionId: `s${i + 1}`, cwd: '/srv/repo', specPath: 's' }, NOW)
+      if (!d.ok) throw new Error(d.error)
+      s = d.state
+    }
+    return s
+  }
+  const marks = (body: unknown): Record<string, unknown> =>
+    Object.fromEntries(
+      (body as { snapshot: { runs: Array<{ objective: string; tasks: Array<{ needsPerson?: unknown }> }> } }).snapshot.runs.map((r) => [r.objective, r.tasks[0].needsPerson ?? null])
+    )
+
+  it('asks the turn of each open attempt once and marks only the one that waits', async () => {
+    const asked: string[] = []
+    const h = await host(twoOpen(), {
+      alive: ['s1', 's2'],
+      turn: async (id) => {
+        asked.push(id)
+        return id === 's1' ? { alive: true, state: 'waiting', prompt: 'question' } : { alive: true, state: 'working', prompt: null }
+      }
+    })
+    const r = await h.ask('jobs-view', { project: 'p1' })
+    expect(r.status).toBe(200)
+    expect(marks(r.body)).toEqual({ one: { kind: 'question' }, two: null })
+    expect(asked.sort()).toEqual(['s1', 's2'])
+  })
+
+  it('marks none when the turn read throws', async () => {
+    const h = await host(twoOpen(), { alive: ['s1', 's2'], turn: async () => Promise.reject(new Error('gone')) })
+    const r = await h.ask('jobs-view', { project: 'p1' })
+    expect(r.status).toBe(200)
+    expect(marks(r.body)).toEqual({ one: null, two: null })
+  })
+
+  // A Codex terminal has no hook events and a chat no pty, so their turn reads unknown or null: never a mark
+  it('does not mark a session whose turn is unknown', async () => {
+    const h = await host(twoOpen(), { alive: ['s1', 's2'], turn: async (id) => (id === 's1' ? { alive: true, state: 'unknown', prompt: null } : null) })
+    expect(marks((await h.ask('jobs-view', { project: 'p1' })).body)).toEqual({ one: null, two: null })
   })
 })

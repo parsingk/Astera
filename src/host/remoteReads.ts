@@ -18,7 +18,8 @@ import { findProject, findProjectContaining } from '../core/orchestration/projec
 import { firesDue } from '../core/orchestration/fire'
 import { repoPathOf } from '../core/worktrees/repo'
 import { isSamePath } from '../core/files/tree'
-import type { JobEvent, OrchSnapshot, WorktreeInfo } from '../core/types'
+import type { JobEvent, NeedsPersonKind, OrchSnapshot, WorktreeInfo } from '../core/types'
+import type { SessionTurn } from './sessions'
 
 export interface RuntimeFacts {
   aliveSessionIds: ReadonlySet<string>
@@ -34,6 +35,16 @@ export interface RuntimeFacts {
   /** The names of the archived agent profiles a scheduled Job uses, from this Runtime's own store (lifecycle design §5).
    *  Absent, none. */
   archivedOf?(jobId: string): string[]
+  /** Whether an open attempt's worker waits on a person (R3 gap 1), read from its turn before the fold. Absent, none. */
+  needsPersonOf?(sessionId: string): NeedsPersonKind | null
+}
+
+/** A turn read as what its worker waits for (R3 gap 1): a permission prompt, a question, or, with no prompt, a turn that
+ *  ended with the agent at its prompt. Only a live session that waits counts; `unknown` (a Codex terminal has no hook
+ *  events) never does. */
+export function needsPersonFromTurn(turn: SessionTurn | null): NeedsPersonKind | null {
+  if (!turn || !turn.alive || turn.state !== 'waiting') return null
+  return turn.prompt ?? 'input'
 }
 
 export const UNREGISTERED = 'unregistered'
@@ -43,7 +54,7 @@ export const TIMELINE_PAGE_MAX = 1000
 type Reply = { status: number; body: unknown }
 
 const fold = (s: OrchState, folder: string, f: RuntimeFacts, nextFire: (id: string) => number | null): OrchSnapshot =>
-  snapshotFor(s, folder, (id) => f.aliveSessionIds.has(id), f.worktrees, nextFire, (p) => f.exists(p), Date.now(), (id) => f.archivedOf?.(id) ?? [])
+  snapshotFor(s, folder, (id) => f.aliveSessionIds.has(id), f.worktrees, nextFire, (p) => f.exists(p), Date.now(), (id) => f.archivedOf?.(id) ?? [], (id) => f.needsPersonOf?.(id) ?? null)
 
 /** The next fire of each schedule: the one this Host armed, else the one its driver arms. When the app on that machine
  *  drives, this Host holds no arming (driving.ts forgets it), and the arming a driver makes on its first look is
