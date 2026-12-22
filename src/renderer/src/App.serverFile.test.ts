@@ -100,9 +100,9 @@ describe('App and server file tabs', () => {
     expect(app).toContain('titlebarSearchTarget(currentProject !== null || workspaceServerRoot !== null)')
   })
   it("puts the server Git view in the Git panel's place while a server project is the workspace root, and opens its diffs in tabs", () => {
-    expect(app).toMatch(/gitInstalled && gitMounted && workspaceServerRoot !== null && workspaceServerSource !== null &&\s*createPortal\(\s*<ServerGitPanel/)
+    expect(app).toMatch(/gitInstalled && gitMounted && serverGitRoot !== null && serverGitSource !== null &&\s*createPortal\(\s*<ServerGitPanel/)
     expect(app).toContain("gitHostEl().classList.toggle('is-server', gitServerShown)")
-    expect(app).toContain('onOpenDiff={(f) => openServerDiff(workspaceServerRoot, f)}')
+    expect(app).toContain('onOpenDiff={(f) => openServerDiff(serverGitRoot, f)}')
     expect(app).toContain('const openServerDiff = (root: RemoteRoot, file: ChangedFile): void => openServerDiffTab(root, file.id, file.path)')
     expect(between('const openServerDiffTab = ', '\n  }\n')).toContain('placeRemoteDiffTab(layoutRef.current, target')
     expect(between('const closeWorkbenchTab = ', "if (ref.kind === 'record')")).toMatch(/ref\.kind === 'rdiff'\) \{\s*setServerDiffTabs/)
@@ -110,15 +110,22 @@ describe('App and server file tabs', () => {
   // Server Git writes (design Part 2)
   it('the server Git view gets its mode, its diff by side and the server terminal', () => {
     const panel = between('<ServerGitPanel', '/>')
-    expect(panel).toContain('mode={workspaceGitMode}')
-    expect(panel).toContain('onOpenGitDiff={(path, side) => openServerGitDiff(workspaceServerRoot, path, side)}')
-    expect(panel).toContain('onOpenTerminal={workspaceGitTerminal}')
-    expect(between('const workspaceGitMode = ', '\n  const ')).toMatch(/serverCaps\([\s\S]*\)\.gitWrite[\s\S]*'old'[\s\S]*permission !== 'full-control'[\s\S]*'read'[\s\S]*'write'/)
+    expect(panel).toContain('mode={serverGitMode}')
+    expect(panel).toContain('onOpenGitDiff={(path, side) => openServerGitDiff(serverGitRoot, path, side)}')
+    expect(panel).toContain('onOpenTerminal={serverGitTerminal}')
+    expect(between('const serverGitMode = ', '\n  const ')).toMatch(/serverCaps\([\s\S]*\)\.gitWrite[\s\S]*'old'[\s\S]*permission !== 'full-control'[\s\S]*'read'[\s\S]*'write'/)
     expect(between('const openServerGitDiff = ', '\n')).toContain('openServerDiffTab(root, remoteGitDiffKey(side, path), path)')
     // The terminal link opens the project's live server terminal, else a new one, and is not offered where none can open
-    const term = between('const workspaceGitTerminal = ', '\n  const ')
-    expect(term).toContain('serverTerminalOff(')
+    const term = between('const serverGitTerminal = ', '\n  const ')
+    expect(term).toContain('workspaceShellOff !== null')
     expect(term).toContain('serverShells.open(workspaceShellPlace(root))')
+  })
+  // Real check (server Git writes): a server project opened from the explorer's list is pinned there; the Git view shows
+  // it, as the terminal does, rather than the local panel with no repository
+  it("shows the server Git view for the server project in view, the explorer's before the workspace root's", () => {
+    expect(app).toContain('const serverGitRoot = shellServerRoot')
+    expect(app).toContain('const serverGitSource = explorerServerRoot !== null ? explorerServerSource : workspaceServerSource')
+    expect(app).toContain('const gitServerShown = serverGitRoot !== null')
   })
   it('asks a Runtime whose link is down every 10 s', () => {
     expect(app).toMatch(/return pollWhileVisible\(\(\) => void pingServer\(runtimeId\), 10_000\)/)

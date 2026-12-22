@@ -39,6 +39,37 @@ const NETWORK: ReadonlySet<Action> = new Set(['fetch', 'pull', 'push'])
  *  of, or anything else with git's (or the link's) words. `action` is the label of what was pressed. */
 export type ServerGitFailureShown = { kind: 'credential' | 'identity' | 'tooLarge' | 'other'; action: MessageKey; remote: string; output: string; path?: string }
 
+/** A refusal the Host answers for a write the view's buttons had not ruled out yet (the status it drew was older). */
+const REFUSED: Partial<Record<string, MessageKey>> = {
+  STAGED_OUTSIDE_FOLDER: 'serverGit.commit.outside',
+  PULL_OUTSIDE_FOLDER: 'serverGit.off.pullSubfolder',
+  DETACHED_HEAD: 'serverGit.off.detached'
+}
+
+/** What a write's answer shows: nothing when it went, or stopped on conflicts (the band and the conflict list say that);
+ *  git's answer by kind; or the link's state, the view's own copy for a refusal, or the Host's words. */
+export function serverGitFailure(
+  action: Action,
+  a: ServerAnswer<GitWriteReply>,
+  status: ServerGitStatus | null,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string
+): ServerGitFailureShown | null {
+  const label = ACTION_LABEL[action]
+  if (!a.ok) {
+    const f: ServerFailure = a.failure
+    if (f.code === 'TOO_LARGE') return { kind: 'tooLarge', action: label, remote: '', output: '', path: f.path ?? '' }
+    const refused = f.code === 'NO_UPSTREAM' ? (action === 'push' ? 'serverGit.off.pushNoUpstream' : 'serverGit.off.pullNoUpstream') : REFUSED[f.code]
+    const output = f.offline ? t('workspace.server.picker.offline') : refused !== undefined ? t(refused) : f.message || f.code
+    return { kind: 'other', action: label, remote: '', output }
+  }
+  if (a.value.ok || a.value.reason === 'conflicts') return null
+  const kind = writeFailureKind(a.value)
+  // Only a network write reaches a remote: a credential line from anything else reads as git's own words
+  if (kind === 'credential' && NETWORK.has(action) && status !== null)
+    return { kind, action: label, remote: credentialRemote(status, action as 'fetch' | 'pull' | 'push', a.value.output), output: a.value.output }
+  return { kind: kind === 'credential' ? 'other' : kind, action: label, remote: '', output: a.value.output }
+}
+
 /** Marks where the terminal link goes in a sentence; JSON leaves it as it is, so the tests' `t` keeps it too. */
 const MARK = '\uE000'
 
@@ -257,13 +288,6 @@ const COMMIT_OFF: Record<NonNullable<ReturnType<typeof commitBlock>>, MessageKey
   cherryPick: 'serverGit.op.cherryPick',
   revert: 'serverGit.op.revert'
 }
-/** A refusal the Host answers for a write the view's buttons had not ruled out yet (the status it drew was older). */
-const REFUSED: Partial<Record<string, MessageKey>> = {
-  STAGED_OUTSIDE_FOLDER: 'serverGit.commit.outside',
-  PULL_OUTSIDE_FOLDER: 'serverGit.off.pullSubfolder',
-  DETACHED_HEAD: 'serverGit.off.detached'
-}
-
 /** The view on a pairing whose Runtime serves git-*: everything on `write`, the lists and diffs only on `read`. */
 function ServerGitView({
   root,
@@ -299,23 +323,7 @@ function ServerGitView({
 
   const statusRef = useRef(status)
   statusRef.current = status
-  /** What a failed write shows: git's answer, or the link's or the Host's refusal. */
-  const failureOf = (action: Action, a: ServerAnswer<GitWriteReply>): ServerGitFailureShown | null => {
-    const label = ACTION_LABEL[action]
-    if (!a.ok) {
-      const f: ServerFailure = a.failure
-      if (f.code === 'TOO_LARGE') return { kind: 'tooLarge', action: label, remote: '', output: '', path: f.path ?? '' }
-      const refused = f.code === 'NO_UPSTREAM' ? (action === 'push' ? 'serverGit.off.pushNoUpstream' : 'serverGit.off.pullNoUpstream') : REFUSED[f.code]
-      const output = f.offline ? t('workspace.server.picker.offline') : refused !== undefined ? t(refused) : f.message || f.code
-      return { kind: 'other', action: label, remote: '', output }
-    }
-    if (a.value.ok) return null
-    const kind = writeFailureKind(a.value)
-    // Only a network write reaches a remote: a credential line from anything else reads as git's own words
-    if (kind === 'credential' && NETWORK.has(action) && statusRef.current !== null)
-      return { kind, action: label, remote: credentialRemote(statusRef.current, action as 'fetch' | 'pull' | 'push'), output: a.value.output }
-    return { kind: kind === 'credential' ? 'other' : kind, action: label, remote: '', output: a.value.output }
-  }
+  const failureOf = (action: Action, a: ServerAnswer<GitWriteReply>): ServerGitFailureShown | null => serverGitFailure(action, a, statusRef.current, t)
   /** One write at a time; each reads the status again whatever it answered (design §12, as the local panel). */
   const run = async (action: Action, call: () => Promise<ServerAnswer<GitWriteReply>>): Promise<void> => {
     if (writingRef.current !== null) return

@@ -76,4 +76,12 @@ describe('credentialRemote', () => {
     expect(credentialRemote(st({ upstream: null }), 'pull')).toBe('origin')
     expect(credentialRemote(st({ remotes: ['origin', 'fork'] }), 'fetch')).toBe('origin, fork')
   })
+  // Real check: a fetch of every remote that one of them refused named both, though the other had answered
+  it('names only the remotes a fetch says it could not fetch, in any letter case git writes it', () => {
+    const out = "Fetching origin\nFetching web\nfatal: could not read Username for 'http://127.0.0.1:18089': terminal prompts disabled\nerror: Could not fetch web\n"
+    expect(credentialRemote(st({ remotes: ['origin', 'web'] }), 'fetch', out)).toBe('web')
+    expect(credentialRemote(st({ remotes: ['origin', 'web', 'b'] }), 'fetch', 'error: could not fetch web\nerror: could not fetch b')).toBe('web, b')
+    // A name git printed that is not a remote here is not trusted
+    expect(credentialRemote(st({ remotes: ['origin', 'web'] }), 'fetch', 'error: could not fetch other')).toBe('origin, web')
+  })
 })

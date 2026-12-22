@@ -4349,18 +4349,22 @@ export default function App(): React.JSX.Element {
     return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
   })()
   const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
-  /** The workspace server project's Git view (server Git writes, design Part 2): all of it on a full-control pairing
-   *  whose Runtime serves git-*, lists and diffs on a read-only one, and the read-only list it had on an older Runtime. */
-  const workspaceGitMode = ((): 'write' | 'read' | 'old' => {
-    const r = workspaceServerRoot === null ? undefined : pairedRuntimes.find((x) => x.runtimeId === workspaceServerRoot.runtimeId)
+  /** The server project the Git view shows in the local panel's place: the one in view, as for a terminal (a project
+   *  opened from the explorer's list is pinned there, else the workspace root's; real check, server Git writes). */
+  const serverGitRoot = shellServerRoot
+  const serverGitSource = explorerServerRoot !== null ? explorerServerSource : workspaceServerSource
+  /** Its view (server Git writes, design Part 2): all of it on a full-control pairing whose Runtime serves git-*, lists
+   *  and diffs on a read-only one, and the read-only list it had on an older Runtime. */
+  const serverGitMode = ((): 'write' | 'read' | 'old' => {
+    const r = serverGitRoot === null ? undefined : pairedRuntimes.find((x) => x.runtimeId === serverGitRoot.runtimeId)
     if (!serverCaps(r).gitWrite) return 'old'
     return r?.permission !== 'full-control' ? 'read' : 'write'
   })()
   /** The Git view's terminal link: shows the project's live server terminal, else opens one there; null (no link) where
    *  none can open, as the rail terminal button decides. */
-  const workspaceGitTerminal = ((): (() => void) | null => {
-    const root = workspaceServerRoot
-    if (root === null || serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === root.runtimeId), workspaceServerLink.down) !== null) return null
+  const serverGitTerminal = ((): (() => void) | null => {
+    const root = serverGitRoot
+    if (root === null || workspaceShellOff !== null) return null
     return () => {
       const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
       if (live !== undefined) {
@@ -5976,8 +5980,8 @@ export default function App(): React.JSX.Element {
     return gitHost.current
   }
   const [gitShownOnce, setGitShownOnce] = useState(false)
-  // The local Git panel stands aside while a server project is the workspace root (ServerGitPanel takes its place)
-  const gitServerShown = workspaceServerRoot !== null
+  // The local Git panel stands aside while a server project is in view (ServerGitPanel takes its place)
+  const gitServerShown = serverGitRoot !== null
   useEffect(() => {
     gitHostEl().classList.toggle('is-server', gitServerShown)
     // gitHostEl only makes the element once
@@ -8659,19 +8663,19 @@ export default function App(): React.JSX.Element {
                     gitHostEl(),
                     'git-panel'
                   )}
-                {/* A server project as the workspace root: its own Git view in the same place, the local panel kept mounted
+                {/* A server project in view (the explorer's, else the workspace root's): its own Git view in the same place, the local panel kept mounted
                     and hidden (the host's is-server class) so its selection and pages survive (remote workspace screens
                     design §2.7) */}
-                {gitInstalled && gitMounted && workspaceServerRoot !== null && workspaceServerSource !== null &&
+                {gitInstalled && gitMounted && serverGitRoot !== null && serverGitSource !== null &&
                   createPortal(
                     <ServerGitPanel
-                      root={workspaceServerRoot}
-                      source={workspaceServerSource}
+                      root={serverGitRoot}
+                      source={serverGitSource}
                       refreshKey={serverRefreshKey}
-                      mode={workspaceGitMode}
-                      onOpenDiff={(f) => openServerDiff(workspaceServerRoot, f)}
-                      onOpenGitDiff={(path, side) => openServerGitDiff(workspaceServerRoot, path, side)}
-                      onOpenTerminal={workspaceGitTerminal}
+                      mode={serverGitMode}
+                      onOpenDiff={(f) => openServerDiff(serverGitRoot, f)}
+                      onOpenGitDiff={(path, side) => openServerGitDiff(serverGitRoot, path, side)}
+                      onOpenTerminal={serverGitTerminal}
                     />,
                     gitHostEl(),
                     'server-git-panel'

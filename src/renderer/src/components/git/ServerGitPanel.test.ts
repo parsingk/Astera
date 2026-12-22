@@ -2,13 +2,15 @@
 // last commit, nothing that writes.
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ServerGitStatus } from '../../../../core/remote/serverGit'
 import type { ServerAnswer, ServerChanges, ServerSource } from '../../lib/serverSource'
 
 // The commit box names the platform's key from window.api
 vi.stubGlobal('window', { api: { platform: 'win32' } })
-const { ServerGitFailure, ServerGitPanel } = await import('./ServerGitPanel')
+const { ServerGitFailure, ServerGitPanel, serverGitFailure } = await import('./ServerGitPanel')
 
 vi.mock('../../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
@@ -196,6 +198,43 @@ describe('ServerGitFailure', () => {
     const html = draw({ onOpenTerminal: null, failure: { kind: 'credential', action: 'serverGit.fetch', remote: 'origin', output: 'x' } })
     expect(html).not.toContain('server-git-link')
     expect(html).toContain('serverGit.fail.notSent')
+  })
+})
+
+// Real check (server Git writes): in the bottom panel the local list's layout squeezed the rows to nothing under the hint
+// and the commit box; here the lists keep their height and the view scrolls
+describe('ServerGitPanel layout', () => {
+  const css = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+  it('lets the change lists keep their rows and scrolls the view instead', () => {
+    expect(css).toMatch(/\.server-git \{[^}]*overflow: auto/)
+    expect(css).toMatch(/\.server-git \.git-details \{ flex: 1 0 auto; min-height: 0; \}/)
+    expect(css).toMatch(/\.server-git \.git-files \{ flex: none; overflow: visible; \}/)
+  })
+})
+
+describe('serverGitFailure', () => {
+  const t = (key: string, p?: Record<string, unknown>): string => (p ? `${key}${JSON.stringify(p)}` : key)
+  const s = status({ remotes: ['origin', 'web'] })
+  const failed = (reason: string, output: string) => ({ ok: true as const, value: { ok: false as const, reason: reason as never, output } })
+  // Real check: a pull that stopped on a conflict also showed "Pull 하지 못했습니다" with git's words, which filled the
+  // panel and pushed the band and the conflict list out of sight
+  it('shows nothing for a write that stopped on conflicts: the band and the conflict list say it', () => {
+    expect(serverGitFailure('pull', failed('conflicts', 'CONFLICT (content): Merge conflict in README.md'), s, t)).toBeNull()
+  })
+  it('a fetch without credentials names only the remote that refused', () => {
+    expect(serverGitFailure('fetch', failed('failed', "fatal: could not read Username for 'http://h'\nerror: Could not fetch web"), s, t)).toMatchObject({ kind: 'credential', remote: 'web', action: 'serverGit.fetch' })
+  })
+  it("a credential line from a write that reaches no remote reads as git's own words", () => {
+    expect(serverGitFailure('commit', failed('failed', 'Authentication failed'), s, t)).toMatchObject({ kind: 'other', action: 'git.commit.button' })
+  })
+  it("says the link's state or the view's own copy for a refusal, and names a file too large to keep", () => {
+    const refusal = (code: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, failure: { status: 409, code, message: 'english', offline: false, ...extra } })
+    expect(serverGitFailure('push', refusal('NO_UPSTREAM'), s, t)).toMatchObject({ kind: 'other', output: 'serverGit.off.pushNoUpstream' })
+    expect(serverGitFailure('pull', refusal('NO_UPSTREAM'), s, t)).toMatchObject({ output: 'serverGit.off.pullNoUpstream' })
+    expect(serverGitFailure('discard', refusal('TOO_LARGE', { status: 413, path: 'big.bin' }), s, t)).toMatchObject({ kind: 'tooLarge', path: 'big.bin' })
+    expect(serverGitFailure('fetch', { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: 'down', offline: true } }, s, t)).toMatchObject({ output: 'workspace.server.picker.offline' })
+    expect(serverGitFailure('stage', refusal('ODD'), s, t)).toMatchObject({ output: 'english' })
+    expect(serverGitFailure('stage', { ok: true, value: { ok: true } }, s, t)).toBeNull()
   })
 })
 

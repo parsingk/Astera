@@ -48,10 +48,16 @@ export function operationBand(
   return conflicts > 0 ? { kind: 'merge', conflicts } : { kind: 'mergeReady' }
 }
 
-/** The remote a credential failure names: the upstream's for pull and push (the only remote when there is none), every
- *  remote for fetch, which reaches them all. */
-export function credentialRemote(s: ServerGitStatus, action: 'fetch' | 'pull' | 'push'): string {
-  if (action === 'fetch') return s.remotes.join(', ')
+/** A fetch of every remote says which it could not fetch ("error: Could not fetch web"; newer git writes it lower case). */
+const COULD_NOT_FETCH = /^error: could not fetch (\S+)/gim
+
+/** The remote a credential failure names: the upstream's for pull and push (the only remote when there is none); for
+ *  fetch, which reaches them all, the ones its output says it could not fetch, else every remote. */
+export function credentialRemote(s: ServerGitStatus, action: 'fetch' | 'pull' | 'push', output = ''): string {
+  if (action === 'fetch') {
+    const named = [...output.matchAll(COULD_NOT_FETCH)].map((m) => m[1]).filter((r) => s.remotes.includes(r))
+    return (named.length > 0 ? named : s.remotes).join(', ')
+  }
   if (s.upstream !== null) {
     // The longest name that starts it: a remote may hold a slash of its own
     const named = [...s.remotes].sort((a, b) => b.length - a.length).find((r) => s.upstream!.startsWith(`${r}/`))
