@@ -8,7 +8,7 @@ import { PROVIDERS, PROVIDER_META } from '../../../core/providers/meta'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
-import { canTurnOnServer, isHostOff } from '../lib/serverLinks'
+import { canTurnOnServer, isHostOff, noteServerPing } from '../lib/serverLinks'
 import { Select } from './Select'
 import { RuntimeConnectCard } from './RuntimeConnectCard'
 import { localTime } from './findingsText'
@@ -276,8 +276,11 @@ export function RemoteRuntimesSettings({
     try {
       const r = await window.api.remote.startServer(id)
       reload()
-      if (r.ok) setPings((p) => ({ ...p, [id]: pingLine(r.ping, t as never) }))
-      else toast.error(r.message)
+      if (r.ok) {
+        setPings((p) => ({ ...p, [id]: pingLine(r.ping, t as never) }))
+        // The banner and status bar for that server say it too (R3 final review)
+        noteServerPing(id, r.ping)
+      } else toast.error(r.message)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -451,6 +454,12 @@ export function RemoteRuntimesSettings({
                     <button className="settings-gen-refresh" disabled={starting !== null} onClick={() => void turnOnServer(r.runtimeId)}>
                       {starting === r.runtimeId ? t('workspace.server.link.turningOn') : t('workspace.server.link.turnOn')}
                     </button>{' '}
+                  </>
+                )}
+                {/* One it cannot turn on (read-only, or not over SSH) says the command to run there instead */}
+                {r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && !canTurnOnServer(r) && (
+                  <>
+                    <span className="settings-hint">{t('workspace.server.link.hostOffHelp')}</span>{' '}
                   </>
                 )}
                 <button className="settings-gen-refresh" onClick={() => void ping(r.runtimeId)}>

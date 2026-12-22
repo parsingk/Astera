@@ -197,8 +197,9 @@ function jobTaskOf(
     ...(task.accountIds !== undefined ? { accountIds: task.accountIds } : {}),
     ...(task.agentProfileId !== undefined ? { agentProfileId: task.agentProfileId } : {}),
     sessionId: latest && isKnownSession(latest.sessionId) ? latest.sessionId : undefined,
-    // Only the open attempt can wait on a person: an ended one has nobody at its prompt (R3 gap 1)
-    ...needsPersonFor(running, isKnownSession, needsPersonOf),
+    // Only the open attempt can wait on a person: an ended one has nobody at its prompt (R3 gap 1). One stopped by its
+    // usage limit waits on the reset, which `waiting` below says (final review)
+    ...(openEntry ? {} : needsPersonFor(running, isKnownSession, needsPersonOf)),
     // The oldest open Gate is the one the orchestrator has to answer first, so that is the one the
     // row shows and the one the answer form resolves. openGates carries the rest as a count rather
     // than a second question. id 가 함께 가는 이유는 gate-resolve 가 그것을 요구하기 때문이고,

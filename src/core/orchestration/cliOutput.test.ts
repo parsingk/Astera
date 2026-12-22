@@ -726,6 +726,8 @@ describe('the remote runtime codes', () => {
   })
   it('outcome unknown says to list the newest Jobs on that runtime', () => {
     expect(nextStepsFor({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { runtime: 'rt_a' } })).toEqual(['astera --runtime rt_a jobs list'])
+    // R3 final review I2: this machine's Host answered it (a retry after a restart): its own Jobs, not the Runtimes
+    expect(nextStepsFor({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { requestId: 'r1' } })).toEqual(['astera jobs list'])
   })
   // Plugin Phase 5 C7, C14; 5a final review M6: this machine's plugin list says nothing of a Runtime's, and a
   // controller cannot list a Runtime's plugins

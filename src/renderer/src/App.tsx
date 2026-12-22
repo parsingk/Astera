@@ -110,7 +110,7 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { canTurnOnServer, noteServerList, noteServerPing, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverStatusParts } from './lib/serverStatus'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
@@ -228,7 +228,7 @@ import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
 import { useTheme } from './lib/theme'
-import { callErrorText, canStartSession, followAction, pollEvery, refOf, remoteCall, sameOrNext, type RemoteFacts, type RemoteSessionRef, type RemoteSessionRow } from './lib/remoteSessions'
+import { callErrorText, canStartSession, followAction, pollEvery, refOf, remoteCall, sameOrNext, workerRowOf, type RemoteFacts, type RemoteSessionRef, type RemoteSessionRow } from './lib/remoteSessions'
 import {
   ACP_WATCH_MS,
   acpRefusalMessage,
@@ -748,6 +748,10 @@ export default function App(): React.JSX.Element {
   // `sessions`: nothing local runs, reads or restarts for them (D1.6), and the explorer never takes their folder
   // (activeTabRoot finds no local session for the key).
   const [remoteSessions, setRemoteSessions] = useState<RemoteSessionRef[]>([])
+  /** The open remote tabs, for the Jobs poll: a worker with an open tab is notified by that tab's own watch (R3 final
+   *  review I4). */
+  const remoteSessionsRef = useRef(remoteSessions)
+  remoteSessionsRef.current = remoteSessions
   /** The Runtime the remote sessions dialog is on, or null while it is closed. */
   const [remoteDialog, setRemoteDialog] = useState<string | null>(null)
   const [remoteStatus, setRemoteStatus] = useState<Record<string, RemoteFacts['status']>>({})
@@ -2979,13 +2983,17 @@ export default function App(): React.JSX.Element {
   /** Opens a remote Job worker's session in a tab, or brings its open tab forward (R3 gap 1): found in the Runtime's
    *  session list, since a Task carries only its id. One the list no longer has has ended, and is said so. */
   const openRemoteWorker = async (runtimeId: string, sessionId: string): Promise<void> => {
-    const r = await remoteCall(runtimeId, 'sessions-list', {}).catch(() => null)
-    const row = r && r.status === 200 && Array.isArray(r.body) ? (r.body as RemoteSessionRow[]).find((x) => x.id === sessionId) : undefined
-    if (!row) {
-      toast.info(t('jobs.remoteWorker.ended'))
+    let found: ReturnType<typeof workerRowOf>
+    try {
+      found = workerRowOf(await remoteCall(runtimeId, 'sessions-list', {}), sessionId)
+    } catch (err) {
+      toast.error(callErrorText(err))
       return
     }
-    openRemoteSession(refOf(runtimeId, row))
+    if (found === 'ended') toast.info(t('jobs.remoteWorker.ended'))
+    // The Runtime did not answer with its list: said as that, never as a session that ended (final review I3)
+    else if ('failed' in found) toast.error(t('remote.session.failed', { message: found.failed }))
+    else openRemoteSession(refOf(runtimeId, found))
   }
   const openRemoteWorkerRef = useRef(openRemoteWorker)
   openRemoteWorkerRef.current = openRemoteWorker
@@ -4321,7 +4329,7 @@ export default function App(): React.JSX.Element {
     setTurningOnServer(runtimeId)
     try {
       const r = await window.api.remote.startServer(runtimeId)
-      if (r.ok) noteServerAnswer(runtimeId, !r.ping.ok, Date.now(), !r.ping.ok && isHostOff(r.ping.code, r.ping.reason))
+      if (r.ok) noteServerPing(runtimeId, r.ping)
       else toast.error(r.message)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -6333,7 +6341,12 @@ export default function App(): React.JSX.Element {
         const token = replyGate.begin('jobs', jobsRuntime)
         const snapshot = await window.api.orch.list(project, jobsRuntime)
         if (!alive) return
-        for (const w of newWaits(baseline, snapshot)) window.api.notify.remoteWaiting({ key: remoteSessionKey(jobsRuntime, w.sessionId), title: w.title })
+        for (const w of newWaits(baseline, snapshot)) {
+          const key = remoteSessionKey(jobsRuntime, w.sessionId)
+          // An open tab's own watch notifies its wait (factsTransition): said once, not twice (final review I4)
+          if (remoteSessionsRef.current.some((s) => s.key === key)) continue
+          window.api.notify.remoteWaiting({ key, title: w.title })
+        }
         baseline = nextBaseline(baseline, snapshot)
         // An unchanged answer keeps the object App holds (second pass R2-4), so nothing below draws again for it.
         if (replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))

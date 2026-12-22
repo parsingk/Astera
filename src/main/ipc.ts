@@ -121,7 +121,7 @@ import { needsHostModelProfiles } from '../core/orchestration/hostModelProfiles'
 import { createAgentCoordinatorRoute, loopHandle } from './host/agentCoordinatorRoute'
 import { isAgentTerminalId } from '../core/agentTerminals/ids'
 import { sessionKindOf } from '../core/sessions/kind'
-import { localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
+import { createWaitEdges, localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
 import { isAcpSessionId } from '../core/acpSessions/ids'
 import { PROBE_FOLDER_PREFIX } from '../core/acp/probeFolders'
 import { ACP_FOLDERS_ROUTE_MS, ACP_RESUME_ROUTE_MS, ACP_START_ROUTE_MS, needsHostAcpSessions, opensPastConversation, startsAgentSessionIn } from '../core/orchestration/hostAcpSessions'
@@ -1812,7 +1812,10 @@ export function registerIpc(
     problemsPing.onState(state)
   }
   // R3 gap 1: a local worker that starts or stops waiting on a person changes its Task's mark, and no commit pushes that
-  attention.subscribe((sessionId) => {
+  // Only a move into or out of waiting: working and idle come and go all the time (final review)
+  const waitEdges = createWaitEdges()
+  attention.subscribe((sessionId, value) => {
+    if (!waitEdges(sessionId, value)) return
     const current = orch ? orch.deps.getState() : orchPushes.lastPushed()
     if (current !== null && openAttemptSessions(current).has(sessionId)) pushOrchState(current)
   })

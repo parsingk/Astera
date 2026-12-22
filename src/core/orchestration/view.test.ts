@@ -1392,7 +1392,8 @@ describe('snapshotFor — a worker waiting on a person', () => {
     expect(tasks.map((t) => t.needsPerson)).toEqual([undefined, undefined, undefined])
   })
 
-  it('leaves the usage-limit waiting field alone', () => {
+  // R3 final review: a worker stopped by its usage limit waits on the reset, not on a person, and its row says that wait
+  it('leaves the usage-limit waiting field alone, and says no person is awaited while it stands', () => {
     const s: OrchState = {
       ...withRuns([run('r1', absPath('p'))], [task('t1', 'r1', 'dispatched')]),
       dispatches: [
@@ -1404,6 +1405,9 @@ describe('snapshotFor — a worker waiting on a person', () => {
     }
     const t = fold(s, anySession, () => 'input')[0]
     expect(t.waiting).toEqual({ accountId: 'acc-1', reason: 'waiting', resetsAt: '2026-08-19T00:00:00.000Z' })
-    expect(t.needsPerson).toEqual({ kind: 'input' })
+    expect(t.needsPerson).toBeUndefined()
+    // Resumed, the person is awaited again
+    const resumed: OrchState = { ...s, dispatches: [{ ...s.dispatches[0], resumes: [{ ...s.dispatches[0].resumes![0], resumedAt: '2026-08-19T00:01:00.000Z' }] }] }
+    expect(fold(resumed, anySession, () => 'input')[0].needsPerson).toEqual({ kind: 'input' })
   })
 })

@@ -50,7 +50,12 @@ const refusalOf = (e: RemoteError, runtimeId: string, request: string | undefine
         code === 'RUNTIME_OUTCOME_UNKNOWN'
           ? `${e.message}. List the newest Jobs on this runtime before trying again.`
           : e.message,
-      details: { runtime: runtimeId, ...(lost && request !== undefined ? { requestId: request } : {}), ...(e.reason !== undefined && { reason: e.reason }) }
+      details: {
+        runtime: runtimeId,
+        // The id, and the command that asks that Runtime about it (R3 final review I2)
+        ...(lost && request !== undefined ? { requestId: request, queryCommand: `astera --runtime ${runtimeId} requests show --id ${request}` } : {}),
+        ...(e.reason !== undefined && { reason: e.reason })
+      }
     }
   }
 }

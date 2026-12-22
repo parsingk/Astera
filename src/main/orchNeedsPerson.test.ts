@@ -2,7 +2,7 @@
 // attention verdict main already keeps
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
+import { createWaitEdges, localNeedsPersonOf, openAttemptSessions } from './orchNeedsPerson'
 import type { Attention } from '../core/types'
 import type { OrchState } from '../core/orchestration/state'
 import type { Dispatch } from '../core/orchestration/types'
@@ -31,14 +31,31 @@ describe('openAttemptSessions', () => {
   })
 })
 
+// R3 final review: a session's verdict moves between working and idle all the time; only a move into or out of waiting
+// changes a Task's mark, so only that pushes the Jobs snapshot again
+describe('createWaitEdges', () => {
+  it('says a move into waiting and out of it, and nothing else', () => {
+    const edge = createWaitEdges()
+    expect(edge('s1', 'working')).toBe(false)
+    expect(edge('s1', 'idle')).toBe(false)
+    expect(edge('s1', 'waiting')).toBe(true)
+    expect(edge('s1', 'waiting')).toBe(false)
+    expect(edge('s2', 'working')).toBe(false)
+    expect(edge('s1', 'working')).toBe(true)
+    expect(edge('s1', 'idle')).toBe(false)
+  })
+})
+
 describe('main wiring', () => {
   const src = readFileSync(new URL('./ipc.ts', import.meta.url), 'utf8')
   it('main folds the waiting fact and pushes again when a worker starts or stops waiting', () => {
     const fold = src.slice(src.indexOf('const orchSnapshotOf = '), src.indexOf('const orchPushes = createOrchPush('))
     expect(fold).toContain('localNeedsPersonOf(')
-    const sub = src.indexOf('attention.subscribe((sessionId) => {')
+    const sub = src.indexOf('attention.subscribe((sessionId, value) => {')
     expect(sub).toBeGreaterThan(-1)
     const body = src.slice(sub, src.indexOf('})', sub))
+    expect(body).toContain('if (!waitEdges(sessionId, value)) return')
+    expect(src).toContain('const waitEdges = createWaitEdges()')
     expect(body).toContain('openAttemptSessions(')
     expect(body).toContain('pushOrchState(')
   })

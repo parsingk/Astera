@@ -563,7 +563,12 @@ describe('createRemoteRuntimes: turning a server Astera on', () => {
     const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open, runSsh: s.runSsh })
     const answer = await r.start('rt_s')
     expect(answer).toMatchObject({ ok: true, ping: { ok: true } })
-    expect(s.ran).toEqual([{ t: { destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }, args: ['runtime', 'start', '--json'], timeoutMs: 30_000 }])
+    const t = { destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }
+    // Its state read first, so a press never opens the server to its network (final review)
+    expect(s.ran).toEqual([
+      { t, args: ['runtime', 'status', '--json'], timeoutMs: 30_000 },
+      { t, args: ['runtime', 'start', '--json'], timeoutMs: 30_000 }
+    ])
     expect(asked).toEqual(['projects-list'])
   })
   it('says why the start failed', async () => {

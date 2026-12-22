@@ -1,7 +1,7 @@
 // A session on a paired Runtime as the renderer holds it (remote runtime design Phase 9b, N13, D1.4). Its tab is
 // `sessionTab(key)`, `key` being `<runtimeId>:<sessionId>`; everything it does is a Host command on that Runtime
 // (`remoteCall`), and its output arrives on the session bus under the key (main/remote/remoteStreams.ts).
-import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
+import { SESSION_INPUT_MAX, type RemoteSessionRow } from '../../../core/remote/sessions'
 import type { ConvTurn } from '../../../core/history/convTypes'
 import type { Message } from '../../../core/i18n'
 
@@ -284,6 +284,15 @@ export function remoteChatState(o: { facts: RemoteFacts | null; sessionAlive: bo
 
 /** What a call that failed before any Host answered says (main's IPC throwing): its own words, without Electron's
  *  `Error invoking remote method '…': Error:` around them. */
+/** The Runtime's session list, read to open a worker's tab (R3 gap 1): the worker's row, `ended` when the list came
+ *  without it, or why the list did not come (final review I3: a Runtime that did not answer is not a session that
+ *  ended). */
+export function workerRowOf(r: { status: number; body: unknown }, sessionId: string): RemoteSessionRow | 'ended' | { failed: string } {
+  if (r.status === 200 && Array.isArray(r.body)) return (r.body as RemoteSessionRow[]).find((x) => x.id === sessionId) ?? 'ended'
+  const said = (r.body as { error?: unknown } | null)?.error
+  return { failed: typeof said === 'string' && said !== '' ? said : String(r.status) }
+}
+
 export function callErrorText(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '')
 }

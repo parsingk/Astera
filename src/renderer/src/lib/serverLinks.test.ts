@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.8: whether a Runtime's link is down, and when the screen last read from it.
 import { describe, expect, it, vi } from 'vitest'
-import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, serverLinkOf, subscribeServerLinks } from './serverLinks'
+import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, noteServerPing, serverLinkOf, subscribeServerLinks } from './serverLinks'
 
 describe('server links', () => {
   it('an offline answer marks the Runtime down, the next answer up with the time it was read', () => {
@@ -67,6 +67,26 @@ describe('a server whose Astera is off', () => {
     noteServerAnswer('rt_h2', true, 1, true)
     noteServerAnswer('rt_h2', true, 2)
     expect(serverLinkOf('rt_h2')).toMatchObject({ down: true, hostOff: true })
+  })
+  // R3 final review: a list read while the Runtime was not asked yet says no reason, and the banner does not flip back
+  it('a list that does not say why keeps what the link knew, and one that names another reason clears it', () => {
+    noteServerAnswer('rt_h4', true, 1, true)
+    noteServerList([{ runtimeId: 'rt_h4', offline: true, offlineReason: null }])
+    noteServerList([{ runtimeId: 'rt_h4', offline: true }])
+    expect(serverLinkOf('rt_h4')).toMatchObject({ down: true, hostOff: true })
+    noteServerList([{ runtimeId: 'rt_h4', offline: true, offlineReason: 'ssh-network' }])
+    expect(serverLinkOf('rt_h4')).toMatchObject({ down: true, hostOff: false })
+  })
+  it('a ping, or the answer a turn-on came back with, is noted as the link it shows', () => {
+    noteServerPing('rt_h5', { ok: false, code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' })
+    expect(serverLinkOf('rt_h5')).toMatchObject({ down: true, hostOff: true })
+    noteServerPing('rt_h5', { ok: false, code: 'RUNTIME_OFFLINE' })
+    expect(serverLinkOf('rt_h5')).toMatchObject({ down: true, hostOff: true })
+    noteServerPing('rt_h5', { ok: true })
+    expect(serverLinkOf('rt_h5')).toMatchObject({ down: false, hostOff: false })
+    // Any failed ping is the link down, as a ping always was; one with no reason says nothing of the server's Astera
+    noteServerPing('rt_h6', { ok: false, code: 'RUNTIME_AUTH_FAILED' })
+    expect(serverLinkOf('rt_h6')).toMatchObject({ down: true, hostOff: false })
   })
   it('clears when the link answers again', () => {
     noteServerAnswer('rt_h3', true, 1, true)

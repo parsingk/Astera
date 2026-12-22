@@ -17,6 +17,11 @@ const UNKNOWN: ServerLink = { down: false, lastReadAt: null, hostOff: false }
 export const canTurnOnServer = (r: { permission: string; ssh?: unknown } | undefined): boolean => r !== undefined && r.permission === 'full-control' && r.ssh !== undefined && r.ssh !== null
 
 export const isHostOff = (code: string | undefined, reason: string | undefined | null): boolean => code === 'RUNTIME_OFFLINE' && reason === 'gateway-closed'
+
+/** What a failure says of the server's Astera: undefined when it gave no reason (a list read before the Runtime was
+ *  asked), so the link keeps what it knew and the banner does not flip back and forth (R3 final review). */
+const hostOffOf = (code: string | undefined, reason: string | undefined | null): boolean | undefined =>
+  reason === undefined || reason === null || reason === '' ? undefined : isHostOff(code, reason)
 const links = new Map<string, ServerLink>()
 /** When each Runtime last answered, kept without telling anyone: read only when its link goes down. */
 const lastAnswer = new Map<string, number>()
@@ -43,7 +48,14 @@ export function noteServerAnswer(runtimeId: string, offline: boolean, at: number
 
 /** The paired list's word on each Runtime: only `offline: true` says something (null is "not asked yet"). */
 export function noteServerList(list: ReadonlyArray<{ runtimeId: string; offline: boolean | null; offlineReason?: string | null }>): void {
-  for (const r of list) if (r.offline === true) goDown(r.runtimeId, isHostOff('RUNTIME_OFFLINE', r.offlineReason))
+  for (const r of list) if (r.offline === true) goDown(r.runtimeId, hostOffOf('RUNTIME_OFFLINE', r.offlineReason))
+}
+
+/** A ping's answer, or the one a turn-on came back with (R3 gap 2): any failed ping marks the link down, as a ping always
+ *  has, and only one that gives its reason says whether the server's Astera is off. */
+export function noteServerPing(runtimeId: string, r: { ok?: unknown; code?: string; reason?: string } | null | undefined, at: number = Date.now()): void {
+  const up = r?.ok === true
+  noteServerAnswer(runtimeId, !up, at, up ? undefined : hostOffOf(r?.code, r?.reason))
 }
 
 /** The Runtime's link as last seen; the same object until it changes. */
@@ -64,9 +76,8 @@ export function useServerLink(runtimeId: string | null): ServerLink {
 export async function pingServer(runtimeId: string): Promise<boolean> {
   try {
     const r = (await window.api.remote.ping(runtimeId)) as { ok?: unknown; code?: string; reason?: string }
-    const up = r?.ok === true
-    noteServerAnswer(runtimeId, !up, Date.now(), !up && isHostOff(r?.code, r?.reason))
-    return up
+    noteServerPing(runtimeId, r)
+    return r?.ok === true
   } catch {
     noteServerAnswer(runtimeId, true)
     return false

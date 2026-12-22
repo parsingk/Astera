@@ -11,12 +11,12 @@
 import http from 'node:http'
 import type { ConnectFailure, ConnectionClientMessage, ConnectionHostMessage, HostConnection } from './connect.js'
 import { newHostNonce, proofMatches, readHostKey } from './hostKey.js'
-import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS } from './protocol.js'
+import { HOST_FEATURE_ORCH, HOST_FEATURE_REQUEST_RETRY, HOST_FEATURE_REQUESTS } from './protocol.js'
 
 /** What a loopback connection serves of the Host's features: it carries `orch-call` and nothing else, so it offers the
  *  commands and their receipts, and never `ping` (a keepalive's would go unanswered and read as a silent Host) nor the
  *  pty or proc messages (final fix pass, minor 3). */
-const LOOPBACK_FEATURES: readonly string[] = [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS]
+const LOOPBACK_FEATURES: readonly string[] = [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY]
 
 /** How long the TCP connect may take, and then how long the hello may. The answer to a command has no limit here: a `wait`
  *  runs for as long as the caller's own deadline allows. */
@@ -131,7 +131,13 @@ export async function connectLoopback(a: { url: string; token: string; profileDi
       url: a.url,
       path: '/astera/call',
       token: a.token,
-      body: { cmd: m.cmd, args: m.args, ...(m.request === undefined ? {} : { request: m.request }) },
+      body: {
+        cmd: m.cmd,
+        args: m.args,
+        ...(m.request === undefined ? {} : { request: m.request }),
+        // R3 gap 3: a resend of a request whose answer was lost
+        ...(m.request !== undefined && m.retry === true ? { retry: true } : {})
+      },
       connectMs: ms,
       track: (r) => inflight.add(r)
     }).then((r) => {

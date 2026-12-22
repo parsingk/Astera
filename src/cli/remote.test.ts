@@ -255,7 +255,8 @@ describe('answerRemote (remote runtime design §2.8, X1-14)', () => {
     const h = deps(() => ({ status: 409, body: { error: 'no receipt for req-1; list what it changed', code: 'RUNTIME_OUTCOME_UNKNOWN', retry: 'outcome-unknown' } }))
     const r = (await ask('jobs-run', { id: 'job_1' }, h.d)) as { error: { code: string; message: string; details: Record<string, unknown> } }
     expect(r.error.code).toBe('RUNTIME_OUTCOME_UNKNOWN')
-    expect(r.error.details).toEqual({ runtime: 'rt_a', requestId: 'req-1' })
+    // and the command that asks that Runtime about the id (R3 final review I2)
+    expect(r.error.details).toEqual({ runtime: 'rt_a', requestId: 'req-1', queryCommand: 'astera --runtime rt_a requests show --id req-1' })
     expect(r.error.message).toMatch(/newest Jobs on this runtime/)
   })
   // Final review I5: run-create is jobs create under its old name, with the same Host-side default folder.

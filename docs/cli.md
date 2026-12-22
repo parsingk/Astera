@@ -3064,12 +3064,13 @@ is refused with exit 2, naming the command the id was first used for, rather tha
 somebody else's result. Changing only `--timeout-ms` is the same call: more patience is not a
 different question.
 
-**`--retry` says the call resends one whose answer was lost**, and `retryCommand` and `retryNote` carry it. Receipts
+**`--retry` says the call resends one whose answer was lost**, and a change's `retryCommand` and `retryNote` carry it (a
+read's do not: it changed nothing and left no receipt, so it is simply asked again). Receipts
 live in the Host's memory, so after a Host restart the first attempt's receipt is gone: a retry then answers
 `RUNTIME_OUTCOME_UNKNOWN` (exit 6) and runs nothing, rather than doing the command a second time. List what it changed
 (`astera jobs list`, `astera runs get`); if it did not happen, send the command again without `--request-id`. `--retry`
 needs `--request-id` beside it (exit 2 without), and a Host too old to tell a retry from a first attempt refuses it with
-exit 9.
+exit 9. The `RUNTIME_OUTCOME_UNKNOWN` answer keeps `requestId`, and `queryCommand` asks the Host about it.
 
 **Against a Host too old to keep receipts, a `--request-id` you typed is refused with exit 9** rather
 than run unprotected. The id minted for a command you did not key is dropped instead, and that

@@ -25,7 +25,13 @@ describe('the remote Jobs poll', () => {
     expect(effect).toMatch(/let baseline: OrchSnapshot \| null = null/)
     expect(effect).toContain('newWaits(baseline, snapshot)')
     expect(effect).toContain('baseline = nextBaseline(baseline, snapshot)')
-    expect(effect).toContain('window.api.notify.remoteWaiting({ key: remoteSessionKey(')
+    expect(effect).toContain('const key = remoteSessionKey(jobsRuntime, w.sessionId)')
+    expect(effect).toContain('window.api.notify.remoteWaiting({ key, title: w.title })')
+  })
+  // R3 final review I4: an open tab's own watch already notifies its wait; the poll does not say it a second time
+  it('leaves a wait whose worker has an open tab to that tab', () => {
+    expect(effect).toMatch(/if \(remoteSessionsRef\.current\.some\(\(s\) => s\.key === key\)\) continue/)
+    expect(src).toMatch(/const remoteSessionsRef = useRef\(remoteSessions\)\s*\n\s*remoteSessionsRef\.current = remoteSessions/)
   })
 })
 
@@ -40,11 +46,15 @@ describe("opening a remote worker's tab", () => {
     expect(el).toContain('openRun.runtimeId ? true :')
     expect(el).toContain('void openRemoteWorker(openRun.runtimeId, sessionId)')
   })
-  it('finds the session in the Runtime list, and says when it ended', () => {
+  it('finds the session in the Runtime list, says when it ended, and says a list that did not come as what it is', () => {
     const fn = between('const openRemoteWorker = async', '\n  }\n')
     expect(fn).toContain("remoteCall(runtimeId, 'sessions-list', {})")
-    expect(fn).toContain('openRemoteSession(refOf(runtimeId, row))')
+    expect(fn).toContain('workerRowOf(')
+    expect(fn).toContain('openRemoteSession(refOf(runtimeId, found))')
     expect(fn).toContain("t('jobs.remoteWorker.ended')")
+    // R3 final review I3: a Runtime that did not answer is not a session that ended
+    expect(fn).toContain("t('remote.session.failed', { message: found.failed })")
+    expect(fn).toContain('callErrorText(err)')
   })
   it('a notification click opens it when its tab is not open', () => {
     const handler = between("window.api.on('notify:activate'", 'selectWorkbenchTabRef.current?.(sessionTab(sessionId))')
@@ -61,7 +71,7 @@ describe("turning a server's Astera on", () => {
     expect(banner).toContain('onTurnOn={() => void turnOnServer(workspaceServerRoot.runtimeId)}')
     const turnOn = between('const turnOnServer = ', '\n  }\n')
     expect(turnOn).toContain('window.api.remote.startServer(runtimeId)')
-    expect(turnOn).toMatch(/noteServerAnswer\(runtimeId, !r\.ping\.ok, Date\.now\(\), !r\.ping\.ok && isHostOff\(r\.ping\.code, r\.ping\.reason\)\)/)
+    expect(turnOn).toContain('if (r.ok) noteServerPing(runtimeId, r.ping)')
     expect(turnOn).toContain('toast.error(r.message)')
     expect(turnOn).toMatch(/finally \{\s*setTurningOnServer\(null\)/)
   })

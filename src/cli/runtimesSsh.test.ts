@@ -363,11 +363,29 @@ describe('pinHostKey (managed SSH design §2)', () => {
 // saved there
 describe('startRuntimeOverSsh', () => {
   const target = { destination: 'build-box' } as SshTarget
-  it('turns the Runtime on with its saved address', async () => {
+  /** Answers `runtime status` with `status`, and every other line with ok. */
+  const server = (status: Record<string, unknown>) => {
     const lines: string[][] = []
-    const r = await startRuntimeOverSsh(async (_t, args) => (lines.push([...args]), ok({ enabled: true, host: 'running' })), target, { timeoutMs: 30_000 })
-    expect(r).toEqual({ ok: true })
-    expect(lines).toEqual([['runtime', 'start', '--json']])
+    const run: SshPairDeps['run'] = async (_t, args) => (lines.push([...args]), args[1] === 'status' ? ok(status) : ok({ enabled: true, host: 'running' }))
+    return { lines, run }
+  }
+  it('starts a Host that stopped as it was saved: Remote was already on, so nothing new is opened', async () => {
+    const s = server({ enabled: true, host: 'not running', listen: '192.168.0.5', port: 7878 })
+    expect(await startRuntimeOverSsh(s.run, target, { timeoutMs: 30_000 })).toEqual({ ok: true })
+    expect(s.lines).toEqual([['runtime', 'status', '--json'], ['runtime', 'start', '--json']])
+  })
+  // R3 final review: as the first connection (addOverSsh) does, a press never opens a server to its network
+  it('turns Remote that was off on on the server’s own loopback only', async () => {
+    const s = server({ enabled: false, host: 'not running', listen: '127.0.0.1' })
+    expect(await startRuntimeOverSsh(s.run, target, { timeoutMs: 30_000 })).toEqual({ ok: true })
+    expect(s.lines).toEqual([['runtime', 'status', '--json'], ['runtime', 'start', '--json', '--listen', '127.0.0.1']])
+  })
+  it('refuses, running nothing, a Remote that was off with a network address saved', async () => {
+    const s = server({ enabled: false, host: 'not running', listen: '0.0.0.0' })
+    const r = await startRuntimeOverSsh(s.run, target, { timeoutMs: 30_000 })
+    expect(r).toMatchObject({ ok: false, code: 'RUNTIME_OFFLINE' })
+    expect((r as { message: string }).message).toContain('astera runtime start --listen 127.0.0.1')
+    expect(s.lines).toEqual([['runtime', 'status', '--json']])
   })
   it('says why it could not', async () => {
     const refused = await startRuntimeOverSsh(async () => ({ code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'FAILED', message: 'the Gateway did not listen' } }), stderr: '' }), target, { timeoutMs: 1 })

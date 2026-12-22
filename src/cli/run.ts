@@ -17,6 +17,7 @@ import { publicFor } from '../core/orchestration/cliPublic'
 import { spelledCommand, unknownFlagError, usageFor } from '../core/orchestration/cliUsage'
 import { humanFor, jsonSafe, quietFor, terminalSafe } from '../core/orchestration/cliHuman'
 import { answerFromFile, fileAnswerable, readStateFile } from '../core/orchestration/stateFile'
+import { CONTROLLER_READ_COMMANDS } from '../core/host/controllerGate'
 import { connectHost, type ConnectFailure, type HostConnection } from '../core/host/connect'
 import { connectLoopback, loopbackUrl } from '../core/publicContract'
 import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL } from '../core/host/protocol'
@@ -568,6 +569,8 @@ const shellToken = (t: string): string =>
 export function retryCommandLine(a: {
   argv: readonly string[]
   request: string
+  /** Whether the line says it is a retry (`resendIsRetry`); true when not said. */
+  retry?: boolean
   /** Arguments this process put on the wire that are not on the line (`implicitArgs`). */
   implicit?: Record<string, unknown>
 }): string {
@@ -596,8 +599,17 @@ export function retryCommandLine(a: {
   }
   // `--retry` (R3 gap 3): a Host that restarted and lost the receipt answers "may or may not have run" rather than
   // running it a second time.
-  return ['astera', ...rest, '--request-id', a.request, '--retry'].map(shellToken).join(' ')
+  return ['astera', ...rest, '--request-id', a.request, ...(a.retry === false ? [] : ['--retry'])].map(shellToken).join(' ')
 }
+
+/** The commands known to read only: what a paired Runtime lets a read-only controller ask, and what the state file
+ *  answers with no Host. They leave no receipt, so a resend of one is simply asked again. */
+const READS: ReadonlySet<string> = new Set<string>(CONTROLLER_READ_COMMANDS)
+
+/** Whether the line to resend `cmd` says it is a retry (R3 gap 3, final review). A change's does: a Host that restarted
+ *  answers "may or may not have run" instead of running it twice. A read's does not: it changed nothing and left no
+ *  receipt, so as a retry it would be refused even by the same Host. Any command not known to read counts as a change. */
+export const resendIsRetry = (cmd: string): boolean => !(READS.has(cmd) || fileAnswerable(cmd))
 
 /** What this process put on the wire that the caller did not type — the difference `argsForCall`
  *  makes. Derived rather than listed, so whatever that function fills in next is carried without
@@ -627,6 +639,8 @@ export function implicitArgs(
  */
 export function lostAnswerDetails(a: {
   argv: readonly string[]
+  /** The command, to tell a read from a change (`resendIsRetry`). Absent, the line says it is a retry. */
+  cmd?: string
   /** What actually went on the wire, which is not always what this process minted. */
   request: string | undefined
   /** Arguments this process added on the way out, so the retry line sends what the first call sent
@@ -639,6 +653,8 @@ export function lostAnswerDetails(a: {
   secret?: boolean
 }): Record<string, unknown> {
   if (a.request === undefined) return {}
+  const retry = a.cmd === undefined || resendIsRetry(a.cmd)
+  const again = retry ? `--request-id ${a.request} --retry` : `--request-id ${a.request}`
   const head = {
     requestId: a.request,
     queryCommand: `astera requests show --id ${shellToken(a.request)}`
@@ -669,7 +685,7 @@ export function lostAnswerDetails(a: {
       ...head,
       retryNote:
         `this command read ${flags} from standard input, so the line to retry it cannot be written out here. ` +
-        `Run the same command again with --request-id ${a.request} --retry and the same input on stdin.`
+        `Run the same command again with ${again} and the same input on stdin.`
     }
   }
   if (a.secret === true)
@@ -677,11 +693,11 @@ export function lostAnswerDetails(a: {
       ...head,
       retryNote:
         'this command can carry a secret on its line, so the line to retry it is not written out here. ' +
-        `Run the same command again with --request-id ${a.request} --retry.`
+        `Run the same command again with ${again}.`
     }
   return {
     ...head,
-    retryCommand: retryCommandLine({ argv: a.argv, request: a.request, implicit: a.implicit })
+    retryCommand: retryCommandLine({ argv: a.argv, request: a.request, implicit: a.implicit, retry })
   }
 }
 
@@ -2039,7 +2055,7 @@ export async function main(): Promise<void> {
           message: approvalMessage(installed.approve, { agent: agentShell }),
           details: { plugin: installed.approve }
         })
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
       if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
       return installed
@@ -2062,7 +2078,7 @@ export async function main(): Promise<void> {
           message: approvalMessage(installed.approve, { agent: agentShell }).replace('astera plugins install', 'astera plugins catalog-install'),
           details: { plugin: installed.approve }
         })
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
       if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
       return installed
@@ -2085,7 +2101,7 @@ export async function main(): Promise<void> {
           message: approvalMessage(installed.approve, { agent: agentShell }).replace('astera plugins install', 'astera plugins rollback'),
           details: { plugin: installed.approve }
         })
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in installed) fail({ code: SILENT_HOST_CODE, message: installed.stuck, details: lost })
       if ('unreachable' in installed) return withoutHost(installed.unreachable, lost)
       return installed
@@ -2119,7 +2135,7 @@ export async function main(): Promise<void> {
         })
       )
       conn.close()
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
       if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
       return answered
@@ -2136,7 +2152,7 @@ export async function main(): Promise<void> {
         })
       )
       conn.close()
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
       if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
       return answered
@@ -2155,7 +2171,7 @@ export async function main(): Promise<void> {
         return parsed.cmd.startsWith('audit-') ? auditCommand({ ...line, agentSession: agentShell }) : policiesCommand(line)
       })
       conn.close()
-      const lost = lostAnswerDetails({ argv, request: carried.send, fromStdin: parsed.wantsStdin })
+      const lost = lostAnswerDetails({ argv, cmd: parsed.cmd, request: carried.send, fromStdin: parsed.wantsStdin })
       if ('stuck' in answered) fail({ code: SILENT_HOST_CODE, message: answered.stuck, details: lost })
       if ('unreachable' in answered) return withoutHost(answered.unreachable, lost)
       return answered
@@ -2186,6 +2202,7 @@ export async function main(): Promise<void> {
     const configure = parsed.cmd === 'plugins-configure'
     const lost = lostAnswerDetails({
       argv,
+      cmd: parsed.cmd,
       request: carried.send,
       implicit: implicitArgs(args, sentArgs),
       fromStdin: configure && parsed.args.stdin !== undefined ? ['stdin'] : parsed.wantsStdin,
@@ -2264,9 +2281,13 @@ export async function main(): Promise<void> {
  *  refused `sessions resume` its own code and the binding's field. Read as fields rather than out of the message,
  *  because a contract hung on a string is the thing `codeForStatus` refuses to do. */
 export function hostRefusalOf(reply: { status: number; body: unknown }): CliError {
+  const code = bodyCodeOf(reply.body) ?? codeForStatus(reply.status)
+  const details = refusalDetailsOf(reply.body)
+  // A retry the Host could not answer (R3 gap 3) keeps the command that asks about its id, as a lost answer does
+  const asked = code === 'RUNTIME_OUTCOME_UNKNOWN' && typeof details?.requestId === 'string' ? { queryCommand: `astera requests show --id ${shellToken(details.requestId)}` } : {}
   return {
-    code: bodyCodeOf(reply.body) ?? codeForStatus(reply.status),
+    code,
     message: messageFrom(reply.body, `the Host answered ${reply.status}`),
-    details: refusalDetailsOf(reply.body)
+    details: details === undefined && !('queryCommand' in asked) ? undefined : { ...details, ...asked }
   }
 }

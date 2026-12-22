@@ -92,18 +92,36 @@ function answerOf(r: Ran | RemoteError, what: string, destination: string): Reco
 const isResult = (v: object): v is Result => 'ok' in v && 'error' in v
 
 /**
- * Turns a paired server's Astera on over its SSH route (R3 gap 2, the app's "켜기"): `astera runtime start --json` with no
- * `--listen`, so the address and port saved there stay, and a Host that is not running is started. Only when a person
- * presses it: starting the Host resumes the workers a restart interrupted, which spends their usage.
+ * Turns a paired server's Astera on over its SSH route (R3 gap 2, the app's "켜기"). Only when a person presses it:
+ * starting the Host resumes the workers a restart interrupted, which spends their usage.
+ *
+ * **It opens nothing the person did not open** (final review), as the first connection does (`addOverSsh`): Remote on
+ * with its Host stopped is started as it was saved (`--json` alone keeps the address and port); Remote off is turned on
+ * on the server's own 127.0.0.1, and refused, running nothing, when the address saved there is a network one.
  */
 export async function startRuntimeOverSsh(
   run: SshPairDeps['run'],
   target: SshTarget,
   o: { timeoutMs: number }
 ): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
-  const r = answerOf(await run(target, ['runtime', 'start', '--json'], o), 'runtime start', target.destination)
-  if (!isResult(r)) return { ok: true }
-  return 'error' in r ? { ok: false, code: r.error.code, message: r.error.message } : { ok: true }
+  const refusedBy = (r: Result): { ok: false; code: string; message: string } | { ok: true } =>
+    'error' in r ? { ok: false, code: r.error.code, message: r.error.message } : { ok: true }
+  const destination = target.destination
+  const status = answerOf(await run(target, ['runtime', 'status', '--json'], o), 'runtime status', destination)
+  if (isResult(status)) return refusedBy(status)
+  let line = ['runtime', 'start', '--json']
+  if (status.enabled !== true) {
+    const saved = typeof status.listen === 'string' && status.listen !== '' ? status.listen : '127.0.0.1'
+    if (!isLoopback(saved))
+      return {
+        ok: false,
+        code: 'RUNTIME_OFFLINE',
+        message: `Remote is off on ${destination}, and the address saved there is ${saved}: the app does not open it. Run astera runtime start --listen 127.0.0.1 on ${destination} to reach it over SSH only, or astera runtime start --listen ${saved} there to use that address`
+      }
+    line = [...line, '--listen', '127.0.0.1']
+  }
+  const r = answerOf(await run(target, line, o), 'runtime start', destination)
+  return isResult(r) ? refusedBy(r) : { ok: true }
 }
 
 /** The service check says the astera-runtime unit is installed there (statusChecks.ts `service`). */

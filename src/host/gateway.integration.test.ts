@@ -175,6 +175,17 @@ describe('the MCP Gateway on the Host, end to end', () => {
     expect(calls[0].sessionId).not.toBe('someone-else')
   })
 
+  // R3 gap 3 (final review I1): a retry over loopback reaches the command layer as one; anything but true is none
+  it('the command route hands a retry to the command layer', async () => {
+    const calls: Parameters<OrchCall['call']>[0][] = []
+    const h = rig({ call: async (a) => (calls.push(a), { status: 200, body: {} }) })
+    const s = await h.start('acc2')
+    const auth = { authorization: `Bearer ${s.env.ASTERA_GATEWAY_TOKEN}` }
+    await post(h.hub.port()!, '/astera/call', auth, JSON.stringify({ cmd: 'jobs-create', args: {}, request: 'r1', retry: true }))
+    await post(h.hub.port()!, '/astera/call', auth, JSON.stringify({ cmd: 'jobs-create', args: {}, request: 'r2', retry: 'yes' }))
+    expect(calls.map((c) => (c as { retry?: unknown }).retry)).toEqual([true, undefined])
+  })
+
   it('the command route refuses an Origin, a wrong Host and no token', async () => {
     const calls: unknown[] = []
     const h = rig({ call: async (a) => (calls.push(a), { status: 200, body: {} }) })

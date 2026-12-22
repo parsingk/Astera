@@ -1990,3 +1990,19 @@ describe('--retry: the resend line is a retry', () => {
     expect(sent).toEqual([expect.objectContaining({ request: 'r1', retry: true }), expect.not.objectContaining({ retry: expect.anything() })])
   })
 })
+
+// R3 final review: what a retry that cannot be answered hands back, and which lines say they are a retry
+describe('--retry: the outcome-unknown answer and the reads', () => {
+  it("this machine's outcome-unknown keeps the request id and the command that asks about it", () => {
+    const e = hostRefusalOf({ status: 409, body: { error: 'request r1 may or may not have run', code: 'RUNTIME_OUTCOME_UNKNOWN', retry: 'outcome-unknown', requestId: 'r1' } })
+    expect(e).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { requestId: 'r1', queryCommand: 'astera requests show --id r1' } })
+  })
+  it('a read resent is not a retry: it changed nothing, so it is simply asked again', () => {
+    const read = lostAnswerDetails({ argv: ['runs', 'wait', '--id', 'run_1'], cmd: 'runs-wait', request: 'rq-1' }) as { retryCommand: string }
+    expect(read.retryCommand).toBe('astera runs wait --id run_1 --request-id rq-1')
+    const change = lostAnswerDetails({ argv: ['jobs', 'create', '--title', 't'], cmd: 'jobs-create', request: 'rq-1' }) as { retryCommand: string }
+    expect(change.retryCommand).toBe('astera jobs create --title t --request-id rq-1 --retry')
+    const fed = lostAnswerDetails({ argv: ['jobs', 'get', '--id', '-'], cmd: 'jobs-get', request: 'rq-1', fromStdin: ['id'] }) as { retryNote: string }
+    expect(fed.retryNote).not.toContain('--retry')
+  })
+})

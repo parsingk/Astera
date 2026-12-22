@@ -5,7 +5,7 @@
 import type { ChangedFile } from '../../../core/git/changedFile'
 import type { TextMatch } from '../../../core/files/textMatch'
 import { remoteCall } from './remoteSessions'
-import { noteServerAnswer } from './serverLinks'
+import { isHostOff, noteServerAnswer } from './serverLinks'
 import type { RemoteRoot } from './workspaceRoot'
 
 export type ServerFailure = { status: number; code: string; message: string; current?: string; offline: boolean }
@@ -105,7 +105,9 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
       return { ok: true, value: b as T }
     }
     const failure = failureOf(r.status, r.body)
-    noteServerAnswer(root.runtimeId, failure.offline)
+    // The reason an offline answer carries says whether the server's Astera is off (R3 gap 2); none keeps what was known
+    const reason = (r.body as { reason?: unknown } | null)?.reason
+    noteServerAnswer(root.runtimeId, failure.offline, Date.now(), failure.offline && typeof reason === 'string' ? isHostOff(failure.code, reason) : undefined)
     return { ok: false, failure }
   }
   return {

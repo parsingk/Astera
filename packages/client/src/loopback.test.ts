@@ -24,6 +24,7 @@ async function profile(): Promise<{ dir: string; key: string }> {
 /** A stand-in for the Host's route: `key` is the key its hello is proved with; `onCall` answers /astera/call. */
 async function endpoint(o: {
   key?: string
+  features?: string[]
   helloStatus?: number
   helloBody?: unknown
   onCall?: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void
@@ -38,7 +39,7 @@ async function endpoint(o: {
         const nonce = (JSON.parse(body) as { nonce: string }).nonce
         return void res
           .writeHead(200, { 'content-type': 'application/json' })
-          .end(JSON.stringify({ host: '9.9.9', pid: 4242, startedAt: 'then', features: ['orch', 'requests', 'mcp'], proof: hostProof(o.key ?? 'a'.repeat(64), nonce) }))
+          .end(JSON.stringify({ host: '9.9.9', pid: 4242, startedAt: 'then', features: o.features ?? ['orch', 'requests', 'mcp'], proof: hostProof(o.key ?? 'a'.repeat(64), nonce) }))
       }
       o.onCall?.(req, body, res)
     })
@@ -78,6 +79,27 @@ describe('connectLoopback', () => {
     expect(seen).toMatchObject({ method: 'POST', url: '/astera/call', auth: `Bearer ${'T'.repeat(43)}`, origin: undefined })
     // Only what the route reads; the session is the token's, so it is not sent
     expect(JSON.parse(seen!.body)).toEqual({ cmd: 'status', args: { a: 1 }, request: 'r1' })
+  })
+
+  // R3 gap 3 (final review I1): a sandboxed session reaches its Host over loopback, and the resend line it is handed
+  // carries --retry. The route takes it, so the feature passes through, and the retry rides the body.
+  it('passes request-retry through and carries a retry in the body', async () => {
+    const { dir, key } = await profile()
+    let body = ''
+    const url = await endpoint({
+      key,
+      features: ['orch', 'requests', 'request-retry', 'mcp'],
+      onCall: (_req, b, res) => {
+        body = b
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status: 200, body: {} }))
+      }
+    })
+    const c = await opened(connectLoopback({ url, token: 'T'.repeat(43), profileDir: dir }))
+    expect(c.hello.features).toEqual(['orch', 'requests', 'request-retry'])
+    const got = next(c)
+    c.call({ t: 'orch-call', call: 'cli_1', cmd: 'jobs-create', args: {}, request: 'r1', retry: true })
+    await got
+    expect(JSON.parse(body)).toEqual({ cmd: 'jobs-create', args: {}, request: 'r1', retry: true })
   })
 
   it('a wrong proof, or a profile with no key, is an impostor and nothing is sent to it', async () => {

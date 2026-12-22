@@ -18,6 +18,12 @@ describe('serverSource', () => {
     expect(serverLinkOf('rt_gone').down).toBe(true)
     expect(await s.write('a.ts', 'y', { expect: 'r1' })).toMatchObject({ ok: false, failure: { code: 'RUNTIME_OUTCOME_UNKNOWN', offline: false } })
   })
+  // R3 gap 2: a file read the Runtime could not answer because its Astera is off says so to the banner
+  it('an offline answer whose Gateway closed marks the server off', async () => {
+    const s = serverSource(box('rt_off'), reply(503, { error: 'the Runtime does not answer', code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' }))
+    expect(await s.read('a.ts')).toMatchObject({ ok: false, failure: { offline: true } })
+    expect(serverLinkOf('rt_off')).toMatchObject({ down: true, hostOff: true })
+  })
   it('read sends the project id and the relative path to that Runtime', async () => {
     const call = vi.fn(async () => ({ status: 200, body: { content: 'x', revision: 'r1', size: 1, mtime: 'm', binary: false, utf8: true, truncated: false } }))
     const r = await serverSource(box(), call).read('src/a.ts')

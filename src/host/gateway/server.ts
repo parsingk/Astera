@@ -320,7 +320,9 @@ export function createGateway(d: {
       args: (m.args as Record<string, unknown> | undefined) ?? {},
       sessionId,
       from: d.cliCaller(),
-      ...(m.request !== undefined ? { request: m.request as string } : {})
+      ...(m.request !== undefined ? { request: m.request as string } : {}),
+      // R3 gap 3: only `true` is a retry; anything else is a first attempt, as on the pipe
+      ...(m.request !== undefined && m.retry === true ? { retry: true as const } : {})
     })
     send(res, 200, {
       status: r.status,

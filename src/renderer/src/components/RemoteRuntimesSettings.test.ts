@@ -51,6 +51,7 @@ vi.mock('../lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), info
 
 import { RemoteRuntimesSettings, RuntimeDetailView } from './RemoteRuntimesSettings'
 import { toast } from '../lib/toast'
+import { noteServerAnswer, serverLinkOf } from '../lib/serverLinks'
 
 function elements(node: unknown): ReactElement[] {
   if (Array.isArray(node)) return node.flatMap(elements)
@@ -260,6 +261,22 @@ describe('Settings › Remote Runtimes: a server whose Astera is off', () => {
     expect(api.remote.startServer).toHaveBeenCalledWith('rt_s')
     expect(api.remote.list.mock.calls.length).toBeGreaterThan(1)
     expect(words(hooks.render(RemoteRuntimesSettings, {}))).toContain('settings.remote.paired.online')
+  })
+  // R3 final review: a row that cannot be turned on from here says how to on the server
+  it('a row it cannot turn on says the command to run on the server', async () => {
+    api.remote.list.mockImplementation(async () => [OFF, { ...OFF, runtimeId: 'rt_r', permission: 'read-only' }, { ...OFF, runtimeId: 'rt_d', ssh: undefined }])
+    mount({})
+    await settle()
+    expect(words(hooks.render(RemoteRuntimesSettings, {})).filter((w) => w === 'workspace.server.link.hostOffHelp')).toHaveLength(2)
+  })
+  it('a turn-on that worked clears the banner the app shows for that server', async () => {
+    api.remote.list.mockImplementation(async () => [OFF])
+    noteServerAnswer('rt_s', true, 1, true)
+    mount({})
+    await settle()
+    ;(turnOn(hooks.render(RemoteRuntimesSettings, {}))!.props as { onClick(): void }).onClick()
+    await settle()
+    expect(serverLinkOf('rt_s')).toMatchObject({ down: false, hostOff: false })
   })
   it('says why it could not', async () => {
     api.remote.list.mockImplementation(async () => [OFF])

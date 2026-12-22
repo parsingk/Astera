@@ -1,7 +1,7 @@
 // A remote session as the renderer holds it (remote runtime design Phase 9b): its ref from a Runtime's row, the roll it
 // follows, when its facts call for a notification, the pages of its conversation, and its input batched for the link.
 import { describe, it, expect, vi } from 'vitest'
-import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, callErrorText, answerFailedMessage, type RemoteFacts } from './remoteSessions'
+import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, callErrorText, answerFailedMessage, workerRowOf, type RemoteFacts } from './remoteSessions'
 import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -442,5 +442,17 @@ describe('remote chat polling', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// R3 final review I3: the Runtime's session list, read to open a worker's tab: a row, an answer without it, or no answer
+describe('workerRowOf', () => {
+  const row = { id: 's1', kind: 'terminal', alive: true } as never
+  it('finds the row, says ended only when the list came without it, and otherwise says why it did not come', () => {
+    expect(workerRowOf({ status: 200, body: [row] }, 's1')).toBe(row)
+    expect(workerRowOf({ status: 200, body: [row] }, 's2')).toBe('ended')
+    expect(workerRowOf({ status: 503, body: { error: 'the Runtime does not answer', code: 'RUNTIME_OFFLINE' } }, 's1')).toEqual({ failed: 'the Runtime does not answer' })
+    expect(workerRowOf({ status: 500, body: null }, 's1')).toEqual({ failed: '500' })
+    expect(workerRowOf({ status: 200, body: 'x' }, 's1')).toEqual({ failed: '200' })
   })
 })

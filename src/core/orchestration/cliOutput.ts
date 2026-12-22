@@ -411,7 +411,8 @@ const STEPS: Record<
   // be refused the same, and the person reads it in the app or their own shell (the Mac check, check 29).
   RUNTIME_PERMISSION_DENIED: (cmd) => (cmd === 'runtimes-get' ? [] : ['astera runtime pair --full-control', 'astera runtimes add --pair <string>']),
   // §3.9: whether the first attempt ran cannot be proven; the newest Jobs on that Runtime say.
-  RUNTIME_OUTCOME_UNKNOWN: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera runtimes list'],
+  // A retry this machine's own Host could not answer (it restarted, R3 gap 3) names no runtime: its Jobs are this machine's.
+  RUNTIME_OUTCOME_UNKNOWN: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera jobs list'],
   REMOTE_TIMEOUT: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera runtimes list'],
   REMOTE_OPERATION_CONFLICT: (_cmd, details) => [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} jobs list` : 'astera runtimes list'],
   REMOTE_REPLY_TOO_LARGE: () => [],
