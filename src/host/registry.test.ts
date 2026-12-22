@@ -54,6 +54,16 @@ describe('PtyRegistry', () => {
     expect(h.r.liveCount()).toBe(1)
   })
 
+  // Real check: two server shells kept `astera host stop` on the server refusing with "2 sessions are still running" while
+  // `sessions list` there showed none. A server shell ends with its Host (server terminal design 1.3); it does not hold it
+  it('counts what holds the Host: every live pty but a server shell', () => {
+    const h = registry()
+    h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
+    h.r.open({ id: 'shell-1', file: 'bash', args: ['-l'], opts, meta: { kind: 'shell', id: 'sh_1', restore: { owner: 'c1', projectId: 'p1', title: 'repo' } } })
+    expect(h.r.liveCount()).toBe(2)
+    expect(h.r.holdingCount()).toBe(1)
+  })
+
   it('refuses a second open on the same id rather than losing the first pty', () => {
     const h = registry()
     h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })

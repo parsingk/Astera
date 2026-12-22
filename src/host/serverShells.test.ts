@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { createServerShells } from './serverShells'
 import { SERVER_SHELLS_PER_PAIRING } from '../core/remote/serverShells'
@@ -159,5 +162,16 @@ describe('createServerShells', () => {
     const row = await opened(await h.open('c1'))
     h.shells.input('c1', row.id, 'export TOKEN=hunter2\r')
     expect(h.logs.join('\n')).not.toContain('hunter2')
+  })
+})
+
+// Real check: what `astera host stop` and `host status` count on the server is what holds the Host, and a server shell does
+// not (it ends with its Host, server terminal design 1.3); the console reaper still waits for every pty, shells included
+describe('what holds the Host', () => {
+  const index = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.ts'), 'utf8')
+  it('counts every live pty but a server shell for a stop and the status', () => {
+    expect(index).toContain('runningSessions: () => registry.holdingCount() + procs.liveCount()')
+    expect(index).toContain('sessions: registry.holdingCount() + procs.liveCount()')
+    expect(index).toContain('livePtys: () => registry.liveCount()')
   })
 })

@@ -1566,7 +1566,7 @@ async function main(): Promise<void> {
     hostStartedAt: () => server.startedAt,
     // The same two registries `liveCounts` counts — this Host's own sessions, which `status` must be
     // able to answer with no app attached.
-    runningSessions: () => registry.liveCount() + procs.liveCount(),
+    runningSessions: () => registry.holdingCount() + procs.liveCount(),
     // What the restart cleanup inside `store.load` is judged against — the evidence the app used to
     // have to ask this Host for and could be told nothing about (design §6). A worker session is a
     // pty, so only `registry` is read: a line process is a chat session, and no `Dispatch.sessionId`
@@ -1986,7 +1986,8 @@ async function main(): Promise<void> {
       // worse half of two answers. The idle timer asks the same question (server.ts), so a Host
       // `astera host start` started stays while a run is in flight, and still leaves holding nothing.
       liveCounts: () => ({
-        sessions: registry.liveCount() + procs.liveCount(),
+        // A server shell does not hold the Host: it ends with it (registry.holdingCount)
+        sessions: registry.holdingCount() + procs.liveCount(),
         runs: orch.runningRuns(),
         // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3).
         remote: remoteEnabled

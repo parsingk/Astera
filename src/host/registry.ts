@@ -853,6 +853,12 @@ export class PtyRegistry {
     return [...this.entries.values()].filter((e) => e.alive).length
   }
 
+  /** The live ptys that hold this Host, for `astera host stop` and `host status`: every one but a server shell, which
+   *  ends with its Host (server terminal design 1.3) and which nothing on the server lists or stops (real check). */
+  holdingCount(): number {
+    return [...this.entries.values()].filter((e) => e.alive && e.meta?.kind !== 'shell').length
+  }
+
   /** Ends every live session. One that refuses to die must not keep the others alive: on win32
    *  node-pty's ConPTY kill runs a helper process to enumerate the console, and that helper fails
    *  under ELECTRON_RUN_AS_NODE, so the throw is a real path rather than a defensive one. The Host
