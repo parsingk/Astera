@@ -1489,7 +1489,7 @@ function RepoView({
         onResolve={resolveFile}
         onEdit={(e) => onOpenFile(absPath(root, e.path))}
         canEdit={(p) => projectRoot !== null && inFolder(projectRoot, absPath(root, p))}
-        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={async (req) => { await write(() => window.api.gitPanel.push(root, req)) }} onWritten={refresh} />}
+        footer={<CommitBox root={root} staged={workingLists(status).staged.length} headless={status.head === null} running={writing || running !== null} focusAsk={focusAsk} pushAfter={refs ? pushAfterCommit(status, refs) : null} onPush={async (req) => { await write(() => window.api.gitPanel.push(root, req)) }} onWritten={refresh} commit={(req) => window.api.gitPanel.commit(root, req)} amendInfo={() => window.api.gitPanel.amendInfo(root)} />}
       />
     )
   else if (sel?.kind === 'stash') {
