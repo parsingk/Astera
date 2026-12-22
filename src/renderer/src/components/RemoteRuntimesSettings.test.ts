@@ -77,7 +77,7 @@ const DETAIL = {
   runtimeId: 'rt_a', name: 'Office', fingerprint: 'F', permission: 'read-only', createdAt: '2026-09-01T00:00:00.000Z', lastSeenAt: null,
   facts: null, here: '1.5.0', older: false, answering: true, snapshot: null, comparison: []
 }
-let api: { remote: Record<'list' | 'thisMachine' | 'addresses' | 'readReports' | 'detail' | 'expect', Call>; system: Record<'appVersion', Call> }
+let api: { remote: Record<'list' | 'thisMachine' | 'addresses' | 'readReports' | 'detail' | 'expect' | 'startServer', Call>; system: Record<'appVersion', Call> }
 beforeEach(() => {
   hooks.reset()
   api = {
@@ -87,7 +87,8 @@ beforeEach(() => {
       addresses: vi.fn(async () => []),
       readReports: vi.fn(async () => undefined),
       detail: vi.fn(async () => DETAIL),
-      expect: vi.fn(async () => ({ ok: true, expected: [] }))
+      expect: vi.fn(async () => ({ ok: true, expected: [] })),
+      startServer: vi.fn(async () => ({ ok: true, ping: { ok: true, hello: null } }))
     },
     system: { appVersion: vi.fn(async () => '1.5.0') }
   }
@@ -228,5 +229,45 @@ describe('Settings › Remote Runtimes rows (remote workspace screens design §1
     })
     expect(words.filter((w) => w === 'settings.remote.connect.list.ssh')).toHaveLength(1)
     expect(words.filter((w) => w === 'settings.remote.connect.list.pair')).toHaveLength(1)
+  })
+})
+
+// R3 gap 2 (2026-12-22 design): a row whose server Astera is off says so, and a pairing with full control over SSH can
+// turn it on from the row
+describe('Settings › Remote Runtimes: a server whose Astera is off', () => {
+  const OFF = { ...RUNTIME, runtimeId: 'rt_s', name: 'build-box', permission: 'full-control', offline: true, offlineReason: 'gateway-closed', ssh: { destination: 'build-box' } }
+  const turnOn = (tree: unknown) =>
+    elements(tree).find((e) => e.type === 'button' && (e.props as { children?: unknown }).children === 'workspace.server.link.turnOn')
+  const words = (tree: unknown) =>
+    elements(tree).flatMap((e) => {
+      const c = (e.props as { children?: unknown }).children
+      return (Array.isArray(c) ? c : [c]).filter((x): x is string => typeof x === 'string')
+    })
+  it('says it is off, and offers to turn it on only with full control over SSH', async () => {
+    api.remote.list.mockImplementation(async () => [OFF, { ...OFF, runtimeId: 'rt_r', permission: 'read-only' }, { ...OFF, runtimeId: 'rt_d', ssh: undefined }])
+    mount({})
+    await settle()
+    const tree = hooks.render(RemoteRuntimesSettings, {})
+    expect(words(tree).filter((w) => w === 'settings.remote.paired.hostOff')).toHaveLength(3)
+    expect(elements(tree).filter((e) => e.type === 'button' && (e.props as { children?: unknown }).children === 'workspace.server.link.turnOn')).toHaveLength(1)
+  })
+  it('turns it on, lists again and says what the server answered', async () => {
+    api.remote.list.mockImplementation(async () => [OFF])
+    mount({})
+    await settle()
+    ;(turnOn(hooks.render(RemoteRuntimesSettings, {}))!.props as { onClick(): void }).onClick()
+    await settle()
+    expect(api.remote.startServer).toHaveBeenCalledWith('rt_s')
+    expect(api.remote.list.mock.calls.length).toBeGreaterThan(1)
+    expect(words(hooks.render(RemoteRuntimesSettings, {}))).toContain('settings.remote.paired.online')
+  })
+  it('says why it could not', async () => {
+    api.remote.list.mockImplementation(async () => [OFF])
+    api.remote.startServer.mockImplementation(async () => ({ ok: false, code: 'FAILED', message: 'the Gateway did not listen' }))
+    mount({})
+    await settle()
+    ;(turnOn(hooks.render(RemoteRuntimesSettings, {}))!.props as { onClick(): void }).onClick()
+    await settle()
+    expect(toast.error).toHaveBeenCalledWith('the Gateway did not listen')
   })
 })

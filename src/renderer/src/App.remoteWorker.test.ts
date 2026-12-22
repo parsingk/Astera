@@ -52,3 +52,17 @@ describe("opening a remote worker's tab", () => {
     expect(handler).toContain('openRemoteWorkerRef.current(')
   })
 })
+
+// R3 gap 2: the banner's "켜기" turns the server's Astera on and says what came of it
+describe("turning a server's Astera on", () => {
+  it('the banner turns it on over remote.startServer and holds the button while it runs', () => {
+    const banner = between('<ServerLinkBanner', '/>')
+    expect(banner).toContain('turningOn={turningOnServer === workspaceServerRoot.runtimeId}')
+    expect(banner).toContain('onTurnOn={() => void turnOnServer(workspaceServerRoot.runtimeId)}')
+    const turnOn = between('const turnOnServer = ', '\n  }\n')
+    expect(turnOn).toContain('window.api.remote.startServer(runtimeId)')
+    expect(turnOn).toMatch(/noteServerAnswer\(runtimeId, !r\.ping\.ok, Date\.now\(\), !r\.ping\.ok && isHostOff\(r\.ping\.code, r\.ping\.reason\)\)/)
+    expect(turnOn).toContain('toast.error(r.message)')
+    expect(turnOn).toMatch(/finally \{\s*setTurningOnServer\(null\)/)
+  })
+})

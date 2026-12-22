@@ -91,6 +91,21 @@ function answerOf(r: Ran | RemoteError, what: string, destination: string): Reco
 }
 const isResult = (v: object): v is Result => 'ok' in v && 'error' in v
 
+/**
+ * Turns a paired server's Astera on over its SSH route (R3 gap 2, the app's "켜기"): `astera runtime start --json` with no
+ * `--listen`, so the address and port saved there stay, and a Host that is not running is started. Only when a person
+ * presses it: starting the Host resumes the workers a restart interrupted, which spends their usage.
+ */
+export async function startRuntimeOverSsh(
+  run: SshPairDeps['run'],
+  target: SshTarget,
+  o: { timeoutMs: number }
+): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+  const r = answerOf(await run(target, ['runtime', 'start', '--json'], o), 'runtime start', target.destination)
+  if (!isResult(r)) return { ok: true }
+  return 'error' in r ? { ok: false, code: r.error.code, message: r.error.message } : { ok: true }
+}
+
 /** The service check says the astera-runtime unit is installed there (statusChecks.ts `service`). */
 const unitInstalled = (checks: unknown): boolean =>
   Array.isArray(checks) &&
@@ -160,19 +175,29 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   let status = answerOf(await ssh.run(target, ['runtime', 'status', '--json'], { timeoutMs: ms }), 'runtime status', destination)
   if (isResult(status)) return status
   let started = false
-  if (status.enabled !== true) {
+  // Remote on and its Host not running (killed, R3 gap 2): started as it was saved, its address kept
+  const hostDown = status.enabled === true && status.host === 'not running'
+  if (status.enabled !== true || hostDown) {
     const saved = typeof status.listen === 'string' && status.listen !== '' ? status.listen : '127.0.0.1'
     if (args.start !== true)
-      return failure('RUNTIME_OFFLINE', `Remote is off on ${destination}; run this again with --start to turn it on there, listening on its own 127.0.0.1 only`, {
-        reason: 'remote-off'
-      })
-    if (!isLoopback(saved))
+      return failure(
+        'RUNTIME_OFFLINE',
+        hostDown
+          ? `Astera's Host is not running on ${destination}; run this again with --start to start it there`
+          : `Remote is off on ${destination}; run this again with --start to turn it on there, listening on its own 127.0.0.1 only`,
+        { reason: 'remote-off' }
+      )
+    if (!hostDown && !isLoopback(saved))
       return failure(
         'RUNTIME_OFFLINE',
         `Remote is off on ${destination}, and the address saved there is ${saved}: --start does not open it. To use that address, run astera runtime start --listen ${saved} on ${destination} yourself; to reach it over SSH only, run astera runtime start --listen 127.0.0.1 there`,
         { reason: 'remote-off', listen: saved }
       )
-    const start = answerOf(await ssh.run(target, ['runtime', 'start', '--json', '--listen', '127.0.0.1'], { timeoutMs: 2 * ms }), 'runtime start', destination)
+    const start = answerOf(
+      await ssh.run(target, hostDown ? ['runtime', 'start', '--json'] : ['runtime', 'start', '--json', '--listen', '127.0.0.1'], { timeoutMs: 2 * ms }),
+      'runtime start',
+      destination
+    )
     if (isResult(start)) return start
     started = true
     status = answerOf(await ssh.run(target, ['runtime', 'status', '--json'], { timeoutMs: ms }), 'runtime status', destination)

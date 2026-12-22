@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { controllerRegistry, runRuntimesCommand, type RuntimesDeps } from './runtimes'
-import { pinHostKey, type SshPairDeps } from './runtimesSsh'
+import { pinHostKey, startRuntimeOverSsh, type SshPairDeps } from './runtimesSsh'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
 import { formatPairing } from '../core/remote/pairing'
 import { CLI_PROTOCOL } from '../core/orchestration/cliOutput'
@@ -42,6 +42,8 @@ function server(o: {
   /** Its `astera` is not the command line (the desktop app's, say): it ends with no JSON. */
   notCli?: boolean
   checks?: typeof CHECKS
+  /** Remote is on, and its Host is not running (killed, R3 gap 2). */
+  hostDown?: boolean
 } = {}) {
   const lines: string[][] = []
   const targets: SshTarget[] = []
@@ -49,6 +51,7 @@ function server(o: {
   let scans = 0
   let key = o.key ?? 'known'
   let enabled = o.enabled ?? true
+  let hostDown = o.hostDown ?? false
   const cfg: SshConfig = {
     hostname: 'build-box.lan',
     user: 'u',
@@ -73,9 +76,12 @@ function server(o: {
       if (o.notCli) return { code: -1, stdout: '', stderr: 'Missing X server or $DISPLAY\n' }
       if (a === 'version --json') return ok({ cli: '1.5.11', app: null, protocol: o.protocol ?? CLI_PROTOCOL })
       if (a === 'runtime status --json')
-        return ok({ enabled, listen: o.listen ?? '127.0.0.1', port: 47831, runtimeId: 'rt_office', fingerprint: FP, host: 'running', checks: o.checks ?? CHECKS })
+        return hostDown
+          ? ok({ enabled, host: 'not running' })
+          : ok({ enabled, listen: o.listen ?? '127.0.0.1', port: 47831, runtimeId: 'rt_office', fingerprint: FP, host: 'running', checks: o.checks ?? CHECKS })
       if (a.startsWith('runtime start')) {
         enabled = true
+        hostDown = false
         return ok({ enabled: true, host: 'running', gateway: { state: 'listening' } })
       }
       if (a.startsWith('runtime pair')) {
@@ -261,6 +267,15 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     expect(r).toMatchObject({ ok: true, body: { started: true } })
     expect(s.lines).toContainEqual(['runtime', 'start', '--json', '--listen', '127.0.0.1'])
   })
+  // R3 gap 2: a killed Host leaves Remote on; first connect still has to offer to start it
+  it('offers to start a Host that is not running', async () => {
+    const down = server({ hostDown: true })
+    expect(await add({ ssh: 'build-box' }, deps(down).d)).toMatchObject({ ok: false, error: { code: 'RUNTIME_OFFLINE', details: { reason: 'remote-off' } } })
+    const s = server({ hostDown: true })
+    expect(await add({ ssh: 'build-box', start: true }, deps(s).d)).toMatchObject({ ok: true, body: { started: true } })
+    // Remote is on with its own address: started as saved, never moved to 127.0.0.1
+    expect(s.lines).toContainEqual(['runtime', 'start', '--json'])
+  })
   it('--start never opens a saved LAN address', async () => {
     const s = server({ enabled: false, listen: '192.168.1.5' })
     const r = await add({ ssh: 'build-box', start: true }, deps(s).d)
@@ -341,5 +356,24 @@ describe('pinHostKey (managed SSH design §2)', () => {
     const p = { runtimeId: 'rt_x', name: 'x', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'read-only' as const, createdAt: 'x', lastSeenAt: null }
     await (await controllerRegistry(dir)).add(p, 'tok-x')
     expect(await (await controllerRegistry(dir)).token('rt_x')).toBe('tok-x')
+  })
+})
+
+// R3 gap 2 (2026-12-22 design): the app's "켜기" turns a paired server's Astera on over its SSH route, at the address
+// saved there
+describe('startRuntimeOverSsh', () => {
+  const target = { destination: 'build-box' } as SshTarget
+  it('turns the Runtime on with its saved address', async () => {
+    const lines: string[][] = []
+    const r = await startRuntimeOverSsh(async (_t, args) => (lines.push([...args]), ok({ enabled: true, host: 'running' })), target, { timeoutMs: 30_000 })
+    expect(r).toEqual({ ok: true })
+    expect(lines).toEqual([['runtime', 'start', '--json']])
+  })
+  it('says why it could not', async () => {
+    const refused = await startRuntimeOverSsh(async () => ({ code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'FAILED', message: 'the Gateway did not listen' } }), stderr: '' }), target, { timeoutMs: 1 })
+    expect(refused).toMatchObject({ ok: false, code: 'FAILED' })
+    expect((refused as { message: string }).message).toContain('the Gateway did not listen')
+    const unreachable = await startRuntimeOverSsh(async () => new RemoteError('RUNTIME_OFFLINE', 'no route', { reason: 'ssh-network' }), target, { timeoutMs: 1 })
+    expect(unreachable).toMatchObject({ ok: false, code: 'RUNTIME_OFFLINE' })
   })
 })

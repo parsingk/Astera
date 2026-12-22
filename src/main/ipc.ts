@@ -5759,6 +5759,12 @@ export function registerIpc(
     const c = await remoteRuntimes.client(runtimeId)
     return 'code' in c ? { ok: false, code: c.code, message: c.message } : c.ping()
   })
+  // R3 gap 2: "켜기", the server's Astera turned on over its SSH route; refused for a pairing without SSH or full control
+  // (`remote.start` is this computer's own Remote; this one is a paired server's)
+  ipcMain.handle('remote.startServer', async (_e, runtimeId: unknown) => {
+    if (typeof runtimeId !== 'string') return { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+    return remoteRuntimes.start(runtimeId)
+  })
   ipcMain.handle('remote.projects', async (_e, runtimeId: unknown) => {
     if (typeof runtimeId !== 'string') return null
     const c = await remoteRuntimes.client(runtimeId)

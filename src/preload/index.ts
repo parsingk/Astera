@@ -710,6 +710,7 @@ const api = {
     add: invoke('remote.add'),
     remove: invoke('remote.remove'),
     ping: invoke('remote.ping'),
+    startServer: invoke('remote.startServer'),
     projects: invoke('remote.projects'),
     detail: invoke('remote.detail'),
     readReports: invoke('remote.readReports'),

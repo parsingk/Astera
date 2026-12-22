@@ -110,7 +110,7 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { canTurnOnServer, noteServerList, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverStatusParts } from './lib/serverStatus'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
@@ -4312,6 +4312,23 @@ export default function App(): React.JSX.Element {
    *  down the Runtime is asked every 10 s, so "다시 연결하는 중" is what happens: a link comes back only by an answer. */
   const workspaceServerLink = useServerLink(workspaceServerRoot?.runtimeId ?? null)
   const workspaceServerDown = workspaceServerRoot !== null && workspaceServerLink.down
+  /** The server whose Astera the banner is turning on (R3 gap 2), one at a time. */
+  const [turningOnServer, setTurningOnServer] = useState<string | null>(null)
+  /** "켜기": the server's Astera turned on over its SSH route, then what it answered noted for every screen on it. Only
+   *  when the person presses it: starting its Host resumes the workers a restart interrupted. */
+  const turnOnServer = async (runtimeId: string): Promise<void> => {
+    if (turningOnServer !== null) return
+    setTurningOnServer(runtimeId)
+    try {
+      const r = await window.api.remote.startServer(runtimeId)
+      if (r.ok) noteServerAnswer(runtimeId, !r.ping.ok, Date.now(), !r.ping.ok && isHostOff(r.ping.code, r.ping.reason))
+      else toast.error(r.message)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setTurningOnServer(null)
+    }
+  }
   useEffect(() => {
     if (!workspaceServerDown || workspaceServerRoot === null) return
     const runtimeId = workspaceServerRoot.runtimeId
@@ -8202,6 +8219,8 @@ export default function App(): React.JSX.Element {
               // R3 gap 2: the server's Astera is off; turned on only by a pairing with full control over SSH
               hostOff={workspaceServerLink.hostOff}
               canTurnOn={canTurnOnServer(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId))}
+              turningOn={turningOnServer === workspaceServerRoot.runtimeId}
+              onTurnOn={() => void turnOnServer(workspaceServerRoot.runtimeId)}
             />
           )}
           {/* The container everything shares. Always mounted — .session-view must live inside it so

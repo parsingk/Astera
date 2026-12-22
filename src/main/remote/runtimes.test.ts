@@ -525,3 +525,57 @@ describe('createRemoteRuntimes and an SSH Runtime (managed SSH design §4)', () 
     expect(await r.add({ pair: 'p', ssh: { destination: 'd' } })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENTS' })
   })
 })
+
+// R3 gap 2 (2026-12-22 design): "켜기" turns a paired server's Astera on over its SSH route, then asks it again
+describe('createRemoteRuntimes: turning a server Astera on', () => {
+  const sshPairing = async (permission: 'full-control' | 'read-only') =>
+    (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission, createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } },
+      'tok-s'
+    )
+  const runner = () => {
+    const ran: Array<{ t: unknown; args: string[]; timeoutMs: number }> = []
+    const runSsh = async (t: unknown, args: readonly string[], o: { timeoutMs: number }) => {
+      ran.push({ t, args: [...args], timeoutMs: o.timeoutMs })
+      return { code: 0, stdout: JSON.stringify({ ok: true, data: { enabled: true, host: 'running' } }), stderr: '' }
+    }
+    return { ran, runSsh }
+  }
+
+  it('refuses a pairing without SSH, running nothing', async () => {
+    const s = runner()
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open, runSsh: s.runSsh })
+    expect(await r.start('rt_a')).toMatchObject({ ok: false, code: 'RUNTIME_SSH_ONLY' })
+    expect(s.ran).toEqual([])
+  })
+  it('refuses a read-only pairing, running nothing', async () => {
+    await sshPairing('read-only')
+    const s = runner()
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open, runSsh: s.runSsh })
+    expect(await r.start('rt_s')).toMatchObject({ ok: false, code: 'RUNTIME_READ_ONLY' })
+    expect(s.ran).toEqual([])
+  })
+  it('runs astera runtime start over the pairing route, then pings it', async () => {
+    await sshPairing('full-control')
+    const s = runner()
+    const asked: string[] = []
+    const open = (t: RemoteTarget): RemoteLink => ({ hello: () => HELLO, call: async (cmd) => (asked.push(cmd), { status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open, runSsh: s.runSsh })
+    const answer = await r.start('rt_s')
+    expect(answer).toMatchObject({ ok: true, ping: { ok: true } })
+    expect(s.ran).toEqual([{ t: { destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }, args: ['runtime', 'start', '--json'], timeoutMs: 30_000 }])
+    expect(asked).toEqual(['projects-list'])
+  })
+  it('says why the start failed', async () => {
+    await sshPairing('full-control')
+    const runSsh = async () => ({ code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'FAILED', message: 'the Gateway did not listen' } }), stderr: '' })
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open, runSsh })
+    const answer = await r.start('rt_s')
+    expect(answer).toMatchObject({ ok: false, code: 'FAILED' })
+    expect((answer as { message: string }).message).toContain('the Gateway did not listen')
+  })
+  it('an unknown Runtime is not found', async () => {
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open, runSsh: runner().runSsh })
+    expect(await r.start('rt_none')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
+  })
+})

@@ -8,6 +8,7 @@ import { PROVIDERS, PROVIDER_META } from '../../../core/providers/meta'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
+import { canTurnOnServer, isHostOff } from '../lib/serverLinks'
 import { Select } from './Select'
 import { RuntimeConnectCard } from './RuntimeConnectCard'
 import { localTime } from './findingsText'
@@ -267,6 +268,22 @@ export function RemoteRuntimesSettings({
   }
   /** Runtimes with a ping in flight (audit UI-9). */
   const [pinging, setPinging] = useState<Set<string>>(new Set())
+  /** The Runtime whose Astera is being turned on (R3 gap 2), one at a time. */
+  const [starting, setStarting] = useState<string | null>(null)
+  const turnOnServer = async (id: string): Promise<void> => {
+    if (starting !== null) return
+    setStarting(id)
+    try {
+      const r = await window.api.remote.startServer(id)
+      reload()
+      if (r.ok) setPings((p) => ({ ...p, [id]: pingLine(r.ping, t as never) }))
+      else toast.error(r.message)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setStarting(null)
+    }
+  }
   const remove = async (r: RemoteRuntimeInfo): Promise<void> => {
     const ok = await confirmModal({
       title: t('settings.remote.paired.remove'),
@@ -428,6 +445,14 @@ export function RemoteRuntimesSettings({
                 >
                   {t('settings.remote.detail.open')}
                 </button>{' '}
+                {/* R3 gap 2: its Astera off, turned on from here by a pairing with full control over SSH */}
+                {r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && canTurnOnServer(r) && (
+                  <>
+                    <button className="settings-gen-refresh" disabled={starting !== null} onClick={() => void turnOnServer(r.runtimeId)}>
+                      {starting === r.runtimeId ? t('workspace.server.link.turningOn') : t('workspace.server.link.turnOn')}
+                    </button>{' '}
+                  </>
+                )}
                 <button className="settings-gen-refresh" onClick={() => void ping(r.runtimeId)}>
                   {t('settings.remote.paired.ping')}
                 </button>{' '}

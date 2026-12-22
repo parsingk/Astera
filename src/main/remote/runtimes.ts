@@ -18,6 +18,10 @@ import { runtimeDetail, runtimeIsOlder } from '../../core/controlPlane/detail'
 import { localReportExtensions } from '../../core/controlPlane/local'
 import type { ReportExtension } from '../../core/controlPlane/report'
 import { createRemoteRuntimeClient, type RemoteRuntimeClient } from './runtimeClient'
+import { sshPairDeps, startRuntimeOverSsh, type SshPairDeps } from '../../cli/runtimesSsh'
+
+/** How long turning a server's Astera on may take (R3 gap 2): the SSH connect, then up to 10 s for its Gateway. */
+const START_TIMEOUT_MS = 30_000
 
 /** How long a lost call from the app keeps trying to reach the Runtime again: a view waiting on it shows offline after
  *  this, where the CLI's one-shot command waits the link's full minute. */
@@ -51,6 +55,9 @@ export interface RemoteRuntimes {
   detail(runtimeId: string, o?: { refresh?: boolean }): Promise<RuntimeDetail | Refusal>
   /** Every paired Runtime's report under the same rule, one Runtime at a time. Never rejects. */
   readReports(): Promise<void>
+  /** Turns a paired server's Astera on over its SSH route (R3 gap 2, "켜기"), then asks it again. Refused, running
+   *  nothing, for a pairing without SSH or without full control: it runs a command on the server. */
+  start(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
   /** Edits which of this computer's extensions the person expects there (§6.1), as `astera runtimes expect` does. */
   expect(runtimeId: string, add: string[], remove: string[]): Promise<{ ok: true; expected: string[] } | { ok: false; code: string; message: string }>
   close(): void
@@ -72,6 +79,8 @@ export function createRemoteRuntimes(a: {
   now?(): number
   /** Test seam: this computer's extensions as a report gives them (core/controlPlane/local.ts when left out). */
   localExtensions?(): Promise<ReportExtension[]>
+  /** Test seam: a command on a server over SSH (sshTransport.ts runOverSsh when left out). */
+  runSsh?: SshPairDeps['run']
 }): RemoteRuntimes {
   const now = a.now ?? Date.now
   // Read per call, never kept: the person may have changed a skill a moment ago
@@ -313,6 +322,18 @@ export function createRemoteRuntimes(a: {
       clients.delete(runtimeId)
       a.onClientChange?.(runtimeId)
       return { ok: true }
+    },
+    start: async (runtimeId) => {
+      const r = await reg()
+      const found = (await r.list()).find((p) => p.runtimeId === runtimeId)
+      if (!found) return { ok: false, code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
+      const ssh = targetOf(found, '', a.profileDir).ssh
+      if (!ssh) return { ok: false, code: 'RUNTIME_SSH_ONLY', message: `${found.name} is not reached over SSH; run astera runtime start there` }
+      if (found.permission !== 'full-control') return { ok: false, code: 'RUNTIME_READ_ONLY', message: `${found.name} is paired read-only; run astera runtime start there` }
+      const started = await startRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, ssh, { timeoutMs: START_TIMEOUT_MS })
+      if (!started.ok) return started
+      const c = await client(runtimeId)
+      return 'code' in c ? { ok: false, code: c.code, message: c.message } : { ok: true, ping: await c.ping() }
     },
     client,
     close: () => {
