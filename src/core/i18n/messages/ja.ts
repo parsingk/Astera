@@ -4918,7 +4918,7 @@ export const ja: Catalog = {
   'firstSession.signIn': 'ログイン',
   'firstSession.signInText': '初めて使うエージェントは最初のセッションでログインします',
   'firstSession.firstChat': '最初の会話',
-  'firstSession.firstChatText': '下から新しいセッションを開始してください',
   'firstSession.agentList': 'エージェント一覧',
+  'firstSession.addAccount': 'アカウントを追加',
   'agentSearch.searching': 'エージェントを探しています…'
 }

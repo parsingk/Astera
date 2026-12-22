@@ -677,6 +677,22 @@ button.primary:disabled { background: var(--elevated); border-color: var(--line-
 .provider-badge.claude { color: var(--brand-claude); font-size: 11px; }
 .provider-badge:not(.claude, .codex) { color: var(--text); }
 .provider-badge.codex { color: var(--brand-codex); } /* the OpenAI mark — its size is set by the svg attributes */
+/* The empty screen's first-session guide (FirstSessionGuide.tsx, the approved mockup "A. 정돈"): a step number column,
+   the text, and the buttons in one grid; each agent line a state dot, its mark and its name. The start button that
+   follows it takes the guide's width less the number column; without the guide it stays as .placeholder draws it. */
+.first-session-guide { width: 380px; max-width: 100%; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 10px; align-items: center; color: var(--text); }
+.first-session-step { width: 22px; height: 22px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--text-faint) 50%, transparent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--text-dim); }
+.first-session-title { font-size: 14px; font-weight: 600; }
+.first-session-step.next, .first-session-title.next { margin-top: 8px; }
+.first-session-hint { grid-column: 2 / 4; margin-top: -4px; font-size: 13px; color: var(--text-dim); }
+.first-session-agent { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.first-session-agent .provider-badge { width: 16px; justify-content: center; }
+.first-session-agent .provider-badge svg { width: auto; height: 14px; }
+.first-session-agent .provider-badge.claude { font-size: 14px; }
+.first-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.first-session-dot.need { background: var(--warn); }
+.first-session-guide button { height: 26px; padding: 0 10px; font-size: 12px; }
+.first-session-guide + .placeholder.primary { align-self: stretch; margin: 0 0 0 34px; height: 40px; font-size: 14px; border-radius: 8px; }
 /* 확인 창 안의 곁가지 선택들. 본문과 버튼 줄 사이에 서므로 위아래 여백을 스스로 갖는다 */
 .confirm-choices { display: flex; flex-direction: column; gap: 8px; margin: 2px 0; }
 /* Provider plugin SDK §8: what stands in the way of a confirm (the sessions of a plugin's agents its removal would end), in

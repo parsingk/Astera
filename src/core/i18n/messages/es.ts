@@ -4948,7 +4948,7 @@ export const es: Catalog = {
   'firstSession.signIn': 'Iniciar sesión',
   'firstSession.signInText': 'Los agentes nuevos inician sesión en su primera sesión',
   'firstSession.firstChat': 'Primera conversación',
-  'firstSession.firstChatText': 'Empieza una sesión nueva abajo',
   'firstSession.agentList': 'Lista de agentes',
+  'firstSession.addAccount': 'Añadir cuenta',
   'agentSearch.searching': 'Buscando agentes…'
 }

@@ -4890,7 +4890,7 @@ export const en: Record<keyof typeof ko, string> = {
   'firstSession.signIn': 'Sign in',
   'firstSession.signInText': 'An agent you use for the first time signs in at the first session',
   'firstSession.firstChat': 'First chat',
-  'firstSession.firstChatText': 'Start a new session below',
   'firstSession.agentList': 'Agent list',
+  'firstSession.addAccount': 'Add account',
   'agentSearch.searching': 'Looking for agents…'
 }
