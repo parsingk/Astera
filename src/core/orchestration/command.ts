@@ -2493,6 +2493,7 @@ const GIT_MESSAGE_MAX = 64 * 1024
 const GIT_WRITES: ReadonlySet<string> = new Set(SERVER_GIT_WRITES)
 const GIT_REFUSED: Record<ServerGitRefusal['refused'], { status: number; code: string; error: string }> = {
   'too-large': { status: 413, code: 'TOO_LARGE', error: 'a file is too large to keep a copy of, so nothing was discarded: discard it in a terminal on the server' },
+  'discard-outside': { status: 409, code: 'DISCARD_OUTSIDE_FOLDER', error: 'discarding this rename brings back its old name outside this project\'s folder: discard it in a terminal on the server' },
   'staged-outside': { status: 409, code: 'STAGED_OUTSIDE_FOLDER', error: 'files outside this project\'s folder are staged and a commit would take them: commit in a terminal on the server' },
   operation: { status: 409, code: 'OPERATION_IN_PROGRESS', error: 'a rebase, cherry-pick or revert is stopped part way: continue it in a terminal on the server' },
   'pull-subfolder': { status: 409, code: 'PULL_OUTSIDE_FOLDER', error: 'a pull would change files outside this project\'s folder: pull in a terminal on the server' },

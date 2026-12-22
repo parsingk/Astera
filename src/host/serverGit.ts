@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { git } from '../core/worktrees/git'
 import { realRootOf } from '../core/files/remoteFiles'
-import { TOO_LARGE_BYTES } from '../core/files/localHistory'
+import { MAX_TOTAL_BYTES, TOO_LARGE_BYTES } from '../core/files/localHistory'
 import { isCredentialFile } from '../core/files/textMatch'
 import { parseStatusV2 } from '../core/git/statusV2'
 import { readAmendInfo, readDiff, readOperation, readPullRebase, readRemoteNames, readStatus } from '../core/git/reads'
@@ -26,9 +26,17 @@ type History = Pick<LocalHistoryStore, 'snapshot' | 'discard'>
 /** Where a project folder sits: its repository's top and the folder's path below it (`''` at the top, else ending `/`). */
 type Place = { top: string; prefix: string }
 
-export function createServerGit(d: { history: () => Promise<History>; run?: Run; tooLargeBytes?: number }): ServerGitPort {
-  const run: Run = d.run ?? git
+/** No askpass for any git the Host runs: one it inherited (a desktop's, an editor terminal's) could ask on a screen
+ *  nobody watches and hold the write queue. An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS for git. */
+const NO_ASKPASS = { GIT_ASKPASS: '', SSH_ASKPASS: '' }
+
+export function createServerGit(d: { history: () => Promise<History>; run?: Run; tooLargeBytes?: number; budgetBytes?: number }): ServerGitPort {
+  const base: Run = d.run ?? git
+  const run: Run = (args, o) => base(args, { ...o, env: { ...o?.env, ...NO_ASKPASS } })
   const tooLarge = d.tooLargeBytes ?? TOO_LARGE_BYTES
+  /** What one discard's copies may hold together: the store keeps this much per project and evicts the oldest past it,
+   *  which would be this discard's own first copies. */
+  const budget = d.budgetBytes ?? MAX_TOTAL_BYTES
   const queue = createWriteQueue(() => {})
   const opts = (cwd: string): { cwd: string; timeoutMs: number; trim: false } => ({ cwd, timeoutMs: TIMEOUT_MS, trim: false })
 
@@ -127,12 +135,15 @@ export function createServerGit(d: { history: () => Promise<History>; run?: Run;
         outside(pl),
       ])
       if (!s || !out) return { git: null, reason: 'git-failed' }
+      // An upstream on this repository (remote `.`) is no remote to pull from or push to, as pull and push read it
+      const local = s.branch !== null && s.upstream !== null && (await run(['config', '--get', `branch.${s.branch}.remote`], opts(pl.top))).stdout.trim() === '.'
       const entries = s.entries.map((e) => {
         const { oldPath, ...rest } = e
         return { ...rest, path: outOf(pl.prefix, e.path), ...(oldPath !== undefined && inside(pl.prefix, oldPath) ? { oldPath: outOf(pl.prefix, oldPath) } : {}) }
       })
       const status: ServerGitStatus = {
         ...s,
+        ...(local ? { upstream: null, ahead: null, behind: null } : {}),
         entries,
         operation,
         remotes: remotes ?? [],
@@ -150,9 +161,12 @@ export function createServerGit(d: { history: () => Promise<History>; run?: Run;
       // A rename's old path, from the folder's status, so the diff pairs the two as the local panel's does: only when it
       // lies in the folder, and never a credential file to a caller that may not read one
       const entries = await folderEntries(pl)
-      const e = entries?.find((x) => x.path === full)
+      if (!entries) return { git: null, reason: 'git-failed' }
+      // Only a change the folder lists: `git diff -- <folder>` would answer every file below it, credential files too
+      const e = entries.find((x) => x.path === full)
+      if (!e) return { diff: '', truncated: false, binary: false }
       const fromSide = side === 'staged' ? e?.index : e?.worktree
-      const old = e?.oldPath !== undefined && fromSide === 'renamed' && inside(pl.prefix, e.oldPath) ? e.oldPath : undefined
+      const old = e.oldPath !== undefined && fromSide === 'renamed' && inside(pl.prefix, e.oldPath) ? e.oldPath : undefined
       const oldPath = old !== undefined && (o.credentials || !isCredentialFile(outOf(pl.prefix, old))) ? old : undefined
       const r = await readDiff({ root: pl.top, side, path: full, ...(oldPath !== undefined ? { oldPath } : {}) }, run)
       return r ?? { git: null, reason: 'git-failed' }
@@ -184,32 +198,61 @@ export function createServerGit(d: { history: () => Promise<History>; run?: Run;
       writing(root, 'discard', async (pl): Promise<GitWriteReply | ServerGitRefusal> => {
         const realRoot = await realRootOf(root)
         if (typeof realRoot !== 'string') return { ok: false, reason: 'failed', output: realRoot.refused.message }
-        // Every copy must be possible before anything goes: a file past the store's limit refuses the whole discard
+        // Discarding an intent-to-add rename brings its old name back: refused when that name lies outside the folder.
+        // Read on the whole repository, as the discard reads it: limited to the folder, git pairs no rename across it
+        if (pl.prefix !== '') {
+          const entries = await folderEntries({ top: pl.top, prefix: '' })
+          if (!entries) return { ok: false, reason: 'failed', output: '' }
+          const wanted = new Set(paths.map((p) => pl.prefix + p))
+          const out = entries.some((e) => wanted.has(e.path) && e.index === null && e.worktree === 'renamed' && e.oldPath !== undefined && !inside(pl.prefix, e.oldPath))
+          if (out) return { refused: 'discard-outside' }
+        }
+        // Every copy must be possible before anything goes: a file past the store's limit refuses the whole discard, and
+        // so do copies that together pass what the store keeps for the project
+        let total = 0
         for (const p of paths) {
-          if ((await sizeOf(path.join(realRoot, ...p.split('/')))) > tooLarge) return { refused: 'too-large', path: p }
+          const size = await sizeOf(path.join(realRoot, ...p.split('/')))
+          if (size > tooLarge) return { refused: 'too-large', path: p }
+          total += size
         }
+        if (total > budget) return { refused: 'too-large', path: '' }
         const history = await d.history()
-        /** The file git names, as the store keys it: under the project folder's real path. */
-        const target = (abs: string): string => {
+        /** The file git names, as the store keys it: under the project folder's real path, and still there (a folder
+         *  swapped for a link since the status read would take the copy and the removal outside the project). */
+        const target = async (abs: string): Promise<string> => {
           const rel = path.relative(pl.top, abs).split(path.sep).join('/')
-          return path.join(realRoot, ...outOf(pl.prefix, rel).split('/'))
+          if (!inside(pl.prefix, rel)) throw new Error(`${rel} is outside the project's folder`)
+          const file = path.join(realRoot, ...outOf(pl.prefix, rel).split('/'))
+          const dir = await fs.realpath(path.dirname(file))
+          const within = path.relative(realRoot, dir)
+          if (within.startsWith('..') || path.isAbsolute(within)) throw new Error(`${path.basename(file)} is no longer inside the project's folder`)
+          return file
         }
-        const copy = async (file: string): Promise<{ id: string }> => {
-          const isDir = (await fs.lstat(file)).isDirectory()
-          const entry = await history.snapshot(realRoot, file, isDir)
-          if (!entry) throw new Error(`${path.basename(file)}: too large to keep a copy of`)
-          return entry
-        }
-        const keep = async (abs: string): Promise<void> => void (await copy(target(abs)))
-        // Copied first, removed only once the copy is kept (not removeWithSnapshot, which removes after a failed copy);
-        // a removal that fails takes its copy back, so 지운 항목 never lists a file that is still there
-        const trash = async (abs: string): Promise<void> => {
-          const file = target(abs)
-          const entry = await copy(file)
+        /** The copies this discard took, by the path git names: taken back when a later copy fails, so 지운 항목 never
+         *  lists a file that is still there. */
+        const kept = new Map<string, { file: string; id: string }>()
+        const keep = async (abs: string): Promise<void> => {
           try {
-            await fs.rm(file, { recursive: true })
+            const file = await target(abs)
+            const isDir = (await fs.lstat(file)).isDirectory()
+            const entry = await history.snapshot(realRoot, file, isDir)
+            if (!entry) throw new Error(`${path.basename(file)}: too large to keep a copy of`)
+            kept.set(abs, { file, id: entry.id })
           } catch (e) {
-            await history.discard(realRoot, entry.id).catch(() => {})
+            for (const k of kept.values()) await history.discard(realRoot, k.id).catch(() => {})
+            kept.clear()
+            throw e
+          }
+        }
+        // Removed only once its copy is kept (not removeWithSnapshot, which removes after a failed copy); a removal
+        // that fails takes its copy back
+        const trash = async (abs: string): Promise<void> => {
+          const k = kept.get(abs)
+          if (!k) throw new Error(`${path.basename(abs)}: no copy was kept, so it stays`)
+          try {
+            await fs.rm(k.file, { recursive: true })
+          } catch (e) {
+            await history.discard(realRoot, k.id).catch(() => {})
             throw e
           }
         }

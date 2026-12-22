@@ -27,8 +27,9 @@ export type NoGit = { git: null; reason: 'not-a-repository' | 'git-failed' }
 
 /** A write the Host does not start, and why. */
 export type ServerGitRefusal =
+  /** `path` is the file past the one-file limit, or `''` when the files together pass what the store keeps. */
   | { refused: 'too-large'; path: string }
-  | { refused: 'staged-outside' | 'operation' | 'pull-subfolder' | 'no-upstream' | 'detached' }
+  | { refused: 'staged-outside' | 'operation' | 'pull-subfolder' | 'no-upstream' | 'detached' | 'discard-outside' }
 
 /** The Host's server Git, by project folder. Every path in and out is relative to the folder, written with `/`. */
 export interface ServerGitPort {

@@ -390,8 +390,8 @@ async function conflicted(): Promise<string> {
   return r
 }
 
-// Server Git writes (R2b Part 2): the server's Host keeps a copy of each changed tracked file before it is restored, in
-// the project's deleted-items store. The app's own panel passes no keep and discards as before.
+// Server Git writes (R2b Part 2): the server's Host keeps a copy of each changed tracked file and each file to trash
+// before anything is written, in the project's deleted-items store. The app's own panel passes no keep and discards as before.
 describe('discard keeps a copy when asked', { timeout: 60_000 }, () => {
   async function changed(): Promise<string> {
     const r = await repo()
@@ -404,13 +404,13 @@ describe('discard keeps a copy when asked', { timeout: 60_000 }, () => {
     return r
   }
 
-  it('calls keep with each changed tracked file before restoring it', async () => {
+  it('calls keep with each changed tracked file and each file to trash before writing anything', async () => {
     const r = await changed()
     const kept: Array<[string, string]> = []
     const trashed: string[] = []
     const keep = async (abs: string): Promise<void> => void kept.push([abs, await fs.readFile(abs, 'utf8')])
     expect(await discard(r, ['a.txt', 'gone.txt', 'u.txt'], async (p) => void trashed.push(p), git, keep)).toEqual({ ok: true })
-    expect(kept).toEqual([[path.join(r, 'a.txt'), 'new']])
+    expect(kept).toEqual([[path.join(r, 'a.txt'), 'new'], [path.join(r, 'u.txt'), 'u\n']])
     expect(trashed).toEqual([path.join(r, 'u.txt')])
     expect(await read(r, 'a.txt')).toBe('a\n')
     expect(await read(r, 'gone.txt')).toBe('g\n')

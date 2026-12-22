@@ -154,8 +154,8 @@ export async function unstage(root: string, paths: string[] | 'all', run: Run = 
 /** A tracked file's work-tree change goes (`git restore --worktree`); an untracked file goes to the system trash, and so
  *  does an intent-to-add one (`git add -N`, whose content no git object holds), which then leaves the index; its rename
  *  brings the old name back. A path with no work-tree change, or a conflicted one, is left alone.
- *  `keep` (server Git writes, R2b Part 2: the server's deleted-items store) hears each file about to be restored that is
- *  there, all of them before the restore; a throw from it restores and trashes nothing. */
+ *  `keep` (server Git writes, R2b Part 2: the server's deleted-items store) hears each file about to be restored or
+ *  trashed that is there, all of them before anything is written; a throw from it restores and trashes nothing. */
 export async function discard(
   root: string,
   paths: string[],
@@ -184,7 +184,7 @@ export async function discard(
     }
   }
   if (keep) {
-    for (const p of restore) {
+    for (const p of [...restore, ...toTrash]) {
       const abs = path.join(root, p)
       const there = await fs.lstat(abs).then(
         () => true,

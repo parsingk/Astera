@@ -264,6 +264,115 @@ describe('server Git', { timeout: 90_000 }, () => {
     expect(await createServerGit({ history: history().port }).status(dir)).toEqual({ git: null, reason: 'not-a-repository' })
   })
 
+  // Final review (Critical): `git diff -- <folder>` matches every file below it, so an agent naming `.config` read the
+  // diff of `.config/gh/hosts.yml`, which the credential check on the path as given never saw
+  it('answers a diff only for a path the folder lists as a change', async () => {
+    const r = await repo()
+    await write(r, '.config/gh/hosts.yml', 'token: old\n')
+    commitAll(r, 'c')
+    await write(r, '.config/gh/hosts.yml', 'token: new\n')
+    const g = createServerGit({ history: history().port })
+    expect(await g.diff(r, '.config', 'working', { credentials: false })).toEqual({ diff: '', truncated: false, binary: false })
+    expect(await g.diff(r, '.config/gh', 'working')).toEqual({ diff: '', truncated: false, binary: false })
+    const file = await g.diff(r, '.config/gh/hosts.yml', 'working')
+    expect('diff' in file && file.diff).toContain('+token: new')
+  })
+
+  // Final review (Important): each file was held to the one-file limit, then every copy spent the store's budget for
+  // the project, oldest first, so the fifth of five large files evicted the first one's copy
+  it("refuses the whole discard when the copies together pass the store's budget", async () => {
+    const r = await repo()
+    await write(r, 'a.bin', Buffer.alloc(60, 1))
+    await write(r, 'b.bin', Buffer.alloc(60, 2))
+    const h = history()
+    const g = createServerGit({ history: h.port, tooLargeBytes: 100, budgetBytes: 100 })
+    expect(await g.discard(r, ['a.bin', 'b.bin'])).toEqual({ refused: 'too-large', path: '' })
+    expect(h.kept).toEqual([])
+    expect(await exists(r, 'a.bin')).toBe(true)
+    expect(await g.discard(r, ['a.bin'])).toEqual({ ok: true })
+  })
+
+  // Final review (Minor): the tracked file was restored before the untracked file's copy failed, so part of the list was
+  // discarded though the dialog's promise is that nothing goes when a copy cannot be kept
+  it('discards nothing of a mixed list when one copy cannot be made, and takes back the copies it made', async () => {
+    const r = await repo()
+    await write(r, 'a.txt', 'a\n')
+    commitAll(r, 'a')
+    await write(r, 'a.txt', 'mine\n')
+    await write(r, 'u.txt', 'u\n')
+    const h = history({ failOn: 'u.txt' })
+    const g = createServerGit({ history: h.port })
+    expect(await g.discard(r, ['a.txt', 'u.txt'])).toMatchObject({ ok: false, reason: 'failed' })
+    expect(await read(r, 'a.txt')).toBe('mine\n')
+    expect(await read(r, 'u.txt')).toBe('u\n')
+    expect(h.dropped).toEqual(['s1'])
+  })
+
+  // Final review (Minor): discarding an intent-to-add rename restores its old name, which may lie outside the folder
+  it("refuses to discard a rename whose old name lies outside the project's folder", async () => {
+    const r = await repo()
+    await write(r, 'o.txt', 'old name\n')
+    commitAll(r, 'o')
+    await fs.mkdir(path.join(r, 'sub'))
+    await fs.rename(path.join(r, 'o.txt'), path.join(r, 'sub', 'o.txt'))
+    gitSync(r, ['add', '-N', 'sub/o.txt'])
+    const h = history()
+    const g = createServerGit({ history: h.port })
+    expect(await g.discard(path.join(r, 'sub'), ['o.txt'])).toEqual({ refused: 'discard-outside' })
+    expect(await exists(r, 'o.txt')).toBe(false)
+    expect(await read(r, 'sub/o.txt')).toBe('old name\n')
+    expect(h.kept).toEqual([])
+  })
+
+  // Final review (declined to judge, ruled a fix): a folder swapped for a link after the status read took the copy and
+  // the removal through the link, outside the project
+  it('removes nothing through a link that took a folder\'s place after the status read', async () => {
+    const r = await repo()
+    await write(r, 'd/x.txt', 'inside\n')
+    const away = await tempDir('astera-sg-away-')
+    await write(away, 'x.txt', 'outside\n')
+    let swapped = false
+    const run = async (args: string[], o?: Parameters<typeof gitSync>[1] extends never ? never : { cwd?: string; env?: Record<string, string> }): Promise<GitResult> => {
+      const { git: real } = await import('../core/worktrees/git')
+      const res = await real(args, o as never)
+      if (!swapped && args.includes('status') && !args.includes('--branch')) {
+        swapped = true
+        await fs.rm(path.join(r, 'd'), { recursive: true })
+        await fs.symlink(away, path.join(r, 'd'), 'junction')
+      }
+      return res
+    }
+    const h = history()
+    const g = createServerGit({ history: h.port, run })
+    expect(await g.discard(r, ['d/x.txt'])).toMatchObject({ ok: false })
+    expect(await read(away, 'x.txt')).toBe('outside\n')
+    expect(h.kept).toEqual([])
+  })
+
+  // Final review (Minor): a branch whose upstream is another local branch (remote `.`) showed Pull on, which the Host
+  // then refused as no upstream
+  it('reads an upstream on this repository (remote .) as none', async () => {
+    const r = await repo()
+    gitSync(r, ['branch', 'other'])
+    gitSync(r, ['config', 'branch.main.remote', '.'])
+    gitSync(r, ['config', 'branch.main.merge', 'refs/heads/other'])
+    expect((await statusOf(r)).upstream).toBeNull()
+  })
+
+  // Final review (declined to judge, ruled a fix): an askpass the Host inherited (a desktop's, an editor terminal's)
+  // could ask on a screen nobody watches and hold the write queue
+  it('runs git with no askpass, so a write without credentials cannot wait on a prompt', async () => {
+    const envs: Array<Record<string, string> | undefined> = []
+    const run = async (args: string[], o?: { env?: Record<string, string> }): Promise<GitResult> => {
+      envs.push(o?.env)
+      if (args.includes('--show-toplevel')) return { ok: true, stdout: 'C:/repo\n\n', stderr: '' }
+      return { ok: true, stdout: '', stderr: '' }
+    }
+    await createServerGit({ history: history().port, run }).fetch('C:/repo')
+    expect(envs.length).toBeGreaterThan(0)
+    for (const e of envs) expect(e).toMatchObject({ GIT_ASKPASS: '', SSH_ASKPASS: '' })
+  })
+
   it('runs one write at a time per repository', async () => {
     const order: string[] = []
     const run = async (args: string[]): Promise<GitResult> => {
