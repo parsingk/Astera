@@ -902,6 +902,13 @@ const GLOBAL: readonly AgentContextFlag[] = [
     about:
       'this call\'s own id. Present the same id again and a command that already took effect is not done twice: the Host replays what it answered the first time. `astera requests show --id <id>` asks what became of it.'
   },
+  {
+    name: 'retry',
+    takesValue: false,
+    required: false,
+    about:
+      "with --request-id: this call resends one whose answer was lost. A Host that restarted no longer holds the first attempt's receipt, so it answers RUNTIME_OUTCOME_UNKNOWN and runs nothing instead of doing it twice. The retryCommand a lost answer hands back carries it."
+  },
   { name: 'help', takesValue: false, required: false, about: 'print usage and exit 0 instead of running' }
 ]
 

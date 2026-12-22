@@ -18,6 +18,7 @@ import {
   HOST_FEATURE_EVENTS,
   HOST_FEATURE_ORCH,
   HOST_FEATURE_REQUESTS,
+  HOST_FEATURE_REQUEST_RETRY,
   HOST_PROTOCOL,
   type ClientHelloMessage,
   type HostHelloMessage,
@@ -29,7 +30,7 @@ import {
 // The connect and command messages, the protocol number and the orch, receipts and events features are the SDK
 // package's (packages/client/src/protocol.ts), reached through publicProtocol.ts, the door the renderer may use too;
 // the unions below name them.
-export { HOST_FEATURE_EVENTS, HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_PROTOCOL }
+export { HOST_FEATURE_EVENTS, HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL }
 export type { ClientHelloMessage, HostHelloMessage, OrchCallMessage, OrchResultMessage, ProtocolMismatchMessage }
 
 /** The proc-* family (line processes). Announced in `hello.features` by a Host that has it; a Host

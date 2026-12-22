@@ -23,7 +23,7 @@ afterEach(async () => fs.rm(dir, { recursive: true, force: true }))
 
 /** A link that records what it was asked and answers through `answer`. */
 function deps(answer: (cmd: string, args: Record<string, unknown>, o?: { request?: string }) => Awaited<ReturnType<RemoteLink['call']>> = () => ({ status: 200, body: [] })) {
-  const calls: Array<{ cmd: string; args: Record<string, unknown>; o?: { request?: string; timeoutMs?: number } }> = []
+  const calls: Array<{ cmd: string; args: Record<string, unknown>; o?: { request?: string; retry?: true; timeoutMs?: number } }> = []
   const targets: RemoteTarget[] = []
   let registryReads = 0
   const d: RemoteDeps = {
@@ -349,5 +349,14 @@ describe('a sandboxed session and an SSH Runtime (managed SSH design §4a)', () 
     expect(await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => true })).not.toHaveProperty('error')
     expect(await ask('jobs-list', {}, { ...h.d, callerSandboxed: async () => false }, 'build-box')).not.toHaveProperty('error')
     expect(h.targets.map((t) => t.runtimeId)).toEqual(['rt_a', 'rt_s'])
+  })
+})
+
+// R3 gap 3: `--retry` on a change to a paired Runtime rides the link as a retry
+describe('answerRemote and --retry', () => {
+  it('a change marked as a retry is sent as one', async () => {
+    const h = deps(() => ({ status: 200, body: { id: 'job_1' } }))
+    await answerRemote({ cmd: 'jobs-create', args: { objective: 'x', cwd: '/srv/p' }, runtime: 'rt_a', request: 'req-1', retry: true, profileDir: dir, mode: 'json', write: () => {}, version: '1.4.8', agent: false, deps: h.d })
+    expect(h.calls.find((c) => c.cmd === 'jobs-create')?.o).toMatchObject({ request: 'req-1', retry: true })
   })
 })

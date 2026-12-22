@@ -37,6 +37,11 @@ export const HOST_PROTOCOL = 4
  *  refuse over one we did not. */
 export const HOST_FEATURE_REQUESTS = 'requests'
 
+/** A Host that reads `retry` on an `orch-call` (R3 remote Job gaps design, gap 3): a call that resends a request after a
+ *  lost answer says so, and a Host that no longer holds its receipt (it restarted) answers "may or may not have run"
+ *  instead of running it a second time. Announced, so the CLI refuses `--retry` against a Host that would ignore it. */
+export const HOST_FEATURE_REQUEST_RETRY = 'request-retry'
+
 /** The `orch-call`/`orch-result` pair (host control plane design §5): one RPC channel for every
  *  orchestration command instead of a message type per command. Announced in the Host's hello
  *  `features`, so the protocol number stays: a Host from before it answers an `orch-call` the way it
@@ -126,6 +131,9 @@ export interface OrchCallMessage {
    *  `{cmd, args, session}` and runs the command unprotected, which is why the CLI must not send a *presented* id to a
    *  Host that has not announced the feature. */
   request?: string
+  /** This call resends `request` after a lost answer (`astera ... --request-id <id> --retry`). A Host that announced
+   *  HOST_FEATURE_REQUEST_RETRY and no longer holds the receipt answers 409 `RUNTIME_OUTCOME_UNKNOWN` and runs nothing. */
+  retry?: true
   /** The calling session's workload token (its `ASTERA_GATEWAY_TOKEN`). A Host that knows it reads the session from the
    *  token and ignores `session`, and refuses a token it does not hold with status 401. An older Host does not know the
    *  field and uses `session`, so the CLI sends both. */

@@ -193,6 +193,21 @@ describe('openRemoteLink (remote runtime design §2.8, §3.9)', () => {
     ])
   })
 
+  // R3 gap 3: a resend the person asked for is a retry from its first frame, and only to a Runtime that can answer one
+  it('a change the caller marks as a retry carries retry: true from its first send', async () => {
+    const rt = fakeRuntime({ hello: hello({ capabilities: ['remote.retry'] }) })
+    const { link } = fastLink(rt)
+    await link.call('jobs-create', { cwd: 'C:/p' }, { request: 'req-r', retry: true })
+    expect(rt.sent.map((x) => x.o)).toEqual([{ request: 'req-r', retry: true }])
+  })
+  it('a retry to a Runtime that cannot answer one is refused before anything is sent', async () => {
+    const rt = fakeRuntime({ hello: hello({ capabilities: [] }) })
+    const { link } = fastLink(rt)
+    const r = await link.call('jobs-create', { cwd: 'C:/p' }, { request: 'req-r', retry: true })
+    expect(r).toMatchObject({ code: 'RUNTIME_CAPABILITY_MISSING' })
+    expect(rt.sent).toEqual([])
+  })
+
   it('a read whose connection drops is simply sent again, with no request id', async () => {
     const rt = fakeRuntime({ answer: (_s, conn) => (conn === 1 ? 'drop' : { status: 200, body: [] }) })
     const { link } = fastLink(rt)

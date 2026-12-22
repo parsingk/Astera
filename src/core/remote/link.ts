@@ -49,8 +49,10 @@ export type RemoteAnswer = CallReply
 export interface RemoteLink {
   /** The last `hello` this link read, or null before the first connection. */
   hello(): HelloFrame | null
-  /** `request` makes the call a change (§3.9). Never rejects. */
-  call(cmd: string, args: Record<string, unknown>, o?: { request?: string; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError>
+  /** `request` makes the call a change (§3.9). `retry` says the caller is resending one whose answer it lost (`--retry`,
+   *  R3 gap 3): it goes as a retry from its first send, and to a Runtime without `remote.retry` it is refused before
+   *  anything is sent. Never rejects. */
+  call(cmd: string, args: Record<string, unknown>, o?: { request?: string; retry?: true; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError>
   /** A pty's output (§3.7), kept going across gaps and reconnects. `onReset` gets a checkpoint: the view resets, writes
    *  `state`, then `pending`. `onEvents` gets each event once, in seq order. `onGone` says the Runtime refused it (no such
    *  pty, a missing capability, the subscription budget) or the link ended for good. Returns the unsubscribe. */
@@ -408,13 +410,14 @@ export function openRemoteLink(a: {
       )
     })
 
-  const callOnce = async (cmd: string, args: Record<string, unknown>, o: { request?: string; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError> => {
+  const callOnce = async (cmd: string, args: Record<string, unknown>, o: { request?: string; retry?: true; timeoutMs?: number }): Promise<RemoteAnswer | RemoteError> => {
     const request = o.request
     const timeoutMs = o.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
     /** Set at each loss (review I1): the window to reach the Runtime again runs from when it was lost. */
     let deadline = 0
-    /** Whether this change may have reached the Runtime: then a lost reply is OUTCOME_UNKNOWN, never OFFLINE. */
-    let sent = false
+    /** Whether this change may have reached the Runtime: then a lost reply is OUTCOME_UNKNOWN, never OFFLINE. A resend
+     *  the caller asked for (`retry`) may have, from the start. */
+    let sent = o.retry === true && request !== undefined
     /** Whether this call lost a connection. Until it has, a Runtime that cannot be reached is OFFLINE at once
      *  (review I3): there is nothing in flight to recover, and a person waits on the answer. */
     let losses = 0
@@ -430,6 +433,9 @@ export function openRemoteLink(a: {
         await sleep(backoff(tries++))
         continue
       }
+      // A Runtime that cannot answer a retry would run it as a first attempt: refused before it is sent (R3 gap 3)
+      if (o.retry === true && request !== undefined && !(lastHello?.capabilities ?? []).includes('remote.retry'))
+        return new RemoteError('RUNTIME_CAPABILITY_MISSING', 'this Runtime cannot tell a retry from a first attempt; update Astera there, or check with astera requests show before sending it again')
       const co = request === undefined ? undefined : { request, ...(sent ? { retry: true as const } : {}) }
       let r: CallReply | 'timeout'
       const wasSent: boolean = sent

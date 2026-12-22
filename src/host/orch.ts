@@ -1520,7 +1520,8 @@ export function createHostOrch(a: {
         answer: {
           status: 409,
           body: {
-            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt; list what it changed before sending it again`,
+            // R3 gap 3: what to look at, and what to do if it did not happen
+            error: `request ${requestId} may or may not have run: this Runtime no longer holds its receipt. List what it changed (astera jobs list, astera runs get); if it did not happen, send the command again without --request-id`,
             code: 'RUNTIME_OUTCOME_UNKNOWN',
             retry: 'outcome-unknown',
             requestId

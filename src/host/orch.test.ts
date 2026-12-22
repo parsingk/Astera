@@ -258,6 +258,9 @@ describe('createHostOrch', () => {
       const before = orch.state().jobs.length
       const r = await orch.call({ cmd: 'jobs-create', args: { objective: 'x', cwd: 'D:/p' }, sessionId: '', from: controller(), request: 'r-lost', retry: true })
       expect(r).toMatchObject({ status: 409, body: { code: 'RUNTIME_OUTCOME_UNKNOWN', retry: 'outcome-unknown', requestId: 'r-lost' } })
+      // R3 gap 3: says how to find out, and how to send it again if it did not happen
+      expect((r.body as { error: string }).error).toContain('astera jobs list')
+      expect((r.body as { error: string }).error).toContain('without --request-id')
       expect(orch.state().jobs.length).toBe(before)
     })
     it('replays a retry whose receipt is still held', async () => {

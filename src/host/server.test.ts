@@ -254,7 +254,7 @@ describe('startHostServer', () => {
   it('answers a hello on the same protocol with its own version and pid', async () => {
     const h = await server()
     const [reply] = await talk(h.address, [{ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0' }])
-    expect(reply).toMatchObject({ t: 'hello', protocol: HOST_PROTOCOL, host: '9.9.9', pid: process.pid, features: ['proc', 'ping', 'pty-seq', 'orch', 'requests', 'mcp'] })
+    expect(reply).toMatchObject({ t: 'hello', protocol: HOST_PROTOCOL, host: '9.9.9', pid: process.pid, features: ['proc', 'ping', 'pty-seq', 'orch', 'requests', 'request-retry', 'mcp'] })
     expect((reply as { startedAt: string }).startedAt).toMatch(/^\d{4}-/)
   })
 
@@ -938,6 +938,22 @@ describe('startHostServer', () => {
     expect(clients).toEqual([{ name: 'claude-codex', version: '1.2.3' }, undefined, undefined])
   })
 
+  // R3 gap 3 (2026-12-22 design): a call the CLI marks as a retry reaches the command layer as one, so a restarted Host
+  // answers it "may or may not have run" instead of running it again
+  it("hands an orch-call's retry mark to the command layer, and none when it carries none", async () => {
+    const seen: unknown[] = []
+    const base = versionOnlyOrchCall({ version: '9.9.9' })
+    const h = await start({ orch: { ...base, call: async (c) => (seen.push((c as { retry?: unknown }).retry), base.call(c)) } })
+    const chan = messageChannel(await h.connectSilent())
+    chan.send({ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0' })
+    await chan.next()
+    chan.send({ t: 'orch-call', call: 'c1', cmd: 'version', args: {}, request: 'r1', retry: true } as ClientMessage)
+    await chan.next()
+    chan.send({ t: 'orch-call', call: 'c2', cmd: 'version', args: {}, request: 'r2' })
+    await chan.next()
+    expect(seen).toEqual([true, undefined])
+  })
+
   // MCP HTTP design §5: the HTTP caller's address an mcp hello carries reaches the command layer, cleaned,
   // and only from an mcp socket.
   it("hands an mcp hello's remote to the command layer, and no remote from a cli hello or a stdio mcp hello", async () => {
@@ -969,7 +985,7 @@ describe('startHostServer', () => {
   it('announces the extra features it was given, after the built-in ones', async () => {
     const h = await server({ features: ['spawn'] })
     const [reply] = await talk(h.address, [{ t: 'hello', protocol: HOST_PROTOCOL, app: '1.0.0' }])
-    expect((reply as { features: string[] }).features).toEqual(['proc', 'ping', 'pty-seq', 'orch', 'requests', 'mcp', 'spawn'])
+    expect((reply as { features: string[] }).features).toEqual(['proc', 'ping', 'pty-seq', 'orch', 'requests', 'request-retry', 'mcp', 'spawn'])
   })
   // MCP HTTP §3 (Ruling 2): the hello of a Host built as index.ts builds it tells the app it answers mcp-http-*.
   // One Host per test (one address); features.test.ts covers the spawner half.

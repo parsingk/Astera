@@ -19,7 +19,7 @@ import { humanFor, jsonSafe, quietFor, terminalSafe } from '../core/orchestratio
 import { answerFromFile, fileAnswerable, readStateFile } from '../core/orchestration/stateFile'
 import { connectHost, type ConnectFailure, type HostConnection } from '../core/host/connect'
 import { connectLoopback, loopbackUrl } from '../core/publicContract'
-import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_PROTOCOL } from '../core/host/protocol'
+import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL } from '../core/host/protocol'
 import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
 import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
@@ -398,6 +398,24 @@ export function liftRequestId(
 }
 
 /**
+ * `--retry`: this call resends a request whose answer was lost (R3 remote Job gaps design, gap 3). The line the CLI prints
+ * for a lost answer carries it, so a Host that restarted and no longer holds the receipt answers "may or may not have
+ * run" instead of running the command a second time. A bare flag, and only beside a presented `--request-id`: a retry of
+ * an id nobody named is a retry of nothing.
+ */
+export function liftRetry(
+  args: Record<string, unknown>,
+  presented: boolean
+): { retry: boolean; args: Record<string, unknown> } | { error: string } {
+  if (args.retry === undefined) return { retry: false, args }
+  if (args.retry !== true) return { error: '--retry takes no value' }
+  if (!presented) return { error: '--retry needs --request-id' }
+  const rest = { ...args }
+  delete rest.retry
+  return { retry: true, args: rest }
+}
+
+/**
  * The id this invocation is known by when the caller named none (request receipts design §8).
  *
  * **A receipt's value is highest exactly where the caller did not plan for failure.** Somebody who
@@ -440,11 +458,27 @@ export function requestForHost(a: {
   request: string
   /** True when the caller typed `--request-id`. */
   presented: boolean
+  /** True when the caller typed `--retry` (`liftRetry`, which also makes it presented). */
+  retry?: boolean
   features: readonly string[]
   address: string
-}): { send: string | undefined } | { error: CliError } {
-  if (a.features.includes(HOST_FEATURE_REQUESTS)) return { send: a.request }
-  if (!a.presented) return { send: undefined }
+}): { send: string | undefined; retry: boolean } | { error: CliError } {
+  const retry = a.retry === true
+  if (a.features.includes(HOST_FEATURE_REQUESTS)) {
+    // **A retry against a Host that cannot tell one from a first attempt is refused** (R3 gap 3): after a restart it
+    // would run the command again, the very thing `--retry` is there to stop.
+    if (retry && !a.features.includes(HOST_FEATURE_REQUEST_RETRY))
+      return {
+        error: {
+          code: codeForStatus(501),
+          message:
+            `the Host at ${a.address} cannot tell a retry from a first attempt: it is an older build. ` +
+            `Check with astera requests show --id ${shellToken(a.request)}; if it did not happen, send it again without --request-id`
+        }
+      }
+    return { send: a.request, retry }
+  }
+  if (!a.presented) return { send: undefined, retry: false }
   return {
     error: {
       code: codeForStatus(501),
@@ -539,6 +573,8 @@ export function retryCommandLine(a: {
 }): string {
   const rest: string[] = []
   for (let i = 0; i < a.argv.length; i++) {
+    // `--retry` is put back once at the end (R3 gap 3); `--retry-of` is another flag and stays.
+    if (a.argv[i] === '--retry' || a.argv[i].startsWith('--retry=')) continue
     // `--request-id=<id>` carries its value in the same token: nothing to skip.
     if (a.argv[i].startsWith('--request-id=')) continue
     if (a.argv[i] !== '--request-id') {
@@ -558,7 +594,9 @@ export function retryCommandLine(a: {
     if (value === true) rest.push(flag)
     else rest.push(flag, typeof value === 'string' ? value : JSON.stringify(value))
   }
-  return ['astera', ...rest, '--request-id', a.request].map(shellToken).join(' ')
+  // `--retry` (R3 gap 3): a Host that restarted and lost the receipt answers "may or may not have run" rather than
+  // running it a second time.
+  return ['astera', ...rest, '--request-id', a.request, '--retry'].map(shellToken).join(' ')
 }
 
 /** What this process put on the wire that the caller did not type — the difference `argsForCall`
@@ -631,7 +669,7 @@ export function lostAnswerDetails(a: {
       ...head,
       retryNote:
         `this command read ${flags} from standard input, so the line to retry it cannot be written out here. ` +
-        `Run the same command again with --request-id ${a.request} and the same input on stdin.`
+        `Run the same command again with --request-id ${a.request} --retry and the same input on stdin.`
     }
   }
   if (a.secret === true)
@@ -639,7 +677,7 @@ export function lostAnswerDetails(a: {
       ...head,
       retryNote:
         'this command can carry a secret on its line, so the line to retry it is not written out here. ' +
-        `Run the same command again with --request-id ${a.request}.`
+        `Run the same command again with --request-id ${a.request} --retry.`
     }
   return {
     ...head,
@@ -692,6 +730,8 @@ export function callHost(a: {
    *  the message when there is none: a Host that knows the field must be able to tell a caller that
    *  named no id from one that named an empty one. */
   request?: string
+  /** That `request` resends one whose answer was lost (`--retry`, R3 gap 3). Sent only beside a request. */
+  retry?: true
   timeoutMs: number
   /** The session's workload token, when this Host may be handed it (workloadTokenFor: the session's own Host only,
    *  final review I1). Absent, the call carries none. */
@@ -739,6 +779,7 @@ export function callHost(a: {
       args: a.args,
       session: a.sessionId,
       ...(a.request === undefined ? {} : { request: a.request }),
+      ...(a.request !== undefined && a.retry === true ? { retry: true as const } : {}),
       // The session's workload token, when it has one: the Host then reads the session from it, not from `session`.
       ...(token === undefined ? {} : { token }),
       // An agent's shell with no session (Hermes): the Host refuses it what only a person may do (host/orch.ts agentShell)
@@ -1402,8 +1443,13 @@ export async function main(): Promise<void> {
     if ('error' in auto) fail({ code: 'INVALID_ARGUMENTS', message: auto.error })
     args = auto.args
   }
-  const lifted = liftRequestId(args)
-  if ('error' in lifted) fail({ code: 'INVALID_ARGUMENTS', message: lifted.error })
+  const liftedId = liftRequestId(args)
+  if ('error' in liftedId) fail({ code: 'INVALID_ARGUMENTS', message: liftedId.error })
+  // `--retry` (R3 gap 3), only beside a presented `--request-id`
+  const liftedRetry = liftRetry(liftedId.args, liftedId.request !== undefined)
+  if ('error' in liftedRetry) fail({ code: 'INVALID_ARGUMENTS', message: liftedRetry.error })
+  const lifted = { request: liftedId.request, args: liftedRetry.args }
+  const retry = liftedRetry.retry
   args = withDefaultProject({ cmd: parsed.cmd, args: lifted.args, project: parsed.project })
   /** **Every invocation carries an id, whether or not one was asked for** (`mintRequestId`, §8).
    *  Which of the two it is matters in exactly one place, against a Host too old to keep receipts:
@@ -1865,6 +1911,7 @@ export async function main(): Promise<void> {
         args,
         runtime: parsed.runtime,
         request,
+        retry,
         profileDir,
         mode,
         write: out,
@@ -1934,12 +1981,15 @@ export async function main(): Promise<void> {
     // it gives at the bottom: this command exists to say whether the two builds have diverged, and a
     // Host too old for receipts is precisely that fact. Nothing is lost by it either — `version`
     // reads, so it leaves no receipt against any Host, and the key it dropped was protecting nothing.
-    const carried = requestForHost({ request, presented, features: conn.hello.features, address })
+    const carried = requestForHost({ request, presented, retry, features: conn.hello.features, address })
     if ('error' in carried) {
       conn.close()
       if (parsed.cmd === 'version') versionWithoutHost()
       fail(carried.error)
     }
+    // Every call below that carries this invocation's request id carries its retry mark too (callHost sends it only
+    // beside a request)
+    const callMarks = { ...withToken, ...(carried.retry ? { retry: true as const } : {}) }
     // **stderr 에만**(cliKeepalive.ts). 기다리는 명령은 처음부터, 그 밖의 명령은 3초 동안 답이
     // 없을 때부터 말한다 — 느린 것은 괜찮지만 멈춘 것처럼 보이면 안 된다. Host 로 가는 부름은
     // 아래 두 자리뿐이고, 둘 다 이것으로 감싼다.
@@ -1959,7 +2009,7 @@ export async function main(): Promise<void> {
           timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : DEFAULT_WAIT_TIMEOUT_MS,
           write: out,
           call: (callArgs, timeoutMs) =>
-            timedCall(verbose, { conn, ...withToken, cmd: parsed.cmd, args: callArgs, sessionId, timeoutMs })
+            timedCall(verbose, { conn, ...callMarks, cmd: parsed.cmd, args: callArgs, sessionId, timeoutMs })
         })
       )
       conn.close()
@@ -1978,7 +2028,7 @@ export async function main(): Promise<void> {
           cwd: process.cwd(),
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
@@ -2002,7 +2052,7 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
@@ -2025,7 +2075,7 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
@@ -2047,7 +2097,7 @@ export async function main(): Promise<void> {
         disableAll({
           endSessions: args.endSessions === true,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
@@ -2064,7 +2114,7 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) }),
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) }),
           mcpEntries: async () => (await readExtensionRegistry(profileDir)).entries
         })
       )
@@ -2082,7 +2132,7 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd, callArgs, request) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         })
       )
       conn.close()
@@ -2100,7 +2150,7 @@ export async function main(): Promise<void> {
           args,
           request: carried.send,
           call: (cmd: string, callArgs: Record<string, unknown>, request: string | undefined) =>
-            timedCall(verbose, { conn, ...withToken, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
+            timedCall(verbose, { conn, ...callMarks, cmd, args: callArgs, sessionId, request, timeoutMs: clientTimeoutMs({ cmd, args: callArgs }) })
         }
         return parsed.cmd.startsWith('audit-') ? auditCommand({ ...line, agentSession: agentShell }) : policiesCommand(line)
       })
@@ -2116,7 +2166,7 @@ export async function main(): Promise<void> {
     const r = await keepaliveDuring(keepalive, () =>
       timedCall(verbose, {
         conn,
-        ...withToken,
+        ...callMarks,
         cmd: parsed.cmd,
         args: sentArgs,
         sessionId,

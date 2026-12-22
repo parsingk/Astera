@@ -70,6 +70,8 @@ export async function answerRemote(a: {
   args: Record<string, unknown>
   runtime: string
   request: string
+  /** `--retry`: this change resends one whose answer was lost (R3 gap 3). */
+  retry?: boolean
   profileDir: string
   mode: OutputMode
   write(text: string): void
@@ -154,7 +156,11 @@ export async function answerRemote(a: {
     }
     // §3.9: only a change carries the request id, so a resend of it is a retry the Runtime can answer from its receipt.
     const request = remoteMutation(a.cmd) ? a.request : undefined
-    const r = await link.call(a.cmd, a.args, { ...(request !== undefined ? { request } : {}), timeoutMs: clientTimeoutMs({ cmd: a.cmd, args: a.args }) })
+    const r = await link.call(a.cmd, a.args, {
+      ...(request !== undefined ? { request } : {}),
+      ...(request !== undefined && a.retry === true ? { retry: true as const } : {}),
+      timeoutMs: clientTimeoutMs({ cmd: a.cmd, args: a.args })
+    })
     if (r instanceof RemoteError) return refusalOf(r, found.runtimeId, request)
     await reached()
     if (r.status >= 200 && r.status < 300) return r

@@ -76,6 +76,7 @@ describe('agent-context — 무엇이 실리는가', () => {
       'project',
       'runtime',
       'request-id',
+      'retry',
       'help'
     ])
   })

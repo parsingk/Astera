@@ -930,7 +930,7 @@ Every command is a noun and a verb. A noun with no verb is rejected with the lis
 **A flag that a command does not take is refused with exit 2.** The message names the flag and lists
 the flags the command does take, and `nextSteps` is that command's `--help`. Nothing is mapped to a
 flag it resembles, so `--timeout 30m` is refused rather than read as `--timeout-ms`. The global flags
-(`--json`, `--human`, `--quiet`, `--no-keepalive`, `--verbose`, `--request-id`) are never refused as unknown,
+(`--json`, `--human`, `--quiet`, `--no-keepalive`, `--verbose`, `--request-id`, `--retry`) are never refused as unknown,
 though a command can still refuse one for its own reason, as the `host` and `skills` commands do
 with `--request-id` (below). The
 commands agents use inside sessions (see the end of this section) are not checked this way: the guide
@@ -3026,7 +3026,7 @@ and those two failures hand it back in `error.details` with the two commands to 
 {"ok":false,"error":{"code":"TIMEOUT","message":"the Host did not answer ask within 31000ms; …",
   "details":{"requestId":"d3e3fe89-…",
              "queryCommand":"astera requests show --id d3e3fe89-…",
-             "retryCommand":"astera ask --task-id tsk_1 --question 'shall I go on?' --request-id d3e3fe89-…"},
+             "retryCommand":"astera ask --task-id tsk_1 --question 'shall I go on?' --request-id d3e3fe89-… --retry"},
   "nextSteps":["astera requests show --id d3e3fe89-…","astera host status"]}}
 ```
 
@@ -3063,6 +3063,13 @@ command runs again, and the body is what is true now. Read it as a first answer,
 is refused with exit 2, naming the command the id was first used for, rather than being answered with
 somebody else's result. Changing only `--timeout-ms` is the same call: more patience is not a
 different question.
+
+**`--retry` says the call resends one whose answer was lost**, and `retryCommand` and `retryNote` carry it. Receipts
+live in the Host's memory, so after a Host restart the first attempt's receipt is gone: a retry then answers
+`RUNTIME_OUTCOME_UNKNOWN` (exit 6) and runs nothing, rather than doing the command a second time. List what it changed
+(`astera jobs list`, `astera runs get`); if it did not happen, send the command again without `--request-id`. `--retry`
+needs `--request-id` beside it (exit 2 without), and a Host too old to tell a retry from a first attempt refuses it with
+exit 9.
 
 **Against a Host too old to keep receipts, a `--request-id` you typed is refused with exit 9** rather
 than run unprotected. The id minted for a command you did not key is dropped instead, and that

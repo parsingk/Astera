@@ -694,7 +694,7 @@ happens, the error hands you that id and the two commands to run:
   "message":"the Host closed the connection before answering worker-start",
   "details":{"requestId":"d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf",
              "queryCommand":"astera requests show --id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf",
-             "retryCommand":"astera worker-start --task tsk_9f2b --agent codex --account acc1 --worktree current --request-id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf"},
+             "retryCommand":"astera worker-start --task tsk_9f2b --agent codex --account acc1 --worktree current --request-id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf --retry"},
   "nextSteps":["astera host start","astera requests show --id d9cea50f-d589-4cd8-8132-d1ab5e3fbfbf"]}}
 ```
 
@@ -702,7 +702,10 @@ happens, the error hands you that id and the two commands to run:
 the Host is there and can answer it. For a `3` it comes second, behind `astera host start`, and that
 order is deliberate: with no Host reachable, `requests show` is a second `3` and tells you nothing.
 
-`retryCommand` is the line you ran with that id on it, for after you know. It is POSIX shell syntax —
+`retryCommand` is the line you ran with that id and `--retry` on it, for after you know. `--retry` says it resends
+a call whose answer was lost: if the Host restarted in between, it no longer holds the receipt and answers
+`RUNTIME_OUTCOME_UNKNOWN` (exit `6`) and runs nothing, rather than doing it twice. Then list what it changed
+(`astera jobs list`, `astera runs get`), and if it did not happen, send it again without `--request-id`. It is POSIX shell syntax —
 bash, zsh and Git Bash; PowerShell reads the same quotes apart from a value containing a single quote
 of its own, and `cmd.exe` does not read single quotes at all, so requote there. Nothing in it is left
 where a shell would expand it, so pasting it cannot run anything but `astera`.
@@ -710,7 +713,7 @@ where a shell would expand it, so pasting it cannot run anything but `astera`.
 **A command that read part of itself from standard input gets `retryNote` instead of
 `retryCommand`**, because there is no line to print: the payload was never on the command line, so a
 printed line would carry a bare `-` and send an empty body. The note names the flags that read stdin
-and the id to pass. Run what you ran, with `--request-id <that id>`, feeding the same text in the same
+and the id to pass. Run what you ran, with `--request-id <that id> --retry`, feeding the same text in the same
 way. `queryCommand` is there either way.
 
 **`astera requests show --id <id>` has three answers and all three exit `0`**, because not finding a

@@ -12,6 +12,7 @@ import {
   HOST_FEATURE_PTY_SEQ,
   HOST_FEATURE_ORCH,
   HOST_FEATURE_REQUESTS,
+  HOST_FEATURE_REQUEST_RETRY,
   HOST_FEATURE_MCP,
   HOST_YIELD_ORCH_STATE_LATEST,
   ORCH_STATE_PUSH_MS,
@@ -559,7 +560,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
       HOST_FEATURE_PROC,
       HOST_FEATURE_PING,
       HOST_FEATURE_PTY_SEQ,
-      ...(deps.orch ? [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_MCP] : []),
+      // HOST_FEATURE_REQUEST_RETRY too: a retry is answered from the same receipts
+      ...(deps.orch ? [HOST_FEATURE_ORCH, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_FEATURE_MCP] : []),
       ...(deps.features ?? [])
     ],
     // Protocol 4: the answer that tells this account's Host from a squatter (core/host/hostKey.ts).
@@ -808,7 +810,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
             sessionId = ''
           }
           void deps.orch
-            .call({ cmd: m.cmd, args: m.args, sessionId, from: byToken ? { ...from, byToken: true } : from, request: m.request })
+            // `retry` only as true: the wire is not trusted, and anything else is a first attempt (R3 gap 3)
+            .call({ cmd: m.cmd, args: m.args, sessionId, from: byToken ? { ...from, byToken: true } : from, request: m.request, ...(m.retry === true ? { retry: true as const } : {}) })
             .then((r) =>
               send({
                 t: 'orch-result',
