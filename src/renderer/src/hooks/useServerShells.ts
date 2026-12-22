@@ -56,6 +56,9 @@ export interface ServerShells {
   end: (key: string, end: ShellEnd) => void
   /** Each tab's own element, which its view renders into for the tab's life, as the Kubernetes shell tabs' are. */
   hostOf: (key: string) => HTMLElement
+  /** The servers with a close held for them: App asks each while its link is down, so the close goes out when it answers
+   *  (nothing else may be asking that server: real check). */
+  waiting: string[]
 }
 
 export function useServerShells(o: {
@@ -80,6 +83,16 @@ export function useServerShells(o: {
   const closedRef = useRef(o.onClosed)
   closedRef.current = o.onClosed
   const held = useRef(new HeldCloses()).current
+  const [heldServers, setHeldServers] = useState<string[]>([])
+  const hold = (runtimeId: string, shellId: string): void => {
+    held.hold(runtimeId, shellId)
+    setHeldServers(held.servers())
+  }
+  const take = (runtimeId: string): string[] => {
+    const list = held.take(runtimeId)
+    setHeldServers(held.servers())
+    return list
+  }
   /** The servers to restore from: read once, before anything is written back; each leaves once it was asked, or once the
    *  paired list no longer has it. Until then it is kept in what is remembered, so a restore that could not reach its
    *  server is tried again on the next launch too. */
@@ -146,11 +159,11 @@ export function useServerShells(o: {
   const sendClose = (runtimeId: string, shellId: string): void => {
     void remoteCall(runtimeId, 'terminals-close', { id: shellId }).then(
       (r) => {
-        if (noteAnswer(runtimeId, r).offline) held.hold(runtimeId, shellId)
+        if (noteAnswer(runtimeId, r).offline) hold(runtimeId, shellId)
       },
       () => {
         noteServerAnswer(runtimeId, true)
-        held.hold(runtimeId, shellId)
+        hold(runtimeId, shellId)
       }
     )
   }
@@ -163,7 +176,7 @@ export function useServerShells(o: {
       for (const id of ids) {
         const down = serverLinkOf(id).down
         if (wasDown.get(id) === true && !down) {
-          for (const shellId of held.take(id)) sendClose(id, shellId)
+          for (const shellId of take(id)) sendClose(id, shellId)
           if (asked.current && pendingRef.current.includes(id)) void restore(id)
         }
         wasDown.set(id, down)
@@ -219,7 +232,7 @@ export function useServerShells(o: {
     closedRef.current(key)
     if (tab.ended !== null) return
     // While its server cannot be reached the tab goes at once, and the shell is ended when the link comes back
-    if (serverLinkOf(tab.runtimeId).down) held.hold(tab.runtimeId, tab.shellId)
+    if (serverLinkOf(tab.runtimeId).down) hold(tab.runtimeId, tab.shellId)
     else sendClose(tab.runtimeId, tab.shellId)
   }
 
@@ -231,5 +244,5 @@ export function useServerShells(o: {
     setTabs(next)
   }
 
-  return { tabs, open, close, end, hostOf }
+  return { tabs, open, close, end, hostOf, waiting: heldServers }
 }

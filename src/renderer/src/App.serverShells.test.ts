@@ -42,6 +42,12 @@ describe('server terminal tabs in App', () => {
     expect(app).toMatch(/newTerminalMenu=\{\s*shellServerRoot === null/)
     expect(app).toMatch(/if \(shellServerRoot !== null\) \{\s*const root = shellServerRoot/)
   })
+  // Real check: a tab closed while its server was down kept its shell running there, as nothing else asked that server
+  // again. While a close is held for it, a down server is asked every 10 s, as the workspace server is, until it answers
+  it('asks a down server with closes held for it until it answers', () => {
+    expect(hook).toContain('waiting: heldServers')
+    expect(app).toMatch(/serverShells\.waiting[\s\S]{0,400}pollWhileVisible\(\(\) => \{\s*if \(serverLinkOf\(id\)\.down\) void pingServer\(id\)/)
+  })
   it('App draws each tab in its own element, as a shell, and hands the panel its tabs and menu', () => {
     expect(app).toContain('useServerShells(')
     expect(app).toMatch(/<RemoteTerminalView[\s\S]{0,400}shell=\{/)

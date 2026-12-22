@@ -147,4 +147,8 @@ export class HeldCloses {
     this.held.delete(runtimeId)
     return list
   }
+  /** The servers with a close held for them, in the order the first was held. */
+  servers(): string[] {
+    return [...this.held.keys()]
+  }
 }

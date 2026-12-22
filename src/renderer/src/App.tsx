@@ -4345,6 +4345,18 @@ export default function App(): React.JSX.Element {
     return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
   })()
   const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
+  // A server with a terminal closed while it was down is asked every 10 s while it stays down, as the workspace server
+  // is, so its shell is ended once it answers: nothing else may be asking it (real check)
+  const shellsWaitingKey = serverShells.waiting.join(' ')
+  useEffect(() => {
+    const stops = serverShells.waiting.map((id) =>
+      pollWhileVisible(() => {
+        if (serverLinkOf(id).down) void pingServer(id)
+      }, 10_000)
+    )
+    return () => stops.forEach((stop) => stop())
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the list's content
+  }, [shellsWaitingKey])
   /** The server whose Astera the banner is turning on (R3 gap 2), one at a time. */
   const [turningOnServer, setTurningOnServer] = useState<string | null>(null)
   /** "켜기": the server's Astera turned on over its SSH route, then what it answered noted for every screen on it. Only
