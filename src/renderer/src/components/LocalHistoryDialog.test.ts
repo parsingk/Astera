@@ -28,13 +28,28 @@ describe('LocalHistoryDialog', () => {
   it('offers its rows as a list of options the keyboard can reach', async () => {
     vi.stubGlobal('window', { api: { platform: 'linux' } })
     const { LocalHistoryDialog } = await import('./LocalHistoryDialog')
-    const entries = [{ id: 'h1', originalPath: '/srv/repo/a.ts', deletedAt: 1, size: 3, isDir: false }]
+    const entries = [
+      { id: 'h1', originalPath: '/srv/repo/a.ts', deletedAt: 1, size: 3, isDir: false },
+      { id: 'h2', originalPath: '/srv/repo/b.ts', deletedAt: 2, size: 3, isDir: false }
+    ]
     const source = { list: async () => entries, restore: async () => '/srv/repo/a.ts', canRestore: true }
     const html = renderToStaticMarkup(
       React.createElement(LocalHistoryDialog, { projectPath: '/srv/repo', source, title: 'History', onRestored: () => {}, onClose: () => {}, initial: entries })
     )
     expect(html).toMatch(/<ul class="lh-list" role="listbox" aria-label="History">/)
-    expect(html).toMatch(/<li class="lh-row" role="option" aria-selected="false" tabindex="0">/)
+    // Final review (Minor): one tab stop for the list, as a listbox has, not one per row
+    expect(html.match(/<li class="lh-row" role="option" aria-selected="false" tabindex="0">/g)).toHaveLength(1)
+    expect(html.match(/<li class="lh-row" role="option" aria-selected="false" tabindex="-1">/g)).toHaveLength(1)
+  })
+  it('moves along the rows with the arrows, Home and End', async () => {
+    const { rowKeyMoves } = await import('./LocalHistoryDialog')
+    expect(rowKeyMoves('ArrowDown', 0, 3)).toBe(1)
+    expect(rowKeyMoves('ArrowDown', 2, 3)).toBe(2)
+    expect(rowKeyMoves('ArrowUp', 1, 3)).toBe(0)
+    expect(rowKeyMoves('ArrowUp', 0, 3)).toBe(0)
+    expect(rowKeyMoves('Home', 2, 3)).toBe(0)
+    expect(rowKeyMoves('End', 0, 3)).toBe(2)
+    expect(rowKeyMoves('a', 0, 3)).toBeNull()
   })
   it('chooses a row with Enter or Space', async () => {
     const { rowKeyChooses } = await import('./LocalHistoryDialog')

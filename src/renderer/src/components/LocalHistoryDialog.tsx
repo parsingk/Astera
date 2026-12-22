@@ -48,6 +48,15 @@ export function rowKeyChooses(key: string): boolean {
   return key === 'Enter' || key === ' '
 }
 
+/** The row a key moves to in the list (one tab stop, as a listbox has): the arrows step, Home and End go to the ends. */
+export function rowKeyMoves(key: string, at: number, count: number): number | null {
+  if (key === 'ArrowDown') return Math.min(at + 1, count - 1)
+  if (key === 'ArrowUp') return Math.max(at - 1, 0)
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  return null
+}
+
 export function LocalHistoryDialog({
   projectPath,
   source,
@@ -68,6 +77,9 @@ export function LocalHistoryDialog({
   const { t } = useI18n()
   const [entries, setEntries] = useState<LocalHistoryEntry[] | null>(() => initial ?? null) // null = still loading
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** The list's one tab stop: the chosen row, else the first. */
+  const tabStop = Math.max(0, entries?.findIndex((e) => e.id === selectedId) ?? 0)
+  const rowEls = useRef<Array<HTMLLIElement | null>>([])
   const [restoring, setRestoring] = useState(false)
   const from: HistorySource = source ?? {
     list: () => window.api.localHistory.list(projectPath),
@@ -139,7 +151,7 @@ export function LocalHistoryDialog({
           <p className="empty">{t('localHistory.empty')}</p>
         ) : (
           <ul className="lh-list" role="listbox" aria-label={title ?? 'Local History'}>
-            {entries.map((entry) => {
+            {entries.map((entry, i) => {
               const name = baseName(entry.originalPath) + (entry.isDir ? '/' : '')
               const relPath = entry.originalPath.slice(projectPath.length).replace(/^[\\/]/, '')
               return (
@@ -148,9 +160,19 @@ export function LocalHistoryDialog({
                   className={`lh-row${selectedId === entry.id ? ' selected' : ''}`}
                   role="option"
                   aria-selected={selectedId === entry.id}
-                  tabIndex={0}
+                  tabIndex={i === tabStop ? 0 : -1}
+                  ref={(el) => {
+                    rowEls.current[i] = el
+                  }}
                   onClick={() => setSelectedId(entry.id)}
                   onKeyDown={(e) => {
+                    const to = rowKeyMoves(e.key, i, entries.length)
+                    if (to !== null) {
+                      e.preventDefault()
+                      setSelectedId(entries[to].id)
+                      rowEls.current[to]?.focus()
+                      return
+                    }
                     if (!rowKeyChooses(e.key)) return
                     e.preventDefault()
                     setSelectedId(entry.id)
