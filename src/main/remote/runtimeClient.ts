@@ -46,9 +46,10 @@ export interface RemoteRuntimeClient {
   projects(): Promise<Array<{ id: string; name: string | null; path: string | null }> | null>
   /** What this app last heard from the Runtime, by any call: offline null before the first answer or failure, and when
    *  one last answered (ISO). Settings and the runtime selector show it (Phase 6 review minor). */
-  status(): { offline: boolean | null; lastSeenAt: string | null }
-  /** Whether the Runtime answers now, and who it says it is. */
-  ping(): Promise<{ ok: true; hello: HelloFrame | null } | { ok: false; code: string; message: string }>
+  status(): { offline: boolean | null; lastSeenAt: string | null; offlineReason: string | null }
+  /** Whether the Runtime answers now, and who it says it is. `reason` is the link failure's case when it names one
+   *  (`gateway-closed`: SSH reached the server and nothing listens on its Gateway, R3 gap 2). */
+  ping(): Promise<{ ok: true; hello: HelloFrame | null } | { ok: false; code: string; message: string; reason?: string }>
   /** A reply to a call made on this client's link from outside it (the report read, remote governance design §5.4),
    *  noted as this client's own calls are, so status() and last seen agree with it (ruling R16-1). */
   noteReply(reply: unknown): void
@@ -70,7 +71,7 @@ const TIMELINES_KEPT = 16
 
 /** A link failure as a command's reply: the Runtime may or may not have run it, so it is a 409 then, and a 503 when
  *  the Runtime could not be asked at all. */
-const replyOf = (e: RemoteError, change: boolean): { status: number; body: { error: string; code: string } } => ({
+const replyOf = (e: RemoteError, change: boolean): { status: number; body: { error: string; code: string; reason?: string } } => ({
   // A change whose answer was lost may have run: 409. A read that timed out changed nothing (review M-3): 504.
   status:
     e.code === 'RUNTIME_OUTCOME_UNKNOWN'
@@ -82,7 +83,8 @@ const replyOf = (e: RemoteError, change: boolean): { status: number; body: { err
         : e.code === 'RUNTIME_PERMISSION_DENIED'
           ? 403
           : 503,
-  body: { error: e.message, code: e.code }
+  // The failure's case rides along (R3 gap 2): a screen that hears `gateway-closed` says the server's Astera is off
+  body: { error: e.message, code: e.code, ...(e.reason !== undefined && { reason: e.reason }) }
 })
 
 /** Commands a Runtime serves only when its hello names the capability (remote runtime design §3.2, Phase 10): the files
@@ -139,10 +141,13 @@ export function createRemoteRuntimeClient(a: {
   let lastSeen: number | null = null
   /** Whether the last call of any kind went unanswered; null before the first. */
   let lastOffline: boolean | null = null
+  /** Why the last call went unanswered, when the link said (R3 gap 2); null once one is answered. */
+  let lastReason: string | null = null
   /** Notes what a call heard: an answer of any status is the Runtime answering. */
   const heard = <R>(r: R): R => {
     const lost = r instanceof RemoteError
     lastOffline = lost
+    lastReason = r instanceof RemoteError ? (r.reason ?? null) : null
     if (!lost) {
       lastSeen = now()
       a.onHeard?.()
@@ -274,11 +279,11 @@ export function createRemoteRuntimeClient(a: {
       const list = (r.body as Array<{ id: string; name?: string; path?: string }>).map((p) => ({ id: p.id, name: p.name ?? null, path: p.path ?? null }))
       return [...list, { id: 'unregistered', name: null, path: null }]
     },
-    status: () => ({ offline: lastOffline, lastSeenAt: lastSeen === null ? null : new Date(lastSeen).toISOString() }),
+    status: () => ({ offline: lastOffline, lastSeenAt: lastSeen === null ? null : new Date(lastSeen).toISOString(), offlineReason: lastReason }),
     noteReply: (reply) => void heard(reply),
     ping: async () => {
       const r = heard(await a.link.call('projects-list', {}))
-      if (r instanceof RemoteError) return { ok: false, code: r.code, message: r.message }
+      if (r instanceof RemoteError) return { ok: false, code: r.code, message: r.message, ...(r.reason !== undefined && { reason: r.reason }) }
       return { ok: true, hello: a.link.hello() }
     },
     completion: async (runId, taskId) => {

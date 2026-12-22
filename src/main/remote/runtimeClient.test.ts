@@ -137,6 +137,20 @@ describe('createRemoteRuntimeClient (remote runtime design §2.7, §3.6)', () =>
     expect(await down.ping()).toEqual({ ok: false, code: 'RUNTIME_OFFLINE', message: 'down' })
   })
 
+  // R3 gap 2 (2026-12-22 design): SSH reached the server but nothing listens on its Gateway, the case the app calls "the
+  // server's Astera is off". The link already says it in `reason`; the client must not drop it.
+  it("keeps the reason a link failure gives: in ping, in status and in a command's answer", async () => {
+    let off = true
+    const f = fakeLink(() => (off ? new RemoteError('RUNTIME_OFFLINE', 'refused', { reason: 'gateway-closed' }) : { status: 200, body: [] }))
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.ping()).toEqual({ ok: false, code: 'RUNTIME_OFFLINE', message: 'refused', reason: 'gateway-closed' })
+    expect(c.status().offlineReason).toBe('gateway-closed')
+    expect(await c.command('jobs-create', { objective: 'o' })).toMatchObject({ status: 503, body: { code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' } })
+    off = false
+    await c.ping()
+    expect(c.status()).toMatchObject({ offline: false, offlineReason: null })
+  })
+
   it('command passes the reply through, carries a request id only for a change, and refreshes after one', async () => {
     const a = seeded()
     const f = fakeLink((cmd) =>
@@ -300,12 +314,12 @@ describe('createRemoteRuntimeClient (remote runtime design §2.7, §3.6)', () =>
     let up = true
     const f = fakeLink(() => (up ? { status: 200, body: [] } : new RemoteError('RUNTIME_OFFLINE', 'down')))
     const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, now: () => 5_000 })
-    expect(c.status()).toEqual({ offline: null, lastSeenAt: null })
+    expect(c.status()).toEqual({ offline: null, lastSeenAt: null, offlineReason: null })
     await c.projects()
-    expect(c.status()).toEqual({ offline: false, lastSeenAt: new Date(5_000).toISOString() })
+    expect(c.status()).toEqual({ offline: false, lastSeenAt: new Date(5_000).toISOString(), offlineReason: null })
     up = false
     await c.list('p1')
-    expect(c.status()).toEqual({ offline: true, lastSeenAt: new Date(5_000).toISOString() })
+    expect(c.status()).toEqual({ offline: true, lastSeenAt: new Date(5_000).toISOString(), offlineReason: null })
   })
 })
 

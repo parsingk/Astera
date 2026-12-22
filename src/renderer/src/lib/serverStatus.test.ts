@@ -6,7 +6,7 @@ import { serverStatusParts } from './serverStatus'
 describe('serverStatusParts', () => {
   it('down, the status says when the screen was last read', () => {
     const at = new Date(2026, 11, 21, 15, 7).getTime()
-    expect(serverStatusParts({ runtimeName: 'build-box', ssh: true, link: { down: true, lastReadAt: at }, permission: 'full-control', branch: 'main', now: new Date(at + 60_000) })).toEqual({
+    expect(serverStatusParts({ runtimeName: 'build-box', ssh: true, link: { down: true, lastReadAt: at, hostOff: false }, permission: 'full-control', branch: 'main', now: new Date(at + 60_000) })).toEqual({
       name: 'build-box',
       method: 'ssh',
       state: 'down',
@@ -14,9 +14,16 @@ describe('serverStatusParts', () => {
       permission: 'full-control',
       branch: 'main'
     })
-    expect(serverStatusParts({ runtimeName: 'b', ssh: false, link: { down: false, lastReadAt: at }, permission: 'read-only', branch: null, now: new Date(at) }).lastRead).toBeNull()
+    expect(serverStatusParts({ runtimeName: 'b', ssh: false, link: { down: false, lastReadAt: at, hostOff: false }, permission: 'read-only', branch: null, now: new Date(at) }).lastRead).toBeNull()
   })
   it('down with nothing read yet has no time to give', () => {
-    expect(serverStatusParts({ runtimeName: 'b', ssh: false, link: { down: true, lastReadAt: null }, permission: 'read-only', branch: null, now: new Date() })).toMatchObject({ state: 'down', lastRead: null, method: 'direct' })
+    expect(serverStatusParts({ runtimeName: 'b', ssh: false, link: { down: true, lastReadAt: null, hostOff: false }, permission: 'read-only', branch: null, now: new Date() })).toMatchObject({ state: 'down', lastRead: null, method: 'direct' })
+  })
+})
+
+// R3 gap 2: the status bar says the server's Astera is off rather than that it reconnects
+describe('serverStatusParts: the server Astera off', () => {
+  it('is its own state', () => {
+    expect(serverStatusParts({ runtimeName: 'b', ssh: true, link: { down: true, lastReadAt: null, hostOff: true }, permission: 'full-control', branch: null, now: new Date() }).state).toBe('host-off')
   })
 })

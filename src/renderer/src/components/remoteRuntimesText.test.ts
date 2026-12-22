@@ -3,6 +3,7 @@ import type { ComparisonRow } from '../../../core/controlPlane/compare'
 import type { ReportExtension } from '../../../core/controlPlane/report'
 import {
   addressLabel,
+  answerLine,
   clientSeenLine,
   controlFailureLine,
   expectFailureLine,
@@ -36,6 +37,10 @@ describe('Settings › Remote Runtimes text (remote runtime design Phase 6)', ()
       'settings.remote.paired.online {"version":"1.4.8","platform":"linux"}'
     )
     expect(pingLine({ ok: false, code: 'RUNTIME_OFFLINE', message: 'connect refused' }, t)).toBe('settings.remote.paired.offline {"code":"RUNTIME_OFFLINE"}')
+    // R3 gap 2: SSH reached the server and its Astera is off
+    expect(pingLine({ ok: false, code: 'RUNTIME_OFFLINE', message: 'refused', reason: 'gateway-closed' }, t)).toBe('settings.remote.paired.hostOff')
+    expect(pairedStateLine({ offline: true, offlineReason: 'gateway-closed' }, t)).toBe('settings.remote.paired.hostOff')
+    expect(answerLine({ answering: false, refusal: { code: 'RUNTIME_OFFLINE', message: 'm', reason: 'gateway-closed' } } as never, t)).toBe('settings.remote.paired.hostOff')
     // Ruling R17-1: the same plain words the detail gives, never "does not answer" for a computer that did answer
     expect(pingLine({ ok: false, code: 'RUNTIME_AUTH_FAILED', message: 'x' }, t)).toBe('settings.remote.link.authFailed')
     expect(pingLine({ ok: false, code: 'RUNTIME_IDENTITY_CHANGED', message: 'x' }, t)).toBe('settings.remote.link.identityChanged')

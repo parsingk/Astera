@@ -135,7 +135,7 @@ describe('server file flow', () => {
     await s.flow.checkActive(id)
     expect(s.buf(id)).toMatchObject({ content: 'typed', changedOnServer: true, revision: 'r1' })
     s.flush.mockImplementation(() => s.flow.setContent(id, 'typed more'))
-    s.links.rt = { down: true, lastReadAt: 1 }
+    s.links.rt = { down: true, lastReadAt: 1, hostOff: false }
     s.flow.onLinks()
     expect(s.buf(id)).toMatchObject({ content: 'typed more', lock: 'offline' })
     expect(s.flush).toHaveBeenCalledTimes(2)
@@ -396,10 +396,10 @@ describe('server file flow', () => {
 
   it('a tab opened offline waits and is read when its link answers', async () => {
     const s = setup()
-    s.links.rt = { down: true, lastReadAt: 1 }
+    s.links.rt = { down: true, lastReadAt: 1, hostOff: false }
     const id = await opened(s, fail(503, 'RUNTIME_OFFLINE', { offline: true }))
     expect(s.buf(id)).toMatchObject({ lock: 'waiting', error: null })
-    s.links.rt = { down: false, lastReadAt: 2 }
+    s.links.rt = { down: false, lastReadAt: 2, hostOff: false }
     s.src.reply('read', read({ content: 'back' }))
     s.flow.onLinks()
     await settle()

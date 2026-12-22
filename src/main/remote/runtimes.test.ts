@@ -115,6 +115,20 @@ describe('createRemoteRuntimes (remote runtime design §2.7, D1.1)', () => {
     const [listed] = await r.list()
     expect(listed.offline).toBe(false)
     expect(listed.lastSeenAt).not.toBeNull()
+    expect(listed.offlineReason).toBeNull()
+  })
+  // R3 gap 2: why the last call went unanswered, so the screens can say the server's Astera is off
+  it('list says why the last call went unanswered', async () => {
+    const r = createRemoteRuntimes({
+      profileDir: dir,
+      version: '1.4.8',
+      open: () => ({ hello: () => null, call: async () => new RemoteError('RUNTIME_OFFLINE', 'refused', { reason: 'gateway-closed' }), subscribe: () => () => {}, close: () => {} })
+    })
+    const c = await r.client('rt_a')
+    if ('code' in c) throw new Error(c.code)
+    await c.projects()
+    const [listed] = await r.list()
+    expect(listed).toMatchObject({ offline: true, offlineReason: 'gateway-closed' })
   })
   // Remote governance design §4.1, §4.4, §9.1: what the app reaches is saved, so the findings and the CLI see it too.
   it('an answered call saves lastSeenAt and the hello\'s facts', async () => {

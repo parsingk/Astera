@@ -4,6 +4,7 @@ import type { RemoteApi, RuntimeDetail } from '../../../core/types'
 import type { ComparisonRow, ComparisonState } from '../../../core/controlPlane/compare'
 import { localTime } from './findingsText'
 import { LINK_FAILURE_KEYS as LINK_KEYS } from '../../../core/remote/linkFailures'
+import { isHostOff } from '../lib/serverLinks'
 
 type T = (key: never, params?: Record<string, string | number>) => string
 type ThisMachine = Awaited<ReturnType<RemoteApi['thisMachine']>>
@@ -26,12 +27,15 @@ export function linkLine(code: string, t: T): string | null {
 /** What a ping found: who answered, a link failure in plain words, or the code it failed with. */
 export function pingLine(p: Ping, t: T): string {
   const tt = t as (k: string, p?: Record<string, string | number>) => string
+  // R3 gap 2: SSH reached the server and its Astera is off
+  if (!p.ok && isHostOff(p.code, p.reason)) return tt('settings.remote.paired.hostOff')
   if (!p.ok) return linkLine(p.code, t) ?? tt('settings.remote.paired.offline', { code: p.code })
   return tt('settings.remote.paired.online', { version: p.hello?.asteraVersion ?? '?', platform: p.hello?.platform ?? '?' })
 }
 
 /** A paired Runtime that did not answer the last time this app asked it, or null (review minor). */
-export function pairedStateLine(r: { offline: boolean | null }, t: T): string | null {
+export function pairedStateLine(r: { offline: boolean | null; offlineReason?: string | null }, t: T): string | null {
+  if (r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) return (t as (k: string) => string)('settings.remote.paired.hostOff')
   return r.offline === true ? (t as (k: string) => string)('settings.remote.paired.notAnswering') : null
 }
 
@@ -168,6 +172,7 @@ const notAnswering = (d: ReadState): boolean =>
 export function answerLine(d: ReadState, t: T): string | null {
   const tt = t as (k: string, p?: Record<string, string | number>) => string
   if (d.answering === true) return tt('settings.remote.detail.answers')
+  if (d.refusal && isHostOff(d.refusal.code, d.refusal.reason)) return tt('settings.remote.paired.hostOff')
   if (linkFailed(d)) return linkLine(d.refusal?.code ?? '', t)
   return notAnswering(d) ? tt('settings.remote.paired.offline', { code: d.refusal?.code ?? '' }) : null
 }

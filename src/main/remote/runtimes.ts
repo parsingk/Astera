@@ -228,6 +228,8 @@ export function createRemoteRuntimes(a: {
           lastSeenAt: later(c?.status().lastSeenAt ?? null, p.lastSeenAt),
           // Unknown until this app asked it something; then whether the last call was answered.
           offline: c ? c.status().offline : null,
+          // Why that call went unanswered, when the link said (R3 gap 2: `gateway-closed` is the server's Astera off)
+          offlineReason: c ? c.status().offlineReason : null,
           // What its last hello said, by any surface (remote governance design §4.1).
           ...(p.facts && {
             asteraVersion: p.facts.asteraVersion,

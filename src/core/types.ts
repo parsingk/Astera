@@ -997,6 +997,8 @@ export interface RemoteRuntimeInfo {
   lastSeenAt: string | null
   /** null until this app has asked it anything since it started. */
   offline: boolean | null
+  /** Why the last call went unanswered, when the link said: `gateway-closed` is the server's Astera off (R3 gap 2). */
+  offlineReason?: string | null
   /** From its last hello, by any surface (remote governance design §4.1); absent before the first. */
   asteraVersion?: string
   platform?: string
@@ -2878,7 +2880,7 @@ export interface RemoteApi {
   add(req: RemoteAddRequest): Promise<RemoteAddAnswer>
   /** Forgets a Runtime on this computer; it does not revoke the pairing there. */
   remove(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
-  ping(runtimeId: string): Promise<{ ok: true; hello: { runtimeId: string; displayName: string; asteraVersion: string; platform: string; bootId: string } | null } | { ok: false; code: string; message: string }>
+  ping(runtimeId: string): Promise<{ ok: true; hello: { runtimeId: string; displayName: string; asteraVersion: string; platform: string; bootId: string } | null } | { ok: false; code: string; message: string; reason?: string }>
   /** The Runtime's projects, then `{ id: 'unregistered' }` for Jobs in folders that are no project. null when the
    *  Runtime cannot be asked now (never an empty list for an unreachable one). */
   projects(runtimeId: string): Promise<Array<{ id: string; name: string | null; path: string | null }> | null>

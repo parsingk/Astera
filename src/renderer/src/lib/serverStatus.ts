@@ -5,7 +5,8 @@ import type { ServerLink } from './serverLinks'
 export type ServerStatusParts = {
   name: string
   method: 'ssh' | 'direct'
-  state: 'up' | 'down'
+  /** `host-off`: down because the server's Astera is off (R3 gap 2) */
+  state: 'up' | 'down' | 'host-off'
   lastRead: string | null
   permission: 'read-only' | 'full-control'
   branch: string | null
@@ -25,7 +26,7 @@ export function serverStatusParts(o: {
   return {
     name: o.runtimeName,
     method: o.ssh ? 'ssh' : 'direct',
-    state: o.link.down ? 'down' : 'up',
+    state: o.link.down ? (o.link.hostOff ? 'host-off' : 'down') : 'up',
     lastRead: at ? `${two(at.getHours())}:${two(at.getMinutes())}` : null,
     permission: o.permission,
     branch: o.branch

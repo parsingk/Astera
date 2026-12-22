@@ -110,7 +110,7 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { noteServerList, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { canTurnOnServer, noteServerList, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverStatusParts } from './lib/serverStatus'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
@@ -8196,7 +8196,13 @@ export default function App(): React.JSX.Element {
         )}
         <main className="content">
           {workspaceServerDown && workspaceServerRoot !== null && (
-            <ServerLinkBanner name={workspaceServerRoot.runtimeName} onReconnect={() => void pingServer(workspaceServerRoot.runtimeId)} />
+            <ServerLinkBanner
+              name={workspaceServerRoot.runtimeName}
+              onReconnect={() => void pingServer(workspaceServerRoot.runtimeId)}
+              // R3 gap 2: the server's Astera is off; turned on only by a pairing with full control over SSH
+              hostOff={workspaceServerLink.hostOff}
+              canTurnOn={canTurnOnServer(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId))}
+            />
           )}
           {/* The container everything shares. Always mounted — .session-view must live inside it so
               opening or closing the explorer does not remount it (same rule as PaneGrid's slots).
@@ -8579,12 +8585,12 @@ export default function App(): React.JSX.Element {
             return (
               <>
                 <span className="status-item server-status" title={workspaceServerRoot.path}>
-                  <span className={`server-dot is-${parts.state}`} aria-hidden="true" />
+                  <span className={`server-dot is-${parts.state === 'host-off' ? 'down' : parts.state}`} aria-hidden="true" />
                   {parts.name}
                 </span>
                 <span className="status-item">{t(parts.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
                 <span className="status-item">
-                  {parts.state === 'up' ? t('workspace.server.status.up') : t('workspace.server.status.down')}
+                  {t(parts.state === 'up' ? 'workspace.server.status.up' : parts.state === 'host-off' ? 'workspace.server.status.hostOff' : 'workspace.server.status.down')}
                   {parts.lastRead !== null && ` · ${t('workspace.server.status.lastRead', { time: parts.lastRead })}`}
                 </span>
                 <span className="status-item">{t(parts.permission === 'read-only' ? 'settings.remote.connect.readOnly' : 'settings.remote.connect.fullControl')}</span>

@@ -15,5 +15,23 @@ describe('ServerLinkBanner', () => {
     expect(html).toContain('workspace.server.link.lost{&quot;name&quot;:&quot;build-box&quot;}')
     expect(html).toContain('workspace.server.link.stale')
     expect(html).toMatch(/<button[^>]*>workspace\.server\.link\.reconnect<\/button>/)
+    expect(html).not.toContain('turnOn')
+  })
+  // R3 gap 2: the server's Astera is off; a person with full control over SSH can turn it on, anyone else is told how
+  it('says the server Astera is off and offers to turn it on', () => {
+    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, hostOff: true, canTurnOn: true, onTurnOn: () => {} }))
+    expect(html).toContain('workspace.server.link.hostOff{&quot;name&quot;:&quot;build-box&quot;}')
+    expect(html).not.toContain('workspace.server.link.lost')
+    expect(html).toMatch(/<button[^>]*>workspace\.server\.link\.turnOn<\/button>/)
+    expect(html).not.toContain('workspace.server.link.hostOffHelp')
+  })
+  it('while it turns on, says so and cannot be pressed again', () => {
+    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'b', onReconnect: () => {}, hostOff: true, canTurnOn: true, turningOn: true, onTurnOn: () => {} }))
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>workspace\.server\.link\.turningOn<\/button>/)
+  })
+  it('without the right to turn it on, says what to run there', () => {
+    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'b', onReconnect: () => {}, hostOff: true, canTurnOn: false }))
+    expect(html).toContain('workspace.server.link.hostOffHelp')
+    expect(html).not.toContain('workspace.server.link.turnOn')
   })
 })
