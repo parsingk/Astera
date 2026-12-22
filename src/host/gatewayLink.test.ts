@@ -449,6 +449,42 @@ describe('attachGatewayLink pty subscriptions (Phase 8)', () => {
     expect(of(s.frames, 'sub-error').map((f) => [f.sub, f.code]).sort()).toEqual([['s1', 'RUNTIME_NOT_FOUND'], ['s2', 'RUNTIME_AUTH_FAILED']])
   })
 
+  // Server terminal design 1.1: a shell a paired computer opened is streamed to that computer, when it is a person with
+  // full control, and to nobody else: another computer, the same one at read-only or as an agent, all get "no pty".
+  describe('a server shell', () => {
+    const shellRig = async (o: { permission?: 'read-only' | 'full-control'; surface?: 'desktop' | 'mcp'; owner?: 'self' | 'other' } = {}) => {
+      const p = ptyRig()
+      const s = await setup({ ptys: p.registry })
+      const c = await s.pairClient(o.permission ?? 'full-control')
+      const owner = o.owner === 'other' ? 'someone-else' : c.clientId
+      p.registry.open({ id: 'sh-pty', file: 'bash', args: ['-l'], opts: { cwd: '/srv/repo', cols: 40, rows: 5, env: {} }, meta: { kind: 'shell', id: 'sh_1', restore: { owner, projectId: 'p1', title: 'repo' } } })
+      s.send({ t: 'auth', conn: 'c1', tokenHash: sha256Base64url(c.token), client: { surface: o.surface ?? 'desktop' } })
+      await s.settle()
+      s.frames.length = 0
+      s.send({ t: 'subscribe', conn: 'c1', sub: 's1', pty: 'sh-pty' })
+      return s
+    }
+    it('a pairing subscribes to its own shell', async () => {
+      const s = await shellRig()
+      await eventually(() => expect(of(s.frames, 'subscribed')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')).toEqual([])
+    })
+    it("another pairing's shell, a read-only or agent pairing, and a local shell tab are no pty", async () => {
+      for (const o of [{ owner: 'other' as const }, { permission: 'read-only' as const }, { surface: 'mcp' as const }]) {
+        const s = await shellRig(o)
+        await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+        expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+        expect(of(s.frames, 'subscribed')).toEqual([])
+      }
+      // The person's own shell tab on this machine stays out of reach, for a full-control person too
+      const s = await shellRig()
+      s.frames.length = 0
+      s.send({ t: 'subscribe', conn: 'c1', sub: 's2', pty: 'shell' })
+      await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+    })
+  })
+
   it('the 65th subscription on one connection is RUNTIME_BUSY', async () => {
     const s = await ready()
     for (let i = 0; i < SUBS_PER_CONN + 1; i++) s.send({ t: 'subscribe', conn: 'c1', sub: `s${i}`, pty: 'p1' })

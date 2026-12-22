@@ -15,6 +15,7 @@ import { createLineReader } from './framing'
 import type { ControllerRegistry } from './controllers'
 import type { OrchCall } from '../core/host/orchProtocol'
 import { createLaneWriter } from '../core/remote/lanes'
+import { shellOwnerOf } from '../core/remote/serverShells'
 import { FRAME_CAP, parseLinkFrame, type GatewayLinkFrame, type HelloFrame, type HostLinkFrame } from '../core/remote/frames'
 import { CHUNK_THRESHOLD, REASSEMBLED_CAP, chunksOf } from '../core/remote/chunks'
 import type { PtyRegistry } from './registry'
@@ -252,11 +253,17 @@ export function attachGatewayLink(o: {
         return o.controllers.unbind(o.linkGen, f.conn)
       case 'subscribe': {
         const refuse = (code: string, message: string): void => send({ t: 'sub-error', conn: f.conn, sub: f.sub, code, message })
-        if (!o.controllers.principalFor(o.linkGen, f.conn)) return refuse('RUNTIME_AUTH_FAILED', 'this connection is not authenticated')
+        const principal = o.controllers.principalFor(o.linkGen, f.conn)
+        if (!principal) return refuse('RUNTIME_AUTH_FAILED', 'this connection is not authenticated')
         if (!o.ptys) return refuse('RUNTIME_CAPABILITY_MISSING', 'this Runtime does not stream pty output')
         // Sessions only (security audit SEC-7, §4.8): the person's own shell tabs, Run consoles and checks are not a
-        // controller's to read, and are answered as a pty that does not exist.
-        if (o.ptys.metaOf(f.pty)?.kind !== 'session') return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
+        // controller's to read, and are answered as a pty that does not exist. And a server shell (server terminal design
+        // 1.1), to the computer that opened it alone, while it is a person there with full control: to any other, the
+        // same computer at read-only or as an agent included, it does not exist either.
+        const meta = o.ptys.metaOf(f.pty)
+        const shellOfCaller =
+          meta?.kind === 'shell' && shellOwnerOf(meta) === principal.clientId && principal.kind === 'person' && principal.permission === 'full-control'
+        if (meta?.kind !== 'session' && !shellOfCaller) return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
         const key = keyOf(f.conn, f.sub)
         // The same id again replaces the old subscription (a resubscribe after a gap).
         if (subs.has(key)) dropSub(key)
