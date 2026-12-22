@@ -89,6 +89,7 @@ import { recordingGhRunner, recordingGitRunner, workOfSession, type UseCaller, t
 import { defaultPrGit } from '../core/github/prCreate'
 import { parseJournalOps } from '../core/continuity/journalOps'
 import { createFilesPort } from '../core/files/filesPort'
+import { createServerGit } from './serverGit'
 import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
 
@@ -964,6 +965,9 @@ export function createHostOrch(a: {
     return fileHistory
   }
   const filesPort = createFilesPort(createFileIndex(), { history: fileHistoryOf })
+  // Server Git writes (design Part 2): a project's Git for a paired computer's Git view; a discard keeps its copy in the
+  // same deleted-items store `files history` lists
+  const serverGitPort = createServerGit({ history: fileHistoryOf })
   const depsFor = (marks: CallMarks, actor: JournalActor, use?: { caller: UseCaller; background: boolean }, controllerKind?: ControllerKind): OrchServerDeps => {
     // Who answered a Gate or forced a completion in this commit, as a group (run report design §4.4).
     const group = actorGroupOf(actor, controllerKind)
@@ -1042,6 +1046,7 @@ export function createHostOrch(a: {
       reviewerSettings: () => readReviewerSettings(path.join(a.profileDir, 'app-settings.json')),
       ...(a.changes ? { changes: a.changes } : {}),
       files: filesPort,
+      serverGit: serverGitPort,
       // An external agent's turn log is a file this Host's driver writes in its own profile (exec/externalWork.ts), so
       // `tasks-output` reads it here, with no app. A log that is not there is null; any other failure throws.
       readExternalLog: async ({ taskId, dispatchId }) => {

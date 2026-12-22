@@ -789,6 +789,75 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'length', value: '<bytes>', required: true, about: 'how much to read, at most 4194304' }
     ]
   },
+  // Server Git writes (server terminal and Git writes design, Part 2): a project's Git on a paired server, for the app's Git
+  // view, sent with --runtime. The reads for whoever may read the project's files; the writes for a person at that computer
+  // with full control
+  'git-status': {
+    summary: 'a project\'s Git status on a paired server (machine-facing)',
+    detail:
+      'The branch, its upstream with ahead and behind, the changes of the project\'s folder with paths relative to it, the operation stopped part way, the remote names, and for a project below its repository\'s top how many staged and conflicted files lie outside its folder. Outside a repository it is 6 (`NOT_A_REPOSITORY`).',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-diff': {
+    summary: 'one changed file\'s staged or unstaged diff on a paired server (machine-facing)',
+    detail: 'The index against HEAD (`staged`) or the file against the index (`working`). An agent does not read a credential file\'s diff (5, `CREDENTIAL_FILE`).',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },
+      { name: 'side', value: '<staged|working>', required: true, about: 'which change' }
+    ]
+  },
+  'git-amend-info': {
+    summary: 'the last commit\'s message and whether it was pushed, on a paired server (machine-facing)',
+    detail: 'What an amend starts from; `info` is null before the first commit.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-stage': {
+    summary: 'stage files of a project on a paired server (machine-facing)',
+    detail: 'For a person at a paired computer with full control; anyone else is 5 (`RUNTIME_PERMISSION_DENIED`). `all` is the project folder\'s changes, never a file outside it.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }, { name: 'paths', value: '<json|all>', required: true, about: 'a JSON array of 1 to 5000 paths relative to the project, written with /, or all: the project folder\'s changes' }]
+  },
+  'git-unstage': {
+    summary: 'unstage files of a project on a paired server (machine-facing)',
+    detail: 'For a person at a paired computer with full control; anyone else is 5 (`RUNTIME_PERMISSION_DENIED`). `all` is the project folder\'s staged files.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }, { name: 'paths', value: '<json|all>', required: true, about: 'a JSON array of 1 to 5000 paths relative to the project, written with /, or all: the project folder\'s changes' }]
+  },
+  'git-discard': {
+    summary: 'discard the changes of files on a paired server, keeping a copy (machine-facing)',
+    detail:
+      'Each change is copied into the project\'s deleted items first (`files history`, `files restore`), and nothing goes when a copy cannot be kept: a file too large to copy refuses the whole discard (`TOO_LARGE`, with its `path`). For a person at a paired computer with full control.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'paths', value: '<json>', required: true, about: 'a JSON array of 1 to 5000 paths relative to the project, written with /' }
+    ]
+  },
+  'git-commit': {
+    summary: 'commit what is staged in a project on a paired server (machine-facing)',
+    detail:
+      'With `--amend` it rewrites the last commit. Refused while files outside the project\'s folder are staged (6, `STAGED_OUTSIDE_FOLDER`) and during a rebase, cherry-pick or revert (6, `OPERATION_IN_PROGRESS`); during a merge it concludes the merge. For a person at a paired computer with full control.',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'message', value: '<text>', required: true, about: 'the commit message, at most 65536 characters' },
+      { name: 'amend', about: 'rewrite the last commit instead of adding one' }
+    ]
+  },
+  'git-fetch': {
+    summary: 'fetch every remote of a project\'s repository on a paired server (machine-facing)',
+    detail: 'With the server\'s own Git credentials, never this computer\'s; git is never given a prompt. For a person at a paired computer with full control.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-pull': {
+    summary: 'pull the current branch\'s upstream on a paired server (machine-facing)',
+    detail:
+      'Merged or rebased as the repository\'s pull setting says. Refused in a project below its repository\'s top (6, `PULL_OUTSIDE_FOLDER`), with no branch (6, `DETACHED_HEAD`) and with no upstream (6, `NO_UPSTREAM`). For a person at a paired computer with full control.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
+  'git-push': {
+    summary: 'push the current branch on a paired server (machine-facing)',
+    detail:
+      'To its upstream; with none and exactly one remote, to that remote, which becomes its upstream. Never forced, no tags. With no branch it is 6 (`DETACHED_HEAD`), with no upstream among several remotes 6 (`NO_UPSTREAM`). For a person at a paired computer with full control.',
+    flags: [{ name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' }]
+  },
   // Server terminal design 1.1: a shell on a paired server, for a person at that computer with full control. The app's
   // bottom panel sends these with --runtime; they are refused on this machine's own Host.
   'terminals-open': {

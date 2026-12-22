@@ -80,6 +80,8 @@ import { findProject, findProjectByKey, findProjectByPath, findProjectContaining
 import type { Refused } from '../files/remoteFiles'
 import type { FilesPort } from '../files/filesPort'
 import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
+import type { GitWriteReply } from '../git/panelTypes'
+import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
@@ -1058,6 +1060,10 @@ export interface OrchServerDeps {
   /** The Host's server shells (server terminal design 1.1, host/serverShells.ts): a shell a person at a paired computer
    *  opens in a registered project. Absent (the app, a Host built without them), every `terminals-*` answers 501. */
   serverShells?: ServerShellsPort
+  /** The Host's server Git (server terminal and Git writes design, Part 2, host/serverGit.ts): a project's Git read by a
+   *  pairing and written by a person at a paired computer with full control. Absent (the app, a Host built without it),
+   *  every `git-*` answers 501. */
+  serverGit?: ServerGitPort
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
   auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
@@ -2479,6 +2485,125 @@ function fileWriterOf(caller: RuleCaller): string {
  *  itself is closed whole (final review M6). */
 const changedCredential = (root: string, f: ChangedFile): boolean =>
   isCredentialFile(nodePath.join(root, f.path)) || (f.oldPath !== undefined && isCredentialFile(nodePath.join(root, f.oldPath)))
+
+/** At most this many paths in one `git-*` write, as the local Git panel takes (src/main/git/ipc.ts PATHS_MAX). */
+const GIT_PATHS_MAX = 5000
+/** At most this many characters of a commit message (src/main/git/ipc.ts MESSAGE_MAX). */
+const GIT_MESSAGE_MAX = 64 * 1024
+const GIT_WRITES: ReadonlySet<string> = new Set(SERVER_GIT_WRITES)
+const GIT_REFUSED: Record<ServerGitRefusal['refused'], { status: number; code: string; error: string }> = {
+  'too-large': { status: 413, code: 'TOO_LARGE', error: 'a file is too large to keep a copy of, so nothing was discarded: discard it in a terminal on the server' },
+  'staged-outside': { status: 409, code: 'STAGED_OUTSIDE_FOLDER', error: 'files outside this project\'s folder are staged and a commit would take them: commit in a terminal on the server' },
+  operation: { status: 409, code: 'OPERATION_IN_PROGRESS', error: 'a rebase, cherry-pick or revert is stopped part way: continue it in a terminal on the server' },
+  'pull-subfolder': { status: 409, code: 'PULL_OUTSIDE_FOLDER', error: 'a pull would change files outside this project\'s folder: pull in a terminal on the server' },
+  'no-upstream': { status: 409, code: 'NO_UPSTREAM', error: 'the branch has no upstream to take: set one in a terminal on the server' },
+  detached: { status: 409, code: 'DETACHED_HEAD', error: 'HEAD is on no branch: use a terminal on the server' },
+}
+
+/**
+ * **The `git` commands** (server terminal and Git writes design, Part 2): a project's Git on this machine for the app's
+ * Git view on a paired computer. The reads (`git-status`, `git-diff`, `git-amend-info`) go to whoever `files-changes`
+ * answers, credential files left out for an agent. A write goes only to a person at a paired computer with full control,
+ * as a server terminal does: not an agent, an MCP client or a controller that did not say it is a person, not a
+ * read-only pairing, and not this machine's app or CLI, whose Git panel writes locally. A sandboxed session gets none.
+ * Paths are checked as the file commands check them; the port keeps every write inside the project's folder. A write
+ * that ran leaves one log line naming who and the project, never a message or a path.
+ */
+async function gitCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: ServerGitCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
+  if (await sandboxedCaller(deps, caller)) return denied('a sandboxed session gets no git command: its sandbox decides what it reaches')
+  const writes = GIT_WRITES.has(cmd)
+  if (writes) {
+    const principal = caller.role === 'controller' ? caller.principal : undefined
+    if (!principal || agentCaller(caller) || principal.permission !== 'full-control')
+      return coded(403, 'a Git write on a server is for a person at a paired computer with full control', 'RUNTIME_PERMISSION_DENIED')
+  }
+  const port = deps.serverGit
+  if (!port) return coded(501, 'this Host offers no server Git', 'NOT_OFFERED')
+  const key = str(args.root)
+  if (!key) return bad('--root is required: a project id, or a name only one project has')
+  const found = findProjectByKey(s, key)
+  if ('error' in found)
+    return found.error === 'AMBIGUOUS_ROOT'
+      ? { status: 400, body: { error: `more than one project is called ${key}: name one by its id`, code: 'AMBIGUOUS_ROOT', ids: found.ids } }
+      : coded(404, `no project has the id or name ${key}`, 'ROOT_NOT_FOUND')
+  const project = found.project
+  const credentials = !agentCaller(caller)
+  const who = fileWriterOf(caller)
+  const credentialPath = (rel: string): boolean => isCredentialFile(nodePath.join(project.path, rel))
+  const pathsOf = (allowAll: boolean): { paths: string[] | 'all' } | Reply => {
+    const v = args.paths
+    if (allowAll && v === 'all') return { paths: 'all' }
+    if (!Array.isArray(v) || v.length === 0 || v.length > GIT_PATHS_MAX || !v.every((p): p is string => typeof p === 'string'))
+      return bad(`--paths is a JSON array of 1 to ${GIT_PATHS_MAX} paths relative to the project${allowAll ? ', or all' : ''}`)
+    for (const p of v) {
+      const r = relPathRefusal(p, { allowEmpty: false })
+      if (r) return coded(r.status, r.message, 'PATH_REFUSED')
+    }
+    return { paths: v }
+  }
+  const noGit = (r: ServerNoGit): Reply =>
+    r.reason === 'not-a-repository'
+      ? coded(409, `project ${project.id} is not in a git repository`, 'NOT_A_REPOSITORY')
+      : coded(409, `git could not answer for project ${project.id}`, 'GIT_FAILED')
+  /** A write's answer: a refusal or no repository by its code, else git's reply as it came, logged. */
+  const wrote = (r: GitWriteReply | ServerNoGit | ServerGitRefusal): Reply => {
+    if ('git' in r) return noGit(r)
+    if ('refused' in r) {
+      const x = GIT_REFUSED[r.refused]
+      return { status: x.status, body: { error: x.error, code: x.code, ...('path' in r ? { path: r.path } : {}) } }
+    }
+    deps.log?.(`${cmd} ${who} ${project.id}`)
+    return okBody(r)
+  }
+  if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+  switch (cmd) {
+    case 'git-status': {
+      const r = await port.status(project.path)
+      if ('git' in r) return noGit(r)
+      if (credentials) return okBody(r)
+      const entries = r.status.entries.filter((e) => !credentialPath(e.path) && (e.oldPath === undefined || !credentialPath(e.oldPath)))
+      return okBody({ status: { ...r.status, entries, total: r.status.total - (r.status.entries.length - entries.length) } })
+    }
+    case 'git-diff': {
+      const rel = typeof args.path === 'string' ? args.path : ''
+      const lex = relPathRefusal(rel, { allowEmpty: false })
+      if (lex) return coded(lex.status, lex.message, 'PATH_REFUSED')
+      const side = args.side
+      if (side !== 'staged' && side !== 'working') return bad('--side is staged or working')
+      if (!credentials && credentialPath(rel)) return coded(403, `${JSON.stringify(rel)} is a credential file: an agent does not read its diff`, 'CREDENTIAL_FILE')
+      const r = await port.diff(project.path, rel, side, { credentials })
+      return 'git' in r ? noGit(r) : okBody(r)
+    }
+    case 'git-amend-info': {
+      const r = await port.amendInfo(project.path)
+      return 'git' in r ? noGit(r) : okBody(r)
+    }
+    case 'git-stage':
+    case 'git-unstage': {
+      const p = pathsOf(true)
+      if ('status' in p) return p
+      return wrote(await (cmd === 'git-stage' ? port.stage(project.path, p.paths) : port.unstage(project.path, p.paths)))
+    }
+    case 'git-discard': {
+      const p = pathsOf(false)
+      if ('status' in p) return p
+      return wrote(await port.discard(project.path, p.paths as string[]))
+    }
+    case 'git-commit': {
+      const message = typeof args.message === 'string' ? args.message : ''
+      if (message.trim() === '') return bad('--message is required: the commit message')
+      if (message.length > GIT_MESSAGE_MAX) return bad(`--message takes at most ${GIT_MESSAGE_MAX} characters`)
+      if (args.amend !== undefined && typeof args.amend !== 'boolean') return bad('--amend takes no value')
+      return wrote(await port.commit(project.path, { message, amend: args.amend === true }))
+    }
+    case 'git-fetch':
+      return wrote(await port.fetch(project.path))
+    case 'git-pull':
+      return wrote(await port.pull(project.path))
+    case 'git-push':
+      return wrote(await port.push(project.path))
+  }
+}
 
 /**
  * **The `files` commands** (remote files design): a registered project's files listed, read, written on the revision the
@@ -4394,6 +4519,17 @@ export async function handleCommand(
     case 'terminals-resize':
     case 'terminals-close':
       return terminalsCommand(deps, caller, routed, args, s)
+    case 'git-status':
+    case 'git-diff':
+    case 'git-amend-info':
+    case 'git-stage':
+    case 'git-unstage':
+    case 'git-discard':
+    case 'git-commit':
+    case 'git-fetch':
+    case 'git-pull':
+    case 'git-push':
+      return gitCommand(deps, caller, routed, args, s)
     // **회차를 낸다, 계획이 아니라.** `--job` 은 한 계획의 회차만 추린다. 번호순으로 내보내는
     // 것은 배열에 들어간 순서가 곧 시간순이 아니기 때문이다 — 예약은 발화마다 뒤에 붙지만
     // 사람이 앞 회차를 지우면 그 자리가 메워지지 않는다.

@@ -47,6 +47,10 @@ export const CONTROLLER_READ_COMMANDS = [
   'files-history',
   'files-watch',
   'files-chunk',
+  // Server Git writes (design Part 2): a project's Git status, one file's diff, and the last commit for an amend
+  'git-status',
+  'git-diff',
+  'git-amend-info',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -121,7 +125,16 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'terminals-list',
   'terminals-input',
   'terminals-resize',
-  'terminals-close'
+  'terminals-close',
+  // Server Git writes (design Part 2): stage, unstage, discard (keeping a copy), commit, fetch, pull and push in a
+  // project. Who may write at all (a person) is the command's to say
+  'git-stage',
+  'git-unstage',
+  'git-discard',
+  'git-commit',
+  'git-fetch',
+  'git-pull',
+  'git-push'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

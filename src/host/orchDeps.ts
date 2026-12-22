@@ -477,6 +477,7 @@ const NOT_FORWARDED = [
   'acpSessions',
   'agentTerminals',
   'serverShells',
+  'serverGit',
   'agentInput',
   'mcpAccess'
 ] as const
@@ -676,6 +677,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // an input types into one and a close ends one, each marked once it acted (the wrapper in hostOrchDeps); the list and
   // a resize leave nothing a retry would repeat.
   serverShells: true,
+  // NOT_FORWARDED as well (server Git writes, design Part 2): this Host's project Git, never the app's. A write that ran
+  // is marked (the wrapper in hostOrchDeps); a refusal acted on nothing and the reads leave nothing.
+  serverGit: true,
   // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
   // into a session, marked once it went (the wrapper in hostOrchDeps).
   agentInput: true,
@@ -852,6 +856,8 @@ export function hostOrchDeps(a: {
   agentTerminals?: OrchServerDeps['agentTerminals']
   /** This Host's server shells (server terminal design 1.1, host/serverShells.ts). Absent: every `terminals-*` answers 501. */
   serverShells?: OrchServerDeps['serverShells']
+  /** This Host's server Git (server Git writes, design Part 2, host/serverGit.ts). Absent: every `git-*` answers 501. */
+  serverGit?: OrchServerDeps['serverGit']
   /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
   agentInput?: OrchServerDeps['agentInput']
   /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
@@ -1122,6 +1128,32 @@ export function hostOrchDeps(a: {
     },
     endAllOf: (owner) => a.serverShells!.endAllOf(owner)
   }
+  /** The server Git with each write marked once git ran (request receipts design §3): a keyed retry replays its answer
+   *  instead of writing again. A refusal and no repository acted on nothing. */
+  const serverGit: OrchServerDeps['serverGit'] =
+    a.serverGit &&
+    (() => {
+      const g = a.serverGit!
+      const marked =
+        <A extends unknown[], R>(f: (...args: A) => Promise<R>) =>
+        async (...args: A): Promise<R> => {
+          const r = await f(...args)
+          if (typeof r === 'object' && r !== null && 'ok' in r) a.onEffect?.()
+          return r
+        }
+      return {
+        status: (root) => g.status(root),
+        diff: (root, rel, side, o) => g.diff(root, rel, side, o),
+        amendInfo: (root) => g.amendInfo(root),
+        stage: marked(g.stage),
+        unstage: marked(g.unstage),
+        discard: marked(g.discard),
+        commit: marked(g.commit),
+        fetch: marked(g.fetch),
+        pull: marked(g.pull),
+        push: marked(g.push)
+      }
+    })()
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
 
@@ -1654,6 +1686,7 @@ export function hostOrchDeps(a: {
     ...(acpSessions ? { acpSessions } : {}),
     ...(agentTerminals ? { agentTerminals } : {}),
     ...(serverShells ? { serverShells } : {}),
+    ...(serverGit ? { serverGit } : {}),
     ...(a.agentInput
       ? {
           agentInput: {

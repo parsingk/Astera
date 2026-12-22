@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { controllerKind, controllerRefusal, CONTROLLER_READ_COMMANDS, CONTROLLER_CONTROL_COMMANDS, UNSAID_CLI_NOTE } from './controllerGate'
 import { SERVER_SHELL_COMMANDS } from '../remote/serverShells'
+import { SERVER_GIT_READS, SERVER_GIT_WRITES } from '../remote/serverGit'
 import type { ControllerKind } from './orchProtocol'
 import type { ClientInfo } from '../remote/frames'
 import { EXTENSION_COMMANDS } from '../../host/extensions/commands'
@@ -37,6 +38,19 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
   // does not learn what shells there are); who may use one at all is the command's to say
   it('the server terminal commands need full control', () => {
     for (const cmd of SERVER_SHELL_COMMANDS) {
+      expect(CONTROLLER_CONTROL_COMMANDS).toContain(cmd)
+      expect(CONTROLLER_READ_COMMANDS).not.toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+    }
+  })
+  // Server Git writes (design Part 2): a pairing that reads the project's files reads its Git; a write needs full
+  // control, and who may write at all is the command's to say
+  it('the server Git reads need a pairing and the writes full control', () => {
+    for (const cmd of SERVER_GIT_READS) {
+      expect(CONTROLLER_READ_COMMANDS).toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))).toBeNull()
+    }
+    for (const cmd of SERVER_GIT_WRITES) {
       expect(CONTROLLER_CONTROL_COMMANDS).toContain(cmd)
       expect(CONTROLLER_READ_COMMANDS).not.toContain(cmd)
       expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })

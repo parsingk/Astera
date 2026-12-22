@@ -88,6 +88,7 @@ import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { createServerShells } from './serverShells'
 import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverShells'
+import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { createAgentInput } from './agentInput'
 import { createAgentLimitResume } from './agentLimitResume'
@@ -1177,7 +1178,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, REPORT_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,

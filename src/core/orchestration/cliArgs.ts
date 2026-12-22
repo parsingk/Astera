@@ -141,6 +141,8 @@ export const NOUNS = {
   files: ['list', 'read', 'write', 'search', 'find', 'changes', 'diff', 'image', 'mkdir', 'rename', 'rm', 'history', 'restore', 'watch', 'chunk'],
   // Server terminal design 1.1: a shell on a paired server, for a person at that computer with full control (--runtime)
   terminals: ['open', 'list', 'input', 'resize', 'close'],
+  // Server Git writes (design Part 2): a project's Git on a paired server, the writes for a person with full control
+  git: ['status', 'diff', 'amend-info', 'stage', 'unstage', 'discard', 'commit', 'fetch', 'pull', 'push'],
   // `jobs create` 와 `tasks add` 는 phase C 다 — 앞의 것은 run-create 를 `--auto` 로, 뒤의 것은
   // task-create 를 부른다(command.ts). 코디네이터가 쓰는 두 이름은 그대로 남는다.
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.
@@ -429,8 +431,9 @@ export function parseArgs(all: string[]): ParsedArgs | { error: string } {
       args[key] = Number(next)
       continue
     }
-    // gate-create's --options is a JSON array, ask's --options is CSV — the bracket tells them apart
-    if (JSON_ARRAY.has(key) || (key === 'options' && next.trimStart().startsWith('['))) {
+    // gate-create's --options is a JSON array, ask's --options is CSV — the bracket tells them apart. git's --paths is a
+    // JSON array, or the word all
+    if (JSON_ARRAY.has(key) || ((key === 'options' || key === 'paths') && next.trimStart().startsWith('['))) {
       try {
         const parsed: unknown = JSON.parse(next)
         if (!Array.isArray(parsed)) throw new Error('not an array')

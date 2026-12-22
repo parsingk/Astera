@@ -1021,6 +1021,16 @@ astera files   history --root <projectId|name>
 astera files   restore --root <projectId|name> --id <id>
 astera files   watch   --root <projectId|name> --watch <id> [--dirs <json>] [--files <json>] [--wait <ms>]
 astera files   chunk   --root <projectId|name> --path <path> --offset <bytes> --length <bytes>
+astera git     status     --root <projectId|name>
+astera git     diff       --root <projectId|name> --path <path> --side <staged|working>
+astera git     amend-info --root <projectId|name>
+astera git     stage      --root <projectId|name> --paths <json|all>
+astera git     unstage    --root <projectId|name> --paths <json|all>
+astera git     discard    --root <projectId|name> --paths <json>
+astera git     commit     --root <projectId|name> --message <text> [--amend]
+astera git     fetch      --root <projectId|name>
+astera git     pull       --root <projectId|name>
+astera git     push       --root <projectId|name>
 astera terminals open   --root <projectId|name> --cols <n> --rows <n>
 astera terminals list
 astera terminals input  --id <shellId> --data <text>
@@ -1333,6 +1343,13 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
 - `files watch` and `files chunk` are for the app: a call that waits until the folders and files it names
   change (`--dirs`, `--files` as JSON, at most 25 s), and a piece of a file (at most 4 MiB) for a download,
   a 6 when the file was replaced or became smaller since the first piece.
+- `git` is for the app's Git view of a project on a paired server, sent with `--runtime`. `status`, `diff` and
+  `amend-info` read; `stage`, `unstage`, `discard`, `commit`, `fetch`, `pull` and `push` write, for a person at this
+  computer with full control (anyone else is a 5). Paths are relative to the project, and a project below its
+  repository's top writes inside its own folder only: `--paths all` is its changes, a commit while files outside it are
+  staged is a 6, and so is a pull there. A discard keeps a copy in the project's deleted items first (`files history`,
+  `files restore`) and discards nothing when a copy cannot be kept. The server's own Git credentials are used; this
+  computer's are never sent.
 - `terminals` are for the app, sent with `--runtime` to a paired server: a shell there in one of its projects, for
   a person at this computer with full control, and anyone else is a 5. A computer reaches only the shells it opened
   (another's is a 4), at most 8 running at once (a 7 past that). On a server's own Host, with no `--runtime`, they

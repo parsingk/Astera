@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { remoteTarget } from './targets'
+import { remoteFileCommand, remoteMutation, remoteTarget } from './targets'
+import { SERVER_GIT_READS, SERVER_GIT_WRITES } from './serverGit'
 
 describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
   it('is yes exactly for what the controller gate lets through', () => {
@@ -21,5 +22,18 @@ describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
     expect(remoteTarget('control-plane-report')).toBe('yes')
     for (const cmd of ['extensions-list', 'extensions-import', 'agent-profiles-list', 'agent-profiles-create', 'agent-profiles-audit', 'credentials-list', 'credentials-show', 'policies-show', 'audit-list'])
       expect(remoteTarget(cmd), cmd).toBe('no')
+  })
+})
+
+// Server Git writes (design Part 2): a sandboxed session sends no git command, read or write, as with the files commands;
+// a write carries a request id
+describe('the server Git commands', () => {
+  it('the git commands are file commands', () => {
+    for (const cmd of [...SERVER_GIT_READS, ...SERVER_GIT_WRITES]) {
+      expect(remoteFileCommand(cmd), cmd).toBe(true)
+      expect(remoteTarget(cmd), cmd).toBe('yes')
+    }
+    for (const cmd of SERVER_GIT_WRITES) expect(remoteMutation(cmd), cmd).toBe(true)
+    for (const cmd of SERVER_GIT_READS) expect(remoteMutation(cmd), cmd).toBe(false)
   })
 })
