@@ -110,7 +110,10 @@ export function useServerShells(o: {
     }
     return host
   }
-  const nameOf = (runtimeId: string): string => pairedRef.current.find((r) => r.runtimeId === runtimeId)?.name ?? runtimeId
+  /** The paired list the hook read itself at launch (below), for names before App has one. */
+  const launchList = useRef<RemoteRuntimeInfo[]>([])
+  const nameOf = (runtimeId: string): string =>
+    [...pairedRef.current, ...launchList.current].find((r) => r.runtimeId === runtimeId)?.name ?? runtimeId
 
   // Remembered: the servers with a live tab, and those still waiting to be restored
   useEffect(() => {
@@ -145,15 +148,26 @@ export function useServerShells(o: {
     }
   }
 
-  // Launch: once the paired list is read, each remembered server still paired is asked; one removed meanwhile is dropped
+  // Launch: once a paired list is read, each remembered server still paired is asked; one removed meanwhile is dropped.
+  // The hook reads the list itself when it has servers to restore: App reads it only while a server root or the explorer
+  // is on screen, and the tabs would not come back until one was (final review I3). App's first list does too
   const asked = useRef(false)
-  useEffect(() => {
-    if (!o.pairedRead || asked.current) return
+  const launch = (paired: RemoteRuntimeInfo[]): void => {
+    if (asked.current) return
     asked.current = true
-    const still = serversToRestore(pendingRef.current, o.paired)
+    launchList.current = paired
+    const still = serversToRestore(pendingRef.current, paired)
     if (still.length !== pendingRef.current.length) setPending(still)
     for (const id of still) void restore(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the first paired list is read
+  }
+  useEffect(() => {
+    if (pendingRef.current.length === 0) return
+    void window.api.remote.list().then(launch, () => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, at launch
+  }, [])
+  useEffect(() => {
+    if (o.pairedRead) launch(o.paired)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when App's first paired list is read
   }, [o.pairedRead])
 
   const sendClose = (runtimeId: string, shellId: string): void => {
@@ -216,7 +230,13 @@ export function useServerShells(o: {
     const prev = tabsRef.current
     const at = replace === undefined ? -1 : prev.findIndex((x) => x.key === replace)
     const next = at < 0 ? addServerShellTab(prev, tab) : [...prev.slice(0, at), tab, ...prev.slice(at + 1)]
-    if (at >= 0 && replace !== undefined) hosts.current.delete(replace)
+    if (at >= 0 && replace !== undefined) {
+      hosts.current.delete(replace)
+      const old = prev[at]
+      // The shell it replaces is ended there too: an ended one the server still lists came back at every launch (final
+      // review I4)
+      if (!serverLinkOf(old.runtimeId).down) sendClose(old.runtimeId, old.shellId)
+    }
     tabsRef.current = next
     setTabs(next)
     showRef.current(tab.key)
@@ -230,8 +250,9 @@ export function useServerShells(o: {
     tabsRef.current = next
     setTabs(next)
     closedRef.current(key)
-    if (tab.ended !== null) return
-    // While its server cannot be reached the tab goes at once, and the shell is ended when the link comes back
+    // An ended tab's shell is closed there too, so the server stops listing it and it does not come back at the next
+    // launch (final review I4). While its server cannot be reached the tab goes at once, and the shell is ended when the
+    // link comes back
     if (serverLinkOf(tab.runtimeId).down) hold(tab.runtimeId, tab.shellId)
     else sendClose(tab.runtimeId, tab.shellId)
   }

@@ -8671,6 +8671,7 @@ export default function App(): React.JSX.Element {
                       readOnly={false}
                       active={runPanelOpen && bottomTabShown === tab.key}
                       shell={{
+                        ended: tab.ended,
                         onEnded: (end) => serverShells.end(tab.key, end),
                         onReopen: () => void serverShells.open({ runtimeId: tab.runtimeId, serverName: tab.serverName, projectId: tab.projectId }, tab.key)
                       }}

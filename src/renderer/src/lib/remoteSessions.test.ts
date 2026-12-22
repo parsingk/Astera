@@ -129,6 +129,37 @@ describe('InputCoalescer', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(sent.map((s) => s.length)).toEqual([SESSION_INPUT_MAX, 10])
   })
+  // Final review I1: a server shell must not run what was queued behind a send the link lost, nor the tail of a paste
+  // whose head was lost (the spec's late Enter)
+  it('clear empties what is queued and sends none of it', async () => {
+    const sent: string[] = []
+    const c = new InputCoalescer(async (d) => void sent.push(d), { delayMs: 0 })
+    c.push('rm -rf build')
+    c.clear()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual([])
+    c.push('ls')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual(['ls'])
+  })
+  it('with dropAfterFailure, a failed send drops the rest of a paste', async () => {
+    const sent: string[] = []
+    let calls = 0
+    const c = new InputCoalescer(
+      async (d) => {
+        calls++
+        if (calls === 1) throw new Error('offline')
+        sent.push(d)
+      },
+      { delayMs: 0, dropAfterFailure: true }
+    )
+    c.push('x'.repeat(SESSION_INPUT_MAX + 10))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual([])
+    c.push('ls')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual(['ls'])
+  })
   it('a failed send drops nothing after it', async () => {
     const sent: string[] = []
     let fail = true

@@ -347,6 +347,16 @@ describe('remote sessions through the client', () => {
     expect(f.calls.map((x) => x.cmd)).toEqual(['sessions-input'])
     expect(f.calls[0].request).toMatch(/^desk_/)
   })
+  // Final review I2: a keystroke in a server terminal cost a state read too
+  it('a terminals command changes no orchestration state, so it reads no state after it', async () => {
+    const f = fakeLink(() => ({ status: 200, body: { written: 1 } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.terminal'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('terminals-input', { id: 'sh_1', data: 'x' })).toEqual({ status: 200, body: { written: 1 } })
+    await c.command('terminals-resize', { id: 'sh_1', cols: 80, rows: 24 })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['terminals-input', 'terminals-resize'])
+    expect(f.calls[0].request).toMatch(/^desk_/)
+  })
   it('subscribes to a pty through its link and hands back the unsubscribe', () => {
     const f = fakeLink(() => ({ status: 200, body: null }))
     const subs: string[] = []

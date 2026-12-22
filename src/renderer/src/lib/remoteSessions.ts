@@ -107,15 +107,26 @@ export class InputCoalescer {
   private disposed = false
   private readonly delayMs: number
   private readonly onDelivery?: (ok: boolean) => void
+  private readonly dropAfterFailure: boolean
 
   /** `onDelivery`: each send's outcome, so input the Runtime did not take is said (review I1): delivered when it
-   *  resolves to a 2xx `{ status }`, or to anything without one; not when it throws or answers otherwise. */
+   *  resolves to a 2xx `{ status }`, or to anything without one; not when it throws or answers otherwise.
+   *  `dropAfterFailure`: a send that fails drops what is queued after it, so a paste whose head was lost does not run its
+   *  tail (a server shell, final review I1). */
   constructor(
     private readonly send: (data: string) => Promise<unknown>,
-    o: { delayMs?: number; onDelivery?: (ok: boolean) => void } = {}
+    o: { delayMs?: number; onDelivery?: (ok: boolean) => void; dropAfterFailure?: boolean } = {}
   ) {
     this.delayMs = o.delayMs ?? 16
     this.onDelivery = o.onDelivery
+    this.dropAfterFailure = o.dropAfterFailure === true
+  }
+
+  /** Drops what is queued and not yet sent; a send in flight goes on, and what is pushed later is sent as usual. */
+  clear(): void {
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+    this.queue = ''
   }
 
   push(data: string): void {
@@ -144,6 +155,7 @@ export class InputCoalescer {
           },
           () => false
         )
+        if (!ok && this.dropAfterFailure) this.queue = ''
         if (!this.disposed) this.onDelivery?.(ok)
       }
     } finally {

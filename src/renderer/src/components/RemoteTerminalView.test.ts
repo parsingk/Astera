@@ -32,6 +32,16 @@ describe('RemoteTerminalView for a server shell', () => {
     expect(src).toContain('noteServerAnswer(runtimeId, false)')
     expect(src).toMatch(/if \(shellRef\.current === undefined\) return[\s\S]{0,300}noteServerAnswer/)
   })
+  // Final review I1: what was queued for a shell before its link dropped is not typed after it comes back
+  it("empties a shell's queued input when its link drops or it ends, and after a lost send", () => {
+    expect(src).toMatch(/new InputCoalescer\([\s\S]{0,250}dropAfterFailure: shellRef\.current !== undefined/)
+    expect(src).toMatch(/if \(shellRef\.current !== undefined && \(banner\?\.kind === 'reconnecting' \|\| banner\?\.kind === 'gone' \|\| banner\?\.kind === 'shellGone' \|\| banner\?\.kind === 'ended'\)\) inputRef\.current\?\.clear\(\)/)
+  })
+  // Final review I4: a restored tab whose shell ended long ago has no stream to say so; the tab's own end says it
+  it("says a shell's end from the tab when the stream cannot", () => {
+    expect(src).toContain('ended?: ShellEnd | null')
+    expect(src).toMatch(/useState<Banner>\(\(\) => bannerOfEnd\(shell\?\.ended \?\? null\)\)/)
+  })
   it('tells the tab how its shell ended', () => {
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'gone' })")
     // Said as a restart only when the server no longer has the pty; otherwise the reason, as a session's tab says it

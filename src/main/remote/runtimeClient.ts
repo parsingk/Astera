@@ -316,8 +316,9 @@ export function createRemoteRuntimeClient(a: {
       if (r instanceof RemoteError) return replyOf(r, change)
       // The change ran: a refresh that fails after it must not turn its answer into "could not be asked" (review M-2).
       // A session command (Phase 9b) changes no orchestration state: a keystroke must not cost a state read, and a files
-      // command changes a project's folder, not the orchestration state
-      if (r.status >= 200 && r.status < 300 && change && !cmd.startsWith('sessions-') && !cmd.startsWith('files-')) await refresh().catch(() => undefined)
+      // command changes a project's folder, not the orchestration state. Nor does a server terminal's (final review I2)
+      if (r.status >= 200 && r.status < 300 && change && !cmd.startsWith('sessions-') && !cmd.startsWith('files-') && !cmd.startsWith('terminals-'))
+        await refresh().catch(() => undefined)
       return { status: r.status, body: r.body }
     },
     subscribePty: (ptyId, h) => a.link.subscribe(ptyId, h),

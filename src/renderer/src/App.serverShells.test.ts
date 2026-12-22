@@ -29,6 +29,19 @@ describe('server terminal tabs in App', () => {
     expect(hook).not.toContain('setInterval')
     expect(hook).not.toContain('setTimeout')
   })
+  // Final review I3: App reads the paired list only while a server root or the explorer is on screen, so the hook reads it
+  // itself when it has servers to restore
+  it('reads the paired list itself at launch when it has servers to restore', () => {
+    expect(hook).toMatch(/if \(pendingRef\.current\.length === 0\) return\s*void window\.api\.remote\.list\(\)\.then\(launch/)
+    expect(hook).toMatch(/if \(o\.pairedRead\) launch\(o\.paired\)/)
+  })
+  // Final review I4: an ended shell the server still lists came back at every launch after its tab was closed
+  it('ends on the server an ended tab that is closed or replaced', () => {
+    const close = hook.slice(hook.indexOf('const close = (key: string): void => {'))
+    expect(close.slice(0, 900)).not.toContain('if (tab.ended !== null) return')
+    expect(hook).toMatch(/if \(at >= 0 && replace !== undefined\) \{\s*hosts\.current\.delete\(replace\)\s*const old = prev\[at\][\s\S]{0,250}if \(!serverLinkOf\(old\.runtimeId\)\.down\) sendClose\(old\.runtimeId, old\.shellId\)/)
+    expect(app).toMatch(/shell=\{\{\s*ended: tab\.ended,/)
+  })
   it('holds a close made while the link is down and sends it on the next up', () => {
     expect(hook).toContain('new HeldCloses()')
     expect(hook).toContain('subscribeServerLinks(')

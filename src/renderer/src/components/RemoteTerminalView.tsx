@@ -24,7 +24,19 @@ import { shellGoneByRestart, type ShellEnd } from '../lib/serverShellTabs'
 const RETRY_MS = 5_000
 
 /** `shellGone`: a server shell its server no longer has (its Astera restarted). */
-type Banner = { kind: 'reconnecting' } | { kind: 'gone'; message: string } | { kind: 'ended'; code: number } | { kind: 'shellGone' } | null
+/** `shellEnded`: a server shell tab that already knows how its shell ended, before any stream says it (final review I4). */
+type Banner =
+  | { kind: 'reconnecting' }
+  | { kind: 'gone'; message: string }
+  | { kind: 'ended'; code: number }
+  | { kind: 'shellGone' }
+  | { kind: 'shellEnded'; end: ShellEnd }
+  | null
+
+/** What a shell tab shows from its own end: a restored tab whose shell ended long ago has no stream left to say it. */
+function bannerOfEnd(end: ShellEnd | null): Banner {
+  return end === null ? null : { kind: 'shellEnded', end }
+}
 
 /** What a tab types and sizes with: a session's commands, or a server shell's (server terminal design 1.3). */
 const SESSION_COMMANDS = { input: 'sessions-input', resize: 'sessions-resize' } as const
@@ -32,6 +44,8 @@ const SHELL_COMMANDS = { input: 'terminals-input', resize: 'terminals-resize' } 
 
 /** A server shell's tab (server terminal design 1.3): told how its shell ended, and asked for a new one in its project. */
 export interface ServerShellHooks {
+  /** How the tab's shell ended, when it already knows. */
+  ended?: ShellEnd | null
   onEnded: (end: ShellEnd) => void
   onReopen: () => void
 }
@@ -57,7 +71,7 @@ export function RemoteTerminalView({
   const fitRef = useRef<(() => void) | null>(null)
   const readOnlyRef = useRef(readOnly)
   readOnlyRef.current = readOnly
-  const [banner, setBanner] = useState<Banner>(null)
+  const [banner, setBanner] = useState<Banner>(() => bannerOfEnd(shell?.ended ?? null))
   const shellRef = useRef(shell)
   shellRef.current = shell
   /** Whether the tab says it is reconnecting: a server shell's keys are dropped meanwhile, never sent later. */
@@ -65,6 +79,13 @@ export function RemoteTerminalView({
   reconnectingRef.current = banner?.kind === 'reconnecting'
   /** 지금 다시 연결: set by the stream's effect, which holds the attach. */
   const reconnectRef = useRef<() => void>(() => {})
+  /** The stream's input queue, while its effect holds it. */
+  const inputRef = useRef<InputCoalescer | null>(null)
+  // A server shell's queued keys are dropped once its link drops or it ends: sent after the reconnect, they would run late
+  // (the spec's late Enter, final review I1)
+  useEffect(() => {
+    if (shellRef.current !== undefined && (banner?.kind === 'reconnecting' || banner?.kind === 'gone' || banner?.kind === 'shellGone' || banner?.kind === 'ended')) inputRef.current?.clear()
+  }, [banner?.kind])
   /** The note shown while the pty is at another computer's size (terminalScale.ts), or null: the Runtime's own app typed
    *  last, another controller did, or the Runtime is older and keeps the size where it is whoever types. */
   const [sizeNote, setSizeNote] = useState<'remote.session.sizedHost' | 'remote.session.sizedOther' | 'remote.session.sizedHostFixed' | null>(null)
@@ -111,8 +132,11 @@ export function RemoteTerminalView({
     /** What is typed goes in: not on a read-only pairing, and not into a server shell while its link is down. */
     const accepts = (): boolean => !readOnlyRef.current && !(shellRef.current !== undefined && reconnectingRef.current)
     const input = new InputCoalescer((data) => remoteCall(runtimeId, commands.input, { id: sessionId, data }), {
-      onDelivery: (ok) => !disposed && setInputLost(!ok)
+      onDelivery: (ok) => !disposed && setInputLost(!ok),
+      // A shell runs what it is sent: the tail of a paste whose head was lost must not run (final review I1)
+      dropAfterFailure: shellRef.current !== undefined
     })
+    inputRef.current = input
     /** The session ended: a stream given up after that is not a reason to reconnect (review M1). */
     let ended = false
 
@@ -273,6 +297,7 @@ export function RemoteTerminalView({
       clearTimeout(resizeTimer)
       observer.disconnect()
       input.dispose()
+      inputRef.current = null
       typed.dispose()
       selectionLatch.dispose()
       offReset()
@@ -327,9 +352,12 @@ export function RemoteTerminalView({
           <p>{t('remote.session.ended', { code: banner.code })}</p>
         </div>
       )}
-      {(banner?.kind === 'ended' || banner?.kind === 'shellGone') && shell !== undefined && (
+      {(banner?.kind === 'ended' || banner?.kind === 'shellGone' || banner?.kind === 'shellEnded') && shell !== undefined && (
         <ServerShellBanner
-          state={{ kind: 'ended', end: banner.kind === 'ended' ? { kind: 'exit', code: banner.code } : { kind: 'gone' } }}
+          state={{
+            kind: 'ended',
+            end: banner.kind === 'shellEnded' ? banner.end : banner.kind === 'ended' ? { kind: 'exit', code: banner.code } : { kind: 'gone' }
+          }}
           onReconnect={() => reconnectRef.current()}
           onReopen={shell.onReopen}
         />
