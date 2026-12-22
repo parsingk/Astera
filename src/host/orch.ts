@@ -641,6 +641,9 @@ export function createHostOrch(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts), passed through to `hostOrchDeps`. Absent:
    *  `sessions create --agent --kind terminal` answers 409. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's server shells (server terminal design 1.1, host/serverShells.ts), passed through to `hostOrchDeps`; a
+   *  revoked client's are ended. Absent: every `terminals-*` answers 501. */
+  serverShells?: OrchServerDeps['serverShells']
   /** This Host's ACP session manager, a chat coordinator's start and close (chat coordinator, Task 8), passed through to
    *  `hostOrchDeps` with `chatCoordinators` and `mcpAccess`. Absent: no chat coordinator is started. */
   acpSessionManager?: Parameters<typeof hostOrchDeps>[0]['acpSessionManager']
@@ -1053,6 +1056,7 @@ export function createHostOrch(a: {
       ...(a.agents ? { agents: a.agents } : {}),
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
+      ...(a.serverShells ? { serverShells: a.serverShells } : {}),
       ...(a.acpSessionManager ? { acpSessionManager: a.acpSessionManager } : {}),
       ...(a.chatCoordinators !== undefined ? { chatCoordinators: a.chatCoordinators } : {}),
       ...(a.chatToolsAvailable ? { chatToolsAvailable: a.chatToolsAvailable } : {}),
@@ -2350,6 +2354,8 @@ export function createHostOrch(a: {
           // Design §3.3's order: the record and its bindings are gone (inside `revoke`), then its connections close.
           a.closeControllerConns?.(out.conns)
           if (!out.revoked) return { status: 404, body: { error: `unknown client: ${id}` } }
+          // Its shells on this machine end with it (server terminal design 1.1), rather than run on unowned
+          a.serverShells?.endAllOf(id)
           // Then its scheduled Jobs pause (remote governance design §8.2), also when the file could not be written: the
           // client is refused for this Host's life either way.
           const paused = await pauseRevoked(id, name)

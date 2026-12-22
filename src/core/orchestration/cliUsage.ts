@@ -789,6 +789,45 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'length', value: '<bytes>', required: true, about: 'how much to read, at most 4194304' }
     ]
   },
+  // Server terminal design 1.1: a shell on a paired server, for a person at that computer with full control. The app's
+  // bottom panel sends these with --runtime; they are refused on this machine's own Host.
+  'terminals-open': {
+    summary: 'open a shell on a paired server in one of its projects (machine-facing)',
+    detail:
+      'For a person at a paired computer with full control, sent with `--runtime`: the server user\'s login shell, started in the project\'s folder. Its `id` is what the other terminals commands take and its `ptyId` what the link streams. Past 8 live shells for this computer it is 7 (`RUNTIME_BUSY`). Anyone else is 5 (`RUNTIME_PERMISSION_DENIED`).',
+    flags: [
+      { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
+      { name: 'cols', value: '<n>', required: true, about: 'the terminal\'s width in columns' },
+      { name: 'rows', value: '<n>', required: true, about: 'the terminal\'s height in rows' }
+    ]
+  },
+  'terminals-list': {
+    summary: 'the shells this computer opened on a paired server (machine-facing)',
+    detail: 'Each shell\'s `id`, `ptyId`, `projectId`, `title`, `alive` and `exitCode`, in the order they were opened; one that ended is listed while the server keeps it.',
+    flags: []
+  },
+  'terminals-input': {
+    summary: 'type into a shell this computer opened on a paired server (machine-facing)',
+    detail: 'Raw input, at most 65536 characters at a time. A shell of another computer is 4 (`SHELL_NOT_FOUND`), one that ended 6 (`SHELL_ENDED`).',
+    flags: [
+      { name: 'id', value: '<shellId>', required: true, about: 'the shell, as terminals open gave it' },
+      { name: 'data', value: '<text>', required: true, about: 'what to type' }
+    ]
+  },
+  'terminals-resize': {
+    summary: 'size a shell this computer opened on a paired server (machine-facing)',
+    detail: 'A shell of another computer is 4 (`SHELL_NOT_FOUND`), one that ended 6 (`SHELL_ENDED`).',
+    flags: [
+      { name: 'id', value: '<shellId>', required: true, about: 'the shell, as terminals open gave it' },
+      { name: 'cols', value: '<n>', required: true, about: 'the width in columns' },
+      { name: 'rows', value: '<n>', required: true, about: 'the height in rows' }
+    ]
+  },
+  'terminals-close': {
+    summary: 'end a shell this computer opened on a paired server (machine-facing)',
+    detail: 'Ends the shell if it runs and forgets it. A shell of another computer is 4 (`SHELL_NOT_FOUND`).',
+    flags: [{ name: 'id', value: '<shellId>', required: true, about: 'the shell, as terminals open gave it' }]
+  },
   'files-changes': {
     summary: 'the files changed in a project since its last commit',
     detail:

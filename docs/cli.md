@@ -1021,6 +1021,11 @@ astera files   history --root <projectId|name>
 astera files   restore --root <projectId|name> --id <id>
 astera files   watch   --root <projectId|name> --watch <id> [--dirs <json>] [--files <json>] [--wait <ms>]
 astera files   chunk   --root <projectId|name> --path <path> --offset <bytes> --length <bytes>
+astera terminals open   --root <projectId|name> --cols <n> --rows <n>
+astera terminals list
+astera terminals input  --id <shellId> --data <text>
+astera terminals resize --id <shellId> --cols <n> --rows <n>
+astera terminals close  --id <shellId>
 
 astera jobs    list   [--status <pending|paused|scheduled|waiting|running|completed|failed>] [--project <path>]
 astera jobs    get    --id <jobId | runId>
@@ -1328,6 +1333,10 @@ is a 4 even where the disk would open it. A file or folder this computer's user 
 - `files watch` and `files chunk` are for the app: a call that waits until the folders and files it names
   change (`--dirs`, `--files` as JSON, at most 25 s), and a piece of a file (at most 4 MiB) for a download,
   a 6 when the file was replaced or became smaller since the first piece.
+- `terminals` are for the app, sent with `--runtime` to a paired server: a shell there in one of its projects, for
+  a person at this computer with full control, and anyone else is a 5. A computer reaches only the shells it opened
+  (another's is a 4), at most 8 running at once (a 7 past that). On a server's own Host, with no `--runtime`, they
+  are a 5 too: a terminal on this machine is the app's.
 - `files changes` lists the project's changes since its last commit, untracked files included, with an
   id per file; `files diff --file <id>` gives one file's diff. A project below its repository's top
   sees only its own files. Outside a repository `files changes` answers `git: null` and `files diff` a 6.

@@ -91,7 +91,10 @@ const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   'tasks-check-output': new Set(['offset']),
   // Server file operations design: a piece of a file, and how long a watch waits
   'files-chunk': new Set(['offset', 'length']),
-  'files-watch': new Set(['wait'])
+  'files-watch': new Set(['wait']),
+  // Server terminal design 1.1: a server shell's size
+  'terminals-open': new Set(['cols', 'rows']),
+  'terminals-resize': new Set(['cols', 'rows'])
 }
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */
 const JSON_ARRAY = new Set(['deps', 'dirs', 'files'])
@@ -136,6 +139,8 @@ export const NOUNS = {
   // A registered project's files and its uncommitted git changes (remote files design), answered where the project lives:
   // by the local Host, or by a Runtime with --runtime.
   files: ['list', 'read', 'write', 'search', 'find', 'changes', 'diff', 'image', 'mkdir', 'rename', 'rm', 'history', 'restore', 'watch', 'chunk'],
+  // Server terminal design 1.1: a shell on a paired server, for a person at that computer with full control (--runtime)
+  terminals: ['open', 'list', 'input', 'resize', 'close'],
   // `jobs create` 와 `tasks add` 는 phase C 다 — 앞의 것은 run-create 를 `--auto` 로, 뒤의 것은
   // task-create 를 부른다(command.ts). 코디네이터가 쓰는 두 이름은 그대로 남는다.
   // `create-from-source` (plugin Phase 4 J21) is answered before handleCommand's switch, with the `sources` commands.

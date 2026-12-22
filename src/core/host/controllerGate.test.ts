@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { controllerKind, controllerRefusal, CONTROLLER_READ_COMMANDS, CONTROLLER_CONTROL_COMMANDS, UNSAID_CLI_NOTE } from './controllerGate'
+import { SERVER_SHELL_COMMANDS } from '../remote/serverShells'
 import type { ControllerKind } from './orchProtocol'
 import type { ClientInfo } from '../remote/frames'
 import { EXTENSION_COMMANDS } from '../../host/extensions/commands'
@@ -31,6 +32,15 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
   it('a controller may send tasks-result at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('tasks-result')
     expect(controllerRefusal('tasks-result', p('read-only'))).toBeNull()
+  })
+  // Server terminal design 1.1: a shell on the server, its list included, is for full control only (a read-only pairing
+  // does not learn what shells there are); who may use one at all is the command's to say
+  it('the server terminal commands need full control', () => {
+    for (const cmd of SERVER_SHELL_COMMANDS) {
+      expect(CONTROLLER_CONTROL_COMMANDS).toContain(cmd)
+      expect(CONTROLLER_READ_COMMANDS).not.toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+    }
   })
   // S5 Task 10: a paired person resumes an ACP agent session (or restarts it from its record) with control
   it('lets sessions-resume through at full-control only', () => {

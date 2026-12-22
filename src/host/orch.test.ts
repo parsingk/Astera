@@ -1562,6 +1562,22 @@ describe('pairing and clients (local only)', () => {
     const revoked = await orch.call({ cmd: 'clients-revoke', args: { id: got.clientId }, sessionId: '', from: cli })
     expect(revoked.body).toMatchObject({ revoked: true })
   })
+  // Server terminal design 1.1: a revoked computer's shells on this machine end with it, rather than run on unowned for
+  // the Host's life.
+  it("clients-revoke ends the revoked client's server shells", async () => {
+    const controllers = createControllerRegistry()
+    const ended: string[] = []
+    const serverShells = { open: async () => ({ ok: false as const, code: 'SPAWN_FAILED' as const, message: '' }), list: () => [], input: () => 'not-found' as const, resize: () => 'not-found' as const, close: () => false, endAllOf: (id: string) => (ended.push(id), 2) }
+    const orch = orchOver({ controllers, serverShells })
+    const pair = await orch.call({ cmd: 'pair-create', args: { permission: 'full-control' }, sessionId: '', from: cli })
+    const got = await controllers.redeem((pair.body as { code: string }).code, 'laptop')
+    if (!got.ok) throw new Error('redeem')
+    await orch.call({ cmd: 'clients-revoke', args: { id: got.clientId }, sessionId: '', from: cli })
+    expect(ended).toEqual([got.clientId])
+    // An unknown id ends nothing
+    await orch.call({ cmd: 'clients-revoke', args: { id: 'nobody' }, sessionId: '', from: cli })
+    expect(ended).toEqual([got.clientId])
+  })
   // Security audit SEC-10: an agent session's CLI is role `cli` too, so an agent talked into it could open this machine
   // to the network and hand out a full-control code. These are for a person at their own shell or in the app.
   // runtime-reload is not among them: `runtime stop` reloads too, and stopping is never refused. `runtime start` is

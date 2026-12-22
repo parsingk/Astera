@@ -79,6 +79,8 @@ import type { SwitchedCommand } from './cliAgentContext'
 import { findProject, findProjectByKey, findProjectByPath, findProjectContaining, jobInProject } from './projects'
 import type { Refused } from '../files/remoteFiles'
 import type { FilesPort } from '../files/filesPort'
+import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShells'
+import { SESSION_INPUT_MAX } from '../remote/sessions'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -1053,6 +1055,9 @@ export interface OrchServerDeps {
    *  registered project's folder, read where the project lives. The Host and the app both inject it. Absent, every
    *  `files-*` command answers 409. */
   files?: FilesPort
+  /** The Host's server shells (server terminal design 1.1, host/serverShells.ts): a shell a person at a paired computer
+   *  opens in a registered project. Absent (the app, a Host built without them), every `terminals-*` answers 501. */
+  serverShells?: ServerShellsPort
   /** The paths the observe audit saw a Task write in a window (Phase 3 Part 4, core/review/auditWrites.ts), or null with
    *  no records. What raises an attribution to "confirmed by observe audit". */
   auditWrites?(a: { taskId: string; since: string; until: string }): Promise<ReadonlySet<string> | null>
@@ -2371,6 +2376,67 @@ export function sandboxedCaller(deps: Pick<OrchServerDeps, 'sessionSandboxed'>, 
   // Answered in the same turn when the answer is (the Host's is a read of its registries): a command that commits before
   // its first await keeps doing so
   return sessionInSandbox(deps, caller.sessionId)
+}
+
+/** **A server shell is for a person at a paired computer with full control** (server terminal design 1.1): nobody else's
+ *  command reaches one. Not an agent, an MCP client or a controller that did not say it is a person (agentCaller), not a
+ *  read-only pairing, and not this machine's app or CLI either, which open a local terminal instead. Each pairing reaches
+ *  only the shells it opened: another's answers as not there. Nothing typed into one is logged. */
+async function terminalsCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: ServerShellCommand, args: Record<string, unknown>, s: OrchState): Promise<Reply> {
+  const principal = caller.role === 'controller' ? caller.principal : undefined
+  if (!principal || agentCaller(caller) || principal.permission !== 'full-control')
+    return coded(403, 'a server terminal is for a person at a paired computer with full control', 'RUNTIME_PERMISSION_DENIED')
+  const port = deps.serverShells
+  if (!port) return coded(501, 'this Host offers no server terminals', 'NOT_OFFERED')
+  const owner = principal.clientId
+  const who = fileWriterOf(caller)
+  const size = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10_000
+  const idOf = (): string | null => (typeof args.id === 'string' && args.id !== '' ? args.id : null)
+  const notFound = (id: string): Reply => coded(404, `no terminal ${id} of this computer on this server`, 'SHELL_NOT_FOUND')
+  const ended = (id: string): Reply => coded(409, `terminal ${id} has ended`, 'SHELL_ENDED')
+  switch (cmd) {
+    case 'terminals-open': {
+      const key = str(args.root)
+      if (!key) return bad('--root is required: a project id, or a name only one project has')
+      if (!size(args.cols) || !size(args.rows)) return bad('terminals-open needs whole --cols and --rows from 1')
+      const found = findProjectByKey(s, key)
+      if ('error' in found)
+        return found.error === 'AMBIGUOUS_ROOT'
+          ? { status: 400, body: { error: `more than one project is called ${key}: name one by its id`, code: 'AMBIGUOUS_ROOT', ids: found.ids } }
+          : coded(404, `no project has the id or name ${key}`, 'ROOT_NOT_FOUND')
+      const project = found.project
+      if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
+      const r = await port.open({ owner, projectId: project.id, root: project.path, title: project.name, cols: args.cols, rows: args.rows })
+      if (!r.ok) return coded(r.code === 'RUNTIME_BUSY' ? 429 : 500, r.message, r.code)
+      deps.log?.(`terminals-open ${who} ${project.id} ${r.row.id}`)
+      return okBody({ id: r.row.id, ptyId: r.row.ptyId, projectId: r.row.projectId, title: r.row.title })
+    }
+    case 'terminals-list':
+      return okBody({ shells: port.list(owner) })
+    case 'terminals-input': {
+      const id = idOf()
+      if (!id) return bad('terminals-input needs --id')
+      if (typeof args.data !== 'string' || args.data === '') return bad('terminals-input needs --data')
+      if (args.data.length > SESSION_INPUT_MAX) return bad(`terminals-input takes at most ${SESSION_INPUT_MAX} characters at a time`)
+      const r = port.input(owner, id, args.data)
+      return r === 'ok' ? okBody({ written: args.data.length }) : r === 'ended' ? ended(id) : notFound(id)
+    }
+    case 'terminals-resize': {
+      const id = idOf()
+      if (!id) return bad('terminals-resize needs --id')
+      if (!size(args.cols) || !size(args.rows)) return bad('terminals-resize needs whole --cols and --rows from 1')
+      const r = port.resize(owner, id, args.cols, args.rows)
+      return r === 'ok' ? okBody({ applied: true }) : r === 'ended' ? ended(id) : notFound(id)
+    }
+    case 'terminals-close': {
+      const id = idOf()
+      if (!id) return bad('terminals-close needs --id')
+      const projectId = port.list(owner).find((row) => row.id === id)?.projectId
+      if (!port.close(owner, id)) return notFound(id)
+      deps.log?.(`terminals-close ${who} ${projectId ?? '?'} ${id}`)
+      return okBody({ closed: true })
+    }
+  }
 }
 
 type FilesCommand =
@@ -4322,6 +4388,12 @@ export async function handleCommand(
     case 'files-watch':
     case 'files-chunk':
       return filesCommand(deps, caller, routed, args, s)
+    case 'terminals-open':
+    case 'terminals-list':
+    case 'terminals-input':
+    case 'terminals-resize':
+    case 'terminals-close':
+      return terminalsCommand(deps, caller, routed, args, s)
     // **회차를 낸다, 계획이 아니라.** `--job` 은 한 계획의 회차만 추린다. 번호순으로 내보내는
     // 것은 배열에 들어간 순서가 곧 시간순이 아니기 때문이다 — 예약은 발화마다 뒤에 붙지만
     // 사람이 앞 회차를 지우면 그 자리가 메워지지 않는다.

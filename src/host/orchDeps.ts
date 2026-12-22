@@ -476,6 +476,7 @@ const NOT_FORWARDED = [
   'agents',
   'acpSessions',
   'agentTerminals',
+  'serverShells',
   'agentInput',
   'mcpAccess'
 ] as const
@@ -671,6 +672,10 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (S5b Task 7): this Host's agent terminal sessions, never the app's. A create starts an agent in a
   // pty, marked once it runs (the wrapper in hostOrchDeps); the list leaves nothing.
   agentTerminals: true,
+  // NOT_FORWARDED as well (server terminal design 1.1): this Host's server shells, never the app's. An open starts a shell,
+  // an input types into one and a close ends one, each marked once it acted (the wrapper in hostOrchDeps); the list and
+  // a resize leave nothing a retry would repeat.
+  serverShells: true,
   // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
   // into a session, marked once it went (the wrapper in hostOrchDeps).
   agentInput: true,
@@ -845,6 +850,8 @@ export function hostOrchDeps(a: {
   /** This Host's agent terminal sessions (S5b Task 7, host/agentTerminals.ts). Absent: `--agent --kind terminal` answers
    *  409, and no Antigravity or OpenCode coordinator is started. */
   agentTerminals?: OrchServerDeps['agentTerminals']
+  /** This Host's server shells (server terminal design 1.1, host/serverShells.ts). Absent: every `terminals-*` answers 501. */
+  serverShells?: OrchServerDeps['serverShells']
   /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
   agentInput?: OrchServerDeps['agentInput']
   /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
@@ -1091,6 +1098,29 @@ export function hostOrchDeps(a: {
     },
     // An OpenCode terminal's usage by model, for `sessions read` (model profiles Task 9): a read, unmarked
     ...(a.agentTerminals.modelUsageOf ? { modelUsageOf: (id: string, o?: { fresh?: boolean }) => a.agentTerminals!.modelUsageOf!(id, o) } : {})
+  }
+  /** The server shells with each act marked once it acted (request receipts design §3): an open that started a shell, an
+   *  input that was typed, a close that ended one. A keyed retry of any of them replays its answer instead of acting
+   *  again; a refusal acted on nothing. */
+  const serverShells: OrchServerDeps['serverShells'] = a.serverShells && {
+    open: async (o) => {
+      const r = await a.serverShells!.open(o)
+      if (r.ok) a.onEffect?.()
+      return r
+    },
+    list: (owner) => a.serverShells!.list(owner),
+    input: (owner, id, data) => {
+      const r = a.serverShells!.input(owner, id, data)
+      if (r === 'ok') a.onEffect?.()
+      return r
+    },
+    resize: (owner, id, cols, rows) => a.serverShells!.resize(owner, id, cols, rows),
+    close: (owner, id) => {
+      const closed = a.serverShells!.close(owner, id)
+      if (closed) a.onEffect?.()
+      return closed
+    },
+    endAllOf: (owner) => a.serverShells!.endAllOf(owner)
   }
   /** An `acp_` id the Host's ACP sessions hold: answered by them before any chat name forwards it to an app. */
   const acpHolds = (id: string | undefined): boolean => id !== undefined && acpSessions !== undefined && acpSessions.has(id)
@@ -1623,6 +1653,7 @@ export function hostOrchDeps(a: {
     ...(a.agents ? { agents: a.agents } : {}),
     ...(acpSessions ? { acpSessions } : {}),
     ...(agentTerminals ? { agentTerminals } : {}),
+    ...(serverShells ? { serverShells } : {}),
     ...(a.agentInput
       ? {
           agentInput: {

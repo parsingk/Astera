@@ -54,7 +54,7 @@ import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
 import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
-import { defaultCwdProbe, defaultProbe, setProbeLog } from '../core/sessions/pathProbe'
+import { defaultCwdProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
 import { lookupTools } from '../core/runtime/toolLookup'
 import { usePiAdapter } from '../core/acp/piAdapter'
 import { defaultSpawnChecks } from '../core/sessions/manager'
@@ -86,6 +86,8 @@ import { createChatTools } from './chatTools'
 import { asteraMcpServer, asteraShuttleWarm } from '../core/acp/mcpServer'
 import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
+import { createServerShells } from './serverShells'
+import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverShells'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { createAgentInput } from './agentInput'
 import { createAgentLimitResume } from './agentLimitResume'
@@ -922,6 +924,25 @@ async function main(): Promise<void> {
       }, (e: unknown) => log.write(`agent terminal ${id}: its first prompt was not given (${e instanceof Error ? e.message : String(e)})`)),
     log: (m) => log.write(m)
   })
+  // Server terminal design 1.1: a shell a person at a paired computer opens in one of this Host's projects. The server
+  // user's login shell, from the Host's worker environment (no token, no agent session's marks)
+  const serverShells = createServerShells({
+    ptys: registry,
+    spawn: () =>
+      loginShellSpawn(process.platform, {
+        userShell: (() => {
+          try {
+            return os.userInfo().shell
+          } catch {
+            return null
+          }
+        })(),
+        ...(process.env.SHELL ? { envShell: process.env.SHELL } : {}),
+        locate: async (file) => (await findOnPath(process.env.PATH ?? '', file, defaultProbe)).at
+      }),
+    env: () => hostWorkerBaseEnv(process.env),
+    log: (m) => log.write(m)
+  })
   // Their last answers are read from a copy of the agent's store in the temp folder; copies an earlier Host left there (it
   // ended between a copy and its removal) are swept once, in the background. It never rejects; what fails is logged
   void sweepSnapshotCopies({ log: (m) => log.write(m) })
@@ -1156,7 +1177,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, REPORT_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1536,6 +1557,7 @@ async function main(): Promise<void> {
     // The agent terminal sessions (S5b Task 7): `sessions create --agent --kind terminal`, and `sessions list --acp`. Their
     // read, send and turn go through `sessions`, which joins their rows
     agentTerminals,
+    serverShells,
     agentInput,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a

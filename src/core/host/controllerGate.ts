@@ -114,7 +114,14 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'files-mkdir',
   'files-rename',
   'files-rm',
-  'files-restore'
+  'files-restore',
+  // Server terminal design 1.1: a shell on the server, opened, listed, typed into, sized and ended. The list too: a
+  // read-only pairing does not learn what shells there are. Who may use one at all (a person) is the command's to say
+  'terminals-open',
+  'terminals-list',
+  'terminals-input',
+  'terminals-resize',
+  'terminals-close'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)
