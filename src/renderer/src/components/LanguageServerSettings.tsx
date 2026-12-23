@@ -122,6 +122,9 @@ export function machineState(m: LspMachine | null, appAttached: boolean): { line
   return { line: null, controls: true, fields: true, rows: true }
 }
 
+/** One install or remove under way: the machine and the server. */
+const busyKey = (machine: string, server: LspServerId): string => `${machine}\n${server}`
+
 /**
  * Settings › 언어 서버 (Phase 3 Part 3): each server Astera can install (after the person approves its packages), the
  * roots it runs for and its log; each language on or off; the paths that replace Astera's install; pyright's interpreter;
@@ -155,7 +158,15 @@ export function LanguageServerSettings({
   const [drafts, setDrafts] = useState({ typescript: '', python: '', interpreter: '' })
   const [venv, setVenv] = useState<{ path: string | null; allowed: boolean }>({ path: null, allowed: false })
   const [appAttached, setAppAttached] = useState(false)
-  const [busy, setBusy] = useState<LspServerId | null>(null)
+  /** The installs and removes under way, per machine: one on a server does not show as under way on another (M5). */
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
+  const busyFor = (key: string, on: boolean): void =>
+    setBusy((b) => {
+      const next = new Set(b)
+      if (on) next.add(key)
+      else next.delete(key)
+      return next
+    })
   const [logs, setLogs] = useState<Record<string, Record<string, string[] | undefined>>>({})
   const [loadError, setLoadError] = useState<string | null>(null)
   const state = machineState(chosen, appAttached)
@@ -218,9 +229,13 @@ export function LanguageServerSettings({
   )
 
   const save = async (next: Settings, venvChange?: { project: string; allow: boolean }): Promise<void> => {
+    const asked = target
     try {
-      await target.save(next, venvChange)
-      setSettings(next)
+      // Kept as written, the venv list as changed, so the next save does not undo the choice (final review I1); a save
+      // another machine was chosen during is not drawn on that machine's settings (M5)
+      const written = await asked.save(next, venvChange)
+      if (asked !== targetRef.current) return
+      setSettings(written)
       if (venvChange !== undefined) setVenv((v) => ({ ...v, allowed: venvChange.allow }))
     } catch (e) {
       toast.error(t('lsp.saveFailed', { error: errorOf(e) }))
@@ -230,16 +245,17 @@ export function LanguageServerSettings({
   const install = async (row: LspInstalled): Promise<void> => {
     const title = LSP_SERVERS[row.server].title
     if (!(await confirmModal({ title: t('lsp.installConfirm.title', { title }), body: installConfirmBody(t, row), confirmLabel: t('lsp.install') }))) return
-    setBusy(row.server)
+    const key = busyKey(machine, row.server)
+    busyFor(key, true)
     try {
       await target.install(row.server)
       toast.success(t('lsp.installDone', { title }))
     } catch (e) {
       // A server with no internet says so, and where to point it instead (design §6, review focus 4)
-      const key = machine !== LOCAL_MACHINE ? installFailureKey((e as { code?: string }).code, row.server) : null
-      toast.error(key !== null ? t(key, { title }) : t('lsp.installFailed', { title, error: errorOf(e) }))
+      const offline = machine !== LOCAL_MACHINE ? installFailureKey((e as { code?: string }).code, errorOf(e), row.server) : null
+      toast.error(offline !== null ? t(offline, { title }) : t('lsp.installFailed', { title, error: errorOf(e) }))
     } finally {
-      setBusy(null)
+      busyFor(key, false)
       await refresh()
     }
   }
@@ -247,13 +263,14 @@ export function LanguageServerSettings({
   const remove = async (row: LspInstalled): Promise<void> => {
     const title = LSP_SERVERS[row.server].title
     if (!(await confirmModal({ title: t('lsp.removeConfirm.title', { title }), body: t('lsp.removeConfirm.body'), confirmLabel: t('lsp.remove') }))) return
-    setBusy(row.server)
+    const key = busyKey(machine, row.server)
+    busyFor(key, true)
     try {
       await target.remove(row.server)
     } catch (e) {
       toast.error(t('lsp.removeFailed', { title, error: errorOf(e) }))
     } finally {
-      setBusy(null)
+      busyFor(key, false)
       await refresh()
     }
   }
@@ -261,8 +278,10 @@ export function LanguageServerSettings({
   const rowOf = (server: LspServerId, root: string): LspTargetRow => servers.find((s) => s.server === server && s.root === root) ?? { server, root, status: 'stopped' }
 
   const showLog = async (server: LspServerId, root: string): Promise<void> => {
+    const asked = target
     try {
-      const lines = await target.log(server, rowOf(server, root))
+      const lines = await asked.log(server, rowOf(server, root))
+      if (asked !== targetRef.current) return
       setLogs((prev) => ({ ...prev, [server]: { ...prev[server], [root]: lines } }))
     } catch (e) {
       toast.error(t('lsp.loadFailed', { error: errorOf(e) }))
@@ -325,7 +344,7 @@ export function LanguageServerSettings({
             key={row.server}
             installed={row}
             statuses={servers.filter((s) => s.server === row.server)}
-            busy={busy === row.server}
+            busy={busy.has(busyKey(machine, row.server))}
             disabled={!state.controls}
             onInstall={() => void install(row)}
             onRemove={() => void remove(row)}

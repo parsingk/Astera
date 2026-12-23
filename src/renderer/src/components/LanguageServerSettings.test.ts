@@ -82,6 +82,15 @@ describe('LanguageServerSettings', () => {
     expect(src).toMatch(/void save\(settings, \{ project: venvProject, allow: use \}\)/)
     expect(src).toMatch(/window\.api\.on\('lsp:state'/)
   })
+
+  it('keeps what a save wrote, and drops a save or a log another machine was chosen during (final review I1, M5)', () => {
+    // The settings kept are the ones written, the venv list as changed: the next save does not undo the choice
+    expect(src).toMatch(/const written = await asked\.save\(next, venvChange\)\n\s+if \(asked !== targetRef\.current\) return\n\s+setSettings\(written\)/)
+    expect(src).not.toMatch(/setSettings\(next\)/)
+    expect(src).toMatch(/const lines = await asked\.log\(server, rowOf\(server, root\)\)\n\s+if \(asked !== targetRef\.current\) return/)
+    // An install on one machine shows as installing on that machine only
+    expect(src).toMatch(/busy=\{busy\.has\(busyKey\(machine, row\.server\)\)\}/)
+  })
 })
 
 // Server language servers (design §5.5): a machine choice at the top, this PC and each paired server, and the same rows
@@ -137,7 +146,7 @@ describe('LanguageServerSettings for a paired server', () => {
   it('reads a server again after each action and every 5 s, and hears lsp:state for this PC only', () => {
     expect(src).toMatch(/if \(machine !== LOCAL_MACHINE\) \{\s*const timer = setInterval\(\(\) => void refresh\(\), 5_000\)/)
     expect(src).toMatch(/window\.api\.on\('lsp:state', \(s\) => \{\s*if \(machineRef\.current === LOCAL_MACHINE\) setServers\(s\)/)
-    expect(src).toMatch(/const key = machine !== LOCAL_MACHINE \? installFailureKey\(\(e as \{ code\?: string \}\)\.code, row\.server\) : null/)
+    expect(src).toMatch(/const offline = machine !== LOCAL_MACHINE \? installFailureKey\(\(e as \{ code\?: string \}\)\.code, errorOf\(e\), row\.server\) : null/)
   })
 })
 

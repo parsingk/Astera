@@ -13,7 +13,8 @@ export interface LspTarget {
   /** The settings, and for a project (this PC: its folder; a server: its id) the virtual environment found in it and
    *  whether pyright may use it. `appAttached`: the server's own app keeps its settings, so they are not changed here. */
   settings(project: string | null): Promise<{ settings: LanguageServerSettings; venv: string | null; venvAllowed: boolean; appAttached: boolean }>
-  save(next: LanguageServerSettings, venv?: { project: string; allow: boolean }): Promise<void>
+  /** Answers the settings it wrote, the venv list as changed: the next save starts from them (final review I1). */
+  save(next: LanguageServerSettings, venv?: { project: string; allow: boolean }): Promise<LanguageServerSettings>
 }
 
 type Api = {
@@ -47,7 +48,9 @@ export function localLspTarget(apiOf: () => Api): LspTarget {
     async save(next, venv) {
       const kept = venv === undefined ? next.python.venvProjects : next.python.venvProjects.filter((p) => p !== venv.project)
       const venvProjects = venv?.allow === true ? [...kept, venv.project] : kept
-      await apiOf().settings.setLanguageServers({ ...next, python: { ...next.python, venvProjects } })
+      const written = { ...next, python: { ...next.python, venvProjects } }
+      await apiOf().settings.setLanguageServers(written)
+      return written
     }
   }
 }
@@ -96,14 +99,21 @@ export function serverLspTarget(runtimeId: string, call: Call): LspTarget {
     async save(next, venv) {
       const { venvProjects: _kept, ...python } = next.python
       await ask('lsp-settings-set', { typescript: next.typescript, python, ...(venv !== undefined ? { venv } : {}) })
+      // The server keeps its own venv list (lsp-settings-set's venv): the one here is not sent, so it stays as given
+      return next
     }
   }
 }
 
-/** The person's sentence for a server install that failed: a package that could not be fetched reads as the server
- *  having no internet, pointing to the path setting where the server has one (TypeScript 7, pyright); TypeScript 5 has
- *  none (real check). */
-export function installFailureKey(code: string | undefined, server: LspServerId): 'lsp.server.offline' | 'lsp.server.offline.noPath' | null {
-  if (code !== 'PLUGIN_NPM_FETCH_FAILED' && code !== 'PLUGIN_NPM_FAILED') return null
+/** npm's codes for a registry it could not reach: what `npmOutputTail` keeps first (`npm error code …`). */
+const NETWORK = /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ESOCKETTIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b/
+
+/** The person's sentence for a server install that could not reach the internet: Astera's own npm could not reach the
+ *  registry (PLUGIN_NPM_BLOCKED), or npm said a network code. It points to the path setting where the server has one
+ *  (TypeScript 7, pyright); TypeScript 5 has none (real check). Any other failure (a full disk, a refused folder, an npm
+ *  of Astera's that could not be set up) is null: it is said with its reason (final review M3). */
+export function installFailureKey(code: string | undefined, message: string, server: LspServerId): 'lsp.server.offline' | 'lsp.server.offline.noPath' | null {
+  const offline = code === 'PLUGIN_NPM_BLOCKED' || (code === 'PLUGIN_NPM_FAILED' && NETWORK.test(message))
+  if (!offline) return null
   return server === 'typescript5' ? 'lsp.server.offline.noPath' : 'lsp.server.offline'
 }
