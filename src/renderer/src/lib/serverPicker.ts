@@ -23,7 +23,7 @@ export const servesFiles = (r: RemoteRuntimeInfo | undefined): boolean =>
  *  (`ops`), the waiting watch (`watch`, else the old poll) and downloads in pieces (`chunk`); and the Git view's git
  *  commands (`gitWrite`, server Git writes, design Part 2). Unlike servesFiles, a Runtime whose hello was never heard
  *  offers none of them until it is: the actions appear once it answers. */
-export const serverCaps = (r: RemoteRuntimeInfo | undefined): { ops: boolean; watch: boolean; chunk: boolean; gitWrite: boolean; lsp: boolean; run: boolean } => {
+export const serverCaps = (r: RemoteRuntimeInfo | undefined): { ops: boolean; watch: boolean; chunk: boolean; gitWrite: boolean; lsp: boolean; run: boolean; tests: boolean } => {
   const c = r?.capabilities
   return {
     ops: c?.includes('remote.files-ops') === true,
@@ -33,7 +33,9 @@ export const serverCaps = (r: RemoteRuntimeInfo | undefined): { ops: boolean; wa
     // Server language servers (design §5.2)
     lsp: c?.includes('remote.lsp') === true,
     // Server runs (design §5.3)
-    run: c?.includes('remote.run') === true
+    run: c?.includes('remote.run') === true,
+    // Server tests (design §5.3)
+    tests: c?.includes('remote.tests') === true
   }
 }
 

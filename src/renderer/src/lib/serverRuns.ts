@@ -41,6 +41,9 @@ export interface ServerRunsAnswer {
   now?: number
   /** The project's stored configuration revision (null for a damaged file) and whether the server's app holds them. */
   configs?: { revision: string | null; appAttached: boolean }
+  /** The project's test results count (server runs design §5.10): the Tests tab reads them again when it moves. None
+   *  from a Host that keeps no results. */
+  testsSeq?: number
   runs: ServerRunRow[]
   launches: ServerLaunch[]
 }

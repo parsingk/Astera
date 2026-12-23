@@ -40,3 +40,17 @@ describe('useServerRuns: what a watch answer says beside the runs', () => {
     expect(hook).toMatch(/configsRefused,/)
   })
 })
+
+// Server tests (design §5.10): the count the watch names for the Tests tab, and a rerun followed as a ▶ is
+describe('useServerRuns: tests', () => {
+  it('names the test results count of the last watch answer', () => {
+    expect(hook).toMatch(/testsSeq: answer\?\.testsSeq,/)
+  })
+  it('reruns on the server, follows the launch, and says how far it narrowed or why it was refused', () => {
+    const rerun = hook.slice(hook.indexOf('const rerunTests = useCallback('), hook.indexOf('const stop = useCallback('))
+    expect(rerun).toMatch(/remoteCall\(runtimeId, 'tests-rerun', \{ root: projectId, config: configId, failures: failuresOnly, lang \}\)/)
+    expect(rerun).toMatch(/held\.current\.push\(\{ launchId \}\)\s*setSelected\(firstRunId\)\s*loop\.current\?\.now\(\)/)
+    expect(rerun).toMatch(/const note = failuresOnly \? rerunNote\(scope, why\) : null\s*if \(note !== null\) toast\.info\(t\(note\)\)/)
+    expect(rerun).toMatch(/serverRefusal\(r === null \? 'OFFLINE' : codeOf\(r\.body\), t\) \?\?\s*t\('tests\.rerunFailed', \{ error: errorOf\(r\?\.body\) \|\| String\(r\?\.status\) \}\)/)
+  })
+})

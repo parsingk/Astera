@@ -18,10 +18,10 @@ const rt = (runtimeId: string, over: Partial<RemoteRuntimeInfo> = {}): RemoteRun
 // last hello said it serves
 describe('serverCaps', () => {
   it('serverCaps reads the three capabilities and says no for an offline Runtime never heard', () => {
-    expect(serverCaps(rt('rt_new', { capabilities: ['remote.files', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk'] }))).toEqual({ ops: true, watch: true, chunk: true, gitWrite: false, lsp: false, run: false })
-    expect(serverCaps(rt('rt_mid', { capabilities: ['remote.files', 'remote.files-watch'] }))).toEqual({ ops: false, watch: true, chunk: false, gitWrite: false, lsp: false, run: false })
-    expect(serverCaps(rt('rt_never', { offline: true }))).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false, lsp: false, run: false })
-    expect(serverCaps(undefined)).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false, lsp: false, run: false })
+    expect(serverCaps(rt('rt_new', { capabilities: ['remote.files', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk'] }))).toEqual({ ops: true, watch: true, chunk: true, gitWrite: false, lsp: false, run: false, tests: false })
+    expect(serverCaps(rt('rt_mid', { capabilities: ['remote.files', 'remote.files-watch'] }))).toEqual({ ops: false, watch: true, chunk: false, gitWrite: false, lsp: false, run: false, tests: false })
+    expect(serverCaps(rt('rt_never', { offline: true }))).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false, lsp: false, run: false, tests: false })
+    expect(serverCaps(undefined)).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false, lsp: false, run: false, tests: false })
     // Server Git writes (design Part 2): the Git view writes only to a Runtime that serves the git commands
     expect(serverCaps(rt('rt_git', { capabilities: ['remote.files', 'remote.git-write'] })).gitWrite).toBe(true)
   })
@@ -31,6 +31,11 @@ describe('serverCaps', () => {
   it('serverCaps reads remote.run', () => {
     expect(serverCaps(rt('rt_run', { capabilities: ['remote.files', 'remote.run'] })).run).toBe(true)
     expect(serverCaps(rt('rt_old', { capabilities: ['remote.files', 'remote.lsp'] })).run).toBe(false)
+  })
+  // Server tests (design §5.3): the Tests tab asks a Runtime for results only when its hello names remote.tests
+  it('serverCaps reads remote.tests', () => {
+    expect(serverCaps(rt('rt_t', { capabilities: ['remote.run', 'remote.tests'] })).tests).toBe(true)
+    expect(serverCaps(rt('rt_run', { capabilities: ['remote.files', 'remote.run'] })).tests).toBe(false)
   })
   it('serverCaps reads remote.lsp', () => {
     expect(serverCaps(rt('rt_lsp', { capabilities: ['remote.files', 'remote.lsp'] })).lsp).toBe(true)

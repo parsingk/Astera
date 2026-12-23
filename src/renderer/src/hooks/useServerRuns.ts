@@ -10,6 +10,8 @@ import { serverLinkOf, useServerLink } from '../lib/serverLinks'
 import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, runStatusOf, serverRefusal, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
 import { toast } from '../lib/toast'
 import type { RemoteRoot } from '../lib/workspaceRoot'
+import type { RerunScope, RerunWhy } from '../../../core/tests/model'
+import { rerunNote } from '../lib/testTree'
 
 /** `run-configs-get`'s answer (host/runs/configs.ts). */
 export interface ServerConfigsAnswer {
@@ -42,6 +44,10 @@ export interface ServerRunsView {
   helpers(): Promise<{ jdks: Jdk[]; pythonInterpreters: PythonInterpreter[]; dotnetProjects: string[] }>
   selected: string | null
   select(runId: string | null): void
+  /** The project's test results count, as the last watch answer named it (server runs design §5.10). */
+  testsSeq: number | undefined
+  /** A configuration run again from the Tests tab, whole or only its failures; followed as a ▶ is. */
+  rerunTests(configId: string, failuresOnly: boolean): Promise<void>
 }
 
 const codeOf = (body: unknown): string | undefined =>
@@ -180,6 +186,28 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     [runtimeId, projectId, configs, t, lang]
   )
 
+  const rerunTests = useCallback(
+    async (configId: string, failuresOnly: boolean): Promise<void> => {
+      if (runtimeId === null || projectId === null) return
+      const r = await remoteCall(runtimeId, 'tests-rerun', { root: projectId, config: configId, failures: failuresOnly, lang }).catch(() => null)
+      if (r?.status === 200) {
+        const { launchId, firstRunId, scope, why } = r.body as { launchId: string; firstRunId: string; scope: RerunScope; why?: RerunWhy }
+        held.current.push({ launchId })
+        setSelected(firstRunId)
+        loop.current?.now()
+        // As on this computer: the toast says when it narrowed less than the failures
+        const note = failuresOnly ? rerunNote(scope, why) : null
+        if (note !== null) toast.info(t(note))
+        return
+      }
+      toast.error(
+        serverRefusal(r === null ? 'OFFLINE' : codeOf(r.body), t) ??
+          t('tests.rerunFailed', { error: errorOf(r?.body) || String(r?.status) })
+      )
+    },
+    [runtimeId, projectId, t, lang]
+  )
+
   const stop = useCallback(
     (runId: string): void => {
       if (runtimeId === null) return
@@ -246,6 +274,8 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     saveConfigs,
     helpers,
     selected,
-    select: setSelected
+    select: setSelected,
+    testsSeq: answer?.testsSeq,
+    rerunTests
   }
 }
