@@ -86,6 +86,18 @@ describe('createLspOpenSets', () => {
     expect(r.last().interpreters).toEqual({ '/p': '/home/u/.venv/bin/python' })
   })
 
+  it('asks each computer’s Python roots for their interpreter again when the settings change (real check: a venv allowed kept /usr/bin/python3)', async () => {
+    const r = rig()
+    await r.sets.controller('c1', [f('/p/job.py'), f('/q/a.ts', '/q')])
+    expect(r.last().interpreters).toEqual({ '/p': '/p/../usr/bin/python3' })
+    r.interpreterFor.mockImplementation(async (root: string) => `${root}/.venv/bin/python`)
+    const before = r.syncs.length
+    await r.sets.reinterpret()
+    expect(r.syncs.length).toBe(before + 1)
+    expect(r.last().interpreters).toEqual({ '/p': '/p/.venv/bin/python' })
+    expect(r.paths()).toEqual(['/p/job.py', '/q/a.ts'])
+  })
+
   it("appGone drops the app's set only", async () => {
     const r = rig()
     r.sets.app([f('/p/a.ts')], {})

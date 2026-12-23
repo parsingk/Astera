@@ -33,7 +33,8 @@ async function rig(o: { stored?: StoredFile[]; servers?: LspServerStatus[]; appA
   const openSets = {
     controller: vi.fn(async () => {}),
     touch: vi.fn(),
-    rootsOf: vi.fn(() => ['/srv/web'])
+    rootsOf: vi.fn(() => ['/srv/web']),
+    reinterpret: vi.fn(async () => {})
   }
   const store = {
     wait: vi.fn(async () => ({ cursor: 7, files: o.stored ?? [], servers: o.servers ?? [] }))
@@ -201,6 +202,9 @@ describe('serverLspCommand', () => {
     const a = await r.run('lsp-settings-set', { python: { enabled: true, interpreter: '/usr/bin/python3' }, venv: { project: 'web', allow: true } })
     expect([a.status, body(a)]).toEqual([200, { saved: true }])
     expect(r.manager.refresh).toHaveBeenCalledTimes(1)
+    // Real check: pyright kept the interpreter it was opened with until the computer's sets were asked again, first
+    expect(r.openSets.reinterpret).toHaveBeenCalledTimes(1)
+    expect(r.openSets.reinterpret.mock.invocationCallOrder[0]).toBeLessThan(r.manager.refresh.mock.invocationCallOrder[0])
     const saved = JSON.parse(await fs.readFile(r.settingsFile, 'utf8')) as { languageServers: { python: { venvProjects: string[]; interpreter: string }; typescript: { enabled: boolean } } }
     expect(saved.languageServers.python.venvProjects).toEqual(['/srv/web'])
     expect(saved.languageServers.python.interpreter).toBe('/usr/bin/python3')

@@ -24,6 +24,9 @@ export interface LspOpenSets {
   all(): LspOpenFile[]
   /** The roots any paired computer has a file open in (the ones the Host watches itself). */
   controllerRoots(): string[]
+  /** The Host's settings changed (a venv allowed, an interpreter set): each computer's Python roots are asked for their
+   *  interpreter again and the union is synced, so the refresh that follows restarts pyright with the new one. */
+  reinterpret(): Promise<void>
   dispose(): void
 }
 
@@ -66,6 +69,11 @@ export function createLspOpenSets(d: {
     Object.assign(interpreters, appInterpreters)
     d.sync(union(), interpreters)
   }
+  const interpretersOf = async (files: readonly LspOpenFile[]): Promise<Record<string, string | null>> => {
+    const interpreters: Record<string, string | null> = {}
+    for (const root of new Set(files.filter((f) => languageOf(f.path) === 'python').map((f) => f.root))) interpreters[root] = await d.interpreterFor(root)
+    return interpreters
+  }
   const arm = (id: string): Timer =>
     setTimer(() => {
       if (!controllers.has(id)) return
@@ -86,9 +94,7 @@ export function createLspOpenSets(d: {
     },
     async controller(id, open) {
       const files = [...open]
-      const pythonRoots = [...new Set(files.filter((f) => languageOf(f.path) === 'python').map((f) => f.root))]
-      const interpreters: Record<string, string | null> = {}
-      for (const root of pythonRoots) interpreters[root] = await d.interpreterFor(root)
+      const interpreters = await interpretersOf(files)
       controllers.get(id)?.lapse.cancel()
       if (files.length === 0) controllers.delete(id)
       else controllers.set(id, { open: files, interpreters, lapse: arm(id) })
@@ -106,6 +112,10 @@ export function createLspOpenSets(d: {
     all: union,
     controllerRoots() {
       return [...new Set([...controllers.values()].flatMap((c) => c.open.map((f) => f.root)))]
+    },
+    async reinterpret() {
+      for (const c of [...controllers.values()]) c.interpreters = await interpretersOf(c.open)
+      push()
     },
     dispose() {
       for (const c of controllers.values()) c.lapse.cancel()

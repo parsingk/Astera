@@ -38,7 +38,7 @@ export async function serverLspCommand(a: {
   args: Record<string, unknown>
   caller: { principal: ControllerPrincipal; agent: boolean }
   state: OrchState
-  openSets: Pick<LspOpenSets, 'controller' | 'touch' | 'rootsOf'>
+  openSets: Pick<LspOpenSets, 'controller' | 'touch' | 'rootsOf' | 'reinterpret'>
   store: Pick<LspProblemStore, 'wait'>
   installer: Parameters<typeof lspCommand>[0]['installer']
   manager: Parameters<typeof lspCommand>[0]['manager']
@@ -202,6 +202,8 @@ export async function serverLspCommand(a: {
         next.python.venvProjects = venv.allow === true ? [...kept, found.path] : kept
       }
       await updateAppSettings(a.settingsFile, { languageServers: next })
+      // The computers' interpreters were asked when their files opened: asked again first, or pyright keeps the old one
+      await a.openSets.reinterpret()
       a.manager.refresh()
       return { status: 200, body: { saved: true } }
     }
