@@ -91,6 +91,36 @@ describe('serverLspCommand', () => {
     expect(r.openSets.controller).toHaveBeenCalledWith('client-1', [{ path: '/srv/api/main.py', root: '/srv/api' }])
   })
 
+  it('refuses a file whose real path leads out of the project or into .git, as files-read does, and keeps one not there yet (final review M6)', async () => {
+    const base = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-srvlsp-real-'))
+    dirs.push(base)
+    const proj = path.join(base, 'proj')
+    await fs.mkdir(path.join(proj, 'src'), { recursive: true })
+    await fs.mkdir(path.join(proj, '.git'))
+    await fs.mkdir(path.join(base, 'elsewhere'))
+    await fs.writeFile(path.join(base, 'elsewhere', 'secret.ts'), 'export const k = 1')
+    await fs.writeFile(path.join(proj, '.git', 'config.ts'), '')
+    await fs.writeFile(path.join(proj, 'src', 'a.ts'), 'x')
+    // Folder links: made without a privilege on Windows too
+    await fs.symlink(path.join(base, 'elsewhere'), path.join(proj, 'src', 'out'), 'junction')
+    await fs.symlink(path.join(proj, '.git'), path.join(proj, 'src', 'g'), 'junction')
+    const r = await rig({ projects: [{ id: 'p1', path: proj, name: 'proj', addedAt: NOW }] })
+    const a = await r.run('lsp-open', {
+      files: [
+        { project: 'p1', path: 'src/out/secret.ts' },
+        { project: 'p1', path: 'src/g/config.ts' },
+        { project: 'p1', path: 'src/a.ts' },
+        { project: 'p1', path: 'src/later.ts' }
+      ]
+    })
+    expect((body(a).refused as Array<{ code: string }>).map((x) => x.code)).toEqual(['OUTSIDE_ROOT', 'PATH_REFUSED'])
+    const opened = (r.openSets.controller.mock.calls[0] as unknown as [string, Array<{ path: string; root: string }>])[1]
+    expect(opened.map((f) => [path.relative(proj, f.path).split(path.sep).join('/'), f.root])).toEqual([
+      ['src/a.ts', proj],
+      ['src/later.ts', proj]
+    ])
+  })
+
   it('refuses more than 500 files whole', async () => {
     const r = await rig()
     const files = Array.from({ length: 501 }, (_, i) => ({ project: 'p1', path: `f${i}.ts` }))

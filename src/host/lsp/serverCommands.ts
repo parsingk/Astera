@@ -9,6 +9,7 @@ import type { OrchState } from '../../core/orchestration/state'
 import { findProjectByKey } from '../../core/orchestration/projects'
 import { relPathRefusal } from '../../core/files/relPath'
 import { isCredentialFile } from '../../core/files/textMatch'
+import { readablePath } from '../../core/files/remoteFiles'
 import { isSamePath } from '../../core/files/tree'
 import { interpreterPathProblem, languageServerPathProblem, languageServersOf } from '../../core/settings/languageServers'
 import { readAppSettingsObject } from '../../core/settings/settingsObject'
@@ -61,6 +62,18 @@ export async function serverLspCommand(a: {
     if ('error' in found) return coded(404, found.error, `no single project ${JSON.stringify(key)} on this server`)
     return found.project
   }
+  /** files-read's rules on the real path (final review M6): a link that leads out of the project, into .git or to a
+   *  credential file is refused. A file not there yet, or a folder that cannot be listed, is kept: it opens when it comes
+   *  (a branch switched, a file renamed back), and the manager reads it within its bounds. */
+  const realRefusal = async (root: string, rel: string): Promise<string | null> => {
+    try {
+      const r = await readablePath(root, rel, { credentials: false })
+      if (typeof r === 'string') return null
+      return r.refused.code === 'OUTSIDE_ROOT' || r.refused.code === 'PATH_REFUSED' || r.refused.code === 'CREDENTIAL_FILE' ? r.refused.code : null
+    } catch {
+      return null
+    }
+  }
   /** The registered project a root is, by its path as registered (a symlinked project stays its link). */
   const projectAt = (root: string): string | undefined => a.state.projects.find((p) => isSamePath(p.path, root))?.id
 
@@ -85,6 +98,11 @@ export async function serverLspCommand(a: {
         }
         if (isCredentialFile(rel)) {
           refused.push({ project, path: rel, code: 'CREDENTIAL_FILE' })
+          continue
+        }
+        const real = await realRefusal(found.path, rel)
+        if (real !== null) {
+          refused.push({ project, path: rel, code: real })
           continue
         }
         open.push({ path: underRoot(found.path, rel), root: found.path })
