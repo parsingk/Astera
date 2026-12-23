@@ -109,7 +109,8 @@ export async function saveServerConfigs(a: {
     assertConfigCwd: async (root, cwd) => {
       if (cwd === undefined || cwd === null || cwd === '') return
       if (typeof cwd !== 'string') throw new Error('cwd is not a string')
-      await guard(path.join(root, cwd))
+      // Resolved, not joined, as the start resolves it (core/run/prepare.ts): an absolute folder is taken as it is
+      await guard(path.resolve(root, cwd))
     },
     store: { save: (p, c) => writeStoredRunConfigs(a.file, p, c) }
   })

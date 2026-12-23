@@ -107,6 +107,18 @@ describe('saveServerConfigs', () => {
     expect(r).toMatchObject({ status: 200, body: { ok: true } })
   })
 
+  // Final review (server runs), Important 4: the check joined an absolute folder onto the project path, so a folder the
+  // server's own app saved as an absolute path inside the project was refused here, and with it every save of the list
+  it('accepts an absolute working folder inside the project, as the start does', async () => {
+    const r = await save({ configs: [{ ...npmA, cwd: path.join(root, 'src') }] })
+    expect(r).toMatchObject({ status: 200, body: { ok: true } })
+  })
+
+  it('refuses an absolute working folder outside the project', async () => {
+    const r = await save({ configs: [{ ...npmA, cwd: dir }] })
+    expect(r).toMatchObject({ status: 200, body: { ok: false, errors: [{ id: 'user:a', reason: 'INVALID_CWD' }] } })
+  })
+
   it('writes the project key only, keeping every other project', async () => {
     await store([npmA], { elsewhere: [composeB] })
     await save({ revision: configsRevision([npmA]), configs: [npmA2] })
