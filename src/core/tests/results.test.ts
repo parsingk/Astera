@@ -74,6 +74,16 @@ describe('createTestResults', () => {
     await store.record(result({ runId: 'earlier', startedAt: '2026-11-26T01:00:00.000Z', endedAt: '2026-11-26T01:00:20.000Z', outcome: 'failed' }))
     expect((await store.load('D:/a', live('user:1')))[0].runId).toBe('later')
   })
+
+  // Final review (server tests), declined 1: two records at once both read no stored result, so the one renamed last won
+  // whatever its run; one file's records are now taken one at a time
+  it('keeps the later run when two records of one configuration land at once', async () => {
+    const store = createTestResults({ dir })
+    const later = result({ runId: 'later', startedAt: '2026-11-26T01:00:10.000Z', endedAt: '2026-11-26T01:00:15.000Z' })
+    const earlier = result({ runId: 'earlier', startedAt: '2026-11-26T01:00:00.000Z', endedAt: '2026-11-26T01:00:20.000Z', outcome: 'failed' })
+    await Promise.all([store.record(later), store.record(earlier)])
+    expect((await store.load('D:/a', live('user:1')))[0].runId).toBe('later')
+  })
 })
 
 describe('resultOfRun', () => {

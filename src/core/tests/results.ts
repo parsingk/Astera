@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { isUnder } from '../context/contextRef'
+import { oneAtATime } from '../accounts/fileQueue'
 import type { RunStatus } from '../run/config'
 import type { RunConfig } from '../run/types'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../sessions/pty'
@@ -98,29 +99,35 @@ export function createTestResults(a: { dir: string }): {
     /**
      * A rerun of the failures that read a fresh report is merged into the result it reran (`base`, taken when it was asked
      * for, or the stored one), anything else replaces it. A run that started before the stored result's run is older news
-     * and is not kept: two runs of one configuration can end out of order (final review M11).
+     * and is not kept: two runs of one configuration can end out of order (final review M11). One file's records are
+     * taken one at a time, so two that land at once cannot both read the same stored result (server tests final review).
      */
-    async record(r, base) {
-      await fs.mkdir(a.dir, { recursive: true })
+    record(r, base) {
       const file = fileOf(a.dir, r.configId)
-      const stored = await readStored(file)
-      const ours = (x: TestRunResult | null | undefined): x is TestRunResult => !!x && x.configId === r.configId && sameFolder(x.projectPath, r.projectPath)
-      if (ours(stored) && Date.parse(stored.startedAt) > Date.parse(r.startedAt)) return
-      let out = r
-      if (r.scope === 'failures' && !r.stale && (r.outcome === 'passed' || r.outcome === 'failed')) {
-        // The result it reran, unless a full result came after it: a stop recorded in between (the rerun restarted a live
-        // run of the configuration) is not what it reran (final review M1)
-        const read = (x: TestRunResult): boolean => !x.stale && (x.outcome === 'passed' || x.outcome === 'failed')
-        const onto = ours(base) ? (ours(stored) && read(stored) && Date.parse(stored.startedAt) > Date.parse(base.startedAt) ? stored : base) : stored
-        if (ours(onto)) out = merged(onto, r)
-      }
-      const tmp = `${file}.${randomUUID()}.tmp`
-      await fs.writeFile(tmp, JSON.stringify(out), 'utf8')
-      await fs.rename(tmp, file)
+      return oneAtATime(file, () => recordNow(file, r, base))
     },
-    async forget(configId) {
-      await fs.rm(fileOf(a.dir, configId), { force: true })
+    forget(configId) {
+      const file = fileOf(a.dir, configId)
+      return oneAtATime(file, () => fs.rm(file, { force: true }))
     }
+  }
+
+  async function recordNow(file: string, r: TestRunResult, base: TestRunResult | undefined): Promise<void> {
+    await fs.mkdir(a.dir, { recursive: true })
+    const stored = await readStored(file)
+    const ours = (x: TestRunResult | null | undefined): x is TestRunResult => !!x && x.configId === r.configId && sameFolder(x.projectPath, r.projectPath)
+    if (ours(stored) && Date.parse(stored.startedAt) > Date.parse(r.startedAt)) return
+    let out = r
+    if (r.scope === 'failures' && !r.stale && (r.outcome === 'passed' || r.outcome === 'failed')) {
+      // The result it reran, unless a full result came after it: a stop recorded in between (the rerun restarted a live
+      // run of the configuration) is not what it reran (final review M1)
+      const read = (x: TestRunResult): boolean => !x.stale && (x.outcome === 'passed' || x.outcome === 'failed')
+      const onto = ours(base) ? (ours(stored) && read(stored) && Date.parse(stored.startedAt) > Date.parse(base.startedAt) ? stored : base) : stored
+      if (ours(onto)) out = merged(onto, r)
+    }
+    const tmp = `${file}.${randomUUID()}.tmp`
+    await fs.writeFile(tmp, JSON.stringify(out), 'utf8')
+    await fs.rename(tmp, file)
   }
 }
 
