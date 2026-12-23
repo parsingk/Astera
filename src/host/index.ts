@@ -185,10 +185,12 @@ import { attachGatewayLink } from './gatewayLink'
 import { readRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
-import { readLanguageServers } from '../core/settings/languageServers'
+import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
 import { createNpm } from './plugins/npm'
 import { createLspInstaller } from './lsp/install'
 import { LSP_STOP_CAP_MS, createLspManager } from './lsp/manager'
+import { createLspOpenSets } from './lsp/openSets'
+import { createInterpreterLookup, pathInterpreters } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
 // Before any session or terminal is spawned: a Host started under no locale (the app from the Finder, or launchd)
@@ -461,6 +463,7 @@ async function main(): Promise<void> {
       // The language servers stop with it too (Phase 3 Part 3): each sent shutdown and exit, then killed with what it
       // started; capped the same way, and awaited beside the plugins. An install still running ends with npm's.
       lspNpm.stopAll()
+      lspOpenSets.dispose()
       const lspStopped = disposeWithin(lspManager.stopAll(), LSP_STOP_CAP_MS, () => log.write(`the language servers were still stopping after ${LSP_STOP_CAP_MS / 1000} s; leaving anyway`))
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
@@ -1325,6 +1328,19 @@ async function main(): Promise<void> {
     state: (servers) => server.broadcast({ t: 'lsp-state', servers }),
     log: (m) => log.write(m)
   })
+  // Server language servers (design §5.1): the app's open files and each paired computer's, joined for the manager; a
+  // computer's root gets this machine's own Python (design §5.3), found by looking, never by running anything
+  const lspFileThere = (p: string): Promise<boolean> => fsp.access(p).then(() => true, () => false)
+  const lspInterpreterLookup = createInterpreterLookup({
+    exists: lspFileThere,
+    listOutside: () => pathInterpreters({ env: process.env, exists: lspFileThere, platform: process.platform }),
+    platform: process.platform
+  })
+  const lspOpenSets = createLspOpenSets({
+    sync: (open, interpreters) => lspManager.sync(open, interpreters),
+    interpreterFor: async (root) => lspInterpreterLookup(root, await readLanguageServers(path.join(profileDir, 'app-settings.json')).catch(() => languageServersOf({ python: { enabled: false } }))),
+    platform: process.platform
+  })
   // Agent Profiles (design §4): the store this Host owns. A profile cannot be deleted while a live session holds it
   // (the session's note carries `agentProfileId`) or unfinished orchestration work does (a Job, a Task, an open
   // Dispatch). `orch` is made below; the guard reads it only when a delete is asked.
@@ -1943,7 +1959,7 @@ async function main(): Promise<void> {
         if (m.t === 'lsp-sync') {
           if (from.greeted && from.role === 'app') {
             lspSyncSocket = from.socket
-            lspManager.sync(m.open, m.interpreters)
+            lspOpenSets.app(m.open, m.interpreters)
             if (m.refresh) lspManager.refresh()
           }
           return true
@@ -1964,7 +1980,7 @@ async function main(): Promise<void> {
         // the open set takes it away: an old one noticed late after a reconnect must not close the new one's files
         if (from.role === 'app' && from.socket === lspSyncSocket) {
           lspSyncSocket = null
-          lspManager.appGone()
+          lspOpenSets.appGone()
         }
         // Phase 8 (N2): what this socket paused is resumed, so a dead app does not leave a pty frozen.
         handlePty?.socketGone(from.socket)
