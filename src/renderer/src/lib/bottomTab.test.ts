@@ -37,6 +37,13 @@ describe('shownBottomTab', () => {
     expect(shownBottomTab({ ...bare, wanted: 'problems', serverProject: true, problemsAvailable: false })).toBe('run')
   })
 
+  // Server runs design §5.8: the Run tab shows a server project's runs, so it stands with no project here
+  it('keeps the Run tab for a server project in view with no project here', () => {
+    const bare = { ...home, kubeAvailable: false, runAvailable: false }
+    expect(shownBottomTab({ ...bare, wanted: 'run', serverProject: true, terminalIds: ['t1'] })).toBe('run')
+    expect(shownBottomTab({ ...bare, wanted: 'run', terminalIds: ['t1'] })).toBe('t1')
+  })
+
   it('falls back to Run when the Problems tab is turned off, and shows it while it is on', () => {
     expect(shownBottomTab({ ...project, problemsAvailable: false, wanted: 'problems' })).toBe('run')
     // Phase 3 Part 2: the Tests tab turned off falls back the same way

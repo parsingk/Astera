@@ -2762,6 +2762,8 @@ export const es: Catalog = {
   'serverRun.busy': 'Ya hay {max} ejecuciones en marcha en el servidor',
   'serverRun.stepExited': '{name} terminó con el código {code}',
   'serverRun.stepStopped': '{name} se detuvo',
+  'serverRun.launchFailed': 'No se pudo iniciar {name}: {reason}',
+  'serverRun.offline': 'No se puede conectar con el servidor',
   'run.explorer.runFile': "Ejecutar '{name}'",
   'run.runFile.notRunnable': '{name} no es un archivo que esta aplicación sepa ejecutar',
   'run.runFile.refused': 'No se pudo guardar {name} como configuración de ejecución: {detail}',

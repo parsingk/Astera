@@ -2714,6 +2714,8 @@ export const en: Record<keyof typeof ko, string> = {
   'serverRun.busy': '{max} runs are already going on the server',
   'serverRun.stepExited': '{name} ended with code {code}',
   'serverRun.stepStopped': '{name} was stopped',
+  'serverRun.launchFailed': 'Could not start {name}: {reason}',
+  'serverRun.offline': 'Cannot reach the server',
   'run.explorer.runFile': "Run '{name}'",
   'run.runFile.notRunnable': '{name} is not a file this app knows how to run',
   'run.runFile.refused': '{name} could not be stored as a run configuration: {detail}',

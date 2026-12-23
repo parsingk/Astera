@@ -17,7 +17,7 @@ export function shownBottomTab(s: {
   gitAvailable: boolean
   problemsAvailable: boolean
   /** A server project is in view (server language servers design §5.5): its Problems tab stands without a project here,
-   *  as the Git tab does. */
+   *  as the Git tab does, and so does its Run tab (server runs design §5.8). */
   serverProject?: boolean
   /** The Tests tab is turned on (Phase 3 Part 2); off, it falls back as the Problems tab does. */
   testsAvailable: boolean
@@ -30,7 +30,7 @@ export function shownBottomTab(s: {
     (s.wanted === 'tests' && !s.testsAvailable)
       ? 'run'
       : s.wanted
-  if (wanted === 'kube' || wanted === 'git' || (wanted === 'problems' && s.serverProject === true) || isLogTabId(wanted) || isShellTabId(wanted) || isServerShellTabKey(wanted) || s.runAvailable) return wanted
+  if (wanted === 'kube' || wanted === 'git' || ((wanted === 'problems' || wanted === 'run') && s.serverProject === true) || isLogTabId(wanted) || isShellTabId(wanted) || isServerShellTabKey(wanted) || s.runAvailable) return wanted
   return s.terminalIds.find((id) => id === wanted) ?? s.terminalIds[0] ?? (s.kubeAvailable ? 'kube' : 'run')
 }
 

@@ -1,0 +1,206 @@
+// A server project's runs and run configurations for the Run tab (server runs design §5.8): the configurations read on
+// project change and after a save, one waiting loop for the runs (lib/serverRuns.ts), and the ▶ this computer pressed
+// followed until its run starts (selected) or it fails (a toast).
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Jdk, PythonInterpreter, RunConfig, RunStatus } from '../../../core/types'
+import type { RunContext } from '../../../core/run/build'
+import { useI18n } from '../i18n/I18nProvider'
+import { remoteCall } from '../lib/remoteSessions'
+import { serverLinkOf, useServerLink } from '../lib/serverLinks'
+import { createServerRunsLoop, followLaunch, runStatusOf, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
+import { toast } from '../lib/toast'
+import type { RemoteRoot } from '../lib/workspaceRoot'
+
+/** `run-configs-get`'s answer (host/runs/configs.ts). */
+export interface ServerConfigsAnswer {
+  configs: RunConfig[]
+  /** Stored configurations this computer may run but not change (the Docker ones). */
+  readOnlyIds: string[]
+  revision: string
+  context: RunContext
+  isSpringBoot: boolean
+  isPythonProject: boolean
+  appAttached: boolean
+  hasDockerfile: boolean
+}
+
+export type ServerConfigsSave = 'ok' | 'changed' | { errors: unknown[] } | { refused: string }
+
+export interface ServerRunsView {
+  configs: ServerConfigsAnswer | null
+  runs: RunStatus[]
+  rows: ServerRunRow[]
+  offline: boolean
+  start(configId: string): Promise<void>
+  stop(runId: string): void
+  dismiss(runId: string): void
+  reloadConfigs(): Promise<void>
+  saveConfigs(configs: RunConfig[]): Promise<ServerConfigsSave>
+  helpers(): Promise<{ jdks: Jdk[]; pythonInterpreters: PythonInterpreter[]; dotnetProjects: string[] }>
+  selected: string | null
+  select(runId: string | null): void
+}
+
+const codeOf = (body: unknown): string | undefined =>
+  body !== null && typeof body === 'object' && typeof (body as { code?: unknown }).code === 'string' ? (body as { code: string }).code : undefined
+const errorOf = (body: unknown): string =>
+  body !== null && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string' ? (body as { error: string }).error : ''
+
+export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }): ServerRunsView {
+  const { t } = useI18n()
+  const [configs, setConfigs] = useState<ServerConfigsAnswer | null>(null)
+  const [answer, setAnswer] = useState<ServerRunsAnswer | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const link = useServerLink(root?.runtimeId ?? null)
+  const runtimeId = o.enabled ? (root?.runtimeId ?? null) : null
+  const projectId = root?.projectId ?? null
+  /** The project the hook is on now: an answer for one it left is dropped. */
+  const current = useRef<string | null>(null)
+  const loop = useRef<ServerRunsLoop | null>(null)
+  /** The launches this computer pressed and still follows. */
+  const held = useRef<Array<{ launchId: string; focused?: string; failed?: true }>>([])
+  const tRef = useRef(t)
+  tRef.current = t
+
+  const reloadConfigs = useCallback(async (): Promise<void> => {
+    if (runtimeId === null || projectId === null) return
+    const key = `${runtimeId}\n${projectId}`
+    const r = await remoteCall(runtimeId, 'run-configs-get', { root: projectId }).catch(() => null)
+    if (current.current !== key) return
+    if (r?.status === 200) setConfigs(r.body as ServerConfigsAnswer)
+  }, [runtimeId, projectId])
+
+  useEffect(() => {
+    setConfigs(null)
+    setAnswer(null)
+    setSelected(null)
+    held.current = []
+    if (runtimeId === null || projectId === null) {
+      current.current = null
+      return
+    }
+    const key = `${runtimeId}\n${projectId}`
+    current.current = key
+    void reloadConfigs()
+    const l = createServerRunsLoop({
+      watch: async (cursor) => {
+        const r = await remoteCall(runtimeId, 'consoles-watch', { root: projectId, wait: 25_000, ...(cursor !== undefined ? { cursor } : {}) }).catch(() => null)
+        return r?.status === 200 ? (r.body as ServerRunsAnswer) : null
+      },
+      linkUp: () => !serverLinkOf(runtimeId).down,
+      paused: () => document.hidden,
+      onAnswer: (a) => {
+        if (current.current !== key) return
+        setAnswer(a)
+        held.current = held.current.filter((h) => {
+          const f = followLaunch(h, a)
+          if (f.select !== undefined) {
+            h.focused = f.select
+            setSelected(f.select)
+          }
+          if (f.failed) {
+            h.failed = true
+            toast.error(tRef.current('serverRun.launchFailed', { name: f.failed.configName, reason: f.failed.reason }))
+          }
+          return !f.done
+        })
+      },
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+    })
+    loop.current = l
+    return () => {
+      l.stop()
+      if (loop.current === l) loop.current = null
+    }
+  }, [runtimeId, projectId, reloadConfigs])
+
+  const start = useCallback(
+    async (configId: string): Promise<void> => {
+      if (runtimeId === null || projectId === null) return
+      const r = await remoteCall(runtimeId, 'consoles-start', { root: projectId, config: configId }).catch(() => null)
+      const name = configs?.configs.find((c) => c.id === configId)?.name ?? configId
+      if (r?.status === 200) {
+        const { launchId, firstRunId } = r.body as { launchId: string; firstRunId: string }
+        held.current.push({ launchId })
+        setSelected(firstRunId)
+        loop.current?.now()
+        return
+      }
+      const code = codeOf(r?.body)
+      toast.error(
+        code === 'RUNTIME_BUSY'
+          ? t('serverRun.busy', { max: 16 })
+          : r === null
+            ? t('serverRun.offline')
+            : t('serverRun.launchFailed', { name, reason: errorOf(r.body) || String(r.status) })
+      )
+    },
+    [runtimeId, projectId, configs, t]
+  )
+
+  const stop = useCallback(
+    (runId: string): void => {
+      if (runtimeId === null) return
+      void remoteCall(runtimeId, 'consoles-stop', { id: runId })
+        .catch(() => null)
+        .then(() => loop.current?.now())
+    },
+    [runtimeId]
+  )
+
+  const dismiss = useCallback(
+    (runId: string): void => {
+      if (runtimeId === null) return
+      if (selected === runId) setSelected(null)
+      void remoteCall(runtimeId, 'consoles-dismiss', { id: runId })
+        .catch(() => null)
+        .then(() => loop.current?.now())
+    },
+    [runtimeId, selected]
+  )
+
+  const saveConfigs = useCallback(
+    async (list: RunConfig[]): Promise<ServerConfigsSave> => {
+      if (runtimeId === null || projectId === null || configs === null) return { refused: 'OFFLINE' }
+      const r = await remoteCall(runtimeId, 'run-configs-set', { root: projectId, revision: configs.revision, configs: list }).catch(() => null)
+      if (r === null) return { refused: 'OFFLINE' }
+      const body = r.body as { ok?: boolean; errors?: unknown[] }
+      if (r.status === 200 && body.ok === true) {
+        await reloadConfigs()
+        return 'ok'
+      }
+      if (r.status === 200 && body.ok === false) return { errors: body.errors ?? [] }
+      const code = codeOf(r.body)
+      if (code === 'CONFIGS_CHANGED') return 'changed'
+      return { refused: code ?? String(r.status) }
+    },
+    [runtimeId, projectId, configs, reloadConfigs]
+  )
+
+  const helpers = useCallback(async (): Promise<{ jdks: Jdk[]; pythonInterpreters: PythonInterpreter[]; dotnetProjects: string[] }> => {
+    const none = { jdks: [], pythonInterpreters: [], dotnetProjects: [] }
+    if (runtimeId === null || projectId === null) return none
+    const r = await remoteCall(runtimeId, 'run-configs-helpers', { root: projectId }).catch(() => null)
+    return r?.status === 200 ? (r.body as typeof none) : none
+  }, [runtimeId, projectId])
+
+  const rows = answer?.runs ?? []
+  const runs = useMemo(
+    () => (root === null ? [] : rows.map((row) => runStatusOf(row, { path: root.path, projectName: root.projectName }))),
+    [rows, root]
+  )
+  return {
+    configs,
+    runs,
+    rows,
+    offline: runtimeId !== null && link.down,
+    start,
+    stop,
+    dismiss,
+    reloadConfigs,
+    saveConfigs,
+    helpers,
+    selected,
+    select: setSelected
+  }
+}

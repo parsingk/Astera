@@ -2745,6 +2745,8 @@ export const ja: Catalog = {
   'serverRun.busy': 'サーバーで既に {max} 個が実行中です',
   'serverRun.stepExited': '{name} がコード {code} で終了しました',
   'serverRun.stepStopped': '{name} が停止されました',
+  'serverRun.launchFailed': '{name} を開始できませんでした: {reason}',
+  'serverRun.offline': 'サーバーに接続できません',
   'run.explorer.runFile': '{name} を実行',
   'run.runFile.notRunnable': '{name} は実行できるファイルではありません',
   'run.runFile.refused': '{name} を実行構成として保存できませんでした: {detail}',

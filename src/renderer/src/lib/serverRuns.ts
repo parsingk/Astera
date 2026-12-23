@@ -1,0 +1,143 @@
+// A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting `consoles-watch` per server
+// project the Run tab shows, answering at once on a change on the server and else after 25 s; a failure or a dropped
+// link forgets where it was and waits 10 s or for the link; nothing is asked while nobody can see the window. The rows
+// read as the local Run tab reads runs, and the ▶ this computer pressed is followed until its run starts or it fails.
+import type { RunStatus } from '../../../core/types'
+import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
+
+/** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
+export interface ServerRunRow {
+  runId: string
+  ptyId: string | null
+  configId: string
+  configName: string
+  command: string
+  seq: number
+  status: 'running' | 'stopping' | 'exited'
+  exitCode?: number
+  startedAt: number
+  exitedAt?: number
+  stopped?: true
+  /** Relative to the project root, '' for it. */
+  cwd: string
+  byOther: boolean
+  launchId: string
+}
+
+export interface ServerLaunch {
+  launchId: string
+  focusRunId?: string
+  failed?: { configName: string; reason: string }
+}
+
+export interface ServerRunsAnswer {
+  cursor: number
+  runs: ServerRunRow[]
+  launches: ServerLaunch[]
+}
+
+export interface ServerRunsLoop {
+  stop(): void
+  /** This computer just changed something (a start, a stop): a wait for the link or after a failure ends now. */
+  now(): void
+}
+
+export function createServerRunsLoop(o: {
+  /** `consoles-watch`, waiting up to 25 s past `cursor`; null when it failed. */
+  watch(cursor: number | undefined): Promise<ServerRunsAnswer | null>
+  linkUp(): boolean
+  /** True while nobody can see the window: nothing is asked. */
+  paused(): boolean
+  onAnswer(a: ServerRunsAnswer): void
+  sleep(ms: number): Promise<void>
+}): ServerRunsLoop {
+  let stopped = false
+  let cursor: number | undefined
+  let wake: (() => void) | null = null
+  const nap = (ms: number): Promise<void> =>
+    new Promise<void>((resolve) => {
+      let over = false
+      const finish = (): void => {
+        if (over) return
+        over = true
+        if (wake === finish) wake = null
+        resolve()
+      }
+      wake = finish
+      void o.sleep(ms).then(finish)
+    })
+  const run = async (): Promise<void> => {
+    while (!stopped) {
+      if (!o.linkUp() || o.paused()) {
+        // What changed meanwhile comes whole when the link is back
+        cursor = undefined
+        await nap(WATCH_ROUND_MS)
+        continue
+      }
+      const a = await o.watch(cursor)
+      if (stopped) break
+      if (a === null) {
+        cursor = undefined
+        await nap(WATCH_BACKOFF_MS)
+        continue
+      }
+      cursor = a.cursor
+      o.onAnswer(a)
+    }
+  }
+  void run()
+  return {
+    stop: () => {
+      stopped = true
+      wake?.()
+    },
+    now: () => {
+      cursor = undefined
+      wake?.()
+    }
+  }
+}
+
+/** A row as the local Run tab's components read a run, in the server project. */
+export function runStatusOf(row: ServerRunRow, root: { path: string; projectName: string }): RunStatus {
+  return {
+    runId: row.runId,
+    projectPath: root.path,
+    projectName: root.projectName,
+    configId: row.configId,
+    configName: row.configName,
+    command: row.command,
+    seq: row.seq,
+    status: row.status,
+    ...(row.exitCode !== undefined ? { exitCode: row.exitCode } : {}),
+    startedAt: row.startedAt,
+    ...(row.exitedAt !== undefined ? { exitedAt: row.exitedAt } : {}),
+    ...(row.stopped ? { stopped: true as const } : {})
+  }
+}
+
+/** What the computer that pressed ▶ does with a newer answer: the run to select and the failure to toast, once each.
+ *  `done` once the launch has an outcome, or the server no longer keeps it (it restarted, or twenty newer came). */
+export function followLaunch(
+  held: { launchId: string; focused?: string; failed?: true },
+  a: ServerRunsAnswer
+): { select?: string; failed?: { configName: string; reason: string }; done: boolean } {
+  const l = a.launches.find((x) => x.launchId === held.launchId)
+  if (!l) return { done: true }
+  return {
+    ...(l.focusRunId !== undefined && held.focused !== l.focusRunId ? { select: l.focusRunId } : {}),
+    ...(l.failed && !held.failed ? { failed: { ...l.failed } } : {}),
+    done: l.focusRunId !== undefined || l.failed !== undefined
+  }
+}
+
+/** An address on the machine itself: a server run's is the server's own, not this computer's. */
+export function isLoopbackUrl(url: string): boolean {
+  let host: string
+  try {
+    host = new URL(url).hostname
+  } catch {
+    return false
+  }
+  return host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host)
+}
