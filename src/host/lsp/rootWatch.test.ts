@@ -149,4 +149,21 @@ describe('watchTree', { timeout: 15_000 }, () => {
       h.close()
     }
   })
+
+  it('hears a folder deleted and made again (a branch switched on the server: Linux keeps the old watch, which hears nothing new)', async () => {
+    root = await fs.mkdtemp(path.join(process.env.TEMP ?? os.tmpdir(), 'astera-lspwatch-'))
+    await fs.mkdir(path.join(root, 'src', 'deep'), { recursive: true })
+    const heard: string[] = []
+    const h = await watchTree(root, LSP_WATCH_SKIP, (rel) => heard.push(rel.split(path.sep).join('/')), () => {})
+    try {
+      await fs.rm(path.join(root, 'src'), { recursive: true })
+      await new Promise((r) => setTimeout(r, 300))
+      await fs.mkdir(path.join(root, 'src', 'deep'), { recursive: true })
+      await new Promise((r) => setTimeout(r, 300))
+      await fs.writeFile(path.join(root, 'src', 'deep', 'a.ts'), '1')
+      await until(() => heard.includes('src/deep/a.ts'))
+    } finally {
+      h.close()
+    }
+  })
 })

@@ -133,6 +133,15 @@ export async function watchTree(root: string, skip: readonly string[], on: (rel:
     for (const w of watchers.values()) w.close()
     watchers.clear()
   }
+  /** Closes the watch of a folder and of every folder below it. */
+  const drop = (gone: string): void => {
+    if (!watchers.has(gone)) return
+    for (const [d, w] of [...watchers]) {
+      if (d !== gone && !d.startsWith(gone + path.sep)) continue
+      w.close()
+      watchers.delete(d)
+    }
+  }
   const fail = (e: unknown): void => {
     if (closed) return
     close()
@@ -142,16 +151,21 @@ export async function watchTree(root: string, skip: readonly string[], on: (rel:
     if (closed || watchers.has(dir)) return
     let w: FSWatcher
     try {
-      w = fsWatch(dir, { persistent: false }, (_event, name) => {
+      w = fsWatch(dir, { persistent: false }, (event, name) => {
         if (closed || name === null) return
         const abs = path.join(dir, name.toString())
         on(path.relative(root, abs))
         if (!skip.includes(path.basename(abs)))
           void fs.stat(abs).then(
             (st) => {
-              if (st.isDirectory()) void enter(abs)
+              if (!st.isDirectory()) return
+              // A folder made again under its name (a branch switched): on Linux the old watch heard its own end with
+              // no error and hears nothing of the new folder, so it and those below it are replaced (final review)
+              if (event === 'rename') drop(abs)
+              void enter(abs)
             },
-            () => {}
+            // Gone: its watches end
+            () => drop(abs)
           )
       })
     } catch (e) {
