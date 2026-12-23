@@ -184,3 +184,14 @@ export function serverProblemRows(a: ServerLspAnswer, project: { id: string; pat
   )
   return [...notes, ...skipped, ...rows]
 }
+
+/** Where a "고치기" on server rows stands (design §5.5): the Jobs view is pointed at the server first, and choosing a
+ *  Runtime resets the view's project until that Runtime's projects arrive, closing any form; so the form waits for them
+ *  (`projectFor`), then the project is picked, then it opens (real check 12-23: it opened and closed at once). */
+export function serverFixStep(
+  fix: { runtimeId: string; projectId: string },
+  view: { runtime: string; project: string | null; projectFor: string | null }
+): 'wait' | 'pick' | 'open' {
+  if (view.runtime !== fix.runtimeId || view.projectFor !== fix.runtimeId) return 'wait'
+  return view.project === fix.projectId ? 'open' : 'pick'
+}

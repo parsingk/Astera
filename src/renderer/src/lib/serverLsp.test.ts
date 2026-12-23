@@ -1,7 +1,7 @@
 // Server language servers (design §5.4, §5.5): the server files open in the editor go to each server's language servers,
 // one waiting request per server reads their problems back, and the answer becomes rows of the Problems list
 import { describe, expect, it } from 'vitest'
-import { createServerLspLoop, serverLspFiles, serverProblemRows, type ServerLspAnswer, type ServerLspFile } from './serverLsp'
+import { createServerLspLoop, serverFixStep, serverLspFiles, serverProblemRows, type ServerLspAnswer, type ServerLspFile } from './serverLsp'
 import type { ServerFileTab } from './serverFile'
 import { relativeTo } from '../../../core/context/contextRef'
 
@@ -189,5 +189,21 @@ describe('serverProblemRows', () => {
       ['too-large', 'info', 'python']
     ])
     expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length)
+  })
+})
+
+// Real check (12-23): 고치기 pointed the Jobs view at the server, and the view's own reset of its project when the Runtime
+// changes closed the form a moment after it opened
+describe('serverFixStep', () => {
+  const fix = { runtimeId: 'rt1', projectId: 'p1' }
+  it('waits for the server’s projects before it picks one, and opens the form only on that server and project', () => {
+    expect(serverFixStep(fix, { runtime: 'local', project: null, projectFor: null })).toBe('wait')
+    // Chosen, but the view resets its project for a new Runtime: nothing is opened on a project about to go
+    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p1', projectFor: null })).toBe('wait')
+    expect(serverFixStep(fix, { runtime: 'rt1', project: null, projectFor: null })).toBe('wait')
+    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p0', projectFor: 'rt1' })).toBe('pick')
+    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p1', projectFor: 'rt1' })).toBe('open')
+    // The projects of the server before do not count for this one
+    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p1', projectFor: 'rt0' })).toBe('wait')
   })
 })

@@ -31,7 +31,7 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
-import { createServerLspLoop, serverLspFiles, serverProblemRows, type ServerLspAnswer } from './lib/serverLsp'
+import { createServerLspLoop, serverFixStep, serverLspFiles, serverProblemRows, type ServerLspAnswer } from './lib/serverLsp'
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
@@ -6165,20 +6165,24 @@ export default function App(): React.JSX.Element {
     const root = shellServerRoot
     if (root === null) return
     setRemoteFix({ runtimeId: root.runtimeId, projectId: root.projectId, objective: problemsObjective(rows, root.path), cwd: root.path })
+    // Shown, so the view asks the server for its projects (it does not while hidden), and the Job lands in sight
+    showJobs()
     setJobsRuntime(root.runtimeId)
     setRemoteProject(root.projectId)
   }
   useEffect(() => {
-    // A server problems draft opens once the Jobs view holds its server and project
-    if (remoteFix === null || jobsRuntime !== remoteFix.runtimeId) return
-    if (remoteProject !== remoteFix.projectId) {
+    // A server problems draft opens once the Jobs view holds its server's projects and the project
+    if (remoteFix === null) return
+    const step = serverFixStep(remoteFix, { runtime: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor })
+    if (step === 'wait') return
+    if (step === 'pick') {
       setRemoteProject(remoteFix.projectId)
       return
     }
     setRemoteNewRunDraft({ objective: remoteFix.objective, cwd: remoteFix.cwd })
     setRemoteFix(null)
     setRemoteNewRunOpen(true)
-  }, [remoteFix, jobsRuntime, remoteProject])
+  }, [remoteFix, jobsRuntime, remoteProject, remoteProjectFor])
   /** The explorer's project's test results (Phase 3 Part 2, main/testResults.ts): undefined while asked for. Asked again
    *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
   const testsOn = workspaceFeatures?.testsTab === true
