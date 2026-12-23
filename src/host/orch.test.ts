@@ -6450,3 +6450,53 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
     expect((await orchOver().call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status).toBe(501)
   })
 })
+
+// Server language servers (design §5.2): a paired person's lsp-* reach the controller's commands; the app's and the CLI's
+// stay on this machine's, and a read-only pairing is kept to the reads before either
+describe('language servers for a paired computer', () => {
+  const lspFakes = () => {
+    const opened: unknown[] = []
+    return {
+      opened,
+      lsp: {
+        installer: { list: async () => [], install: async () => {}, remove: async () => {} },
+        manager: { status: () => [], refresh: () => {}, restart: () => {}, withServerStopped: async (_id: string, fn: () => Promise<void>) => fn(), logFile: () => '' },
+        server: {
+          openSets: { controller: async (id: string, open: unknown) => void opened.push([id, open]), touch: () => {}, rootsOf: () => [] },
+          store: { wait: async () => ({ cursor: 1, files: [], servers: [] }) },
+          interpreterFor: async () => null,
+          venvFound: async () => null
+        }
+      }
+    }
+  }
+  const controller = (permission: 'full-control' | 'read-only', kind: 'person' | 'agent' = 'person') => ({
+    role: 'controller' as const,
+    principal: { clientId: 'cli_lsp', name: 'laptop', permission, kind },
+    toOthers: () => {}
+  })
+
+  it("routes a person's lsp-open to the server's open sets", async () => {
+    const f = lspFakes()
+    const orch = orchOver({ lsp: f.lsp as never })
+    await orch.ready()
+    const r = await orch.call({ cmd: 'lsp-open', args: { files: [] }, sessionId: '', from: controller('full-control') })
+    expect([r.status, r.body]).toEqual([200, { accepted: 0, refused: [] }])
+    expect(f.opened).toEqual([['cli_lsp', []]])
+  })
+
+  it('keeps a read-only pairing to the reads and an agent controller out of all', async () => {
+    const orch = orchOver({ lsp: lspFakes().lsp as never })
+    await orch.ready()
+    expect((await orch.call({ cmd: 'lsp-problems', args: {}, sessionId: '', from: controller('read-only') })).status).toBe(200)
+    expect((await orch.call({ cmd: 'lsp-install', args: { server: 'python' }, sessionId: '', from: controller('read-only') })).status).toBe(403)
+    expect((await orch.call({ cmd: 'lsp-status', args: {}, sessionId: '', from: controller('full-control', 'agent') })).status).toBe(403)
+  })
+
+  it("refuses the controller's own names to this machine's CLI", async () => {
+    const orch = orchOver({ lsp: lspFakes().lsp as never })
+    await orch.ready()
+    const r = await orch.call({ cmd: 'lsp-open', args: { files: [] }, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(r.status).toBe(400)
+  })
+})

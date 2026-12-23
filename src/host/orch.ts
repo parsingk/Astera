@@ -5,6 +5,7 @@ import { REMOTE_SESSION_CHANGES, REMOTE_SESSION_READS, type RemoteSessionCaller,
 import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
+import { SERVER_LSP_COMMANDS, serverLspCommand } from './lsp/serverCommands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
 import { MODEL_PROFILE_COMMANDS, type HostModelProfiles } from './modelProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
@@ -701,7 +702,11 @@ export function createHostOrch(a: {
   extensions?: Pick<HostExtensions, 'command'>
   /** The language servers (Phase 3 Part 3): every `lsp-*` command, for this machine's app and CLI, routed like the
    *  extensions. Absent: all of them answer 501. */
-  lsp?: Pick<Parameters<typeof lspCommand>[0], 'installer' | 'manager'>
+  lsp?: Pick<Parameters<typeof lspCommand>[0], 'installer' | 'manager'> & {
+    /** What a paired computer's `lsp-*` reach (server language servers design §5.2): its open set, the problems it waits
+     *  for, and the Python interpreter and virtual environment a project would get. Absent: a controller's answer 501. */
+    server?: Pick<Parameters<typeof serverLspCommand>[0], 'openSets' | 'store' | 'interpreterFor' | 'venvFound'>
+  }
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>
@@ -2535,6 +2540,31 @@ export function createHostOrch(a: {
         }
         // **Language servers**, for this machine's app and CLI (Phase 3 Part 3), the same way: no gate lists them, and an
         // agent's shell may read their states but not install or remove one.
+        if (from?.role === 'controller' && SERVER_LSP_COMMANDS.has(cmd)) {
+          // A paired computer's (server language servers design §5.2): the gate above kept a read-only pairing to the
+          // reads; who may send any at all (a person) is serverLspCommand's to say
+          const answered =
+            a.lsp?.server && from.principal
+              ? await serverLspCommand({
+                  cmd,
+                  args,
+                  caller: { principal: from.principal, agent: agentCaller({ sessionId, role: from.role, principal: from.principal }) },
+                  state: store.get(),
+                  ...a.lsp.server,
+                  installer: a.lsp.installer,
+                  manager: a.lsp.manager,
+                  settingsFile: path.join(a.profileDir, 'app-settings.json'),
+                  appAttached: () => a.hasApp()
+                })
+              : { status: 501, body: { error: 'this Host does not run language servers for a paired computer' } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        if (SERVER_LSP_COMMANDS.has(cmd) && !LSP_COMMANDS.has(cmd)) {
+          // lsp-open, lsp-problems, lsp-settings and lsp-settings-set: this machine's app tells its open files over its own
+          // link, and keeps its settings itself
+          const answered = { status: 400, body: { error: `${cmd} is for a paired computer` } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
         if (LSP_COMMANDS.has(cmd)) {
           const answered = a.lsp
             ? await lspCommand({

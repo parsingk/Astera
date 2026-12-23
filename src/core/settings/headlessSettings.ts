@@ -67,6 +67,8 @@ export async function createHeadlessSettingsIfMissing(file: string): Promise<boo
 export interface AppSettingsPatch {
   agentPermissionMode?: 'manual' | 'yolo'
   jobContinuityEnabled?: boolean
+  /** A server's language-server settings, written whole (server language servers design §5.2, `lsp-settings-set`). */
+  languageServers?: unknown
 }
 
 /** Applies `patch`, keeping every other key. A missing file starts from `HEADLESS_DEFAULTS`; an existing one never gains

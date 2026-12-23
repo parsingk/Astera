@@ -9,6 +9,7 @@
 import { promises as fs, watch as fsWatch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 import type { LspServerStatus } from '../../core/lsp/model'
+import { underRoot } from './rootPath'
 
 export const LSP_WATCH_SKIP: readonly string[] = ['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'out']
 
@@ -61,8 +62,7 @@ export function createLspRootWatch(d: {
   }
   const heard = (root: string, rel: string): void => {
     if (rel === '' || skipped(rel)) return
-    // Joined the way the root is written: a server's root is POSIX, this PC's Windows
-    pending.add((root.includes('\\') ? path.win32 : path.posix).join(root, rel.split(/[\\/]/).join('/')))
+    pending.add(underRoot(root, rel))
     if (timer === null) timer = setTimer(() => void flush(), coalesceMs)
   }
   const stop = (root: string): void => {

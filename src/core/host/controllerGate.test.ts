@@ -90,10 +90,11 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     for (const cmd of ['agent-profiles-sandbox-setup', 'agent-profiles-sandbox-readiness', 'agent-profiles-sandbox-default-remove']) expect(all).toContain(cmd)
     for (const cmd of all) expect(controllerRefusal(cmd, p('full-control')), cmd).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
   })
-  // Phase 3 Part 3: the language servers run for this machine's app; a remote controller never installs or reads them
-  it('refuses every lsp-* command to a full-control controller', () => {
+  // Phase 3 Part 3 kept the language servers to this machine's app; server language servers (design §5.2) open every one
+  // of the app's five to a full-control pairing, with the controller's own four beside them
+  it('admits every lsp-* command the app sends to a full-control controller', () => {
     expect(LSP_COMMANDS.size).toBe(5)
-    for (const cmd of LSP_COMMANDS) expect(controllerRefusal(cmd, p('full-control')), cmd).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+    for (const cmd of LSP_COMMANDS) expect(controllerRefusal(cmd, p('full-control')), cmd).toBeNull()
   })
   // Observe mode design §3, §12: the audit log and the rules are this machine's app's and CLI's only
   it('never lists an audit or policies command, and refuses each at full control', () => {
@@ -136,6 +137,20 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     for (const cmd of ['files-mkdir', 'files-rename', 'files-rm', 'files-restore']) {
       expect(controllerRefusal(cmd, p('read-only'))?.body.code, cmd).toBe('RUNTIME_PERMISSION_DENIED')
       expect(controllerRefusal(cmd, p('full-control')), cmd).toBeNull()
+    }
+  })
+
+  // Server language servers (design §5.2): the open set, problems, states, a log and the settings are reads; an install,
+  // a removal, a restart and a settings change need full control. That only a person may send any is the Host's check
+  it('lists the five language-server reads and four controls as such', () => {
+    for (const cmd of ['lsp-open', 'lsp-problems', 'lsp-status', 'lsp-log', 'lsp-settings']) {
+      expect(CONTROLLER_READ_COMMANDS).toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))).toBeNull()
+    }
+    for (const cmd of ['lsp-install', 'lsp-remove', 'lsp-restart', 'lsp-settings-set']) {
+      expect(CONTROLLER_CONTROL_COMMANDS).toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))?.status).toBe(403)
+      expect(controllerRefusal(cmd, p('full-control'))).toBeNull()
     }
   })
 

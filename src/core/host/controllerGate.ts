@@ -51,6 +51,13 @@ export const CONTROLLER_READ_COMMANDS = [
   'git-status',
   'git-diff',
   'git-amend-info',
+  // Server language servers (design §5.2): the server files open in the editor, their projects' problems, the servers'
+  // states, a log and the settings. Who may read them at all (a person) is the command's to say
+  'lsp-open',
+  'lsp-problems',
+  'lsp-status',
+  'lsp-log',
+  'lsp-settings',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -134,7 +141,12 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'git-commit',
   'git-fetch',
   'git-pull',
-  'git-push'
+  'git-push',
+  // Server language servers (design §5.2): a server installed or removed, one restarted, and the settings changed
+  'lsp-install',
+  'lsp-remove',
+  'lsp-restart',
+  'lsp-settings-set'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

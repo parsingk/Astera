@@ -89,6 +89,7 @@ import { createAgentTerminals } from './agentTerminals'
 import { createServerShells } from './serverShells'
 import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverShells'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
+import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
 import { createAgentInput } from './agentInput'
 import { createAgentLimitResume } from './agentLimitResume'
@@ -194,7 +195,7 @@ import { createLspProblemStore } from './lsp/problemStore'
 import { isPathWithin } from '../core/files/tree'
 import type { LspServerStatus } from '../core/lsp/model'
 import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './lsp/rootWatch'
-import { createInterpreterLookup, pathInterpreters } from '../core/lsp/interpreter'
+import { createInterpreterLookup, pathInterpreters, venvInterpreterFor } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
 // Before any session or terminal is spawned: a Host started under no locale (the app from the Finder, or launchd)
@@ -1186,7 +1187,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, REPORT_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1551,7 +1552,18 @@ async function main(): Promise<void> {
     panelBroker,
     pluginCalls,
     extensions,
-    lsp: { installer: lspInstaller, manager: lspManager },
+    lsp: {
+      installer: lspInstaller,
+      // A paired computer reads the states with the note of a root the Host could not watch
+      manager: { ...lspManager, status: () => withWatchNotes(lspManager.status(), lspRootWatch.unwatched()) },
+      // Server language servers (design §5.2): a paired computer's open set and the problems it waits for
+      server: {
+        openSets: lspOpenSets,
+        store: lspStore,
+        interpreterFor: async (root) => lspInterpreterLookup(root, await readLanguageServers(path.join(profileDir, 'app-settings.json')).catch(() => languageServersOf({ python: { enabled: false } }))),
+        venvFound: (root) => venvInterpreterFor(root, lspFileThere, process.platform)
+      }
+    },
     agentProfiles,
     modelProfiles,
     // The same store and check the agent managers start a session on a profile with, for `sessions create`
