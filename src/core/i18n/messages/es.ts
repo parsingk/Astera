@@ -2773,6 +2773,7 @@ export const es: Catalog = {
   'serverRun.cwdRefused': 'La carpeta de trabajo lleva fuera del proyecto',
   'serverRun.config.repairNeeded': 'El archivo de configuraciones de ejecución del servidor está dañado. Repáralo en Astera en el servidor',
   'serverRun.config.tooLarge': 'Las configuraciones son demasiado grandes (más de 256 KiB)',
+  'serverRun.config.readFailed': 'No se pudieron leer las configuraciones de ejecución del servidor: {detail}',
   'serverRun.config.appAttached': 'La aplicación del servidor gestiona estas configuraciones. Cámbialas allí',
   'serverRun.config.dockerReadOnly': 'Solo la aplicación del servidor puede cambiar esto',
   'serverRun.config.changed': 'Otro equipo cambió las configuraciones',

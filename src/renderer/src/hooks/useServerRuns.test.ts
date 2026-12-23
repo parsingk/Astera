@@ -14,3 +14,29 @@ describe('useServerRuns: a refused ▶', () => {
     expect(start).not.toMatch(/max: 16/)
   })
 })
+
+describe('useServerRuns: what a watch answer says beside the runs', () => {
+  const effect = hook.slice(hook.indexOf('onAnswer: (a) => {'), hook.indexOf('sleep: (ms) =>'))
+  // Final review (server runs), Important 2
+  it("keeps the runs a restarted Host took along, each ended, until they are dismissed", () => {
+    expect(effect).toMatch(/const ended = endedWithHost\(last\.current, a\)\s*if \(ended\.length > 0\) setGone\(\(g\) => \[\.\.\.g, \.\.\.ended\]\)\s*last\.current = a/)
+    expect(hook).toMatch(/const rows = useMemo\(\(\) => \[\.\.\.\(answer\?\.runs \?\? \[\]\), \.\.\.gone\], \[answer, gone\]\)/)
+    const dismiss = hook.slice(hook.indexOf('const dismiss = useCallback('), hook.indexOf('const saveConfigs = useCallback('))
+    expect(dismiss).toMatch(/setGone\(\(g\) => g\.filter\(\(r\) => r\.runId !== runId\)\)/)
+    // A new project starts with none
+    expect(hook).toMatch(/setGone\(\[\]\)\s*last\.current = null/)
+  })
+  // Final review (server runs), Minor 11
+  it("reads the runs' times on this computer's clock, by the server's lead", () => {
+    expect(effect).toMatch(/if \(a\.now !== undefined\) setLead\(a\.now - Date\.now\(\)\)/)
+    expect(hook).toMatch(/runStatusOf\(row, \{ path: root\.path, projectName: root\.projectName \}, lead\)/)
+  })
+  // Final review (server runs), Important 3
+  it('reads the configurations again when the watch names another revision or hold, or a first read failed', () => {
+    expect(effect).toMatch(/const k = configsKeyOf\(a\.configs\)\s*if \(k !== seen\.current && k !== tried\.current\) \{\s*tried\.current = k\s*void reloadConfigs\(\)\.then\(\(got\) => \{\s*if \(got === null && refused\.current === 'OFFLINE'\) tried\.current = null/)
+    const reload = hook.slice(hook.indexOf('const reloadConfigs = useCallback('), hook.indexOf('useEffect(() => {'))
+    expect(reload).toMatch(/seen\.current = configsKeyOf\(answer\)/)
+    expect(reload).toMatch(/refuse\(r === null \? 'OFFLINE' : \(codeOf\(r\.body\) \?\? String\(r\.status\)\)\)/)
+    expect(hook).toMatch(/configsRefused,/)
+  })
+})

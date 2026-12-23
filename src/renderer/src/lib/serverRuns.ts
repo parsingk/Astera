@@ -35,6 +35,12 @@ export interface ServerLaunch {
 
 export interface ServerRunsAnswer {
   cursor: number
+  /** The Host's service, new each time it starts; none from a Host before it named one. */
+  service?: string
+  /** The server's clock as it answered. */
+  now?: number
+  /** The project's stored configuration revision (null for a damaged file) and whether the server's app holds them. */
+  configs?: { revision: string | null; appAttached: boolean }
   runs: ServerRunRow[]
   launches: ServerLaunch[]
 }
@@ -101,8 +107,9 @@ export function createServerRunsLoop(o: {
   }
 }
 
-/** A row as the local Run tab's components read a run, in the server project. */
-export function runStatusOf(row: ServerRunRow, root: { path: string; projectName: string }): RunStatus {
+/** A row as the local Run tab's components read a run, in the server project. `lead` is how far the server's clock runs
+ *  ahead of this computer's: the times move onto this computer's clock, so a running time is not the clocks' gap. */
+export function runStatusOf(row: ServerRunRow, root: { path: string; projectName: string }, lead = 0): RunStatus {
   return {
     runId: row.runId,
     projectPath: root.path,
@@ -113,11 +120,21 @@ export function runStatusOf(row: ServerRunRow, root: { path: string; projectName
     seq: row.seq,
     status: row.status,
     ...(row.exitCode !== undefined ? { exitCode: row.exitCode } : {}),
-    startedAt: row.startedAt,
-    ...(row.exitedAt !== undefined ? { exitedAt: row.exitedAt } : {}),
+    startedAt: row.startedAt - lead,
+    ...(row.exitedAt !== undefined ? { exitedAt: row.exitedAt - lead } : {}),
     ...(row.stopped ? { stopped: true as const } : {})
   }
 }
+
+/** The runs an earlier service showed, once a new one answers: they ended with the Host, which takes its runs along.
+ *  Kept on screen, each ended, until dismissed, rather than vanishing as if dismissed elsewhere. */
+export function endedWithHost(prev: ServerRunsAnswer | null, next: ServerRunsAnswer): ServerRunRow[] {
+  if (prev?.service === undefined || next.service === undefined || prev.service === next.service) return []
+  return prev.runs.map((r) => (r.status === 'exited' ? r : { ...r, status: 'exited' as const, exitedAt: next.now ?? r.startedAt }))
+}
+
+/** What a watch, or a read, says of a project's configurations: a computer reads the list again when it moves. */
+export const configsKeyOf = (c: { revision: string | null; appAttached: boolean }): string => JSON.stringify([c.revision, c.appAttached])
 
 /** What the computer that pressed ▶ does with a newer answer: the run to select and the failure to toast, once each.
  *  `done` once the launch has an outcome, or the server no longer keeps it (it restarted, or twenty newer came). */

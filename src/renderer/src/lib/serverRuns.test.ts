@@ -1,7 +1,7 @@
 // A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting request per server project in
 // view, its rows read as the local Run tab reads runs, and the launches this computer pressed followed once.
 import { describe, it, expect } from 'vitest'
-import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
+import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, isLoopbackUrl, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
 import { WATCH_BACKOFF_MS } from './serverWatch'
 import type { RunConfig } from '../../../core/types'
 
@@ -166,6 +166,46 @@ describe('serverRefusal', () => {
     expect(serverRefusal('CONFIG_INCOMPLETE', t)).toBeNull()
     expect(serverRefusal('START_FAILED', t)).toBeNull()
     expect(serverRefusal(undefined, t)).toBeNull()
+  })
+})
+
+// Final review (server runs), Important 2: the Host restarted and its runs went with it; the app saw them vanish as if
+// dismissed elsewhere
+describe('endedWithHost', () => {
+  const row = (runId: string, status: ServerRunRow['status'], over: Partial<ServerRunRow> = {}): ServerRunRow => ({
+    runId, ptyId: `pty-${runId}`, configId: 'user:dev', configName: 'dev', command: 'vite', seq: 1, status, startedAt: 100, cwd: '', byOther: false, launchId: 'L', ...over
+  })
+  it('keeps the runs an earlier service showed, each ended, once the service changes', () => {
+    const before = answer(1, { service: 's1', now: 500, runs: [row('a', 'running'), row('b', 'exited', { exitCode: 0, exitedAt: 300 })] })
+    const after = answer(2, { service: 's2', now: 900, runs: [] })
+    expect(endedWithHost(before, after)).toEqual([row('a', 'exited', { exitedAt: 900 }), row('b', 'exited', { exitCode: 0, exitedAt: 300 })])
+  })
+  it('keeps none for the same service, a first answer, or a Host that names none', () => {
+    const one = answer(1, { service: 's1', now: 5, runs: [row('a', 'running')] })
+    expect(endedWithHost(one, answer(2, { service: 's1', now: 6, runs: [] }))).toEqual([])
+    expect(endedWithHost(null, one)).toEqual([])
+    expect(endedWithHost(answer(1, { runs: [row('a', 'running')] }), answer(2, { runs: [] }))).toEqual([])
+  })
+})
+
+// Final review (server runs), Minor 11: a run's times are the server's clock, and the running time was taken against
+// this computer's
+describe('runStatusOf', () => {
+  it("moves a row's times onto this computer's clock by the server's lead", () => {
+    const r: ServerRunRow = { runId: 'a', ptyId: null, configId: 'c', configName: 'c', command: 'x', seq: 1, status: 'exited', startedAt: 10_000, exitedAt: 12_000, cwd: '', byOther: false, launchId: '' }
+    const s = runStatusOf(r, { path: '/srv/p', projectName: 'p' }, 3_000)
+    expect([s.startedAt, s.exitedAt]).toEqual([7_000, 9_000])
+    expect(runStatusOf(r, { path: '/srv/p', projectName: 'p' }).startedAt).toBe(10_000)
+  })
+})
+
+// Final review (server runs), Important 3: what a watch says of the configurations, compared with what was read
+describe('configsKeyOf', () => {
+  it('differs when the revision or the server app hold differs', () => {
+    expect(configsKeyOf({ revision: 'r1', appAttached: false })).toBe(configsKeyOf({ revision: 'r1', appAttached: false }))
+    expect(configsKeyOf({ revision: 'r1', appAttached: false })).not.toBe(configsKeyOf({ revision: 'r2', appAttached: false }))
+    expect(configsKeyOf({ revision: 'r1', appAttached: false })).not.toBe(configsKeyOf({ revision: 'r1', appAttached: true }))
+    expect(configsKeyOf({ revision: null, appAttached: false })).not.toBe(configsKeyOf({ revision: 'null', appAttached: false }))
   })
 })
 

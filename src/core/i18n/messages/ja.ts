@@ -2756,6 +2756,7 @@ export const ja: Catalog = {
   'serverRun.cwdRefused': '作業フォルダーがプロジェクトの外を指しています',
   'serverRun.config.repairNeeded': 'サーバーの実行構成ファイルが壊れています。サーバーの Astera で修復してください',
   'serverRun.config.tooLarge': '構成が大きすぎます(256 KiB 超)',
+  'serverRun.config.readFailed': 'サーバーの実行構成を読めませんでした: {detail}',
   'serverRun.config.appAttached': 'サーバーのアプリがこの構成を管理しています。そのアプリで変更してください',
   'serverRun.config.dockerReadOnly': 'サーバーのアプリでのみ変更できます',
   'serverRun.config.changed': '別のコンピューターが構成を変更しました',

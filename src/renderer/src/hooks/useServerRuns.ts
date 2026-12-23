@@ -7,7 +7,7 @@ import type { RunContext } from '../../../core/run/build'
 import { useI18n } from '../i18n/I18nProvider'
 import { remoteCall } from '../lib/remoteSessions'
 import { serverLinkOf, useServerLink } from '../lib/serverLinks'
-import { createServerRunsLoop, followLaunch, runStatusOf, serverRefusal, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
+import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, runStatusOf, serverRefusal, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
 import { toast } from '../lib/toast'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
@@ -28,6 +28,8 @@ export type { ServerConfigsSave }
 
 export interface ServerRunsView {
   configs: ServerConfigsAnswer | null
+  /** Why the last read of the configurations got none (a code, or OFFLINE); null after one that did. */
+  configsRefused: string | null
   runs: RunStatus[]
   rows: ServerRunRow[]
   offline: boolean
@@ -50,7 +52,17 @@ const errorOf = (body: unknown): string =>
 export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }): ServerRunsView {
   const { t, lang } = useI18n()
   const [configs, setConfigs] = useState<ServerConfigsAnswer | null>(null)
+  const [configsRefused, setConfigsRefused] = useState<string | null>(null)
   const [answer, setAnswer] = useState<ServerRunsAnswer | null>(null)
+  /** The runs a restarted Host took along, kept on screen ended until dismissed (endedWithHost). */
+  const [gone, setGone] = useState<ServerRunRow[]>([])
+  /** How far the server's clock runs ahead of this one, as of its last answer. */
+  const [lead, setLead] = useState(0)
+  const last = useRef<ServerRunsAnswer | null>(null)
+  /** What the last read of the configurations said of them (configsKeyOf), and what a watch last asked a read for. */
+  const seen = useRef<string | null>(null)
+  const tried = useRef<string | null>(null)
+  const refused = useRef<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const link = useServerLink(root?.runtimeId ?? null)
   const runtimeId = o.enabled ? (root?.runtimeId ?? null) : null
@@ -67,17 +79,33 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     if (runtimeId === null || projectId === null) return null
     const key = `${runtimeId}\n${projectId}`
     const r = await remoteCall(runtimeId, 'run-configs-get', { root: projectId }).catch(() => null)
-    if (current.current !== key || r?.status !== 200) return null
+    if (current.current !== key) return null
+    const refuse = (why: string | null): void => {
+      refused.current = why
+      setConfigsRefused(why)
+    }
+    if (r?.status !== 200) {
+      refuse(r === null ? 'OFFLINE' : (codeOf(r.body) ?? String(r.status)))
+      return null
+    }
     const answer = r.body as ServerConfigsAnswer
+    seen.current = configsKeyOf(answer)
+    refuse(null)
     setConfigs(answer)
     return answer
   }, [runtimeId, projectId])
 
   useEffect(() => {
     setConfigs(null)
+    setConfigsRefused(null)
     setAnswer(null)
     setSelected(null)
     held.current = []
+    setGone([])
+    last.current = null
+    seen.current = null
+    tried.current = null
+    refused.current = null
     if (runtimeId === null || projectId === null) {
       current.current = null
       return
@@ -94,7 +122,22 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
       paused: () => document.hidden,
       onAnswer: (a) => {
         if (current.current !== key) return
+        const ended = endedWithHost(last.current, a)
+        if (ended.length > 0) setGone((g) => [...g, ...ended])
+        last.current = a
         setAnswer(a)
+        if (a.now !== undefined) setLead(a.now - Date.now())
+        // The list moved on the server (another computer saved, its app attached or let go), or this computer's own read
+        // got none: read it again, once per state the watch names, and again after a read that reached nobody
+        if (a.configs !== undefined) {
+          const k = configsKeyOf(a.configs)
+          if (k !== seen.current && k !== tried.current) {
+            tried.current = k
+            void reloadConfigs().then((got) => {
+              if (got === null && refused.current === 'OFFLINE') tried.current = null
+            })
+          }
+        }
         held.current = held.current.filter((h) => {
           const f = followLaunch(h, a)
           if (f.select !== undefined) {
@@ -151,6 +194,8 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     (runId: string): void => {
       if (runtimeId === null) return
       if (selected === runId) setSelected(null)
+      // One a restarted Host took along is this computer's alone to let go
+      setGone((g) => g.filter((r) => r.runId !== runId))
       void remoteCall(runtimeId, 'consoles-dismiss', { id: runId })
         .catch(() => null)
         .then(() => loop.current?.now())
@@ -183,13 +228,14 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     return r?.status === 200 ? (r.body as typeof none) : none
   }, [runtimeId, projectId])
 
-  const rows = answer?.runs ?? []
+  const rows = useMemo(() => [...(answer?.runs ?? []), ...gone], [answer, gone])
   const runs = useMemo(
-    () => (root === null ? [] : rows.map((row) => runStatusOf(row, { path: root.path, projectName: root.projectName }))),
-    [rows, root]
+    () => (root === null ? [] : rows.map((row) => runStatusOf(row, { path: root.path, projectName: root.projectName }, lead))),
+    [rows, root, lead]
   )
   return {
     configs,
+    configsRefused,
     runs,
     rows,
     offline: runtimeId !== null && link.down,

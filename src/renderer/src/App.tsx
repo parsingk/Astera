@@ -7572,7 +7572,10 @@ export default function App(): React.JSX.Element {
     // A server project's configurations are the server's (server runs design §5.8): the editor opens on its list, once read
     if (serverRunRoot !== null) {
       if (serverRuns.configs === null) {
-        if (serverRuns.offline) toast.info(t('serverRun.offline'))
+        // Said why (offline, a damaged file on the server), and asked for again: the next press may find it
+        const why = serverRuns.offline ? 'OFFLINE' : serverRuns.configsRefused
+        if (why !== null) toast.error(serverRefusal(why, t) ?? t('serverRun.config.readFailed', { detail: why }))
+        void serverRuns.reloadConfigs()
         return
       }
       // Read again as it opens: the server's own app may have attached or let go since the list was read, and the lock

@@ -79,7 +79,8 @@ describe('App: a server project\'s runs', () => {
 describe("App: a server project's configuration editor", () => {
   it("opens on the server's list, with its locks read live and Apply through saveConfigs", () => {
     const open = between('const openRunManager = ', '\n  }\n')
-    expect(open).toMatch(/if \(serverRunRoot !== null\) \{\s*if \(serverRuns\.configs === null\) \{\s*if \(serverRuns\.offline\) toast\.info\(t\('serverRun\.offline'\)\)\s*return\s*\}[\s\S]*?setServerManagerFor\(/)
+    // Final review (server runs), Important 3: a list the server refused (a damaged file) is said, and asked for again
+    expect(open).toMatch(/if \(serverRunRoot !== null\) \{\s*if \(serverRuns\.configs === null\) \{\s*(\/\/[^\n]*\n\s*)*const why = serverRuns\.offline \? 'OFFLINE' : serverRuns\.configsRefused\s*if \(why !== null\) toast\.error\(serverRefusal\(why, t\) \?\? t\('serverRun\.config\.readFailed', \{ detail: why \}\)\)\s*void serverRuns\.reloadConfigs\(\)\s*return\s*\}[\s\S]*?setServerManagerFor\(/)
     // Real check (server runs): the server's own app attached after the list was read, and the editor opened unlocked
     // until a save was refused. Opening reads the list again, so the lock is the server's state now.
     expect(open).toMatch(/\}\s*(\/\/[^\n]*\n\s*)*void serverRuns\.reloadConfigs\(\)\s*setServerManagerFor\(/)

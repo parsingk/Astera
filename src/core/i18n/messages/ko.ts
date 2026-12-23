@@ -2882,6 +2882,7 @@ export const ko = {
   'serverRun.cwdRefused': '작업 폴더가 프로젝트 밖으로 이어집니다',
   'serverRun.config.repairNeeded': '서버의 실행 구성 파일이 손상되었습니다. 서버의 Astera 에서 고쳐 주세요',
   'serverRun.config.tooLarge': '구성이 너무 큽니다(256 KiB 넘음)',
+  'serverRun.config.readFailed': '서버의 실행 구성을 읽지 못했습니다: {detail}',
   'serverRun.config.appAttached': '서버의 앱이 이 구성을 관리합니다. 그 앱에서 고쳐 주세요',
   'serverRun.config.dockerReadOnly': '서버의 앱에서만 고칠 수 있습니다',
   'serverRun.config.changed': '다른 컴퓨터가 구성을 바꿨습니다',

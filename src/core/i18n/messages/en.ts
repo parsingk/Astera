@@ -2725,6 +2725,7 @@ export const en: Record<keyof typeof ko, string> = {
   'serverRun.cwdRefused': 'The working folder leads out of the project',
   'serverRun.config.repairNeeded': "The server's run configurations file is damaged. Repair it in Astera on the server",
   'serverRun.config.tooLarge': 'The configurations are too large (over 256 KiB)',
+  'serverRun.config.readFailed': "Couldn't read the server's run configurations: {detail}",
   'serverRun.config.appAttached': 'The app on the server manages these configurations. Change them there',
   'serverRun.config.dockerReadOnly': 'Only the app on the server can change this',
   'serverRun.config.changed': 'Another computer changed the configurations',
