@@ -4347,10 +4347,14 @@ export default function App(): React.JSX.Element {
    *  there), else the workspace root's (real check, scene 1). */
   const shellServerRoot = explorerServerRoot ?? workspaceServerRoot
   const shellServerLink = useServerLink(shellServerRoot?.runtimeId ?? null)
-  /** The server project in view runs its own configurations when its Runtime has `remote.run` (server runs design §5.8):
-   *  the Run tab and the title bar's toolbar are its then. An older Host's project has neither, as before. */
-  const serverRunRuntime = shellServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
-  const serverRunRoot = shellServerRoot !== null && serverCaps(serverRunRuntime).run ? shellServerRoot : null
+  /** The server project whose runs the Run tab and ▶ are: the tab in front's project wins, as currentProject's does for
+   *  this computer's runs, so a server project pinned in the explorer never takes ▶ from the local file being edited.
+   *  With no tab naming a project, the server project in view (the explorer's, else the one held). */
+  const runServerRoot = activeWorkspaceRoot === null ? shellServerRoot : workspaceServerRoot
+  /** That server project runs its own configurations when its Runtime has `remote.run` (server runs design §5.8): the
+   *  Run tab and the title bar's toolbar are its then. An older Host's project has neither, as before. */
+  const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
+  const serverRunRoot = runServerRoot !== null && serverCaps(serverRunRuntime).run ? runServerRoot : null
   const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
   const serverRunReadOnly = serverRunRuntime?.permission !== 'full-control'
   /** Why ▶, stop and ✕ are off for the server's runs: the server out of reach first, then a read-only pairing. */

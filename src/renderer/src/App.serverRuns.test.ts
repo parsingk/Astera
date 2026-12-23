@@ -16,7 +16,12 @@ const between = (from: string, to: string): string => {
 
 describe('App: a server project\'s runs', () => {
   it('has a Run tab for a server project whose Runtime runs configurations', () => {
-    expect(app).toMatch(/const serverRunRoot = shellServerRoot !== null && serverCaps\(serverRunRuntime\)\.run \? shellServerRoot : null/)
+    // Final review (server runs), Important 5: a server project pinned in the explorer took the Run tab and ▶ while a local
+    // file was the tab in front, and ▶ ran on the server. The tab in front wins, as currentProject's rule does locally;
+    // with no tab naming a project, the server project in view (the explorer's, else the one held)
+    expect(app).toMatch(/const runServerRoot = activeWorkspaceRoot === null \? shellServerRoot : workspaceServerRoot/)
+    expect(app).toMatch(/const serverRunRuntime = runServerRoot === null \? undefined : pairedRuntimes\.find\(\(r\) => r\.runtimeId === runServerRoot\.runtimeId\)/)
+    expect(app).toMatch(/const serverRunRoot = runServerRoot !== null && serverCaps\(serverRunRuntime\)\.run \? runServerRoot : null/)
     expect(app).toMatch(/const serverRuns = useServerRuns\(serverRunRoot, \{ enabled: serverRunRoot !== null \}\)/)
     expect(app).toMatch(/const runAvailable = currentProject !== null \|\| serverRunRoot !== null/)
   })
