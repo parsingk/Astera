@@ -29,6 +29,14 @@ describe('shownBottomTab', () => {
   })
 
   // Final review I1: Layout: Agent Review, or a saved preset, asks for the Problems tab while it is turned off
+  // Server language servers design §5.5: the Problems tab follows the server project in view, as the Git tab does
+  it('keeps the Problems tab for a server project in view with no project here', () => {
+    const bare = { ...home, kubeAvailable: false }
+    expect(shownBottomTab({ ...bare, wanted: 'problems', serverProject: true })).toBe('problems')
+    expect(shownBottomTab({ ...bare, wanted: 'problems' })).toBe('run')
+    expect(shownBottomTab({ ...bare, wanted: 'problems', serverProject: true, problemsAvailable: false })).toBe('run')
+  })
+
   it('falls back to Run when the Problems tab is turned off, and shows it while it is on', () => {
     expect(shownBottomTab({ ...project, problemsAvailable: false, wanted: 'problems' })).toBe('run')
     // Phase 3 Part 2: the Tests tab turned off falls back the same way

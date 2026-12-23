@@ -16,6 +16,9 @@ export function shownBottomTab(s: {
   /** git is installed (git panel design §2). */
   gitAvailable: boolean
   problemsAvailable: boolean
+  /** A server project is in view (server language servers design §5.5): its Problems tab stands without a project here,
+   *  as the Git tab does. */
+  serverProject?: boolean
   /** The Tests tab is turned on (Phase 3 Part 2); off, it falls back as the Problems tab does. */
   testsAvailable: boolean
   terminalIds: readonly string[]
@@ -27,7 +30,7 @@ export function shownBottomTab(s: {
     (s.wanted === 'tests' && !s.testsAvailable)
       ? 'run'
       : s.wanted
-  if (wanted === 'kube' || wanted === 'git' || isLogTabId(wanted) || isShellTabId(wanted) || isServerShellTabKey(wanted) || s.runAvailable) return wanted
+  if (wanted === 'kube' || wanted === 'git' || (wanted === 'problems' && s.serverProject === true) || isLogTabId(wanted) || isShellTabId(wanted) || isServerShellTabKey(wanted) || s.runAvailable) return wanted
   return s.terminalIds.find((id) => id === wanted) ?? s.terminalIds[0] ?? (s.kubeAvailable ? 'kube' : 'run')
 }
 

@@ -1,0 +1,69 @@
+// Server language servers (design §5.4, §5.5): App's side, as source text (the App is not rendered in tests). One loop
+// per server with open TS/JS/Python tabs while the switch is on; the Problems tab follows the server project in view;
+// a row opens its server file; "고치기" drafts a Job on that server and project.
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
+const between = (from: string, to: string): string => {
+  const i = app.indexOf(from)
+  expect(i).toBeGreaterThanOrEqual(0)
+  return app.slice(i, app.indexOf(to, i + from.length))
+}
+
+describe('App and server language servers', () => {
+  it('runs one loop per server with open language files, while the switch is on and the server offers them', () => {
+    expect(app).toContain('const serverLspSets = useMemo(() => serverLspFiles(serverFileTabs), [serverFileTabs])')
+    const body = between('const serverLspRuntimes = ', '\n  }, [')
+    expect(body).toContain("if (workspaceFeatures?.languageServers !== true) return []")
+    expect(body).toMatch(/serverCaps\(pairedRuntimes\.find\(\(r\) => r\.runtimeId === id\)\)\.lsp/)
+    const loops = between('// Server language servers: a loop per server', '\n  }, [serverLspRuntimesKey])')
+    expect(loops).toContain("remoteCall(runtimeId, 'lsp-open', { files })")
+    expect(loops).toMatch(/remoteCall\(runtimeId, 'lsp-problems', \{ \.\.\.\(cursor !== undefined \? \{ cursor \} : \{\}\), wait: 25_000 \}\)/)
+    expect(loops).toContain('linkUp: () => !serverLinkOf(runtimeId).down')
+    expect(loops).toContain('paused: () => document.hidden')
+    // A server whose tabs all closed, or the switch turned off: its set goes empty once, and its rows go
+    expect(loops).toContain("void remoteCall(id, 'lsp-open', { files: [] }).catch(() => {})")
+    expect(app).toMatch(/for \(const loop of serverLspLoops\.current\.values\(\)\) loop\.changed\(\)/)
+  })
+
+  it('shows the server project’s rows in the Problems tab, or why there are none', () => {
+    expect(app).toContain('problemsRoot={shellServerRoot ? shellServerRoot.path : currentProject}')
+    expect(app).toContain('problems={shellServerRoot ? serverProblems : problems}')
+    const rows = between('const serverProblems = ', '\n  }, [')
+    expect(rows).toContain('serverProblemRows(answer, { id: shellServerRoot.projectId, path: shellServerRoot.path })')
+    const note = between('const serverProblemsNotice = ', '\n  })()')
+    expect(note).toContain("t('problems.server.off')")
+    expect(note).toContain("t('problems.server.update')")
+    expect(app).toMatch(/problemsServer=\{\s*shellServerRoot\s*\? \{ name: shellServerRoot\.runtimeName, project: shellServerRoot\.projectName, notice: serverProblemsNotice \}/)
+  })
+
+  it('opens a server row in its server file tab, at its line', () => {
+    expect(app).toMatch(/shellServerRoot\s*\? openServerFile\(shellServerRoot, relativeTo\(shellServerRoot\.path, file\), line !== undefined \? \{ line, \.\.\.\(column !== undefined \? \{ col: column \} : \{\}\) \} : undefined\)/)
+  })
+
+  it('offers only 고치기 on server rows, which drafts a Job on that server and project', () => {
+    expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \{ fix: fixServerProblems \} : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
+    const fix = between('const fixServerProblems = ', '\n  }\n')
+    expect(fix).toContain('problemsObjective(rows, root.path)')
+    expect(fix).toContain('setJobsRuntime(root.runtimeId)')
+    expect(fix).toContain('setRemoteProject(root.projectId)')
+    // The form opens once the Jobs view holds that server and project (choosing them closes a form)
+    const opens = between('// A server problems draft opens', '\n  }, [remoteFix, jobsRuntime, remoteProject])')
+    expect(opens).toContain('setRemoteNewRunOpen(true)')
+    expect(app).toContain('initialObjective={remoteNewRunDraft?.objective}')
+    expect(app).toContain('cwd={remoteNewRunDraft?.cwd ?? remoteNewJobFolder(remoteProjects, remoteProject)}')
+  })
+
+  it('shows the Problems tab for a server project in view with no project here', () => {
+    const bottom = readFileSync(join(__dirname, 'components', 'BottomPanel.tsx'), 'utf8')
+    expect((bottom.match(/\(runAvailable \|\| problemsServer !== undefined\) && problemsEnabled && \(/g) ?? []).length).toBe(2)
+    expect(app).toMatch(/shownBottomTab\(\{[\s\S]*?serverProject: shellServerRoot !== null,/)
+    expect(app).toMatch(/'problems\.open': \{\s*blockedBy: \(\) =>\s*workspaceFeaturesRef\.current\?\.problemsTab !== true \? 'action\.blocked\.featureOff' : currentProject \|\| shellServerRoot \? null : 'action\.blocked\.noProject'/)
+  })
+
+  it('leaves this computer’s problems as they were', () => {
+    expect(app).toContain('.list(currentProject)')
+  })
+})

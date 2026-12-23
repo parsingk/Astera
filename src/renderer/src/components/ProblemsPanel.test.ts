@@ -35,7 +35,10 @@ describe('ProblemsPanel', () => {
 
   // Phase 3 Part 1: rows are chosen with a checkbox and sent to an agent, or fixed by one; nothing of it with the bridge off
   it('sends or fixes the chosen rows, and shows neither the checkboxes nor the buttons with the bridge off', () => {
-    expect(src).toMatch(/actions\?: \{\s*send: \(rows: Diagnostic\[\]\) => void\s*fix: \(rows: Diagnostic\[\]\) => void\s*dismiss: \(rows: Diagnostic\[\]\) => void\s*undismiss: \(rows: Diagnostic\[\]\) => void\s*\}/)
+    // Each drawn only when given (server language servers design §5.5: a server project gives only fix)
+    expect(src).toMatch(/actions\?: \{\s*send\?: \(rows: Diagnostic\[\]\) => void\s*fix\?: \(rows: Diagnostic\[\]\) => void\s*dismiss\?: \(rows: Diagnostic\[\]\) => void\s*undismiss\?: \(rows: Diagnostic\[\]\) => void\s*\}/)
+    expect(src).toMatch(/\{actions\.send && \(/)
+    expect(src).toMatch(/\{actions\.fix && \(/)
     expect(src).toMatch(/const chosen = rows\.filter\(\(d\) => selected\.has\(d\.id\)\)/)
     for (const key of ['problems.send', 'problems.fix', 'problems.choose']) expect(src).toContain(`t('${key}'`)
     expect(src).toMatch(/\{actions !== undefined && \(/)
@@ -68,7 +71,8 @@ describe('ProblemsPanel', () => {
   it('dismisses the chosen rows, or takes the dismissal back when every chosen row is dismissed', () => {
     expect(src).toMatch(/const allDismissed = chosen\.length > 0 && chosen\.every\(\(d\) => d\.finding\?\.state === 'dismissed'\)/)
     expect(src).toMatch(/disabled=\{dismissGroups\(chosen\) === null\}/)
-    expect(src).toMatch(/act\(allDismissed \? actions\.undismiss : actions\.dismiss\)/)
+    expect(src).toMatch(/\{actions\.dismiss && actions\.undismiss && \(/)
+    expect(src).toMatch(/act\(allDismissed \? actions\.undismiss! : actions\.dismiss!\)/)
     expect(src).toMatch(/t\(allDismissed \? 'problems\.undismiss' : 'problems\.dismiss'\)/)
     // The app asks for the note, then one command per Task; taking it back asks nothing
     expect(app).toMatch(/const dismissProblems = async \(rows: Diagnostic\[\]\): Promise<void> => \{[\s\S]*?confirmModalWithInput\(\{[\s\S]*?changeFindings\(root, 'tasks-dismiss', groups, note\)/)
@@ -78,7 +82,8 @@ describe('ProblemsPanel', () => {
   })
 
   it('wires sending through the W4 preview and fixing through a dry run first, then the draft on a refusal', () => {
-    expect(app).toMatch(/problemActions=\{contextOn \? \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \} : undefined\}/)
+    // A server project in view gives only fix (server language servers design §5.5, App.serverLsp.test.ts)
+    expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \{ fix: fixServerProblems \} : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
     expect(app).toMatch(/const made = problemsContext\(\{ rows, root, files \}\)/)
     expect(app).toMatch(/openContextPreview\(made\.ref, contextText\(made\.ref, made\.excerpt, made\.language\)\)/)
     // Phase 3 Part 4: the dry run, the confirmation and the call are one flow, requestRepair, the diff's findings use too
@@ -105,9 +110,11 @@ describe('ProblemsPanel', () => {
   })
 
   it('says why the list is empty, and what it is made of', () => {
-    for (const key of ['problems.noProject', 'problems.empty', 'problems.filteredEmpty', 'problems.unavailable', 'problems.scope', 'problems.loading']) {
+    for (const key of ['problems.noProject', 'problems.filteredEmpty', 'problems.unavailable', 'problems.scope', 'problems.loading']) {
       expect(src).toContain(`t('${key}')`)
     }
+    // A server project says its own empty list (server language servers design §5.5)
+    expect(src).toContain(`t(server ? 'problems.server.empty' : 'problems.empty')`)
   })
 
   it('names a review finding in the app\'s words, and a check by its name', () => {
@@ -128,8 +135,9 @@ describe('the Problems tab', () => {
   })
 
   it('opens a problem in the editor at its line, and has an action that opens the tab', () => {
-    expect(app).toMatch(/onOpenProblem=\{\(file, line, column\) => openFile\(file, line !== undefined \? \{ line, \.\.\.\(column !== undefined \? \{ col: column \} : \{\}\) \} : undefined\)\}/)
-    expect(app).toMatch(/'problems\.open': \{\s*blockedBy: \(\) =>\s*workspaceFeaturesRef\.current\?\.problemsTab !== true \? 'action\.blocked\.featureOff' : currentProject \? null : 'action\.blocked\.noProject',\s*run: \(\) => \{\s*setRunPanelOpen\(true\)\s*setBottomTab\('problems'\)/)
+    // A server project's row opens its server file tab (server language servers design §5.5)
+    expect(app).toMatch(/onOpenProblem=\{\(file, line, column\) =>\s*shellServerRoot\s*\? openServerFile\([\s\S]*?: openFile\(file, line !== undefined \? \{ line, \.\.\.\(column !== undefined \? \{ col: column \} : \{\}\) \} : undefined\)\s*\}/)
+    expect(app).toMatch(/'problems\.open': \{\s*blockedBy: \(\) =>\s*workspaceFeaturesRef\.current\?\.problemsTab !== true \? 'action\.blocked\.featureOff' : currentProject \|\| shellServerRoot \? null : 'action\.blocked\.noProject',\s*run: \(\) => \{\s*setRunPanelOpen\(true\)\s*setBottomTab\('problems'\)/)
   })
 })
 

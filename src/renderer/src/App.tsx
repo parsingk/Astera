@@ -31,6 +31,7 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
+import { createServerLspLoop, serverLspFiles, serverProblemRows, type ServerLspAnswer } from './lib/serverLsp'
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
@@ -51,7 +52,7 @@ import { NewRunModal } from './components/NewRunModal'
 import { CommandPalette } from './components/CommandPalette'
 import { TitlebarSearch, titlebarSearchTarget } from './components/TitlebarSearch'
 import { ContextPreview, type AttachOutcome, type ContextTarget } from './components/ContextPreview'
-import { contentRevision, contextText, isUnder, sessionFits, type ContextRef } from '../../core/context/contextRef'
+import { contentRevision, contextText, isUnder, relativeTo, sessionFits, type ContextRef } from '../../core/context/contextRef'
 import { logContext, problemsContext, selectionContext } from './lib/contextSources'
 import { problemsObjective } from './lib/problemsDraft'
 import { repairAnswer, repairRequestOf, type RepairRequest } from './lib/problemsRepair'
@@ -5963,6 +5964,7 @@ export default function App(): React.JSX.Element {
     kubeAvailable,
     gitAvailable: gitInstalled,
     problemsAvailable: workspaceFeatures?.problemsTab === true,
+    serverProject: shellServerRoot !== null,
     testsAvailable: workspaceFeatures?.testsTab === true,
     terminalIds: terminals.map((x) => x.id)
   })
@@ -6072,6 +6074,111 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     void window.api.lsp.setOpen(lspOpen).catch(() => {})
   }, [lspOpen])
+
+  // Server language servers (design §5.4): the server files open in the editor (TS/JS and Python tabs, each once) go to
+  // their server's language servers, and one waiting request per server reads the problems back. Only while the switch
+  // is on and the server's hello offers them
+  const serverLspSets = useMemo(() => serverLspFiles(serverFileTabs), [serverFileTabs])
+  const serverLspSetsKey = JSON.stringify([...serverLspSets.entries()])
+  const serverLspRuntimes = useMemo(() => {
+    if (workspaceFeatures?.languageServers !== true) return []
+    return [...serverLspSets.keys()].filter((id) => serverCaps(pairedRuntimes.find((r) => r.runtimeId === id)).lsp).sort()
+  }, [workspaceFeatures?.languageServers, serverLspSets, pairedRuntimes])
+  const serverLspRuntimesKey = serverLspRuntimes.join('\n')
+  /** Each server's latest answer; a server whose loop stopped has none. */
+  const [serverLspAnswers, setServerLspAnswers] = useState<Readonly<Record<string, ServerLspAnswer>>>({})
+  const serverLspLoops = useRef(new Map<string, { stop(): void; changed(): void }>())
+  useEffect(() => {
+    // Server language servers: a loop per server, started when it gains a language file and stopped when it has none
+    const want = new Set(serverLspRuntimes)
+    for (const [id, loop] of serverLspLoops.current) {
+      if (want.has(id)) continue
+      loop.stop()
+      serverLspLoops.current.delete(id)
+      // Its set goes empty once, so the server lets the files go now rather than after the lapse
+      if (!serverLinkOf(id).down) void remoteCall(id, 'lsp-open', { files: [] }).catch(() => {})
+      setServerLspAnswers((prev) => {
+        const { [id]: _gone, ...rest } = prev
+        return rest
+      })
+    }
+    for (const runtimeId of want) {
+      if (serverLspLoops.current.has(runtimeId)) continue
+      serverLspLoops.current.set(
+        runtimeId,
+        createServerLspLoop({
+          open: async (files) => (await remoteCall(runtimeId, 'lsp-open', { files }).catch(() => null))?.status === 200,
+          problems: async (cursor) => {
+            const r = await remoteCall(runtimeId, 'lsp-problems', { ...(cursor !== undefined ? { cursor } : {}), wait: 25_000 }).catch(() => null)
+            return r?.status === 200 ? (r.body as ServerLspAnswer) : null
+          },
+          files: () => serverLspFiles(serverFlow.getState().tabs).get(runtimeId) ?? [],
+          linkUp: () => !serverLinkOf(runtimeId).down,
+          paused: () => document.hidden,
+          onAnswer: (a) =>
+            setServerLspAnswers((prev) => {
+              if (a !== null) return { ...prev, [runtimeId]: a }
+              const { [runtimeId]: _gone, ...rest } = prev
+              return rest
+            }),
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          now: () => Date.now()
+        })
+      )
+    }
+    // Keyed on the list's content: the array is made again whenever a tab or the paired list moves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverLspRuntimesKey])
+  useEffect(
+    () => () => {
+      for (const loop of serverLspLoops.current.values()) loop.stop()
+      serverLspLoops.current.clear()
+    },
+    []
+  )
+  // A tab opened or closed: each server's set goes now, not after the waiting request
+  useEffect(() => {
+    for (const loop of serverLspLoops.current.values()) loop.changed()
+  }, [serverLspSetsKey])
+  /** The server project in view's rows (design §5.5): undefined while its first answer is coming, null when its server
+   *  cannot be reached and nothing came, empty when no file of it is open. */
+  const serverProblems = useMemo<Diagnostic[] | null | undefined>(() => {
+    if (shellServerRoot === null) return undefined
+    const answer = serverLspAnswers[shellServerRoot.runtimeId]
+    if (answer !== undefined) return serverProblemRows(answer, { id: shellServerRoot.projectId, path: shellServerRoot.path })
+    if (!(serverLspSets.get(shellServerRoot.runtimeId) ?? []).some((f) => f.project === shellServerRoot.projectId)) return []
+    return shellServerLink.down ? null : undefined
+  }, [shellServerRoot, serverLspAnswers, serverLspSets, shellServerLink.down])
+  /** Why the server project in view shows no rows: the switch is off, or its server's Astera is too old to answer. */
+  const serverProblemsNotice = ((): string | null => {
+    if (shellServerRoot === null) return null
+    if (workspaceFeatures?.languageServers !== true) return t('problems.server.off')
+    const runtime = pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
+    if (runtime !== undefined && runtime.offline !== true && !serverCaps(runtime).lsp) return t('problems.server.update')
+    return null
+  })()
+  /** "고치기" on server rows (design §5.5): a new Job on that server and project, the problems as its objective. The
+   *  Jobs view is pointed there first; the form opens once it holds them (choosing a Runtime or project closes a form). */
+  const [remoteFix, setRemoteFix] = useState<{ runtimeId: string; projectId: string; objective: string; cwd: string } | null>(null)
+  const [remoteNewRunDraft, setRemoteNewRunDraft] = useState<{ objective: string; cwd: string } | null>(null)
+  const fixServerProblems = (rows: Diagnostic[]): void => {
+    const root = shellServerRoot
+    if (root === null) return
+    setRemoteFix({ runtimeId: root.runtimeId, projectId: root.projectId, objective: problemsObjective(rows, root.path), cwd: root.path })
+    setJobsRuntime(root.runtimeId)
+    setRemoteProject(root.projectId)
+  }
+  useEffect(() => {
+    // A server problems draft opens once the Jobs view holds its server and project
+    if (remoteFix === null || jobsRuntime !== remoteFix.runtimeId) return
+    if (remoteProject !== remoteFix.projectId) {
+      setRemoteProject(remoteFix.projectId)
+      return
+    }
+    setRemoteNewRunDraft({ objective: remoteFix.objective, cwd: remoteFix.cwd })
+    setRemoteFix(null)
+    setRemoteNewRunOpen(true)
+  }, [remoteFix, jobsRuntime, remoteProject])
   /** The explorer's project's test results (Phase 3 Part 2, main/testResults.ts): undefined while asked for. Asked again
    *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
   const testsOn = workspaceFeatures?.testsTab === true
@@ -7287,7 +7394,7 @@ export default function App(): React.JSX.Element {
     // The bottom panel on the Problems tab (spec W5); there is no tab without a project
     'problems.open': {
       blockedBy: () =>
-        workspaceFeaturesRef.current?.problemsTab !== true ? 'action.blocked.featureOff' : currentProject ? null : 'action.blocked.noProject',
+        workspaceFeaturesRef.current?.problemsTab !== true ? 'action.blocked.featureOff' : currentProject || shellServerRoot ? null : 'action.blocked.noProject',
       run: () => {
         setRunPanelOpen(true)
         setBottomTab('problems')
@@ -8121,7 +8228,10 @@ export default function App(): React.JSX.Element {
                     if (remoteProject) setOpenRun({ projectPath: remoteProject, runId, runtimeId: jobsRuntime })
                   }}
                   onNewRun={() => {
-                    if (remoteViewDoor) setRemoteNewRunOpen(true)
+                    if (remoteViewDoor) {
+                      setRemoteNewRunDraft(null)
+                      setRemoteNewRunOpen(true)
+                    }
                   }}
                   onPauseRun={(runId) => {
                     if (remoteViewDoor) void pauseRun(remoteViewDoor, runId, remoteActionUi)
@@ -8510,10 +8620,19 @@ export default function App(): React.JSX.Element {
                     onOpenUrl={openUrl}
                     onOpenPreview={(url) => openBrowserTab(previewTargetOf(url))}
                     problemsEnabled={problemsOn}
-                    problemsRoot={currentProject}
-                    problems={problems}
-                    onOpenProblem={(file, line, column) => openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)}
-                    problemActions={contextOn ? { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems } : undefined}
+                    problemsRoot={shellServerRoot ? shellServerRoot.path : currentProject}
+                    problems={shellServerRoot ? serverProblems : problems}
+                    problemsServer={
+                      shellServerRoot
+                        ? { name: shellServerRoot.runtimeName, project: shellServerRoot.projectName, notice: serverProblemsNotice }
+                        : undefined
+                    }
+                    onOpenProblem={(file, line, column) =>
+                      shellServerRoot
+                        ? openServerFile(shellServerRoot, relativeTo(shellServerRoot.path, file), line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
+                        : openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
+                    }
+                    problemActions={contextOn ? (shellServerRoot ? { fix: fixServerProblems } : { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems }) : undefined}
                     onRefreshProblems={() => setProblemsAsk((n) => n + 1)}
                     testsEnabled={testsOn}
                     testResults={testResults}
@@ -9875,14 +9994,19 @@ export default function App(): React.JSX.Element {
         // under "Unregistered folders" (remoteNewJobFolder).
         <NewRunModal
           door={remoteViewDoor}
-          cwd={remoteNewJobFolder(remoteProjects, remoteProject)}
+          cwd={remoteNewRunDraft?.cwd ?? remoteNewJobFolder(remoteProjects, remoteProject)}
+          initialObjective={remoteNewRunDraft?.objective}
           projectFolderBusy={remoteSnapshot?.projectFolderBusy ?? false}
           accounts={remoteAccounts}
           agentCoordinators={false}
           chatCoordinators={false}
-          onClose={() => setRemoteNewRunOpen(false)}
+          onClose={() => {
+            setRemoteNewRunOpen(false)
+            setRemoteNewRunDraft(null)
+          }}
           onCreated={(runId) => {
             setRemoteNewRunOpen(false)
+            setRemoteNewRunDraft(null)
             if (remoteProject) setOpenRun({ projectPath: remoteProject, runId, runtimeId: jobsRuntime })
           }}
         />

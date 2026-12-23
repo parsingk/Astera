@@ -52,6 +52,7 @@ export function BottomPanel({
   problems,
   onOpenProblem,
   problemActions,
+  problemsServer,
   onRefreshProblems,
   testsEnabled,
   testResults,
@@ -126,6 +127,8 @@ export function BottomPanel({
   onRefreshProblems: () => void
   /** Sending chosen problems to an agent and fixing them (Phase 3 Part 1); absent with the bridge off. */
   problemActions?: React.ComponentProps<typeof ProblemsPanel>['actions']
+  /** A server project's problems (server language servers design §5.5): whose they are, and why there are none. */
+  problemsServer?: React.ComponentProps<typeof ProblemsPanel>['server']
   /** The Tests tab (Phase 3 Part 2): turned on in Settings > General, the project's results (undefined while asked),
    *  where a case opens, and a rerun of a configuration, whole or only its failures. */
   testsEnabled: boolean
@@ -273,7 +276,7 @@ export function BottomPanel({
               {t('run.panel.tab')}
             </span>
           )}
-          {runAvailable && problemsEnabled && (
+          {(runAvailable || problemsServer !== undefined) && problemsEnabled && (
             // The project's problems (spec W5), beside its runs: both are the project's, and both need one
             <span
               role="tab"
@@ -587,7 +590,7 @@ export function BottomPanel({
             hidden wraps at that width, but opening the tab makes the ResizeObserver refit and corrects it
             — cosmetic and self-correcting. The same applies to a RunPanel mounted for a tab that is not
             selected. */}
-        {runAvailable && problemsEnabled && (
+        {(runAvailable || problemsServer !== undefined) && problemsEnabled && (
           <div className="bottom-body problems-body" style={{ display: activeTab === 'problems' ? 'flex' : 'none' }}>
             <ProblemsPanel
               projectRoot={problemsRoot}
@@ -595,6 +598,7 @@ export function BottomPanel({
               onOpen={onOpenProblem}
               onRefresh={onRefreshProblems}
               actions={problemActions}
+              server={problemsServer}
             />
           </div>
         )}

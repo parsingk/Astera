@@ -55,7 +55,8 @@ export function ProblemsPanel({
   problems,
   onOpen,
   onRefresh,
-  actions
+  actions,
+  server
 }: {
   /** The explorer's project, or null with none open. */
   projectRoot: string | null
@@ -63,13 +64,17 @@ export function ProblemsPanel({
   problems: Diagnostic[] | null | undefined
   onOpen: (path: string, line?: number, column?: number) => void
   onRefresh: () => void
-  /** What the bar does with the chosen rows; absent with the bridge off. */
+  /** What the bar does with the chosen rows, each drawn only when given; absent with the bridge off. A server project
+   *  (server language servers design §5.5) gives only `fix`. */
   actions?: {
-    send: (rows: Diagnostic[]) => void
-    fix: (rows: Diagnostic[]) => void
-    dismiss: (rows: Diagnostic[]) => void
-    undismiss: (rows: Diagnostic[]) => void
+    send?: (rows: Diagnostic[]) => void
+    fix?: (rows: Diagnostic[]) => void
+    dismiss?: (rows: Diagnostic[]) => void
+    undismiss?: (rows: Diagnostic[]) => void
   }
+  /** A server project's problems (server language servers design §5.5): whose they are, and why there are none when
+   *  the server cannot answer (`notice`, shown in place of the rows). */
+  server?: { name: string; project: string; notice: string | null }
 }): React.JSX.Element {
   const { t } = useI18n()
   const [severities, setSeverities] = useState<ReadonlySet<DiagnosticSeverity>>(() => new Set(['error', 'warning', 'info']))
@@ -139,12 +144,14 @@ export function ProblemsPanel({
   if (!projectRoot) return <div className="problems-panel"><p className="problems-note">{t('problems.noProject')}</p></div>
 
   const note =
-    problems === undefined
+    server?.notice != null
+      ? server.notice
+      : problems === undefined
       ? t('problems.loading')
       : problems === null
         ? t('problems.unavailable')
         : problems.length === 0
-          ? t('problems.empty')
+          ? t(server ? 'problems.server.empty' : 'problems.empty')
           : rows.length === 0
             ? t('problems.filteredEmpty')
             : null
@@ -185,26 +192,32 @@ export function ProblemsPanel({
         />
         {actions !== undefined && (
           <>
-            <button type="button" className="problems-action" disabled={chosen.length === 0} onClick={() => act(actions.send)}>
-              <Send size={12} />
-              {t('problems.send')}
-            </button>
-            <button type="button" className="problems-action" disabled={chosen.length === 0} onClick={() => act(actions.fix)}>
-              <Wrench size={12} />
-              {t('problems.fix')}
-            </button>
+            {actions.send && (
+              <button type="button" className="problems-action" disabled={chosen.length === 0} onClick={() => act(actions.send!)}>
+                <Send size={12} />
+                {t('problems.send')}
+              </button>
+            )}
+            {actions.fix && (
+              <button type="button" className="problems-action" disabled={chosen.length === 0} onClick={() => act(actions.fix!)}>
+                <Wrench size={12} />
+                {t('problems.fix')}
+              </button>
+            )}
             {/* Only a Task's findings are kept, so the button waits for rows that all are */}
-            <button type="button" className="problems-action" disabled={dismissGroups(chosen) === null} onClick={() => act(allDismissed ? actions.undismiss : actions.dismiss)}>
-              <EyeOff size={12} />
-              {t(allDismissed ? 'problems.undismiss' : 'problems.dismiss')}
-            </button>
+            {actions.dismiss && actions.undismiss && (
+              <button type="button" className="problems-action" disabled={dismissGroups(chosen) === null} onClick={() => act(allDismissed ? actions.undismiss! : actions.dismiss!)}>
+                <EyeOff size={12} />
+                {t(allDismissed ? 'problems.undismiss' : 'problems.dismiss')}
+              </button>
+            )}
           </>
         )}
         <button type="button" className="run-panel-btn" title={t('problems.refresh')} aria-label={t('problems.refresh')} onClick={onRefresh}>
           <RefreshCw size={12} />
         </button>
       </div>
-      <p className="problems-scope">{t('problems.scope')}</p>
+      <p className="problems-scope">{server ? t('problems.server.scope', { server: server.name, project: server.project }) : t('problems.scope')}</p>
       {note !== null ? (
         <p className="problems-note">{note}</p>
       ) : (
