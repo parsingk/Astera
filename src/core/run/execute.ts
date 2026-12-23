@@ -1,7 +1,7 @@
 // Runs a LaunchPlan. Everything it decides came from core/run/launch.ts; what is left here is the
 // waiting — which is why the two RunManager calls it needs are injected rather than reached for.
-import type { RunStatus } from '../../core/run/config'
-import type { LaunchPlan } from '../../core/run/launch'
+import type { RunStatus } from './config'
+import type { LaunchPlan } from './launch'
 
 export interface LaunchDeps {
   /** Starts one configuration exactly as a bare ▶ would: decideStart, then start or restart.

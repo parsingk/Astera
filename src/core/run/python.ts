@@ -1,5 +1,5 @@
 // Python interpreter discovery. No node:* imports — same split as jdk.ts: pure decisions here,
-// fs/execFile in src/main/pythonScanner.ts.
+// fs/execFile in src/core/run/scan/pythonScanner.ts.
 
 /** A single detected Python interpreter. Unlike a Jdk there is no "home" directory to derive a bin
  *  from — the path is the interpreter executable itself. */

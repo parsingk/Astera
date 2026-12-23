@@ -1,5 +1,5 @@
 // JDK discovery. No node:* imports — only pure modules can be verified automatically in this repo
-// (vitest environment: 'node' — no jsdom. The fs/child_process scanner on the main side is src/main/jdkScanner.ts).
+// (vitest environment: 'node' — no jsdom. The fs/child_process scanner on the main side is src/core/run/scan/jdkScanner.ts).
 // Same approach as IntelliJ's JavaHomeFinder: do not read the registry, scan the conventional directories instead.
 
 /** A single detected JDK. */

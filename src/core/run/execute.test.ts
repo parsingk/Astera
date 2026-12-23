@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import type { RunStatus } from '../../core/run/config'
-import type { LaunchPlan } from '../../core/run/launch'
-import { executeLaunch, type LaunchDeps } from './launch'
+import type { RunStatus } from './config'
+import type { LaunchPlan } from './launch'
+import { executeLaunch, type LaunchDeps } from './execute'
 
 type Ok = Extract<LaunchPlan, { ok: true }>
 const plan = (steps: [string, string[]][], focusId = steps[0][0]): Ok => ({

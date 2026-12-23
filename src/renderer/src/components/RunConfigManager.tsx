@@ -282,7 +282,7 @@ export function RunConfigManager({
   // threaded down from run.list's own file-list read (hasDockerfile in core/run/config.ts).
   // dotnet needs neither: the project list the form's Select already fetches is itself the evidence — a
   // .csproj/.fsproj/.sln anywhere in the project means .NET is here. It is deliberately not a third
-  // boolean from run.list, because finding those files is a recursive scan (main/dotnetScanner.ts), far
+  // boolean from run.list, because finding those files is a recursive scan (core/run/scan/dotnetScanner.ts), far
   // more than the single root-directory read run.list does for the others.
   const detectedTypes = Array.from(
     new Set([

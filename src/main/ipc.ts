@@ -350,20 +350,20 @@ import { t, isLang, type MessageKey } from '../core/i18n'
 import { isStoredThemeId } from '../core/plugins/pluginThemes'
 import type { LangPreference } from '../core/i18n'
 import { pickInitialLang } from '../core/i18n/locale'
-import { listJdks } from './jdkScanner'
-import { listOutsidePythonInterpreters, listPythonInterpreters } from './pythonScanner'
+import { listJdks } from '../core/run/scan/jdkScanner'
+import { listOutsidePythonInterpreters, listPythonInterpreters } from '../core/run/scan/pythonScanner'
 import { hasPythonProject } from '../core/run/python'
 import { listComposeServices } from './composeScanner'
-import { listDotnetProjects } from './dotnetScanner'
+import { listDotnetProjects } from '../core/run/scan/dotnetScanner'
 import { loadRunConfigs, prepareLaunch } from '../core/run/prepare'
 import { allowingJobCwds, orchRunConfigOf } from '../core/run/runConfigsFile'
-import { executeLaunch } from './run/launch'
+import { executeLaunch } from '../core/run/execute'
 import { agentDirOf, folderToOpen, resolveConsolePath, resolveExistingPath } from './run/resolveLink'
 import { mediaAllowlist } from './media/allowlist'
 import { admitProjectMedia } from './media/admit'
 import { existsInProject } from './projectFileExists'
 import { mediaKindOf } from '../core/files/media'
-import { saveConfigsBatch } from './run/saveConfigs'
+import { saveConfigsBatch } from '../core/run/saveConfigs'
 import { planFileRun } from './run/runFile'
 import { decideStart } from '../core/run/instances'
 import { createGithubPrs } from './githubPrs'
@@ -395,7 +395,7 @@ import { kubectlBin } from '../core/kube/kubectl'
 import { streamKubectl } from '../core/kube/stream'
 import { redactKubectlStderr } from '../core/kube/redact'
 import { createAccountUsage } from './accountUsage'
-import { shellLine } from './shellLine'
+import { shellLine } from '../core/shellLine'
 import { createPullRequest, readCommits } from '../core/github/prCreate'
 import { fillFromCommits } from '../core/github/fill'
 
@@ -6419,7 +6419,7 @@ export function registerIpc(
       throw new Error(t(core.lang, 'run.config.cwdOutsideProject'))
   }
 
-  // The Run Configurations dialog's Apply. One batch, one verdict — see main/run/saveConfigs.ts. The
+  // The Run Configurations dialog's Apply. One batch, one verdict — see core/run/saveConfigs.ts. The
   // project guard is here, as for every other run handler; the per-item checks are inside.
   ipcMain.handle('run.saveConfigs', async (_e, projectPath: string, configs: RunConfig[]) => {
     await assertAllowedPath(projectPath)

@@ -1,15 +1,15 @@
 import { promises as fs } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { foldPathCase } from '../core/files/paths'
+import { foldPathCase } from '../../files/paths'
 import {
   venvInterpreterPaths,
   pythonBinNames,
   parsePythonVersion,
   pathPythonCandidates,
   type PythonInterpreter
-} from '../core/run/python'
-import { defaultCwdProbe, type Probe } from '../core/sessions/pathProbe'
-import { shellLine } from './shellLine'
+} from '../python'
+import { defaultCwdProbe, type Probe } from '../../sessions/pathProbe'
+import { shellLine } from '../../shellLine'
 
 /** Python interpreter discovery. The pure decisions (candidate paths, output parsing, which `where`
  *  lines to drop) live in core/run/python.ts; this is the main-only layer that actually runs fs.access

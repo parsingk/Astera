@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs'
 import { execFile } from 'node:child_process'
 import os from 'node:os'
-import { foldPathCase } from '../core/files/paths'
-import { jdkSearchPaths, candidateJdkHome, parseJavaVersion, type Jdk } from '../core/run/jdk'
-import { shellLine } from './shellLine'
+import { foldPathCase } from '../../files/paths'
+import { jdkSearchPaths, candidateJdkHome, parseJavaVersion, type Jdk } from '../jdk'
+import { shellLine } from '../../shellLine'
 
 /** JDK discovery. The pure decisions (path computation, output parsing) live in core/run/jdk.ts; this is the
  *  main-only layer that actually runs fs.readdir and execFile against those results. */

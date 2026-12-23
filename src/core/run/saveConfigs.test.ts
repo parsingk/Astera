@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { RunConfig } from '../../core/run/types'
+import type { RunConfig } from './types'
 import { saveConfigsBatch } from './saveConfigs'
 
 const dev: RunConfig = { id: 'user:1', name: 'dev', type: 'npm', script: 'dev' }

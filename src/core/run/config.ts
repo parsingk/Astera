@@ -132,7 +132,7 @@ export function hasDockerfile(files: string[]): boolean {
   return files.includes('Dockerfile')
 }
 
-/** The project file a new dotnet configuration starts on, out of what main/dotnetScanner.ts found.
+/** The project file a new dotnet configuration starts on, out of what core/run/scan/dotnetScanner.ts found.
  *
  *  Not simply the first entry. The scanner sorts alphabetically, so a repository with a root solution
  *  file usually lists the .sln first — and a new configuration's subcommand defaults to `run`, which

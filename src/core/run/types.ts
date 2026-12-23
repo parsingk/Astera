@@ -175,7 +175,7 @@ export interface DockerfileConfig extends RunConfigBase {
 
 /** The project file (.csproj/.fsproj/.sln) is required — the .NET CLI would otherwise pick whatever
  *  sits in the working folder, which is a different configuration every time the cwd changes. It is
- *  stored project-relative, like node's `file` and compose's `composeFile`: main/dotnetScanner.ts finds
+ *  stored project-relative, like node's `file` and compose's `composeFile`: core/run/scan/dotnetScanner.ts finds
  *  the candidates and the form's picker converts an absolute pick back down (toRelativeCwd).
  *  subcommand is optional here, unlike cargo/go where it is required: `run` is the only sensible
  *  default for a kind whose project file is already the thing that identifies it. */
