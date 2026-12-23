@@ -8,8 +8,9 @@ import type { PluginPanelTabInfo } from '../components/WorkbenchTabs'
 
 /** `tabs` with the tab `m` asks for: a new record, or the open one's brought up to date. A keyed tab takes the project it
  *  was asked from, so it is never left showing another project's thing; the panel's own tab keeps the one it was opened
- *  in, as when its command runs again. What an open tab of the same project keeps stays (the person may have written in
- *  it): its page is told what was asked, by main when it is loaded, with `asked` when it is not yet. */
+ *  in, and takes the asker's when it had none, as when its command runs again. What an open tab of the same project
+ *  keeps stays (the person may have written in it): its page is told what was asked, by main when it is loaded, with
+ *  `asked` when it is not yet. */
 export function openedPanelTab(tabs: readonly PluginPanelTabInfo[], m: PanelOpenMessage): PluginPanelTabInfo[] {
   const id = pluginTab(m.pluginId, m.panelId, m.key)
   const had = tabs.find((x) => x.id === id)
@@ -21,7 +22,7 @@ export function openedPanelTab(tabs: readonly PluginPanelTabInfo[], m: PanelOpen
     panelId: m.panelId,
     title: m.title ?? m.panelTitle,
     pluginName: m.pluginName,
-    projectRoot: m.key === undefined && had ? had.projectRoot : m.projectRoot,
+    projectRoot: m.key === undefined && had ? had.projectRoot || m.projectRoot : m.projectRoot,
     ...(m.key !== undefined ? { key: m.key } : {}),
     ...(m.hint ? { hint: m.hint } : {}),
     ...(data !== undefined ? { data } : {}),

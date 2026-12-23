@@ -54,6 +54,16 @@ describe('openedPanelTab', () => {
     expect(openedPanelTab([{ ...tab, projectRoot: '/q' }], own)).toEqual([{ ...tab, projectRoot: '/q' }])
   })
 
+  // A tab opened while a remote project was in view has no project (plugin "remote unsupported" marks): asked for from a
+  // page that has one, the panel's view in the sidebar say, it takes that one, as when its command runs again
+  // (final review I3)
+  it('gives the panel’s own tab the asker’s project when it had none', () => {
+    const own: PanelOpenMessage = { pluginId: 'db', panelId: 'explorer', panelTitle: 'Database', pluginName: 'Database Explorer', projectRoot: '/p', live: false }
+    const tab = { id: 'plugin:db:explorer', pluginId: 'db', panelId: 'explorer', title: 'Database', pluginName: 'Database Explorer', projectRoot: '' }
+    expect(openedPanelTab([tab], own)).toEqual([{ ...tab, projectRoot: '/p' }])
+    expect(openedPanelTab([tab], { ...own, projectRoot: '' })).toEqual([tab])
+  })
+
   it('keeps the file a tab was opened for', () => {
     expect(openedPanelTab([], { ...asked, key: 'file:ab', title: 'flow.mmd', hint: undefined, data: undefined, file: '/p/docs/flow.mmd' })[0]).toMatchObject({ key: 'file:ab', file: '/p/docs/flow.mmd' })
   })

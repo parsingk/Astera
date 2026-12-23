@@ -231,7 +231,7 @@ import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { SidebarPluginHead } from './components/SidebarPluginHead'
 import { changedPanelTab, openedPanelTab, savedPluginTab } from './lib/pluginTabs'
-import { panelProject, panelRemoteBand, remoteOpenInItems } from './lib/pluginRemote'
+import { panelProject, panelRemoteBand, remoteOpenInItems, remoteOpenInLine, tabProject } from './lib/pluginRemote'
 import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
@@ -2143,7 +2143,8 @@ export default function App(): React.JSX.Element {
     const panels = (pluginRowsRef.current ?? []).find((p) => p.id === m.plugin)?.contributes?.panels ?? []
     const panel = panels.find((x) => x.id === m.panel) ?? panels[0]
     if (panel === undefined) return
-    // A new tab opens in the call's project, whose connections and requests the panel shows; an open one keeps its own
+    // A new tab opens in the call's project, whose connections and requests the panel shows; an open one keeps its own,
+    // and takes the call's when it had none (one opened while a remote project was in view)
     openPluginPanelRef.current({ key: contributionKey(m.plugin, panel.id), pluginId: m.plugin, panelId: panel.id, title: panel.title, panelTitle: panel.title, pluginName: m.displayName, projectRoot: m.project ?? undefined })
   }
   useEffect(() => {
@@ -2652,10 +2653,13 @@ export default function App(): React.JSX.Element {
   const openPluginPanel = (c: { pluginId: string; panelId: string; panelTitle: string; pluginName: string; projectRoot?: string }): void => {
     const id = pluginTab(c.pluginId, c.panelId)
     releaseTab(id)
+    // The project in view, none while that is a remote one; whoever opens the tab for something of a project (a waiting
+    // agent call, a file) names that project instead, and a tab that has one keeps it (lib/pluginRemote.ts tabProject)
+    const inView = panelProject(currentProject, pluginRemoteView)
     setPluginTabs((prev) =>
       prev.some((x) => x.id === id)
-        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || panelProject(currentProject, pluginRemoteView) } : x))
-        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: c.projectRoot ?? panelProject(currentProject, pluginRemoteView) }]
+        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: tabProject(x.projectRoot, c.projectRoot, inView) } : x))
+        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: tabProject(undefined, c.projectRoot, inView) }]
     )
     setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
     const placed = placePluginTab(layoutRef.current, c.pluginId, c.panelId, { activePaneId: activePaneIdRef.current })
@@ -2679,24 +2683,32 @@ export default function App(): React.JSX.Element {
   const openPanelTabRef = useRef(openPanelTab)
   openPanelTabRef.current = openPanelTab
   useEffect(() => {
-    const offs = [window.api.on('plugins:panel-open', (m) => openPanelTabRef.current(m)), window.api.on('plugins:panel-update', (m) => setPluginTabs((prev) => changedPanelTab(prev, m)))]
+    const offs = [
+      window.api.on('plugins:panel-open', (m) => openPanelTabRef.current(m)),
+      window.api.on('plugins:panel-update', (m) => setPluginTabs((prev) => changedPanelTab(prev, m))),
+      // "Open in <panel>" for a file the panel's tab, in another project, could not take: said, where the tab used to come
+      // forward with nothing in it
+      window.api.on('plugins:open-refused', (m) => toast.error(tRef.current('plugins.openIn.outside', { name: m.file.split(/[\\/]/).pop() || m.file })))
+    ]
     return () => offs.forEach((off) => off())
   }, [])
 
-  /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel listens, and the panel's
-   *  tab opens or comes forward as its command would bring it. */
-  const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string): void => {
+  /** "Open in <panel>" for a file (PE-B part 1): main holds the file until a guest of that panel whose project holds it
+   *  listens, and the panel's tab opens or comes forward as its command would bring it, in the file's own project
+   *  (`projectRoot`): the view's may be none (a remote project in view) or another, and a panel is offered a file only
+   *  inside its project (final review I2). */
+  const openFileInPanel = (p: { pluginId: string; panelId: string; panelTitle: string; pluginName: string }, path: string, projectRoot: string | null | undefined): void => {
     void window.api.plugins.openFileIn(p.pluginId, p.panelId, path).then(
       (r) => {
         if (!r.ok) toast.error(t('plugins.openIn.failed', { reason: r.reason }))
       },
       (e: unknown) => toast.error(t('plugins.openIn.failed', { reason: e instanceof Error ? e.message : String(e) }))
     )
-    openPluginPanel(p)
+    openPluginPanel(projectRoot ? { ...p, projectRoot } : p)
   }
-  /** The "Open in <panel>" items for a file, from the plugins that can show a panel now. */
-  const openWithItems = (path: string): MenuItem[] =>
-    panelsForFile(pluginRows ?? [], path).map((p) => ({ label: t('plugins.openIn', { panel: p.panelTitle, plugin: p.pluginName }), onSelect: () => openFileInPanel(p, path) }))
+  /** The "Open in <panel>" items for a file of `projectRoot`, from the plugins that can show a panel now. */
+  const openWithItems = (path: string, projectRoot: string | null | undefined): MenuItem[] =>
+    panelsForFile(pluginRows ?? [], path).map((p) => ({ label: t('plugins.openIn', { panel: p.panelTitle, plugin: p.pluginName }), onSelect: () => openFileInPanel(p, path, projectRoot) }))
 
   /** A plugin panel's save into a file open in the editor (PE-B part 1, main/plugins/panelFiles.ts): a tab with unsaved
    *  changes refuses; a clean one takes the text as one edit, so undo reverts it, and saves it as Ctrl+S would. A file in
@@ -8369,7 +8381,7 @@ export default function App(): React.JSX.Element {
                 onPathRenamed={handlePathRenamed}
                 onPathDeleted={handlePathDeleted}
                 onRunFile={runExplorerFile}
-                openWith={openWithItems}
+                openWith={(path) => openWithItems(path, explorerProjectOf([path], explorerRoot, currentProject))}
                 onKube={(verb, selection) => {
                   // A selection within the current project acts under it, as before the pin; one outside it under the
                   // explorer's root (a pinned folder's files)
@@ -10037,9 +10049,11 @@ export default function App(): React.JSX.Element {
             const agentTab = parseTab(tid)?.kind === 'browser' ? browserTabsRef.current.find((b) => b.id === tid && b.agentSessionId !== undefined) : undefined
             const agentSid = agentTab?.agentSessionId
             const agentRunning = agentSid !== undefined && agentBusy[agentSid] === true
-            // A file tab's file in a plugin panel that opens its type (PE-B part 1)
+            // A file tab's file in a plugin panel that opens its type (PE-B part 1); a remote file's tab says plugins cannot
+            // open it, as the remote explorer does for the same file (plugin "remote unsupported" marks)
             const fileTab = tabRef?.kind === 'file' ? fileTabsRef.current.find((f) => f.id === tid) : undefined
-            const openWith = fileTab ? openWithItems(fileTab.path) : []
+            const serverTab = tabRef?.kind === 'rfile' ? serverFileTabs.find((f) => f.id === tid) : undefined
+            const openWith = fileTab ? openWithItems(fileTab.path, fileTab.projectRoot) : serverTab ? remoteOpenInLine(pluginRows, serverTab.serverPath, t) : []
             return [
               ...(openWith.length > 0 ? ([...openWith, 'separator'] as MenuItem[]) : []),
               // 세션 탭에만. 파일 탭의 라벨은 파일 이름이라 여기서 바꿀 것이 아니고, 기록 탭의

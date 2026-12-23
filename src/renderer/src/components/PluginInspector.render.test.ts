@@ -125,15 +125,26 @@ describe('PluginInspectorView', () => {
 // Plugin "remote unsupported" marks (design 2026-12-23): a plugin that reads the open project or opens files does not work
 // with a remote project, and the Inspector says so once a remote computer is paired
 describe('PluginInspectorView and remote projects', () => {
-  const view = (permissions: string[], hasRemote?: boolean): string =>
+  const view = (permissions: string[], hasRemote?: boolean, capabilities?: string[]): string =>
     renderToStaticMarkup(
-      React.createElement(PluginInspectorView, { data: { get: { ...GET, permissions }, doctor: DOCTOR, audit: AUDIT }, ...(hasRemote === undefined ? {} : { hasRemote }) })
+      React.createElement(PluginInspectorView, {
+        data: { get: { ...GET, permissions, ...(capabilities ? { capabilities } : {}) }, doctor: DOCTOR, audit: AUDIT },
+        ...(hasRemote === undefined ? {} : { hasRemote })
+      })
     )
   const line = `<p class="plugin-inspector-remote">${en('settings.plugins.inspector.remote')}</p>`
 
   it('says a plugin that reads the open project does not work with remote projects, while a remote computer is paired', () => {
     expect(view(['panels.register', 'workspace.read'], true)).toContain(line)
     expect(view(['panels.register', 'files.read'], true)).toContain(line)
+  })
+
+  // The band's rule, not one of its own: a plugin whose panel breaks with no project is marked in both places
+  // (final review I1)
+  it('says so for a plugin that writes the project’s files, or serves agents or Jobs there', () => {
+    expect(view(['panels.register', 'files.write'], true)).toContain(line)
+    expect(view(['panels.register'], true, ['agent-tool'])).toContain(line)
+    expect(view(['panels.register'], true, ['job-source'])).toContain(line)
   })
 
   it('says nothing with no remote computer paired', () => {
@@ -143,6 +154,7 @@ describe('PluginInspectorView and remote projects', () => {
 
   it('says nothing for a plugin that never touches the project', () => {
     expect(view(['jobs.read', 'commands.register'], true)).not.toContain('plugin-inspector-remote')
+    expect(view(['panels.register'], true, ['event', 'notification'])).not.toContain('plugin-inspector-remote')
   })
 
   it('is told by Settings, which the App tells whether a remote computer is paired', () => {
@@ -151,4 +163,3 @@ describe('PluginInspectorView and remote projects', () => {
     expect(read('../App.tsx')).toMatch(/<PluginsSettings hasRemote=\{pairedRuntimes\.length > 0\} rail=\{/)
   })
 })
-

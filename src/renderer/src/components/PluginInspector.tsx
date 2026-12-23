@@ -7,7 +7,7 @@ import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import { checkingLabel, failureLine, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
 import { PluginAccessView } from './PluginAccess'
-import { remoteUnsupported } from '../lib/pluginRemote'
+import { usesProject } from '../lib/pluginRemote'
 
 /** How many recent records the Inspector asks for. */
 const AUDIT_LINES = 50
@@ -29,8 +29,9 @@ const when = (ms: unknown): string => (typeof ms === 'number' && Number.isFinite
 
 const CONTRIBUTIONS = ['commands', 'panels', 'sidebar', 'statusBar', 'themes'] as const
 
-/** `hasRemote`: a remote computer is paired, so a plugin that reads the open project or opens files is said not to work
- *  with a remote project (plugin "remote unsupported" marks); with none paired the line would say nothing a person needs. */
+/** `hasRemote`: a remote computer is paired, so a plugin whose panel uses the project it is opened in is said not to work
+ *  with a remote project, by the band's own rule (plugin "remote unsupported" marks, lib/pluginRemote.ts); with none
+ *  paired the line would say nothing a person needs. */
 export function PluginInspectorView({ data, hasRemote = false }: { data: InspectorData; hasRemote?: boolean }): React.JSX.Element {
   const { t } = useI18n()
   if (!isObject(data.get)) return <p className="settings-hint">{data.error ?? t('settings.plugins.inspector.loading')}</p>
@@ -105,7 +106,7 @@ export function PluginInspectorView({ data, hasRemote = false }: { data: Inspect
           </li>
         ))}
       </ul>
-      {hasRemote && remoteUnsupported(granted) && <p className="plugin-inspector-remote">{t('settings.plugins.inspector.remote')}</p>}
+      {hasRemote && usesProject({ permissions: granted, capabilities: strings(g.capabilities) }) && <p className="plugin-inspector-remote">{t('settings.plugins.inspector.remote')}</p>}
       <h4>{t('settings.plugins.inspector.contributes')}</h4>
       <ul>
         {CONTRIBUTIONS.map((k) => {
