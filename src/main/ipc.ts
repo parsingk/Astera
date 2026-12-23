@@ -5183,6 +5183,8 @@ export function registerIpc(
   // run.list: stored configs unioned with the auto-seeded ones, plus the project's runs for reattaching
   ipcMain.handle('run.list', async (_e, projectPath: string) => {
     await assertAllowedPath(projectPath)
+    // A server's Host may have written this file for a paired computer meanwhile (server runs design §5.4)
+    await core.runConfig.refresh()
     const { configs, files, texts } = await loadRunConfigs({
       projectPath,
       stored: core.runConfig.get(projectPath),

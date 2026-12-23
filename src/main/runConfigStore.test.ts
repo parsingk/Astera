@@ -181,3 +181,72 @@ describe('RunConfigStore', () => {
     })
   })
 })
+
+// The server's Host writes one project's key of this file for a paired computer (server runs design §5.4): an app
+// running on that server without being attached must neither drop that change at its next save nor keep showing the
+// old list. With no other writer nothing it does or shows changes.
+describe('RunConfigStore beside another writer', () => {
+  const a = { id: 'u1', name: 'a', type: 'shell' as const, command: 'echo a' }
+  const a2 = { id: 'u1', name: 'a2', type: 'shell' as const, command: 'echo a2' }
+  const a3 = { id: 'u1', name: 'a3', type: 'shell' as const, command: 'echo a3' }
+  const b = { id: 'u2', name: 'b', type: 'shell' as const, command: 'echo b' }
+  const later = async (file: string): Promise<void> => {
+    const t = new Date(Date.now() + 5_000)
+    await fs.utimes(file, t, t)
+  }
+
+  it('a save keeps the projects another writer added since the load', async () => {
+    const file = path.join(dir, 'run.json')
+    await fs.writeFile(file, JSON.stringify({ A: [a] }), 'utf8')
+    const store = new RunConfigStore(file)
+    await store.load()
+    await fs.writeFile(file, JSON.stringify({ A: [a], B: [b] }), 'utf8')
+    await store.save('A', [a2])
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ A: [a2], B: [b] })
+    expect(store.get('B')).toEqual([b])
+  })
+
+  it('refresh takes the file again when it changed since the last read', async () => {
+    const file = path.join(dir, 'run.json')
+    await fs.writeFile(file, JSON.stringify({ A: [a] }), 'utf8')
+    const store = new RunConfigStore(file)
+    await store.load()
+    await fs.writeFile(file, JSON.stringify({ A: [a3] }), 'utf8')
+    await later(file)
+    await store.refresh()
+    expect(store.get('A')).toEqual([a3])
+  })
+
+  it('refresh keeps what it holds when the file is damaged, and copies nothing aside', async () => {
+    const file = path.join(dir, 'run.json')
+    await fs.writeFile(file, JSON.stringify({ A: [a] }), 'utf8')
+    const store = new RunConfigStore(file)
+    await store.load()
+    await fs.writeFile(file, 'not json', 'utf8')
+    await later(file)
+    await store.refresh()
+    expect(store.get('A')).toEqual([a])
+    await expect(fs.stat(file + '.bak')).rejects.toThrow()
+  })
+
+  it('a save over a damaged file writes what it holds, as before', async () => {
+    const file = path.join(dir, 'run.json')
+    await fs.writeFile(file, JSON.stringify({ A: [a] }), 'utf8')
+    const store = new RunConfigStore(file)
+    await store.load()
+    await fs.writeFile(file, '{ broken', 'utf8')
+    await store.save('A', [a2])
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ A: [a2] })
+  })
+})
+
+// registerIpc cannot run without Electron, so the wiring is guarded by its text, as the *.wiring.test.ts files do
+describe('run.list reads the configurations again when another writer changed them', () => {
+  it('refreshes the store before it reads a project', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ipc.ts'), 'utf8')
+    const handler = src.slice(src.indexOf("ipcMain.handle('run.list'"), src.indexOf("ipcMain.handle('run.listActive'"))
+    expect(handler).toMatch(/await core\.runConfig\.refresh\(\)[\s\S]*core\.runConfig\.get\(projectPath\)/)
+  })
+})
