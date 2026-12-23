@@ -205,6 +205,10 @@ export interface PtyReplay {
   events: PtyEvent[]
 }
 
+/** A server shell or a server run: a pty that ends with its Host rather than holding it, and whose screen is the person's or
+ *  their program's, never the Host log's (server terminal design 1.1, 1.3; server runs design §5.1). */
+export const endsWithHost = (kind: string | undefined): boolean => kind === 'shell' || kind === 'server-run'
+
 export class PtyRegistry {
   private readonly entries = new Map<string, Entry>()
   /** The ended entries that are not sessions, oldest ending first (`pruneEnded`). */
@@ -384,7 +388,8 @@ export class PtyRegistry {
       // Only an unclean exit: a 0 is the ordinary end of a session, and its screen belongs to the
       // person who was reading it, not to a log that outlives them.
       // A server shell's screen is what the person typed and saw there (server terminal design 1.1): never logged.
-      if (exitCode !== 0 && entry.meta?.kind !== 'shell' && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
+      // A server run's screen is its program's output, read in its own console (server runs design §5.1): never logged either.
+      if (exitCode !== 0 && !endsWithHost(entry.meta?.kind) && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
         // Redacted whole, then cut (final review M-8): a cut inside the word "token" would leave the secret after it.
         this.deps.log(`pty ${a.id} last screen: ${lastScreen(redactSecrets(entry.ring?.text() ?? ''))}`)
       // The scrollback goes with the session. The Host outlives the app, so an entry kept for the rest
@@ -856,7 +861,7 @@ export class PtyRegistry {
   /** The live ptys that hold this Host, for `astera host stop` and `host status`: every one but a server shell, which
    *  ends with its Host (server terminal design 1.3) and which nothing on the server lists or stops (real check). */
   holdingCount(): number {
-    return [...this.entries.values()].filter((e) => e.alive && e.meta?.kind !== 'shell').length
+    return [...this.entries.values()].filter((e) => e.alive && !endsWithHost(e.meta?.kind)).length
   }
 
   /** Ends every live session. One that refuses to die must not keep the others alive: on win32

@@ -64,6 +64,16 @@ describe('PtyRegistry', () => {
     expect(h.r.holdingCount()).toBe(1)
   })
 
+  // Real check (server runs): a server run kept `astera host stop` refusing with "1 session is still running" while
+  // `sessions list` showed none alive. A server run ends with its Host as a server shell does (server runs design §5.1)
+  it('counts a server run no more than a server shell', () => {
+    const h = registry()
+    h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
+    h.r.open({ id: 'run-1', file: 'sh', args: ['-c', 'vite'], opts, meta: { kind: 'server-run', id: 'r1', restore: { projectId: 'p1', by: 'c1', launchId: 'L1' } } })
+    expect(h.r.liveCount()).toBe(2)
+    expect(h.r.holdingCount()).toBe(1)
+  })
+
   it('refuses a second open on the same id rather than losing the first pty', () => {
     const h = registry()
     h.r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
@@ -621,6 +631,16 @@ describe('the last screen of a session that ended badly', () => {
     p.exit(1)
     expect(logs.some((l) => l.includes('last screen'))).toBe(false)
     expect(logs.join('\n')).not.toContain('secret-typed')
+  })
+  // SEC-8 again: a server run's screen is its program's output, read in its own console, and the Host log never holds it
+  it('a server run that ends badly at once logs its exit, never its screen', () => {
+    const p = fakePty()
+    const { r, logs } = registry({ pty: p })
+    r.open({ id: 'run-1', file: 'sh', args: ['-c', 'npm test'], opts, meta: { kind: 'server-run', id: 'r1', restore: { projectId: 'p1', by: 'c1', launchId: 'L1' } } })
+    p.emit('printed-by-the-program\n')
+    p.exit(3)
+    expect(logs.some((l) => l.includes('last screen'))).toBe(false)
+    expect(logs.join('\n')).not.toContain('printed-by-the-program')
   })
   it('passes the screen it logs through redactSecrets', () => {
     const p = fakePty()

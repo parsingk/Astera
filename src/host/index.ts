@@ -2089,7 +2089,7 @@ async function main(): Promise<void> {
       // worse half of two answers. The idle timer asks the same question (server.ts), so a Host
       // `astera host start` started stays while a run is in flight, and still leaves holding nothing.
       liveCounts: () => ({
-        // A server shell does not hold the Host: it ends with it (registry.holdingCount)
+        // A server shell or a server run does not hold the Host: it ends with it (registry.holdingCount)
         sessions: registry.holdingCount() + procs.liveCount(),
         runs: orch.runningRuns(),
         // Remote on: the Host waits for controllers instead of leaving idle (remote runtime N3).
