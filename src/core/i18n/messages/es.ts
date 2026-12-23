@@ -2764,6 +2764,7 @@ export const es: Catalog = {
   'serverRun.stepStopped': '{name} se detuvo',
   'serverRun.launchFailed': 'No se pudo iniciar {name}: {reason}',
   'serverRun.offline': 'No se puede conectar con el servidor',
+  'serverRun.endedWithHost': 'Esta ejecución terminó al reiniciarse Astera en el servidor',
   'run.explorer.runFile': "Ejecutar '{name}'",
   'run.runFile.notRunnable': '{name} no es un archivo que esta aplicación sepa ejecutar',
   'run.runFile.refused': 'No se pudo guardar {name} como configuración de ejecución: {detail}',

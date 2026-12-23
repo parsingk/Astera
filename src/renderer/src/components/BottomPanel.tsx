@@ -22,6 +22,8 @@ import { ChevronDown, Delete, Plus, Search, X } from 'lucide-react'
 import { AgentBadge } from './ProviderBadge'
 import { isTerminalPreset } from '../../../core/agents/detect'
 import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
+import { localRunSource, type RunConsoleSource } from '../lib/runConsoleSource'
+
 
 /**
  * Bottom panel. The Run tab and the project terminals share this one panel through tabs.
@@ -44,6 +46,7 @@ export function BottomPanel({
   onOpenFile,
   onOpenFolder,
   onOpenUrl,
+  runSourceOf,
   onOpenPreview,
   onSendRunLog,
   contextEnabled,
@@ -112,6 +115,8 @@ export function BottomPanel({
   onOpenFolder?: (path: string) => void
   /** A URL link in a console or a terminal was activated — App's link rule routes it. */
   onOpenUrl: (url: string, ev: MouseEvent) => void
+  /** Where a run's console reads from: this app's run unless said (a server project's runs, server runs design §5.8). */
+  runSourceOf?: (runId: string) => RunConsoleSource
   /** Open a running server's address in a preview tab — the run tab's globe button. */
   onOpenPreview: (url: string) => void
   /** The rail's send-to-agent for a run (spec W4): App opens the context preview from what its console holds. */
@@ -571,6 +576,7 @@ export function BottomPanel({
                   >
                     <RunPanel
                       runId={r.runId}
+                      source={runSourceOf ? runSourceOf(r.runId) : localRunSource(r.runId)}
                       clearNonce={clearNonces[r.runId] ?? 0}
                       scrollToEndNonce={scrollNonces[r.runId] ?? 0}
                       findOpen={!!findOpen[r.runId]}

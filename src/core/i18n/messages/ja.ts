@@ -2747,6 +2747,7 @@ export const ja: Catalog = {
   'serverRun.stepStopped': '{name} が停止されました',
   'serverRun.launchFailed': '{name} を開始できませんでした: {reason}',
   'serverRun.offline': 'サーバーに接続できません',
+  'serverRun.endedWithHost': 'サーバーの Astera が再起動したため、この実行は終了しました',
   'run.explorer.runFile': '{name} を実行',
   'run.runFile.notRunnable': '{name} は実行できるファイルではありません',
   'run.runFile.refused': '{name} を実行構成として保存できませんでした: {detail}',

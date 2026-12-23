@@ -4060,6 +4060,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* The console plus what floats over it (the find bar). The host is the xterm mount as before. */
 .run-panel-body { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 .run-panel-body > .run-panel-host { flex: 1; min-width: 0; }
+/* A server run's console with nothing left to show (its Astera restarted): one centred line over the empty console */
+.run-panel-ended { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 12px; pointer-events: none; }
 /* A shell tab's body: the host plus the find bar floating over it, filling the panel as .run-panel-body does. */
 .kube-shell { position: relative; flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; }
 .kube-shell > .run-panel-host { flex: 1; min-width: 0; }

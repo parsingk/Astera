@@ -2873,6 +2873,7 @@ export const ko = {
   'serverRun.stepStopped': '{name} 이(가) 멈췄습니다',
   'serverRun.launchFailed': '{name} 을(를) 시작하지 못했습니다: {reason}',
   'serverRun.offline': '서버에 닿지 않습니다',
+  'serverRun.endedWithHost': '서버의 Astera 가 다시 시작되어 이 실행이 끝났습니다',
   'run.explorer.runFile': '{name} 실행',
   'run.runFile.notRunnable': '{name} 은(는) 실행할 수 있는 파일이 아닙니다',
   'run.runFile.refused': '{name} 을(를) 실행 구성으로 저장할 수 없습니다: {detail}',
