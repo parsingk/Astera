@@ -599,7 +599,8 @@ describe('worktreeDeps', SLOW_IO, () => {
 // Stage 2 final review, C1: Git for Windows' `worktree remove` deletes through a junction into the
 // folder it points at. The run-delete removal (worktreeDeps.removeWorktrees → reapWorktree →
 // removeWorktree) takes the links out first. Real git, real junction, so Windows only.
-describe.runIf(process.platform === 'win32')('run-delete removal of a worktree holding a junction to an outside folder', () => {
+// 18 s alone, and past 55 s with its hooks on the broad suite (2026-12-23), where it alone had no slow-I/O timeout
+describe.runIf(process.platform === 'win32')('run-delete removal of a worktree holding a junction to an outside folder', { timeout: 120_000 }, () => {
   it('removes the worktree and leaves the outside folder whole', async () => {
     const outside = await tempDir('astera-integrate-junc-out-')
     await fs.writeFile(path.join(outside, 'keep.txt'), 'precious')
