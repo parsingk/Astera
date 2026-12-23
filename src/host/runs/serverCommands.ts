@@ -20,7 +20,9 @@ import { ServerRunRefused, type ServerRuns } from './serverRuns'
 
 /** The names this file answers, for a controller. */
 export const SERVER_RUN_COMMANDS: ReadonlySet<string> = new Set([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS])
-const CONTROL: ReadonlySet<string> = new Set(SERVER_RUN_CONTROLS)
+/** The commands that change something: one answered 2xx is an effect, so a resend with its request id replays it. */
+export const SERVER_RUN_CONTROL_COMMANDS: ReadonlySet<string> = new Set(SERVER_RUN_CONTROLS)
+const CONTROL = SERVER_RUN_CONTROL_COMMANDS
 
 /** The longest console link target one `consoles-link` may carry: a path, with room. */
 const LINK_TARGET_MAX = 4096

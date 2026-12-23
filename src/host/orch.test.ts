@@ -6500,3 +6500,45 @@ describe('language servers for a paired computer', () => {
     expect(r.status).toBe(400)
   })
 })
+
+// Final review (server runs), Minor 2: a server run's control marked no effect, so a resend after a lost answer (the link
+// retries with the same request id) found no receipt and answered RUNTIME_OUTCOME_UNKNOWN for a stop that had acted
+describe('server runs for a paired computer', () => {
+  const serverRunFakes = () => {
+    const stopped: string[] = []
+    const runs = {
+      start: async () => ({ launchId: 'L1', firstRunId: 'run-1' }),
+      stop: (id: string) => (stopped.push(id), true),
+      dismiss: () => true,
+      input: () => true,
+      resize: () => true,
+      output: () => null,
+      link: async () => null,
+      watch: async () => ({ cursor: 1, runs: [], launches: [] }),
+      rootOf: () => '/srv/web'
+    }
+    return { stopped, serverRuns: { runs, loginPath: { fresh: async () => null } } }
+  }
+  const person = { role: 'controller' as const, principal: { clientId: 'cli_run', name: 'laptop', permission: 'full-control' as const, kind: 'person' as const }, toOthers: () => {} }
+
+  it('replays a control sent again with its request id, and acts once', async () => {
+    const f = serverRunFakes()
+    const orch = orchOver({ serverRuns: f.serverRuns as never })
+    await orch.ready()
+    const first = await orch.call({ cmd: 'consoles-stop', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-stop-1' })
+    expect(first.status).toBe(200)
+    const again = await orch.call({ cmd: 'consoles-stop', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-stop-1' })
+    expect(again).toEqual({ ...first, replayed: true })
+    expect(f.stopped).toEqual(['run-1'])
+  })
+
+  it('keeps no receipt for a refused control', async () => {
+    const f = serverRunFakes()
+    const orch = orchOver({ serverRuns: f.serverRuns as never })
+    await orch.ready()
+    const refused = await orch.call({ cmd: 'consoles-input', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-in-1' })
+    expect(refused.status).toBe(404)
+    const shown = await orch.call({ cmd: 'requests-show', args: { id: 'req-in-1' }, sessionId: '', from: person })
+    expect((shown.body as { state: string }).state).toBe('absent')
+  })
+})

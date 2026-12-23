@@ -6,7 +6,7 @@ import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
 import { SERVER_LSP_COMMANDS, serverLspCommand } from './lsp/serverCommands'
-import { SERVER_RUN_COMMANDS, serverRunCommand } from './runs/serverCommands'
+import { SERVER_RUN_COMMANDS, SERVER_RUN_CONTROL_COMMANDS, serverRunCommand } from './runs/serverCommands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
 import { MODEL_PROFILE_COMMANDS, type HostModelProfiles } from './modelProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
@@ -2581,6 +2581,9 @@ export function createHostOrch(a: {
                     appAttached: () => a.hasApp()
                   })
                 : { status: 501, body: { error: 'this Host does not run configurations for a paired computer' } }
+          // A control that acted is an effect: the link's resend after a lost answer replays it instead of finding no
+          // receipt (a ▶ that started, a save that wrote). A refusal marks nothing and leaves no receipt
+          if (SERVER_RUN_CONTROL_COMMANDS.has(cmd) && answered.status >= 200 && answered.status < 300) marks.effects += 1
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }
         if (SERVER_LSP_COMMANDS.has(cmd) && !LSP_COMMANDS.has(cmd)) {
