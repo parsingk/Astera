@@ -45,6 +45,7 @@ describe('useServerRuns: what a watch answer says beside the runs', () => {
 describe('useServerRuns: tests', () => {
   it('names the test results count of the last watch answer', () => {
     expect(hook).toMatch(/testsSeq: answer\?\.testsSeq,/)
+    expect(hook).toMatch(/configsRevision: answer\?\.configs\?\.revision,/)
   })
   it('reruns on the server, follows the launch, and says how far it narrowed or why it was refused', () => {
     const rerun = hook.slice(hook.indexOf('const rerunTests = useCallback('), hook.indexOf('const stop = useCallback('))

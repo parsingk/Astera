@@ -176,7 +176,7 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
-import { useServerTests } from './hooks/useServerTests'
+import { useServerTests, useServerTestsWake } from './hooks/useServerTests'
 import { serverTestRows, withTestRows } from './lib/serverTests'
 import { isLoopbackUrl, serverApplyResult, serverRefusal, serverRunPick, serverRunShown } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
@@ -6245,14 +6245,17 @@ export default function App(): React.JSX.Element {
   }, [serverLspSetsKey])
   /** The Tests tab's server project's results (server runs design §5.10), read again when the runs' watch names a new
    *  count; also the Problems list's when it is the same project. */
-  const serverTests = useServerTests(serverTestsRoot, { enabled: serverTestsRoot !== null && (workspaceFeatures?.testsTab === true || problemsOn), seq: serverRuns.testsSeq })
+  const serverTests = useServerTests(serverTestsRoot, { enabled: serverTestsRoot !== null && (workspaceFeatures?.testsTab === true || problemsOn), seq: serverRuns.testsSeq, revision: serverRuns.configsRevision })
   /** The Problems list follows the server project in view (explorer first, design §5.5): when it is not the Run tab's,
-   *  its results are read apart, on project change and on the Problems refresh (design §5.11). */
+   *  its results are read apart, on project change, when its own watch names a new count or list, and on the Problems
+   *  refresh (design §5.11). */
   const problemsTestsRuntime = shellServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
   const problemsTestsRoot = shellServerRoot !== null && serverCaps(problemsTestsRuntime).tests ? shellServerRoot : null
   const problemsTestsShared =
     problemsTestsRoot !== null && serverTestsRoot !== null && problemsTestsRoot.runtimeId === serverTestsRoot.runtimeId && problemsTestsRoot.projectId === serverTestsRoot.projectId
-  const problemsTestsApart = useServerTests(problemsTestsShared ? null : problemsTestsRoot, { enabled: problemsOn && !problemsTestsShared && problemsTestsRoot !== null, seq: undefined })
+  const problemsTestsApartOn = problemsOn && !problemsTestsShared && problemsTestsRoot !== null
+  const problemsTestsWake = useServerTestsWake(problemsTestsShared ? null : problemsTestsRoot, problemsTestsApartOn)
+  const problemsTestsApart = useServerTests(problemsTestsShared ? null : problemsTestsRoot, { enabled: problemsTestsApartOn, seq: problemsTestsWake.seq, revision: problemsTestsWake.revision })
   const problemsTestResults = problemsTestsRoot === null ? undefined : problemsTestsShared ? serverTests.results : problemsTestsApart.results
   /** The server project in view's language server rows (design §5.5): undefined while its first answer is coming, null
    *  when its server cannot be reached and nothing came, empty when no file of it is open. */

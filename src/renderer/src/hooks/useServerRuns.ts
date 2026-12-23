@@ -46,6 +46,8 @@ export interface ServerRunsView {
   select(runId: string | null): void
   /** The project's test results count, as the last watch answer named it (server runs design §5.10). */
   testsSeq: number | undefined
+  /** The stored list's revision the last watch answer named: it moves when a configuration is saved, renamed or deleted. */
+  configsRevision: string | null | undefined
   /** A configuration run again from the Tests tab, whole or only its failures; followed as a ▶ is. */
   rerunTests(configId: string, failuresOnly: boolean): Promise<void>
 }
@@ -276,6 +278,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     selected,
     select: setSelected,
     testsSeq: answer?.testsSeq,
+    configsRevision: answer?.configs?.revision,
     rerunTests
   }
 }

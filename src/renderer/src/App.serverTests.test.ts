@@ -13,7 +13,7 @@ describe("App: a server project's tests", () => {
   it('feeds the Tests tab of a server project from the server, while its Runtime has remote.tests', () => {
     expect(app).toMatch(/const serverTestsRoot = serverRunRoot !== null && serverCaps\(serverRunRuntime\)\.tests \? serverRunRoot : null/)
     expect(app).toMatch(
-      /const serverTests = useServerTests\(serverTestsRoot, \{ enabled: serverTestsRoot !== null && \(workspaceFeatures\?\.testsTab === true \|\| problemsOn\), seq: serverRuns\.testsSeq \}\)/
+      /const serverTests = useServerTests\(serverTestsRoot, \{ enabled: serverTestsRoot !== null && \(workspaceFeatures\?\.testsTab === true \|\| problemsOn\), seq: serverRuns\.testsSeq, revision: serverRuns\.configsRevision \}\)/
     )
     expect(app).toMatch(/testsAvailable: workspaceFeatures\?\.testsTab === true && \(serverRunRoot === null \|\| serverTestsRoot !== null\)/)
     expect(app).toMatch(/testsEnabled=\{testsOn && \(serverRunRoot === null \|\| serverTestsRoot !== null\)\}/)
@@ -43,7 +43,9 @@ describe("App: a server project's tests", () => {
     expect(app).toMatch(
       /const problemsTestsShared =\s*problemsTestsRoot !== null && serverTestsRoot !== null && problemsTestsRoot\.runtimeId === serverTestsRoot\.runtimeId && problemsTestsRoot\.projectId === serverTestsRoot\.projectId/
     )
-    expect(app).toMatch(/const problemsTestsApart = useServerTests\(problemsTestsShared \? null : problemsTestsRoot, \{ enabled: problemsOn && !problemsTestsShared && problemsTestsRoot !== null, seq: undefined \}\)/)
+    expect(app).toMatch(/const problemsTestsApartOn = problemsOn && !problemsTestsShared && problemsTestsRoot !== null/)
+    expect(app).toMatch(/const problemsTestsWake = useServerTestsWake\(problemsTestsShared \? null : problemsTestsRoot, problemsTestsApartOn\)/)
+    expect(app).toMatch(/const problemsTestsApart = useServerTests\(problemsTestsShared \? null : problemsTestsRoot, \{ enabled: problemsTestsApartOn, seq: problemsTestsWake\.seq, revision: problemsTestsWake\.revision \}\)/)
     expect(app).toMatch(/const problemsTestResults = problemsTestsRoot === null \? undefined : problemsTestsShared \? serverTests\.results : problemsTestsApart\.results/)
     expect(app).toMatch(/\(problemsTestsShared \? serverTests : problemsTestsApart\)\.refresh\(\)/)
   })
