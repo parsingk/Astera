@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './rootWatch'
 
-function rig(existing: string[] = []) {
+function rig(existing: string[] = [], failAtOnce: string[] = []) {
   const watched = new Map<string, { on: (rel: string) => void; failed: (e: unknown) => void; closed: boolean }>()
   const saved = vi.fn()
   const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = []
@@ -15,6 +15,8 @@ function rig(existing: string[] = []) {
     watch: (root, on, failed) => {
       const h = { on, failed, closed: false }
       watched.set(root, h)
+      // Node throws ENOSPC from the first fs.watch, so watchTree fails before it returns
+      if (failAtOnce.includes(root)) failed(Object.assign(new Error('no space'), { code: 'ENOSPC' }))
       return { close: () => void (h.closed = true) }
     },
     exists: async (p) => existing.includes(p),
@@ -85,6 +87,19 @@ describe('createLspRootWatch', () => {
     r.w.follow([])
     expect([...r.w.unwatched()]).toEqual([])
     expect(r.unwatchedChanged).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('createLspRootWatch, a watch that fails before it returns', () => {
+  it('lists the root as unwatched too, once (final review M2)', () => {
+    const r = rig([], ['/p'])
+    r.w.follow(['/p', '/q'])
+    expect([...r.w.unwatched()]).toEqual(['/p'])
+    expect(r.unwatchedChanged).toHaveBeenCalledTimes(1)
+    expect(r.watched.get('/p')?.closed).toBe(true)
+    expect(r.watched.get('/q')?.closed).toBe(false)
+    r.w.follow(['/p', '/q'])
+    expect(r.unwatchedChanged).toHaveBeenCalledTimes(1)
   })
 })
 

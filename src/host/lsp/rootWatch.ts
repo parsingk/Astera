@@ -82,18 +82,31 @@ export function createLspRootWatch(d: {
         }
       for (const root of want) {
         if (watches.has(root) || unwatched.has(root)) continue
+        // A watch can fail before it returns (Node throws ENOSPC from the first fs.watch): kept too (final review M2)
+        let made = false
+        let failedAtOnce = false
         const h = d.watch(
           root,
           (rel) => heard(root, rel),
           () => {
+            if (!made) {
+              failedAtOnce = true
+              return
+            }
             if (!watches.has(root)) return
             stop(root)
             unwatched.add(root)
             d.unwatchedChanged?.()
           }
         )
-        if (!unwatched.has(root)) watches.set(root, h)
-        else h.close()
+        made = true
+        if (!failedAtOnce) {
+          watches.set(root, h)
+          continue
+        }
+        h.close()
+        unwatched.add(root)
+        notes = true
       }
       if (notes) d.unwatchedChanged?.()
     },
