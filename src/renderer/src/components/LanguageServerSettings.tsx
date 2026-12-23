@@ -310,7 +310,7 @@ export function LanguageServerSettings({
 
   return (
     <>
-      <span className="settings-hint">{t('lsp.hint')}</span>
+      <span className="settings-hint">{chosen === null ? t('lsp.hint') : t('lsp.hint.server', { server: chosen.name })}</span>
       {machines.length > 0 && (
         <div className="settings-row">
           <span>{t('lsp.machine.label')}</span>
@@ -351,7 +351,7 @@ export function LanguageServerSettings({
           {pathField('python', 'python', 'lsp.path.python')}
           <span className="settings-hint">{t('lsp.path.hint')}</span>
           {pathField('python', 'interpreter', 'lsp.interpreter')}
-          <span className="settings-hint">{t('lsp.interpreter.hint')}</span>
+          <span className="settings-hint">{chosen === null ? t('lsp.interpreter.hint') : t('lsp.interpreter.hint.server', { server: chosen.name })}</span>
           {venv.path !== null && (
             <div className="settings-row">
               <span>{t('lsp.venv.found', { path: venv.path })}</span>

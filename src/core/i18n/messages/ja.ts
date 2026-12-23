@@ -2116,6 +2116,8 @@ export const ja: Catalog = {
   'tests.scope.allTooLong': '失敗が多くコマンドが長くなりすぎるため、全体を再実行します',
   'tests.noMessage': 'テストツールは失敗の理由を出力していません',
   'lsp.hint': 'エディターで開いた TypeScript・JavaScript と Python ファイルの問題を問題タブに表示します。サーバーはこのコンピューターの Host が実行し、承認したあとにだけインストールします。',
+  'lsp.hint.server': '{server} からエディターで開いた TypeScript・JavaScript と Python ファイルの問題を問題タブに表示します。サーバーは {server} の Host が実行し、承認したあとにだけインストールします。',
+  'lsp.interpreter.hint.server': '空にすると {server} で見つけたインタープリターを使います。ひとつもなければ、インストールされていないパッケージの問題は表示しません。',
   'lsp.machine.label': 'コンピューター',
   'lsp.machine.local': 'この PC',
   'lsp.server.readOnly': 'このサーバーとは読み取り専用でペアリングされているため、状態の確認のみできます',

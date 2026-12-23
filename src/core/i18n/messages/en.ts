@@ -2177,6 +2177,8 @@ export const en: Record<keyof typeof ko, string> = {
   'tests.scope.allTooLong': 'So many tests failed that the command would be too long, so all of it runs again',
   'tests.noMessage': 'The test tool gave no reason',
   'lsp.hint': 'Shows the problems of TypeScript, JavaScript and Python files open in the editor in the Problems tab. This computer\'s Host runs the servers, and installs one only after you approve it.',
+  'lsp.hint.server': 'Shows the problems of TypeScript, JavaScript and Python files you open from {server} in the Problems tab. The Host on {server} runs the servers, and installs one only after you approve it.',
+  'lsp.interpreter.hint.server': 'Leave empty to use one found on {server}. With none, problems about packages that are not installed are not shown.',
   'lsp.machine.label': 'Computer',
   'lsp.machine.local': 'This PC',
   'lsp.server.readOnly': 'This server is paired read-only: you can see its state but not change it',

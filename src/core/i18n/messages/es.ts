@@ -2128,6 +2128,8 @@ export const es: Catalog = {
   'tests.scope.allTooLong': 'Fallaron tantas pruebas que el comando sería demasiado largo, así que se ejecuta entera',
   'tests.noMessage': 'La herramienta de pruebas no dio ningún motivo',
   'lsp.hint': 'Muestra en la pestaña Problemas los problemas de los archivos TypeScript, JavaScript y Python abiertos en el editor. El Host de este equipo ejecuta los servidores y solo instala uno después de que lo apruebes.',
+  'lsp.hint.server': 'Muestra en la pestaña Problemas los problemas de los archivos TypeScript, JavaScript y Python que abres desde {server}. El Host de {server} ejecuta los servidores y solo instala uno después de que lo apruebes.',
+  'lsp.interpreter.hint.server': 'Déjalo vacío para usar uno encontrado en {server}. Si no hay ninguno, no se muestran los problemas de paquetes que no están instalados.',
   'lsp.machine.label': 'Equipo',
   'lsp.machine.local': 'Este equipo',
   'lsp.server.readOnly': 'Este servidor está emparejado en solo lectura: puedes ver su estado pero no cambiarlo',

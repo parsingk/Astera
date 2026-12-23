@@ -120,6 +120,14 @@ describe('LanguageServerSettings for a paired server', () => {
     expect(draw({ runtimeId: 'rt_old', projectId: 'p1' })).toContain(en('lsp.server.update'))
   })
 
+  it('says the chosen server runs them and finds the interpreter there, not this computer (real check)', () => {
+    const html = draw({ runtimeId: 'rt1', projectId: 'p1' })
+    expect(html).toContain(en('lsp.hint.server', { server: 'dev-box' }))
+    expect(html).not.toContain(en('lsp.hint').replace(/'/g, '&#x27;'))
+    expect(src).toMatch(/chosen === null \? t\('lsp\.interpreter\.hint'\) : t\('lsp\.interpreter\.hint\.server', \{ server: chosen\.name \}\)/)
+    expect(draw(null)).toContain(en('lsp.hint').replace(/'/g, '&#x27;'))
+  })
+
   it("while the server's app is attached the setting fields are off with its line", () => {
     expect(machineState(machines[0], true)).toEqual({ line: 'lsp.server.appAttached', controls: true, fields: false, rows: true })
     expect(machineState(null, false)).toEqual({ line: null, controls: true, fields: true, rows: true })

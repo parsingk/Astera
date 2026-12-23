@@ -2263,6 +2263,8 @@ export const ko = {
   'tests.scope.allTooLong': '실패가 많아 명령이 너무 길어지므로 전체를 다시 돌립니다',
   'tests.noMessage': '테스트 도구가 실패 이유를 남기지 않았습니다',
   'lsp.hint': '편집기에 연 TypeScript·JavaScript 와 Python 파일의 문제를 문제 탭에 보여 줍니다. 서버는 이 컴퓨터의 Host 가 실행하고, 설치는 승인한 뒤에만 합니다.',
+  'lsp.hint.server': '{server} 에서 편집기에 연 TypeScript·JavaScript 와 Python 파일의 문제를 문제 탭에 보여 줍니다. 서버는 {server} 의 Host 가 실행하고, 설치는 승인한 뒤에만 합니다.',
+  'lsp.interpreter.hint.server': '비워 두면 {server} 에서 찾은 인터프리터를 씁니다. 하나도 없으면 설치되지 않은 패키지 문제는 보여 주지 않습니다.',
   'lsp.machine.label': '컴퓨터',
   'lsp.machine.local': '이 PC',
   'lsp.server.readOnly': '이 서버와 읽기 전용으로 연결되어 있어 상태만 볼 수 있습니다',
