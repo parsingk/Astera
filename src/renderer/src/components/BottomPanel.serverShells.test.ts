@@ -102,17 +102,17 @@ describe('BottomPanel server terminal tabs', () => {
   })
 
   it('the plus button opens the menu while a server project is in view', () => {
-    const menu = { serverLabel: 'build-box 에서 열기', serverSub: 'repo 폴더, 서버 사용자의 셸', off: null, onServer: noop, onLocal: noop }
+    const menu = { serverLabel: 'build-box 에서 열기', serverSub: 'repo 폴더, 원격 사용자의 셸', off: null, onServer: noop, onLocal: noop }
     const html = render({ newTerminalMenu: menu })
     expect(html).toContain('aria-haspopup="menu"')
     expect(html).toContain('build-box 에서 열기')
-    expect(html).toContain('repo 폴더, 서버 사용자의 셸')
+    expect(html).toContain('repo 폴더, 원격 사용자의 셸')
     expect(html).toContain('이 컴퓨터에서 열기')
     // The server item comes first
     expect(html.indexOf('build-box 에서 열기')).toBeLessThan(html.indexOf('이 컴퓨터에서 열기'))
     const off = render({ newTerminalMenu: { ...menu, off: '읽기 전용 연결에서는 열 수 없습니다' } })
     expect(off).toMatch(/<button[^>]*role="menuitem"[^>]*disabled=""[^>]*>build-box 에서 열기<span[^>]*>읽기 전용 연결에서는 열 수 없습니다<\/span>/)
-    expect(off).not.toContain('repo 폴더, 서버 사용자의 셸')
+    expect(off).not.toContain('repo 폴더, 원격 사용자의 셸')
     const plain = render({ newTerminalMenu: null })
     expect(plain).not.toContain('aria-haspopup')
     expect(plain).not.toContain('이 컴퓨터에서 열기')

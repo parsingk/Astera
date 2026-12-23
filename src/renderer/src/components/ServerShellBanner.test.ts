@@ -17,13 +17,13 @@ const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([^<
 describe('ServerShellBanner', () => {
   it('down says the shell goes on, with reconnect', () => {
     const html = draw({ kind: 'down', hostOff: false })
-    expect(html).toContain('연결이 끊겼습니다. 셸은 서버에서 계속 돕니다.')
+    expect(html).toContain('연결이 끊겼습니다. 셸은 원격에서 계속 돕니다.')
     expect(buttons(html)).toEqual(['지금 다시 연결'])
   })
   it("down while the server's Astera is off says that instead", () => {
     const html = draw({ kind: 'down', hostOff: true })
-    expect(html).toContain('서버의 Astera 가 꺼져 있어 이 터미널에 닿지 않습니다.')
-    expect(html).not.toContain('셸은 서버에서 계속 돕니다')
+    expect(html).toContain('원격 Astera 가 꺼져 있어 이 터미널에 닿지 않습니다.')
+    expect(html).not.toContain('셸은 원격에서 계속 돕니다')
   })
   it('an exit says its code, with reopen', () => {
     const zero = draw({ kind: 'ended', end: { kind: 'exit', code: 0 } })
@@ -33,7 +33,7 @@ describe('ServerShellBanner', () => {
   })
   it('gone says the server restarted, with reopen', () => {
     const html = draw({ kind: 'ended', end: { kind: 'gone' } })
-    expect(html).toContain('서버의 Astera 가 다시 시작되어 셸이 끝났습니다.')
+    expect(html).toContain('원격 Astera 가 다시 시작되어 셸이 끝났습니다.')
     expect(buttons(html)).toEqual(['다시 열기'])
   })
 })
