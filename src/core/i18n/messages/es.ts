@@ -2054,6 +2054,7 @@ export const es: Catalog = {
   'problems.unchecked.crashed': '{server} falló tres veces, así que {folder} no se comprueba. Reinícialo en Configuración › Servidores de lenguaje',
   'problems.unchecked.refused': '{server} no puede iniciarse, así que {folder} no se comprueba. Consulta el motivo en Configuración › Servidores de lenguaje',
   'problems.unchecked.too-large': '{server} no lo comprobó: el archivo es demasiado grande',
+  'problems.unchecked.watch-unavailable': 'El servidor {server} no puede vigilar la carpeta {folder}: los cambios hechos fuera de Astera aparecen al guardar o volver a abrir',
   'problems.unresolvedHint': 'Esta ruta apunta fuera del proyecto o a otro equipo, así que no se abre',
   'problems.sort': 'Ordenar',
   'problems.stale.changed': 'archivo cambiado',

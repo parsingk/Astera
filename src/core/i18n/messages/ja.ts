@@ -2042,6 +2042,7 @@ export const ja: Catalog = {
   'problems.unchecked.crashed': '{server} サーバーが 3 回異常終了したため、{folder} フォルダーは検査されません。設定 › 言語サーバーで再起動してください',
   'problems.unchecked.refused': '{server} サーバーを起動できないため、{folder} フォルダーは検査されません。理由は設定 › 言語サーバーで確認できます',
   'problems.unchecked.too-large': 'ファイルが大きすぎるため {server} サーバーは検査しませんでした',
+  'problems.unchecked.watch-unavailable': '{server} サーバーが {folder} フォルダーの変更を監視できないため、Astera の外で変えた内容は次に保存するか開き直したときに反映されます',
   'problems.unresolvedHint': 'プロジェクトの外か別のコンピューターを指すパスのため開きません',
   'problems.sort': '並べ替え',
   'problems.stale.changed': 'ファイル変更あり',

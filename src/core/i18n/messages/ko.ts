@@ -2189,6 +2189,7 @@ export const ko = {
   'problems.unchecked.crashed': '{server} 서버가 세 번 비정상 종료되어 {folder} 폴더를 검사하지 않습니다. 설정 › 언어 서버에서 다시 시작하세요',
   'problems.unchecked.refused': '{server} 서버를 시작할 수 없어 {folder} 폴더를 검사하지 않습니다. 이유는 설정 › 언어 서버에서 볼 수 있습니다',
   'problems.unchecked.too-large': '파일이 너무 커서 {server} 서버가 검사하지 않았습니다',
+  'problems.unchecked.watch-unavailable': '{server} 서버가 {folder} 폴더의 변경을 지켜볼 수 없어, Astera 밖에서 바꾼 내용은 다음에 저장하거나 다시 열 때 반영됩니다',
   'problems.unresolvedHint': '이 프로젝트 밖이나 다른 컴퓨터를 가리키는 경로라 열지 않습니다',
   'problems.sort': '정렬',
   'problems.stale.changed': '파일이 바뀜',

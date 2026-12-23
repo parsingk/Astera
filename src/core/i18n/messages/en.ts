@@ -2103,6 +2103,7 @@ export const en: Record<keyof typeof ko, string> = {
   'problems.unchecked.crashed': '{server} crashed three times, so {folder} is not checked. Restart it in Settings › Language servers',
   'problems.unchecked.refused': '{server} cannot start, so {folder} is not checked. See why in Settings › Language servers',
   'problems.unchecked.too-large': 'Not checked by {server}: the file is too large',
+  'problems.unchecked.watch-unavailable': 'The {server} server cannot watch the {folder} folder, so changes made outside Astera show after the next save or reopen',
   'problems.unresolvedHint': 'This path points outside the project or at another computer, so it is not opened',
   'problems.sort': 'Sort',
   'problems.stale.changed': 'file changed',

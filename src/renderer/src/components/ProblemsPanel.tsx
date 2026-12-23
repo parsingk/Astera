@@ -26,7 +26,8 @@ const UNCHECKED_KEY = {
   room: 'problems.unchecked.room',
   crashed: 'problems.unchecked.crashed',
   refused: 'problems.unchecked.refused',
-  'too-large': 'problems.unchecked.too-large'
+  'too-large': 'problems.unchecked.too-large',
+  'watch-unavailable': 'problems.unchecked.watch-unavailable'
 } as const
 
 /** Why a row may no longer hold, and its hover text, written out so every key stays findable in the source. */
