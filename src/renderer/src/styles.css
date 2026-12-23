@@ -2660,6 +2660,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .tests-name.link { background: none; border: none; color: var(--text); font: inherit; cursor: pointer; padding: 0; text-align: left; }
 .tests-name.link:hover { text-decoration: underline; }
 .tests-open { margin-left: auto; }
+/* The Run tab's icon button is a 22 px square: a case's 열기 is a word, so it takes its own width (server tests check) */
+.run-panel-btn.tests-open { width: auto; padding: 0 6px; white-space: nowrap; }
 .tests-failure { margin: 2px 0 4px 20px; padding: 6px 8px; background: var(--elevated); border-radius: var(--radius-sm); white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; }
 .test-icon { flex: none; }
 /* Settings > language servers (Phase 3 Part 3) */
