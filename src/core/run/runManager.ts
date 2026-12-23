@@ -34,7 +34,7 @@ interface LiveRun {
   killed?: true
 }
 
-type KillRunner = (cmd: { file: string; args: string[] }) => void
+export type KillRunner = (cmd: { file: string; args: string[] }) => void
 
 export interface StartOpts {
   projectPath: string
