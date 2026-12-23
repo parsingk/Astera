@@ -224,6 +224,32 @@ describe('createServerRuns', () => {
     const again = service()
     const a = await again.watch({ root, caller: 'c1', cursor: before.cursor, wait: 25_000 })
     expect(a.runs).toEqual([])
+    // Final review (server runs), Important 2: the app saw its runs vanish and could not say they ended with the Host.
+    // Each service names itself, so a computer tells a restart from runs dismissed elsewhere
+    expect(a.service).toEqual(expect.any(String))
+    expect(a.service).not.toBe(before.service)
+    expect((await answer()).service).toBe(before.service)
+  })
+
+  // Final review (server runs), Minor 11: a run's times are the server's clock, and the app's running time took them
+  // against its own. The answer carries the server's clock for the app to correct by
+  it("carries the server's clock beside the runs' times", async () => {
+    const was = Date.now()
+    const a = await answer()
+    expect(a.now).toBeGreaterThanOrEqual(was)
+    expect(a.now).toBeLessThanOrEqual(Date.now())
+  })
+
+  // Final review (server runs), Important 3: a configuration save on another computer reached a waiting watch only when
+  // its wait ran out
+  it('wakes a waiting watch when told the configurations changed', async () => {
+    const first = await answer()
+    let settled = false
+    const next = runs.watch({ root, caller: 'c1', cursor: first.cursor, wait: 25_000 }).then((a) => ((settled = true), a))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(settled).toBe(false)
+    runs.changed(root)
+    expect((await next).cursor).not.toBe(first.cursor)
   })
 
   it('stops and dismisses a run, and says no for one it does not hold', async () => {

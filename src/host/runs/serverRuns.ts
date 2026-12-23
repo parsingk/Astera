@@ -64,6 +64,11 @@ export interface ServerLaunch {
 
 export interface ServerRunsAnswer {
   cursor: number
+  /** This service's own name, new each time the Host starts: a computer that sees it change knows the runs it showed
+   *  ended with the Host, rather than being dismissed elsewhere. */
+  service: string
+  /** The server's clock as it answered: the runs' times are read on it. */
+  now: number
   runs: ServerRunRow[]
   launches: ServerLaunch[]
 }
@@ -82,6 +87,8 @@ export interface ServerRuns {
   watch(a: { root: string; caller: string; cursor?: number; wait: number; signal?: AbortSignal }): Promise<ServerRunsAnswer>
   /** The run's project root, for the command layer's per-project check; null for an unknown run. */
   rootOf(runId: string): string | null
+  /** The project's configurations changed: its waiting watches answer now. */
+  changed(root: string): void
 }
 
 /** A refusal the command layer answers with its own status (host/runs/serverCommands.ts). */
@@ -121,6 +128,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
   /** Each project's change count and its waiting watchers. A new service starts its counts at its own start time, so a
    *  cursor a computer kept from the Host before is never taken for one of this Host's. */
   const base = Date.now()
+  const service = randomUUID()
   const counts = new Map<string, number>()
   const waiters = new Map<string, Set<() => void>>()
   const launches = new Map<string, ServerLaunch[]>()
@@ -173,6 +181,8 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
   }
   const answerFor = (root: string, caller: string): ServerRunsAnswer => ({
     cursor: countOf(root),
+    service,
+    now: Date.now(),
     runs: runs.listByProject(root).map((s) => rowOf(s, root, caller)),
     launches: (launches.get(root) ?? []).map((l) => ({ ...l, ...(l.failed ? { failed: { ...l.failed } } : {}) }))
   })
@@ -331,6 +341,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       })
       return answerFor(a.root, a.caller)
     },
-    rootOf: (runId) => runs.get(runId)?.projectPath ?? null
+    rootOf: (runId) => runs.get(runId)?.projectPath ?? null,
+    changed: (root) => bump(root)
   }
 }

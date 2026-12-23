@@ -37,8 +37,9 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean } = {
     resize: vi.fn(() => true),
     output: vi.fn(() => ({ text: 'hi', end: 2 })),
     link: vi.fn(async (_id: string, target: string) => (target === 'package.json' ? { rel: 'package.json' } : null)),
-    watch: vi.fn(async () => ({ cursor: 3, runs: [], launches: [] })),
-    rootOf: vi.fn((id: string) => roots.get(id) ?? null)
+    watch: vi.fn(async () => ({ cursor: 3, service: 's1', now: 5, runs: [], launches: [] })),
+    rootOf: vi.fn((id: string) => roots.get(id) ?? null),
+    changed: vi.fn()
   } satisfies ServerRuns
   const run = (cmd: string, args: Record<string, unknown> = {}, principal: Principal = person, agent = false) =>
     serverRunCommand({
@@ -76,7 +77,10 @@ describe('serverRunCommand', () => {
   it('refuses a control to a read-only pairing and answers its reads', async () => {
     const h = await rig()
     for (const cmd of CONTROLS) expect(await h.run(cmd, { root: 'p1', id: 'run-1', config: 'user:a' }, reader), cmd).toMatchObject({ status: 403 })
-    expect(await h.run('consoles-watch', { root: 'p1', wait: 0 }, reader)).toEqual({ status: 200, body: { cursor: 3, runs: [], launches: [] } })
+    expect(await h.run('consoles-watch', { root: 'p1', wait: 0 }, reader)).toEqual({
+      status: 200,
+      body: { cursor: 3, service: 's1', now: 5, runs: [], launches: [], configs: { revision: configsRevision([]), appAttached: false } }
+    })
     expect(h.runs.watch).toHaveBeenCalledWith({ root: h.root, caller: 'c1', wait: 0 })
     expect(await h.run('consoles-output', { id: 'run-1' }, reader)).toEqual({ status: 200, body: { text: 'hi', end: 2 } })
     expect((await h.run('run-configs-get', { root: 'p1' }, reader)).status).toBe(200)
@@ -183,10 +187,26 @@ describe('serverRunCommand', () => {
     const h = await rig({ appAttached: true })
     const configs = [{ id: 'user:a', name: 'a', type: 'shell', command: 'echo a' }]
     expect(await h.run('run-configs-set', { root: 'p1', revision: configsRevision([]), configs })).toMatchObject({ status: 409, body: { code: 'APP_ATTACHED' } })
+    expect(h.runs.changed).not.toHaveBeenCalled()
     const g = await rig()
     expect(await g.run('run-configs-set', { root: 'p1', revision: configsRevision([]), configs })).toMatchObject({ status: 200, body: { ok: true } })
     const got = await g.run('run-configs-get', { root: 'p1' })
     expect((got.body as { configs: Array<{ id: string }> }).configs.map((c) => c.id)).toContain('user:a')
+    // Final review (server runs), Important 3: the other computers' watches answer now, with the new revision
+    expect(g.runs.changed).toHaveBeenCalledWith(g.root)
+    const watched = await g.run('consoles-watch', { root: 'p1', wait: 0 })
+    expect((watched.body as { configs: unknown }).configs).toEqual({ revision: (got.body as { revision: string }).revision, appAttached: false })
+  })
+
+  // Final review (server runs), Important 3: a computer whose first read failed, or whose list another computer changed,
+  // never read the list again. The watch says which revision is stored and whether the server's app holds it
+  it("names the stored revision and the server app's hold in each watch answer, and no revision for a damaged file", async () => {
+    const h = await rig({ appAttached: true })
+    expect(((await h.run('consoles-watch', { root: 'p1', wait: 0 })).body as { configs: unknown }).configs).toEqual({ revision: configsRevision([]), appAttached: true })
+    await fs.writeFile(h.configsFile, '{ broken', 'utf8')
+    const damaged = await h.run('consoles-watch', { root: 'p1', wait: 0 })
+    expect(damaged.status).toBe(200)
+    expect((damaged.body as { configs: unknown }).configs).toEqual({ revision: null, appAttached: true })
   })
 
   it('answers 409 for a damaged configurations file', async () => {

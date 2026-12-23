@@ -15,7 +15,8 @@ import { withLoginPath, type LoginPathCache } from '../../core/sessions/loginPat
 import { listJdks } from '../../core/run/scan/jdkScanner'
 import { listPythonInterpreters } from '../../core/run/scan/pythonScanner'
 import { listDotnetProjects } from '../../core/run/scan/dotnetScanner'
-import { readServerConfigs, saveServerConfigs } from './configs'
+import { configsRevision, readServerConfigs, saveServerConfigs } from './configs'
+import { readStoredRunConfigs } from '../../core/run/runConfigsFile'
 import { ServerRunRefused, type ServerRuns } from './serverRuns'
 
 /** The names this file answers, for a controller. */
@@ -99,7 +100,7 @@ export async function serverRunCommand(a: {
       case 'run-configs-set': {
         const project = projectOf(args.root)
         if ('status' in project) return project
-        return await saveServerConfigs({
+        const saved = await saveServerConfigs({
           file: a.configsFile,
           root: project.path,
           platform: a.platform,
@@ -107,6 +108,9 @@ export async function serverRunCommand(a: {
           revision: args.revision,
           configs: args.configs
         })
+        // The other computers' watches answer now, naming the new revision, and read the list again
+        if (saved.status === 200 && (saved.body as { ok?: unknown }).ok === true) a.runs.changed(project.path)
+        return saved
       }
       case 'run-configs-helpers': {
         const project = projectOf(args.root)
@@ -127,7 +131,11 @@ export async function serverRunCommand(a: {
         const cursor = typeof args.cursor === 'number' && Number.isFinite(args.cursor) ? args.cursor : undefined
         const wait = typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.min(Math.max(0, args.wait), CONSOLES_WATCH_MAX) : 0
         const body = await a.runs.watch({ root: project.path, caller: by, wait, ...(cursor !== undefined ? { cursor } : {}), ...(a.signal ? { signal: a.signal } : {}) })
-        return { status: 200, body }
+        // The list's stored revision and the server app's hold, read as the watch answers: a computer reads the list
+        // again when either moved (another computer saved, the server's app attached), or its own first read failed. No
+        // revision for a damaged file, which the list's read refuses by name
+        const revision = await readStoredRunConfigs(a.configsFile, project.path).then(configsRevision, () => null)
+        return { status: 200, body: { ...body, configs: { revision, appAttached: a.appAttached() } } }
       }
       case 'consoles-start': {
         const project = projectOf(args.root)
