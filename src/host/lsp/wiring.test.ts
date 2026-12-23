@@ -28,12 +28,20 @@ describe('the language servers in the Host', () => {
   // Server language servers (design §5.1): the app's set and each paired computer's reach the manager joined
   it('gives the manager the app’s open files joined with each paired computer’s', () => {
     expect(index).toMatch(/createLspOpenSets\(\{\s*sync: \(open, interpreters\) => lspManager\.sync\(open, interpreters\),/)
-    expect(index).toMatch(/lspOpenSets\.dispose\(\)\s*const lspStopped = disposeWithin/)
+    expect(index).toMatch(/lspOpenSets\.dispose\(\)\s*lspRootWatch\.close\(\)\s*const lspStopped = disposeWithin/)
+  })
+
+  // Server language servers (design §5.1): the Host's own writes, and a paired computer's running roots watched
+  it('tells the servers about its own writes and watches a paired computer’s running roots only', () => {
+    expect(index).toMatch(/lspChanged: \(c\) => \{\s*const again = c\.all \? lspOpenSets\.all\(\)\.filter\(\(f\) => isPathWithin\(c\.root, f\.path\)\)\.map\(\(f\) => f\.path\) : \[\]\s*lspManager\.saved\(\[\.\.\.new Set\(\[\.\.\.c\.paths, \.\.\.again\]\)\], c\.deleted\)/)
+    expect(index).toMatch(/const theirs = new Set\(lspOpenSets\.controllerRoots\(\)\)\s*lspRootWatch\.follow\(servers\.filter\(\(s\) => \(s\.status === 'running' \|\| s\.status === 'starting'\) && theirs\.has\(s\.root\)\)/)
+    expect(index).toMatch(/void watchTree\(root, LSP_WATCH_SKIP, on, failed\)/)
+    expect(index).toMatch(/saved: \(paths, deleted\) => lspManager\.saved\(paths, deleted\)/)
   })
 
   it('pushes problems and server states to the apps', () => {
     expect(index).toMatch(/emit: \(files\) => \{\s*server\.broadcast\(\{ t: 'lsp-diagnostics', files \}\)\s*lspStore\.files\(files\)\s*\}/)
-    expect(index).toMatch(/state: \(servers\) => \{\s*server\.broadcast\(\{ t: 'lsp-state', servers \}\)\s*lspStore\.servers\(servers\)\s*\}/)
+    expect(index).toMatch(/state: \(servers\) => \{\s*server\.broadcast\(\{ t: 'lsp-state', servers \}\)\s*lspStates = servers\s*lspStore\.servers\(withWatchNotes\(servers, lspRootWatch\.unwatched\(\)\)\)/)
     expect(server).toMatch(/'lsp-diagnostics': 'app'/)
     expect(server).toMatch(/'lsp-state': 'app'/)
   })

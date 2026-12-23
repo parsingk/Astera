@@ -2197,6 +2197,7 @@ export const en: Record<keyof typeof ko, string> = {
   'lsp.why.crashed': 'It stopped after crashing three times. Check its log, then press Restart.',
   'lsp.why.refused': 'It cannot start.',
   'lsp.note.older-typescript': 'This project seems to use an older TypeScript.',
+  'lsp.note.watch-unavailable': 'The server cannot watch this folder, so changes made outside Astera show after the next save or reopen.',
   'lsp.note.typescript5-not-installed': 'Install the TypeScript 5 server to check this project as its own TypeScript does.',
   'lsp.log': 'Log',
   'lsp.logEmpty': 'No log yet',

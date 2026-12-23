@@ -2283,6 +2283,7 @@ export const ko = {
   'lsp.why.crashed': '세 번 비정상 종료되어 멈췄습니다. 로그를 확인한 뒤 다시 시작을 누르세요.',
   'lsp.why.refused': '시작할 수 없습니다.',
   'lsp.note.older-typescript': '이 프로젝트는 예전 TypeScript 를 쓰는 것 같습니다.',
+  'lsp.note.watch-unavailable': '서버가 이 폴더를 지켜볼 수 없어, Astera 밖에서 바꾼 내용은 다음에 저장하거나 다시 열 때 반영됩니다.',
   'lsp.note.typescript5-not-installed': 'TypeScript 5 서버를 설치하면 이 프로젝트에 맞게 검사합니다.',
   'lsp.log': '로그',
   'lsp.logEmpty': '로그가 아직 없습니다',

@@ -478,6 +478,7 @@ const NOT_FORWARDED = [
   'agentTerminals',
   'serverShells',
   'serverGit',
+  'lspChanged',
   'agentInput',
   'mcpAccess'
 ] as const
@@ -680,6 +681,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (server Git writes, design Part 2): this Host's project Git, never the app's. A write that ran
   // is marked (the wrapper in hostOrchDeps); a refusal acted on nothing and the reads leave nothing.
   serverGit: true,
+  // NOT_FORWARDED as well (server language servers design §5.1): this Host's language servers hear its own writes. Telling
+  // them reads open files again and leaves nothing a retry would repeat.
+  lspChanged: false,
   // NOT_FORWARDED as well (release step 5): this Host's one input path into agent sessions, never the app's. A delivery types
   // into a session, marked once it went (the wrapper in hostOrchDeps).
   agentInput: true,
@@ -858,6 +862,8 @@ export function hostOrchDeps(a: {
   serverShells?: OrchServerDeps['serverShells']
   /** This Host's server Git (server Git writes, design Part 2, host/serverGit.ts). Absent: every `git-*` answers 501. */
   serverGit?: OrchServerDeps['serverGit']
+  /** This Host's language servers hear its own writes (server language servers design §5.1). Absent: nothing is told. */
+  lspChanged?: OrchServerDeps['lspChanged']
   /** This Host's one input path into agent sessions (release step 5, host/agentInput.ts). Absent: `agent-send` answers 409. */
   agentInput?: OrchServerDeps['agentInput']
   /** This Host's ACP session manager, which opens a chat coordinator and closes it (chat coordinator, Task 8). Absent: no
@@ -1687,6 +1693,7 @@ export function hostOrchDeps(a: {
     ...(agentTerminals ? { agentTerminals } : {}),
     ...(serverShells ? { serverShells } : {}),
     ...(serverGit ? { serverGit } : {}),
+    ...(a.lspChanged ? { lspChanged: a.lspChanged } : {}),
     ...(a.agentInput
       ? {
           agentInput: {

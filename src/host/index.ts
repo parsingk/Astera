@@ -191,6 +191,9 @@ import { createLspInstaller } from './lsp/install'
 import { LSP_STOP_CAP_MS, createLspManager } from './lsp/manager'
 import { createLspOpenSets } from './lsp/openSets'
 import { createLspProblemStore } from './lsp/problemStore'
+import { isPathWithin } from '../core/files/tree'
+import type { LspServerStatus } from '../core/lsp/model'
+import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './lsp/rootWatch'
 import { createInterpreterLookup, pathInterpreters } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
@@ -465,6 +468,7 @@ async function main(): Promise<void> {
       // started; capped the same way, and awaited beside the plugins. An install still running ends with npm's.
       lspNpm.stopAll()
       lspOpenSets.dispose()
+      lspRootWatch.close()
       const lspStopped = disposeWithin(lspManager.stopAll(), LSP_STOP_CAP_MS, () => log.write(`the language servers were still stopping after ${LSP_STOP_CAP_MS / 1000} s; leaving anyway`))
       const pluginsStopped = disposeWithin(pluginRuntime.stopAll(), PLUGIN_STOP_CAP_MS, () =>
         log.write(`the plugins were still stopping after ${PLUGIN_STOP_CAP_MS / 1000} s; leaving anyway`)
@@ -1321,6 +1325,26 @@ async function main(): Promise<void> {
   let lspSyncSocket: number | null = null
   // Server language servers (design §5.2): what a paired computer reads with its waiting call
   const lspStore = createLspProblemStore({ stat: (p) => fsp.stat(p).then((st) => ({ mtimeMs: st.mtimeMs }), () => null), platform: process.platform })
+  let lspStates: LspServerStatus[] = []
+  const lspRootWatch = createLspRootWatch({
+    watch: (root, on, failed) => {
+      let h: { close(): void } | null = null
+      let closed = false
+      void watchTree(root, LSP_WATCH_SKIP, on, failed).then((x) => {
+        if (closed) x.close()
+        else h = x
+      })
+      return {
+        close: () => {
+          closed = true
+          h?.close()
+        }
+      }
+    },
+    exists: (p) => fsp.access(p).then(() => true, () => false),
+    saved: (paths, deleted) => lspManager.saved(paths, deleted),
+    unwatchedChanged: () => lspStore.servers(withWatchNotes(lspStates, lspRootWatch.unwatched()))
+  })
   const lspManager = createLspManager({
     profileDir,
     exec: process.execPath,
@@ -1333,7 +1357,11 @@ async function main(): Promise<void> {
     },
     state: (servers) => {
       server.broadcast({ t: 'lsp-state', servers })
-      lspStore.servers(servers)
+      lspStates = servers
+      lspStore.servers(withWatchNotes(servers, lspRootWatch.unwatched()))
+      // A paired computer's running roots are watched here; the app's own explorer tells this PC's saves
+      const theirs = new Set(lspOpenSets.controllerRoots())
+      lspRootWatch.follow(servers.filter((s) => (s.status === 'running' || s.status === 'starting') && theirs.has(s.root)).map((s) => s.root))
     },
     log: (m) => log.write(m)
   })
@@ -1584,6 +1612,12 @@ async function main(): Promise<void> {
     // read, send and turn go through `sessions`, which joins their rows
     agentTerminals,
     serverShells,
+    // Server language servers (design §5.1): the Host's own writes reach its language servers at once; `all` reads every
+    // open file under the root again (a folder or a pull changed files nobody named)
+    lspChanged: (c) => {
+      const again = c.all ? lspOpenSets.all().filter((f) => isPathWithin(c.root, f.path)).map((f) => f.path) : []
+      lspManager.saved([...new Set([...c.paths, ...again])], c.deleted)
+    },
     agentInput,
     now: () => new Date().toISOString(),
     // The handshake's own string, not a second one taken here: `requests show` answers with it so a

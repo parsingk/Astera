@@ -2148,6 +2148,7 @@ export const es: Catalog = {
   'lsp.why.crashed': 'Se detuvo tras fallar tres veces. Revisa su registro y pulsa Reiniciar.',
   'lsp.why.refused': 'No puede iniciarse.',
   'lsp.note.older-typescript': 'Este proyecto parece usar una versión anterior de TypeScript.',
+  'lsp.note.watch-unavailable': 'El servidor no puede vigilar esta carpeta, así que los cambios hechos fuera de Astera aparecen al guardar o volver a abrir.',
   'lsp.note.typescript5-not-installed': 'Instala el servidor TypeScript 5 para revisar este proyecto como lo hace su propio TypeScript.',
   'lsp.log': 'Registro',
   'lsp.logEmpty': 'Todavía no hay registro',

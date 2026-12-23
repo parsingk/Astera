@@ -645,6 +645,9 @@ export function createHostOrch(a: {
   /** This Host's server shells (server terminal design 1.1, host/serverShells.ts), passed through to `hostOrchDeps`; a
    *  revoked client's are ended. Absent: every `terminals-*` answers 501. */
   serverShells?: OrchServerDeps['serverShells']
+  /** This Host's language servers hear its own writes (server language servers design §5.1), passed through to
+   *  `hostOrchDeps`. Absent: nothing is told. */
+  lspChanged?: OrchServerDeps['lspChanged']
   /** This Host's ACP session manager, a chat coordinator's start and close (chat coordinator, Task 8), passed through to
    *  `hostOrchDeps` with `chatCoordinators` and `mcpAccess`. Absent: no chat coordinator is started. */
   acpSessionManager?: Parameters<typeof hostOrchDeps>[0]['acpSessionManager']
@@ -1062,6 +1065,7 @@ export function createHostOrch(a: {
       ...(a.acpSessions ? { acpSessions: a.acpSessions } : {}),
       ...(a.agentTerminals ? { agentTerminals: a.agentTerminals } : {}),
       ...(a.serverShells ? { serverShells: a.serverShells } : {}),
+      ...(a.lspChanged ? { lspChanged: a.lspChanged } : {}),
       ...(a.acpSessionManager ? { acpSessionManager: a.acpSessionManager } : {}),
       ...(a.chatCoordinators !== undefined ? { chatCoordinators: a.chatCoordinators } : {}),
       ...(a.chatToolsAvailable ? { chatToolsAvailable: a.chatToolsAvailable } : {}),

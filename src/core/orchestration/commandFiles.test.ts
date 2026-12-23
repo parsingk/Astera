@@ -388,6 +388,26 @@ describe('files commands: changes to the tree, the watch and pieces', { timeout:
     expect(await fs.readFile(path.join(root, 'src', 'b.ts'), 'utf8')).toBe('export const needle = 1\n')
   })
 
+  // Server language servers (design §5.1): the Host's own writes reach its language servers at once
+  it('tells the language servers about a file the person wrote, renamed, removed and restored, and nothing about a refusal', async () => {
+    const lspChanged = vi.fn()
+    const { root, deps } = await withHistory()
+    deps.lspChanged = lspChanged
+    const read = await handleCommand(deps, person, 'files-read', { root: 'web', path: 'src/a.ts' })
+    const revision = body(read).revision as string
+    expect((await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/a.ts', text: 'x\n', expect: revision })).status).toBe(200)
+    expect(lspChanged).toHaveBeenLastCalledWith({ root, paths: [path.join(root, 'src', 'a.ts')], deleted: [] })
+    expect((await handleCommand(deps, person, 'files-rename', { root: 'web', path: 'src/a.ts', to: 'src/b.ts' })).status).toBe(200)
+    expect(lspChanged).toHaveBeenLastCalledWith({ root, paths: [path.join(root, 'src', 'b.ts')], deleted: [path.join(root, 'src', 'a.ts')], all: true })
+    const rm = await handleCommand(deps, person, 'files-rm', { root: 'web', path: 'src/b.ts' })
+    expect(lspChanged).toHaveBeenLastCalledWith({ root, paths: [], deleted: [path.join(root, 'src', 'b.ts')], all: true })
+    await handleCommand(deps, person, 'files-restore', { root: 'web', id: (body(rm).history as { id: string }).id })
+    expect(lspChanged).toHaveBeenLastCalledWith({ root, paths: [path.join(root, 'src', 'b.ts')], deleted: [], all: true })
+    const calls = lspChanged.mock.calls.length
+    expect((await handleCommand(deps, person, 'files-write', { root: 'web', path: 'src/b.ts', text: 'y', expect: 'stale' })).status).toBe(409)
+    expect(lspChanged.mock.calls.length).toBe(calls)
+  })
+
   it('an agent cannot remove a folder (403 FOLDER_REFUSED)', async () => {
     const { deps } = await withHistory()
     const r = await handleCommand(deps, agentSession, 'files-rm', { root: 'web', path: 'src' })

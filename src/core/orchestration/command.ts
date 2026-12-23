@@ -1060,6 +1060,10 @@ export interface OrchServerDeps {
   /** The Host's server shells (server terminal design 1.1, host/serverShells.ts): a shell a person at a paired computer
    *  opens in a registered project. Absent (the app, a Host built without them), every `terminals-*` answers 501. */
   serverShells?: ServerShellsPort
+  /** The Host's language servers hear its own writes (server language servers design §5.1): a file written, renamed,
+   *  removed or restored, and a Git discard or pull, by absolute path; `all` reads every open file under the root again
+   *  (a folder or a pull changes files nobody named). Absent (the app), nothing is told. */
+  lspChanged?(c: { root: string; paths: string[]; deleted: string[]; all?: true }): void
   /** The Host's server Git (server terminal and Git writes design, Part 2, host/serverGit.ts): a project's Git read by a
    *  pairing and written by a person at a paired computer with full control. Absent (the app, a Host built without it),
    *  every `git-*` answers 501. */
@@ -2554,6 +2558,7 @@ async function gitCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: ServerG
       return { status: x.status, body: { error: x.error, code: x.code, ...('path' in r ? { path: r.path } : {}) } }
     }
     deps.log?.(`${cmd} ${who} ${project.id}`)
+    if (cmd === 'git-discard' || cmd === 'git-pull') deps.lspChanged?.({ root: project.path, paths: [], deleted: [], all: true })
     return okBody(r)
   }
   if (!isFolder(project.path)) return coded(404, 'the project folder is not there any more', 'ROOT_NOT_FOUND')
@@ -2659,6 +2664,7 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       const r = await port.rename(project.path, p.rel, to, { credentials, folders })
       if (isRefused(r)) return filesRefused(r)
       deps.log?.(`files-rename ${who} ${project.id} ${p.rel} ${to}`)
+      deps.lspChanged?.({ root: project.path, paths: [nodePath.join(project.path, to)], deleted: [nodePath.join(project.path, p.rel)], all: true })
       return okBody(r)
     }
     case 'files-rm': {
@@ -2668,6 +2674,7 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       const r = await port.rm(project.path, p.rel, { credentials, folders })
       if ('refused' in r) return filesRefused(r)
       deps.log?.(`files-rm ${who} ${project.id} ${p.rel}`)
+      deps.lspChanged?.({ root: project.path, paths: [], deleted: [nodePath.join(project.path, p.rel)], all: true })
       return okBody(r)
     }
     case 'files-history': {
@@ -2682,6 +2689,7 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       const r = await port.restore(project.path, id, { credentials, folders })
       if ('refused' in r) return filesRefused(r)
       deps.log?.(`files-restore ${who} ${project.id} ${r.path}`)
+      deps.lspChanged?.({ root: project.path, paths: [nodePath.join(project.path, r.path)], deleted: [], all: true })
       return okBody(r)
     }
     case 'files-watch': {
@@ -2741,6 +2749,7 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
       const r = await port.write(project.path, p.rel, args.text, { ...(expect !== null ? { expect } : { create: true as const }), credentials })
       if ('refused' in r) return filesRefused(r)
       deps.log?.(`files-write ${fileWriterOf(caller)} ${project.id} ${p.rel} ${r.revision}`)
+      deps.lspChanged?.({ root: project.path, paths: [nodePath.join(project.path, p.rel)], deleted: [] })
       return okBody(r)
     }
     case 'files-search': {

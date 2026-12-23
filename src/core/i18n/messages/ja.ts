@@ -2136,6 +2136,7 @@ export const ja: Catalog = {
   'lsp.why.crashed': '3 回異常終了したため停止しました。ログを確認してから再起動を押してください。',
   'lsp.why.refused': '起動できません。',
   'lsp.note.older-typescript': 'このプロジェクトは古い TypeScript を使っているようです。',
+  'lsp.note.watch-unavailable': 'サーバーがこのフォルダーを監視できないため、Astera の外で変えた内容は次に保存するか開き直したときに反映されます。',
   'lsp.note.typescript5-not-installed': 'TypeScript 5 サーバーをインストールすると、このプロジェクトに合わせて検査します。',
   'lsp.log': 'ログ',
   'lsp.logEmpty': 'まだログはありません',

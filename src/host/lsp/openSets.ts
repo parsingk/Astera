@@ -22,6 +22,8 @@ export interface LspOpenSets {
   rootsOf(id: string): string[]
   /** Every open file now, the union. */
   all(): LspOpenFile[]
+  /** The roots any paired computer has a file open in (the ones the Host watches itself). */
+  controllerRoots(): string[]
   dispose(): void
 }
 
@@ -102,6 +104,9 @@ export function createLspOpenSets(d: {
       return [...new Set((controllers.get(id)?.open ?? []).map((f) => f.root))]
     },
     all: union,
+    controllerRoots() {
+      return [...new Set([...controllers.values()].flatMap((c) => c.open.map((f) => f.root)))]
+    },
     dispose() {
       for (const c of controllers.values()) c.lapse.cancel()
       controllers.clear()

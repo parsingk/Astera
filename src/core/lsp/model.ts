@@ -34,9 +34,10 @@ export interface LspFileDiagnostics {
   skipped?: 'too-large'
 }
 
-/** Why a server's status carries a word for the person: the project seems to use an older TypeScript, or the
- *  TypeScript 5 server would check it as its own TypeScript does. */
-export type LspNote = 'older-typescript' | 'typescript5-not-installed'
+/** Why a server's status carries a word for the person: the project seems to use an older TypeScript, the TypeScript 5
+ *  server would check it as its own TypeScript does, or (a server's root, server language servers design §5.1) the
+ *  Host could not watch the root, so changes made outside Astera show after the next save or reopen. */
+export type LspNote = 'older-typescript' | 'typescript5-not-installed' | 'watch-unavailable'
 
 /** Why a server is stopped or failed, in a word the settings screen says in the person's language: not installed,
  *  stopped to make room for another (at most four run), crashed three times, refused for another reason. `reason`

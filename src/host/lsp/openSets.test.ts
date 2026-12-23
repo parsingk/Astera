@@ -52,6 +52,14 @@ describe('createLspOpenSets', () => {
     expect(r.sets.rootsOf('c2')).toEqual(['/p'])
   })
 
+  it('names the roots any paired computer has open, not the app’s', async () => {
+    const r = rig()
+    r.sets.app([f('/a/x.ts', '/a')], {})
+    await r.sets.controller('c1', [f('/p/b.ts')])
+    await r.sets.controller('c2', [f('/q/c.ts', '/q'), f('/p/d.ts')])
+    expect(r.sets.controllerRoots().sort()).toEqual(['/p', '/q'])
+  })
+
   it("a controller's set lapses 90 s after its last call", async () => {
     const r = rig()
     await r.sets.controller('c1', [f('/p/b.ts')])

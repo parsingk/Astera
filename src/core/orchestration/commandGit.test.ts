@@ -117,6 +117,23 @@ describe('git commands', { timeout: 30_000 }, () => {
     expect(body(await handleCommand(deps, person, 'git-amend-info', { root: 'repo' }))).toEqual({ info: { message: 'm', upstream: 'origin/main', pushed: false } })
   })
 
+  // Server language servers (design §5.1): a discard or a pull changes files under the project, so its open files are read again
+  it('tells the language servers to read the project again after a discard or a pull, and not after a refused one', async () => {
+    const lspChanged = vi.fn()
+    const { root, deps } = await setup(fakePort().port)
+    deps.lspChanged = lspChanged
+    expect((await handleCommand(deps, person, 'git-discard', { root: 'p1', paths: ['src/a.js'] })).status).toBe(200)
+    expect(lspChanged).toHaveBeenLastCalledWith({ root, paths: [], deleted: [], all: true })
+    expect((await handleCommand(deps, person, 'git-pull', { root: 'p1' })).status).toBe(200)
+    expect(lspChanged).toHaveBeenCalledTimes(2)
+    expect((await handleCommand(deps, person, 'git-commit', { root: 'p1', message: 'm', amend: false })).status).toBe(200)
+    expect(lspChanged).toHaveBeenCalledTimes(2)
+    const refused = await setup(fakePort({ discard: async () => ({ refused: 'too-large' as const, path: 'big.bin' }) }).port)
+    refused.deps.lspChanged = lspChanged
+    expect((await handleCommand(refused.deps, person, 'git-discard', { root: 'p1', paths: ['big.bin'] })).status).toBe(413)
+    expect(lspChanged).toHaveBeenCalledTimes(2)
+  })
+
   it('refuses every write to anyone else', async () => {
     const { port, calls } = fakePort()
     const { deps } = await setup(port)
