@@ -5,8 +5,8 @@
 // ok:false 로 돌려주고 앱은 "No CLI found to run" 화면에서 더 나아가지 못한다. 이 결함은 손으로
 // 확인할 수 없다 — 터미널에서 앱을 실행하면 부모 셸의 PATH 를 그대로 물려받아 프로브가 없어도
 // 통과하기 때문이다. 그래서 플랫폼 분기의 증거는 이 검사뿐이다.
-import { describe, it, expect } from 'vitest'
-import { readLoginPath } from './loginPath'
+import { describe, it, expect, vi } from 'vitest'
+import { createLoginPathCache, readLoginPath, withLoginPath } from './loginPath'
 
 /** 프로브 출력의 모양 — 마커 사이에 PATH 를 끼운 것 */
 const probeOutput = (p: string): string => `__ASTERA_PATH__${p}__END__`
@@ -81,5 +81,81 @@ describe('readLoginPath — 로그인 셸 PATH 프로브', () => {
   it('마커가 없으면 null — 셸이 무엇을 찍었든 PATH 로 오해하지 않는다', async () => {
     const rec = recorder('bash: cannot set terminal process group\n')
     expect(await readLoginPath({ platform: 'linux', shell: '/bin/bash', run: rec.run })).toBeNull()
+  })
+})
+
+// The Host's login PATH for server runs and checks (server runs design §5.2): asked again past 60 s, the last good value
+// kept through a failure, nothing on win32
+describe('createLoginPathCache', () => {
+  const marked = (p: string): string => `welcome back\n__ASTERA_PATH__${p}__END__\n`
+
+  it('takes PATH from between the markers past a banner', async () => {
+    const c = createLoginPathCache({ platform: 'linux', shell: () => '/bin/bash', run: async () => marked('/home/u/.nvm/bin:/usr/bin') })
+    expect(await c.fresh()).toBe('/home/u/.nvm/bin:/usr/bin')
+    expect(c.current()).toBe('/home/u/.nvm/bin:/usr/bin')
+  })
+
+  it('keeps the last good PATH when a later probe fails or hangs past its bound', async () => {
+    let now = 0
+    let fail = false
+    const c = createLoginPathCache({
+      platform: 'linux',
+      shell: () => '/bin/bash',
+      now: () => now,
+      run: async () => {
+        if (fail) throw new Error('timed out')
+        return marked('/a:/b')
+      }
+    })
+    await c.fresh()
+    fail = true
+    now = 61_000
+    expect(await c.fresh()).toBe('/a:/b')
+  })
+
+  it('probes again only past 60 s, one probe at a time', async () => {
+    let now = 0
+    const r = recorder(marked('/a'))
+    const c = createLoginPathCache({ platform: 'linux', shell: () => '/bin/bash', now: () => now, run: r.run })
+    await Promise.all([c.fresh(), c.fresh()])
+    expect(r.calls).toHaveLength(1)
+    now = 59_000
+    await c.fresh()
+    expect(r.calls).toHaveLength(1)
+    now = 61_000
+    await c.fresh()
+    expect(r.calls).toHaveLength(2)
+  })
+
+  it('current() asks again in the background once the value is old, and answers what it holds meanwhile', async () => {
+    let now = 0
+    const r = recorder(marked('/a'))
+    const c = createLoginPathCache({ platform: 'linux', shell: () => '/bin/bash', now: () => now, run: r.run })
+    expect(c.current()).toBeNull()
+    await vi.waitFor(() => expect(c.current()).toBe('/a'))
+    expect(r.calls).toHaveLength(1)
+  })
+
+  it('is null on win32 and never runs a shell', async () => {
+    const r = recorder(marked('/a'))
+    const c = createLoginPathCache({ platform: 'win32', shell: () => undefined, run: r.run })
+    expect(await c.fresh()).toBeNull()
+    expect(c.current()).toBeNull()
+    expect(r.calls).toHaveLength(0)
+  })
+
+  it('asks a fish login shell the same way and takes its PATH', async () => {
+    const r = recorder(marked('/home/u/.local/bin:/usr/bin'))
+    const c = createLoginPathCache({ platform: 'linux', shell: () => '/usr/bin/fish', run: r.run })
+    expect(await c.fresh()).toBe('/home/u/.local/bin:/usr/bin')
+    expect(r.calls[0]).toMatchObject({ file: '/usr/bin/fish', args: ['-ilc', expect.stringContaining('__ASTERA_PATH__')] })
+  })
+})
+
+describe('withLoginPath', () => {
+  it('puts the login PATH first and keeps the rest; null leaves the env as it is', () => {
+    expect(withLoginPath({ PATH: '/usr/bin:/bin', X: '1' }, '/n/bin:/usr/bin')).toEqual({ PATH: '/n/bin:/usr/bin:/bin', X: '1' })
+    const env = { PATH: '/usr/bin' }
+    expect(withLoginPath(env, null)).toBe(env)
   })
 })

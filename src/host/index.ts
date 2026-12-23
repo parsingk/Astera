@@ -60,6 +60,7 @@ import { usePiAdapter } from '../core/acp/piAdapter'
 import { defaultSpawnChecks } from '../core/sessions/manager'
 import { createRequire } from 'node:module'
 import os from 'node:os'
+import { createLoginPathCache } from '../core/sessions/loginPath'
 import path from 'node:path'
 import tls from 'node:tls'
 import * as pty from 'node-pty'
@@ -696,9 +697,24 @@ async function main(): Promise<void> {
   // rig builds too (N11). **Only with a spawner** (R7): a Host that cannot start a worker cannot place
   // one, and one that announced `dispatch` anyway would stop the app's own loop in front of a Host that
   // places nothing. `orch` and `server` are assigned below; every closure here runs long after both.
+  // The server user's login shell PATH (server runs design §5.2, §5.12): a Host run as a service has its unit's fixed
+  // PATH and no $SHELL, so the shell comes from the passwd entry. One cache for the checks and the server runs, warmed
+  // now so the first one already has it.
+  const loginPath = createLoginPathCache({
+    platform: process.platform,
+    shell: () => {
+      try {
+        return os.userInfo().shell || process.env.SHELL || undefined
+      } catch {
+        return process.env.SHELL || undefined
+      }
+    }
+  })
+  void loginPath.fresh()
   const wiring = spawner
     ? composeHostDriving({
         profileDir,
+        loginPath,
         launch,
         platform: process.platform,
         env: process.env,

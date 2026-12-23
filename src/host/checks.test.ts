@@ -69,6 +69,8 @@ interface RigOpts {
   /** The Task is `reviewing` (its work done and validated), and app-settings.json registers the fake ACP agent as the reviewer
    *  chosen. `args` follow the fixture's path: its mode and flags. */
   externalReviewer?: { args: string[] }
+  /** HostChecksDeps.loginPath (server runs design §5.12): the login shell's PATH */
+  loginPath?: string | null
 }
 
 const fakeAgentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'acp', '__fixtures__', 'fakeAgent.mjs')
@@ -206,7 +208,8 @@ async function rig(o: RigOpts = {}) {
     ...(o.foreignKillWaitMs !== undefined ? { foreignKillWaitMs: o.foreignKillWaitMs } : {}),
     ...(o.checkEnv ? { checkEnv: o.checkEnv } : {}),
     ...(o.checkLaunch ? { checkLaunch: o.checkLaunch } : {}),
-    ...(o.accountName ? { accountName: o.accountName } : {})
+    ...(o.accountName ? { accountName: o.accountName } : {}),
+    ...(o.loginPath !== undefined ? { loginPath: { current: () => o.loginPath ?? null } } : {})
   })
   if (o.onRunExitThrows)
     vi.spyOn(checks._validator, 'onRunExit').mockImplementation(() => {
@@ -302,6 +305,16 @@ describe('createHostChecks', () => {
     expect(h.spawnedEnv()).toMatchObject({ KEEP_ME: 'y' })
     expect(h.spawnedEnv().ELECTRON_RUN_AS_NODE).toBeUndefined()
     expect(h.spawnedEnv().ASTERA_HOST_PROFILE_DIR).toBeUndefined()
+  })
+
+  // Server runs design §5.12: a server Job's check runs the command the way ▶ does, so a tool nvm installed is found
+  it('starts the validation from the login shell PATH first, the Host’s own after it', async () => {
+    const h = await rig({ env: { PATH: '/usr/bin:/bin', KEEP_ME: 'y' }, loginPath: '/home/u/.nvm/bin:/usr/bin' })
+    h.checks.startValidation({ taskId: h.taskId, cwd: h.cwd })
+    await vi.waitFor(() => expect(h.spawnedEnv()).toBeDefined())
+    // (the cache answers null on win32, so a Windows Host keeps its own PATH: loginPath.test.ts)
+    expect(h.spawnedEnv().PATH).toBe('/home/u/.nvm/bin:/usr/bin:/bin')
+    expect(h.spawnedEnv()).toMatchObject({ KEEP_ME: 'y' })
   })
 
   // Task K (the person's Q5): every check starts without what the Credentials list hides there, from the Host's own

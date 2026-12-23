@@ -22,6 +22,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import type { HostMessage } from '../core/host/protocol'
 import { hostWorkerBaseEnv } from '../core/host/spawn'
+import { withLoginPath, type LoginPathCache } from '../core/sessions/loginPath'
 import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
 import { isLang, t, type Lang } from '../core/i18n'
 import { pickInitialLang } from '../core/i18n/locale'
@@ -151,6 +152,9 @@ export interface HostChecksDeps {
   checkLaunch?(a: { accountId: string; cwd: string; command: string }): Promise<{ file: string; args: string[] | string; env: Record<string, string>; runner?: true }>
   /** A registered account's display name, null for one not registered (fix round 2): a check's words name it. */
   accountName?(accountId: string): Promise<string | null>
+  /** The server user's login shell PATH (server runs design §5.12): a check starts from it first, so it finds the tools
+   *  ▶ finds. Absent, or null: the Host's own PATH as before. */
+  loginPath?: Pick<LoginPathCache, 'current'>
 }
 
 /** The OS locale as node reports it — what the app's `app.getLocale()` stands in for (R13). */
@@ -235,8 +239,8 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
     }),
     d.platform,
     d.killRunner,
-    // D4, R11: read at each start, so the run starts from the Host's env as it is then.
-    () => hostWorkerBaseEnv(d.env)
+    // D4, R11: read at each start, so the run starts from the Host's env as it is then, with the login shell's PATH first
+    () => withLoginPath(hostWorkerBaseEnv(d.env), d.loginPath?.current() ?? null)
   )
 
   /** The repair Dispatches being started right now (review of Task 12, m1). `performRepair` re-reads the

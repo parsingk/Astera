@@ -36,6 +36,7 @@ import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSpawner } from './spawner'
 import type { HostWorktrees } from './worktrees'
+import type { LoginPathCache } from '../core/sessions/loginPath'
 
 export interface HostDrivingWiring {
   checks: HostChecks
@@ -95,6 +96,8 @@ export function composeHostDriving(a: {
   readGate?(settingsPath: string): Promise<DispatchGate>
   /** Test seam, passed through to createHostChecks: the tree kill of a foreign validation run. */
   killRunner?: (cmd: { file: string; args: string[] }) => void
+  /** The server user's login shell PATH (server runs design §5.12), passed through to createHostChecks. */
+  loginPath?: Pick<LoginPathCache, 'current'>
 }): HostDrivingWiring {
   const specsDir = path.join(a.profileDir, 'orch', 'specs')
   /** A log line never throws (constraint 14). */
@@ -131,7 +134,8 @@ export function composeHostDriving(a: {
     ...(a.spawner.checkEnv ? { checkEnv: a.spawner.checkEnv } : {}),
     ...(a.spawner.checkLaunch ? { checkLaunch: a.spawner.checkLaunch } : {}),
     ...(a.spawner.accountName ? { accountName: a.spawner.accountName } : {}),
-    ...(a.killRunner ? { killRunner: a.killRunner } : {})
+    ...(a.killRunner ? { killRunner: a.killRunner } : {}),
+    ...(a.loginPath ? { loginPath: a.loginPath } : {})
   })
 
   /** The driving's own `mayStart`, asked through the driving once it exists: drives, not leaving, loaded. */
