@@ -5681,7 +5681,9 @@ export function registerIpc(
     openSourceJob: (a) => send('plugins:source-job', a),
     // A panel opening a tab of its own for what the person picked in it, and that tab renaming itself
     openPanel: (a) => send('plugins:panel-open', a),
-    updatePanel: (a) => send('plugins:panel-update', a)
+    updatePanel: (a) => send('plugins:panel-update', a),
+    // A file opened in a panel whose tab, in another project, could not take it: the window says so
+    openRefused: (a) => send('plugins:open-refused', a)
   })
   ipcMain.handle('plugins.openFileIn', (_e, pluginId: unknown, panelId: unknown, file: unknown) => panelGuests.openFileIn(pluginId, panelId, file))
   ipcMain.handle('plugins.inspect', (_e, source: unknown) => plugins.inspect(source as Parameters<typeof plugins.inspect>[0]))

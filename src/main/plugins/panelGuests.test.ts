@@ -1472,13 +1472,15 @@ describe('a panel’s own tabs', () => {
     const m = make([db], { now: () => clock })
     const opened: Asked[] = []
     const updated: Asked[] = []
+    const refused: Asked[] = []
     m.guests.brokerFrom({
       host: (async () => ({ ok: true, body: {} })) as never,
       grantOrigin: (async () => ({ ok: true, body: {} })) as never,
       ask: (async () => null) as never,
       files: { forget: () => {}, ...files } as never,
       openPanel: (a: unknown) => void opened.push(a as Asked),
-      updatePanel: (a: unknown) => void updated.push(a as Asked)
+      updatePanel: (a: unknown) => void updated.push(a as Asked),
+      openRefused: (a: unknown) => void refused.push(a as Asked)
     })
     const attach = async (id: number, place: unknown, project: string | null = PROJ) => {
       const p = await m.guests.prepare('hello-panel', 'main', project, place as never)
@@ -1488,7 +1490,7 @@ describe('a panel’s own tabs', () => {
       m.guests.attached(g as never)
       return g
     }
-    return { m, opened, updated, attach }
+    return { m, opened, updated, refused, attach }
   }
   const TABLE = { key: 'table:orders', title: 'orders', hint: 'shop', data: { table: 'orders' } }
 
@@ -1649,5 +1651,83 @@ describe('a panel’s own tabs', () => {
     const own = await attach(3, { view: 'tab' })
     await m.guests.call(3, 'files.onOpen', null)
     expect(own.sent).toEqual([['files.open', { handle: 'h', name: 'a.mmd' }]])
+  })
+
+  // A tab opened while a remote project was in view has no project (plugin "remote unsupported" marks), and a file is
+  // offered only inside a guest's project. That guest used to take the file away: the window then gave its tab the file's
+  // project, the tab loaded again, and the new page had nothing to open (final review I2)
+  it('leaves a file waiting when the listening guest’s project does not hold it, for the guest its tab loads next', async () => {
+    const file = path.join(PROJ, 'a.mmd')
+    const offered: [number, string][] = []
+    const { m, refused, attach } = start({
+      offer: async (g: { id: number; root?: string }, f: string) => {
+        offered.push([g.id, f])
+        return g.root === undefined ? null : { handle: 'h', name: path.basename(f) }
+      }
+    })
+    const bare = await attach(1, { view: 'tab' }, null)
+    await m.guests.call(1, 'files.onOpen', null)
+    expect(await m.guests.openFileIn('hello-panel', 'main', file)).toEqual({ ok: true })
+    expect(bare.sent).toEqual([])
+    const own = await attach(2, { view: 'tab' })
+    await m.guests.call(2, 'files.onOpen', null)
+    expect(own.sent).toEqual([['files.open', { handle: 'h', name: 'a.mmd' }]])
+    expect(offered).toEqual([[1, file], [2, file]])
+    // Taken once: a guest that listens after gets nothing, and the first is not sent it late
+    const later = await attach(3, { view: 'tab' })
+    await m.guests.call(3, 'files.onOpen', null)
+    expect([bare.sent, later.sent]).toEqual([[], []])
+    // A guest with no project turning the file down is not the end of it, so nothing is said
+    expect(refused).toEqual([])
+  })
+
+  // A tab that has a project keeps it, so when that project does not hold the file no guest of the tab ever will: the
+  // tab used to come forward and nothing happened, with no word (final review, declined 12)
+  it('tells the window, and lets the file go, when the listening guest’s own project does not hold it', async () => {
+    const file = path.resolve('/work/other/a.mmd')
+    let holds = false
+    const { m, refused, attach } = start({ offer: async (_g: unknown, f: string) => (holds ? { handle: 'h', name: path.basename(f) } : null) })
+    const tab = await attach(1, { view: 'tab' })
+    await m.guests.call(1, 'files.onOpen', null)
+    expect(await m.guests.openFileIn('hello-panel', 'main', file)).toEqual({ ok: true })
+    expect(refused).toEqual([{ pluginId: 'hello-panel', panelId: 'main', file }])
+    // Said once and gone: a guest that listens after is not handed it
+    holds = true
+    const next = await attach(2, { view: 'tab' })
+    await m.guests.call(2, 'files.onOpen', null)
+    expect([tab.sent, next.sent]).toEqual([[], []])
+    expect(refused).toHaveLength(1)
+  })
+
+  // The same, the other way round in time: the next guest began to listen while the first was still being offered the file
+  it('offers a file to a guest that began to listen while an older one was turning it down', async () => {
+    const file = path.join(PROJ, 'a.mmd')
+    let turnDown: (v: null) => void = () => {}
+    const { m, attach } = start({
+      offer: (g: { root?: string }, f: string) => (g.root === undefined ? new Promise<null>((r) => (turnDown = r)) : Promise.resolve({ handle: 'h', name: path.basename(f) }))
+    })
+    await attach(1, { view: 'tab' }, null)
+    await m.guests.call(1, 'files.onOpen', null)
+    const asked = m.guests.openFileIn('hello-panel', 'main', file)
+    const own = await attach(2, { view: 'tab' })
+    await m.guests.call(2, 'files.onOpen', null)
+    expect(own.sent).toEqual([])
+    turnDown(null)
+    expect(await asked).toEqual({ ok: true })
+    expect(own.sent).toEqual([['files.open', { handle: 'h', name: 'a.mmd' }]])
+  })
+
+  it('lets a file no guest could take go after a minute', async () => {
+    const file = path.join(PROJ, 'a.mmd')
+    let holds = false
+    const { m, attach } = start({ offer: async (_g: unknown, f: string) => (holds ? { handle: 'h', name: path.basename(f) } : null) })
+    const tab = await attach(1, { view: 'tab' }, null)
+    await m.guests.call(1, 'files.onOpen', null)
+    await m.guests.openFileIn('hello-panel', 'main', file)
+    clock += 60_001
+    holds = true
+    const next = await attach(2, { view: 'tab' })
+    await m.guests.call(2, 'files.onOpen', null)
+    expect([tab.sent, next.sent]).toEqual([[], []])
   })
 })

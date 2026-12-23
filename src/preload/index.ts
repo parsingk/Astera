@@ -50,6 +50,7 @@ const EVENT_CHANNELS = [
   'plugins:source-job',
   'plugins:panel-open',
   'plugins:panel-update',
+  'plugins:open-refused',
   'plugins:ask',
   'plugins:askGone',
   'keys:fromPage',

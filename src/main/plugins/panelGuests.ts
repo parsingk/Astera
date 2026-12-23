@@ -21,7 +21,7 @@ import {
 } from '../../core/plugins/panelGuest'
 import { INVISIBLE, contributionKey, pluginSchemeHost } from '../../core/plugins/manifest'
 import { BROKER_LIMITS, type OriginAccess, type PanelAnswer, type PanelAsk } from '../../core/plugins/broker'
-import { readPanelOpen, readPanelUpdate, type PanelOpenMessage, type PanelPlace, type PanelUpdateMessage } from '../../core/plugins/panelTabs'
+import { readPanelOpen, readPanelUpdate, type PanelOpenMessage, type PanelOpenRefusedMessage, type PanelPlace, type PanelUpdateMessage } from '../../core/plugins/panelTabs'
 import type { PluginsCallAnswer } from '../../core/types'
 import type { PanelAsker } from './panelAsk'
 import { SOURCE_ID_MAX, isItemId } from '../../core/sources/answers'
@@ -142,6 +142,8 @@ export type PanelBroker = {
   /** Asks the window for a panel's tab, and tells it what a tab changed of itself (core/plugins/panelTabs.ts). */
   openPanel?: (a: PanelOpenMessage) => void
   updatePanel?: (a: PanelUpdateMessage) => void
+  /** Tells the window a file opened in a panel was turned down by the panel's tab, whose own project does not hold it. */
+  openRefused?: (a: PanelOpenRefusedMessage) => void
 }
 
 /** How long a file the person opened in a panel waits for that panel to listen. */
@@ -372,20 +374,35 @@ export function createPanelGuests(d: {
   const tabKey = (g: Guest): string | undefined | null => (g.snapshot.place.view === 'tab' ? g.snapshot.place.key : null)
 
   /** Hands each waiting file to the newest guest of its tab that listens: never to the panel's view in the sidebar, whose
-   *  tab would open blank beside it. */
+   *  tab would open blank beside it. A guest with no project leaves the file waiting, for its minute: a tab opened with no
+   *  project (while a remote project was in view) is given the file's project by the window and loads again, and the
+   *  guest it loads then is the one that can open it (plugin "remote unsupported" marks, final review I2). A guest with a
+   *  project that does not hold the file is the end of it, since a tab keeps the project it has: the window is told, and
+   *  the file let go. */
   async function deliverOpens(): Promise<void> {
     const f = broker?.files
     if (!f) return
     const now = d.now()
     pendingOpens = pendingOpens.filter((o) => now - o.at < OPEN_WAIT_MS)
+    const listener = (o: (typeof pendingOpens)[number]): [number, Guest] | undefined =>
+      [...guests.entries()].reverse().find(([, g]) => g.snapshot.pluginId === o.pluginId && g.snapshot.panelId === o.panelId && tabKey(g) === o.key && g.listens.files)
+    let again = false
     for (const o of [...pendingOpens]) {
-      const target = [...guests.entries()].reverse().find(([, g]) => g.snapshot.pluginId === o.pluginId && g.snapshot.panelId === o.panelId && tabKey(g) === o.key && g.listens.files)
+      const target = listener(o)
       if (!target) continue
       pendingOpens = pendingOpens.filter((x) => x !== o)
       const [id, g] = target
       const h = await f.offer(fileGuest(id, g), o.file)
       if (h) g.send('plugin-ui.event', 'files.open', h)
+      else if (g.snapshot.projectRoot !== undefined) broker?.openRefused?.({ pluginId: o.pluginId, panelId: o.panelId, file: o.file })
+      else if (!pendingOpens.includes(o)) {
+        pendingOpens.push(o)
+        // A newer guest that began to listen meanwhile found nothing waiting: it is offered the file now
+        const now = listener(o)
+        if (now !== undefined && now[0] !== id) again = true
+      }
     }
+    if (again) await deliverOpens()
   }
 
   /** Opens one of the panel's own tabs, or brings it forward and tells its page what it was asked for now

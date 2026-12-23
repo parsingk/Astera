@@ -28,7 +28,7 @@ import type { AgentLimitChoice } from './agentTerminals/limitChoice'
 import type { TextSearchAnswer } from './files/textMatch'
 import type { Diagnostic } from './problems/diagnostic'
 import type { PanelRefusalCode } from './plugins/pluginRows'
-import type { PanelOpenMessage, PanelPlace, PanelUpdateMessage } from './plugins/panelTabs'
+import type { PanelOpenMessage, PanelOpenRefusedMessage, PanelPlace, PanelUpdateMessage } from './plugins/panelTabs'
 import type { Chord } from './keys/binding'
 import type { ReviewerProbe } from './acp/probeTypes'
 import type { CiFailureClass, GitHubInvalidatedReason } from './github/lifecycle'
@@ -1217,6 +1217,8 @@ export interface CoreEvents {
    *  core/plugins/panelTabs.ts. */
   'plugins:panel-open': PanelOpenMessage
   'plugins:panel-update': PanelUpdateMessage
+  /** A file opened in a panel that the panel's tab, in another project, could not take. */
+  'plugins:open-refused': PanelOpenRefusedMessage
   'plugins:attention': { t: 'plugin-attention'; plugin: string; displayName: string; panel: string | null; callId: string; project: string | null } | { t: 'plugin-attention-end'; plugin: string; callId: string }
   /** A plugin panel asks the person something (PE-B part 1, main/plugins/panelAsk.ts): answered with plugins.answer. */
   'plugins:ask': { id: string; ask: PanelAsk }

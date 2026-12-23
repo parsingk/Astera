@@ -45,6 +45,13 @@ export interface PanelUpdateMessage {
   hint?: string
   data?: string
 }
+/** A file opened in a panel ("Open in <panel>") that the panel's tab could not take: its tab has a project, which it
+ *  keeps, and that project does not hold the file. */
+export interface PanelOpenRefusedMessage {
+  pluginId: string
+  panelId: string
+  file: string
+}
 
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

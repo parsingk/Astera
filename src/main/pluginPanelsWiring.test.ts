@@ -78,7 +78,9 @@ describe('plugin panel guests wiring', () => {
     expect(ipc).toContain('panelGuests.brokerFrom({')
     expect(ipc).toMatch(/if \(m\.t === 'plugin-panel-post'\) \{\s*panelGuests\.deliverHostMessage\(m\.plugin, m\.panel, m\.message\)/)
     // Plugin results in tabs: a tab a panel asks for, and what one changed of itself, reach the window
-    for (const [field, channel] of [['openPanel', 'plugins:panel-open'], ['updatePanel', 'plugins:panel-update']]) {
+    // and so does a file opened in a panel whose tab, in another project, could not take it (plugin "remote unsupported"
+    // marks, final review declined 12)
+    for (const [field, channel] of [['openPanel', 'plugins:panel-open'], ['updatePanel', 'plugins:panel-update'], ['openRefused', 'plugins:open-refused']]) {
       expect(ipc).toContain(`${field}: (a) => send('${channel}', a)`)
       expect(read('../preload/index.ts')).toContain(`'${channel}',`)
     }
