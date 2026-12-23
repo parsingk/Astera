@@ -4552,6 +4552,7 @@ button.primary.danger:disabled { background: var(--elevated); border-color: var(
 .plugin-inspector-facts dt { color: var(--text-dim); }
 .plugin-inspector-facts dd { margin: 0; overflow-wrap: anywhere; }
 .plugin-inspector-dim { color: var(--text-faint); }
+.plugin-inspector-remote { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
 .plugin-inspector .is-refused { color: var(--danger); }
 .plugin-inspector .is-warn { color: var(--warn); }
 .plugin-inspector-audit { max-height: 200px; overflow-y: auto; }

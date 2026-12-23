@@ -9907,7 +9907,7 @@ export default function App(): React.JSX.Element {
                     {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})}
                   />
                 )}
-                {settingsTab === 'plugins' && <PluginsSettings rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
+                {settingsTab === 'plugins' && <PluginsSettings hasRemote={pairedRuntimes.length > 0} rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}
                 {settingsTab === 'extensions' && <ExtensionsSettings accounts={accounts} />}
                 {settingsTab === 'agentProfiles' && (
                   <AgentProfilesSettings

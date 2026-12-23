@@ -58,7 +58,14 @@ const without = <V,>(o: Record<string, V>, key: string): Record<string, V> => {
  *  package); Catalog; Left rail; Advanced (Safe Mode, kept data, the catalog's check and one's own catalog). Every check
  *  is the Host's: this shows what it answers. `rail` is the left rail's plugin views in their order and which of them it
  *  leaves to its More menu, kept by App; opened from the rail's More menu (`rail.focus`), the tab opens on Left rail. */
-export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof PluginRailSettings> & { focus?: boolean } }): React.JSX.Element {
+export function PluginsSettings({
+  rail,
+  hasRemote
+}: {
+  rail: React.ComponentProps<typeof PluginRailSettings> & { focus?: boolean }
+  /** A remote computer is paired: the Inspector then says which plugins do not work with a remote project. */
+  hasRemote?: boolean
+}): React.JSX.Element {
   const { t } = useI18n()
   const [tab, setTab] = useState<Tab>(rail.focus === true ? 'rail' : 'installed')
   /** The Installed tab's search. */
@@ -577,7 +584,7 @@ export function PluginsSettings({ rail }: { rail: React.ComponentProps<typeof Pl
                             />
                           )}
                           {open[id] === 'logs' && <PluginLogs lines={logs[id] ?? null} onRefresh={() => void readLogs(id)} />}
-                          {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} />}
+                          {open[id] === 'inspect' && <PluginInspector id={id} nonce={inspectNonce} hasRemote={hasRemote} />}
                           {open[id] === 'access' && <PluginAccess id={id} name={str(p.displayName) || id} nonce={inspectNonce} />}
                         </div>
                       )}

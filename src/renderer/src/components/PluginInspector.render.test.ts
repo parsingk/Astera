@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { t as translate, type MessageKey, type MessageParams } from '../../../core/i18n'
 import { AUDIT_EVENTS } from '../../../core/plugins/auditEvents'
 
@@ -119,3 +121,34 @@ describe('PluginInspectorView', () => {
       }
   })
 })
+
+// Plugin "remote unsupported" marks (design 2026-12-23): a plugin that reads the open project or opens files does not work
+// with a remote project, and the Inspector says so once a remote computer is paired
+describe('PluginInspectorView and remote projects', () => {
+  const view = (permissions: string[], hasRemote?: boolean): string =>
+    renderToStaticMarkup(
+      React.createElement(PluginInspectorView, { data: { get: { ...GET, permissions }, doctor: DOCTOR, audit: AUDIT }, ...(hasRemote === undefined ? {} : { hasRemote }) })
+    )
+  const line = `<p class="plugin-inspector-remote">${en('settings.plugins.inspector.remote')}</p>`
+
+  it('says a plugin that reads the open project does not work with remote projects, while a remote computer is paired', () => {
+    expect(view(['panels.register', 'workspace.read'], true)).toContain(line)
+    expect(view(['panels.register', 'files.read'], true)).toContain(line)
+  })
+
+  it('says nothing with no remote computer paired', () => {
+    expect(view(['panels.register', 'workspace.read'], false)).not.toContain('plugin-inspector-remote')
+    expect(view(['panels.register', 'workspace.read'])).not.toContain('plugin-inspector-remote')
+  })
+
+  it('says nothing for a plugin that never touches the project', () => {
+    expect(view(['jobs.read', 'commands.register'], true)).not.toContain('plugin-inspector-remote')
+  })
+
+  it('is told by Settings, which the App tells whether a remote computer is paired', () => {
+    const read = (rel: string): string => readFileSync(join(__dirname, rel), 'utf8')
+    expect(read('PluginsSettings.tsx')).toContain('<PluginInspector id={id} nonce={inspectNonce} hasRemote={hasRemote} />')
+    expect(read('../App.tsx')).toMatch(/<PluginsSettings hasRemote=\{pairedRuntimes\.length > 0\} rail=\{/)
+  })
+})
+

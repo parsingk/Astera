@@ -7,6 +7,7 @@ import type { MessageKey } from '../../../core/i18n'
 import { useI18n } from '../i18n/I18nProvider'
 import { checkingLabel, failureLine, permissionLabel, reasonLine, rolledBackLine, statusLabel, trustLabel } from './pluginsText'
 import { PluginAccessView } from './PluginAccess'
+import { remoteUnsupported } from '../lib/pluginRemote'
 
 /** How many recent records the Inspector asks for. */
 const AUDIT_LINES = 50
@@ -28,7 +29,9 @@ const when = (ms: unknown): string => (typeof ms === 'number' && Number.isFinite
 
 const CONTRIBUTIONS = ['commands', 'panels', 'sidebar', 'statusBar', 'themes'] as const
 
-export function PluginInspectorView({ data }: { data: InspectorData }): React.JSX.Element {
+/** `hasRemote`: a remote computer is paired, so a plugin that reads the open project or opens files is said not to work
+ *  with a remote project (plugin "remote unsupported" marks); with none paired the line would say nothing a person needs. */
+export function PluginInspectorView({ data, hasRemote = false }: { data: InspectorData; hasRemote?: boolean }): React.JSX.Element {
   const { t } = useI18n()
   if (!isObject(data.get)) return <p className="settings-hint">{data.error ?? t('settings.plugins.inspector.loading')}</p>
   const g = data.get
@@ -102,6 +105,7 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
           </li>
         ))}
       </ul>
+      {hasRemote && remoteUnsupported(granted) && <p className="plugin-inspector-remote">{t('settings.plugins.inspector.remote')}</p>}
       <h4>{t('settings.plugins.inspector.contributes')}</h4>
       <ul>
         {CONTRIBUTIONS.map((k) => {
@@ -156,7 +160,7 @@ export function PluginInspectorView({ data }: { data: InspectorData }): React.JS
 }
 
 /** Reads one plugin for the Inspector when it opens, and again when asked. */
-export function PluginInspector({ id, nonce }: { id: string; nonce: number }): React.JSX.Element {
+export function PluginInspector({ id, nonce, hasRemote }: { id: string; nonce: number; hasRemote?: boolean }): React.JSX.Element {
   const { t } = useI18n()
   const [data, setData] = useState<InspectorData>({ get: null, doctor: null, audit: null })
   useEffect(() => {
@@ -185,5 +189,5 @@ export function PluginInspector({ id, nonce }: { id: string; nonce: number }): R
     // t is the language's, stable while it is one
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, nonce])
-  return <PluginInspectorView data={data} />
+  return <PluginInspectorView data={data} hasRemote={hasRemote} />
 }
