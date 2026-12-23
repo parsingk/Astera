@@ -61,6 +61,7 @@ export function BottomPanel({
   testResults,
   onOpenTest,
   onRerunTests,
+  testsRerunOff,
   terminals,
   terminalCwd,
   activeTab,
@@ -151,6 +152,8 @@ export function BottomPanel({
   testResults: TestRunResult[] | undefined
   onOpenTest: (path: string, line?: number) => void
   onRerunTests: (configId: string, failuresOnly: boolean) => void
+  /** Why the Tests tab's reruns are off (a server project paired read-only, or out of reach); null when they are on. */
+  testsRerunOff?: string | null
   terminals: TerminalBuffer[]
   /** The folder the terminals were opened in — a relative path link in one resolves against it */
   terminalCwd: string | null
@@ -633,7 +636,7 @@ export function BottomPanel({
         )}
         {runAvailable && testsEnabled && (
           <div className="bottom-body tests-body" style={{ display: activeTab === 'tests' ? 'flex' : 'none' }}>
-            <TestsPanel results={testResults} onOpen={onOpenTest} onRerun={onRerunTests} />
+            <TestsPanel results={testResults} onOpen={onOpenTest} onRerun={onRerunTests} rerunOff={testsRerunOff} />
           </div>
         )}
         {kubeAvailable && (

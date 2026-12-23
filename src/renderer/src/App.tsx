@@ -176,6 +176,8 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
+import { useServerTests } from './hooks/useServerTests'
+import { serverTestRows, withTestRows } from './lib/serverTests'
 import { isLoopbackUrl, serverApplyResult, serverRefusal, serverRunPick, serverRunShown } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
 import type { RunConsoleSource } from './lib/runConsoleSource'
@@ -4356,6 +4358,9 @@ export default function App(): React.JSX.Element {
   const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
   const serverRunRoot = runServerRoot !== null && serverCaps(serverRunRuntime).run ? runServerRoot : null
   const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
+  /** That server project's Tests tab is its own when its Runtime also keeps test results, `remote.tests` (server runs
+   *  design §5.10); a Host that runs configurations but keeps none shows no Tests tab for it. */
+  const serverTestsRoot = serverRunRoot !== null && serverCaps(serverRunRuntime).tests ? serverRunRoot : null
   const serverRunReadOnly = serverRunRuntime?.permission !== 'full-control'
   /** Why ▶, stop and ✕ are off for the server's runs: the server out of reach first, then a read-only pairing. */
   const serverRunActionsOff = serverRunRoot === null ? null : serverRuns.offline ? t('serverRun.offline') : serverRunReadOnly ? t('serverRun.readOnly') : null
@@ -6063,7 +6068,7 @@ export default function App(): React.JSX.Element {
     gitAvailable: gitInstalled,
     problemsAvailable: workspaceFeatures?.problemsTab === true,
     serverProject: shellServerRoot !== null,
-    testsAvailable: workspaceFeatures?.testsTab === true,
+    testsAvailable: workspaceFeatures?.testsTab === true && (serverRunRoot === null || serverTestsRoot !== null),
     terminalIds: terminals.map((x) => x.id)
   })
   /** One git watcher for the panel and the status bar (git panel design §12): the panel's repository while the Git tab
@@ -6238,15 +6243,28 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     for (const loop of serverLspLoops.current.values()) loop.changed()
   }, [serverLspSetsKey])
-  /** The server project in view's rows (design §5.5): undefined while its first answer is coming, null when its server
-   *  cannot be reached and nothing came, empty when no file of it is open. */
-  const serverProblems = useMemo<Diagnostic[] | null | undefined>(() => {
+  /** The Tests tab's server project's results (server runs design §5.10), read again when the runs' watch names a new
+   *  count; also the Problems list's when it is the same project. */
+  const serverTests = useServerTests(serverTestsRoot, { enabled: serverTestsRoot !== null && (workspaceFeatures?.testsTab === true || problemsOn), seq: serverRuns.testsSeq })
+  /** The Problems list follows the server project in view (explorer first, design §5.5): when it is not the Run tab's,
+   *  its results are read apart, on project change and on the Problems refresh (design §5.11). */
+  const problemsTestsRuntime = shellServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
+  const problemsTestsRoot = shellServerRoot !== null && serverCaps(problemsTestsRuntime).tests ? shellServerRoot : null
+  const problemsTestsShared =
+    problemsTestsRoot !== null && serverTestsRoot !== null && problemsTestsRoot.runtimeId === serverTestsRoot.runtimeId && problemsTestsRoot.projectId === serverTestsRoot.projectId
+  const problemsTestsApart = useServerTests(problemsTestsShared ? null : problemsTestsRoot, { enabled: problemsOn && !problemsTestsShared && problemsTestsRoot !== null, seq: undefined })
+  const problemsTestResults = problemsTestsRoot === null ? undefined : problemsTestsShared ? serverTests.results : problemsTestsApart.results
+  /** The server project in view's language server rows (design §5.5): undefined while its first answer is coming, null
+   *  when its server cannot be reached and nothing came, empty when no file of it is open. */
+  const serverLspProblems = useMemo<Diagnostic[] | null | undefined>(() => {
     if (shellServerRoot === null) return undefined
     const answer = serverLspAnswers[shellServerRoot.runtimeId]
     if (answer !== undefined) return serverProblemRows(answer, { id: shellServerRoot.projectId, path: shellServerRoot.path })
     if (!(serverLspSets.get(shellServerRoot.runtimeId) ?? []).some((f) => f.project === shellServerRoot.projectId)) return []
     return shellServerLink.down ? null : undefined
   }, [shellServerRoot, serverLspAnswers, serverLspSets, shellServerLink.down])
+  /** With its failed tests (design §5.11): they stand alone while the language servers show nothing. */
+  const serverProblems = useMemo(() => withTestRows(serverLspProblems, serverTestRows(problemsTestResults)), [serverLspProblems, problemsTestResults])
   /** Why the server project in view shows no rows: the switch is off, or its server's Astera is too old to answer. */
   const serverProblemsNotice = ((): string | null => {
     if (shellServerRoot === null) return null
@@ -6327,6 +6345,13 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (workspaceFeatures?.testsTab === false) setBottomTab((cur) => (cur === 'tests' ? 'run' : cur))
   }, [workspaceFeatures?.testsTab])
+  /** A server case opens in the server file at its line (design §5.10); a path outside the project opens nothing. */
+  const openServerTest = (file: string, line?: number): void => {
+    const root = serverRunRoot
+    if (root === null) return
+    const rel = relOfServerPath(root, file, runtimePlatformOf(root.runtimeId))
+    if (rel !== null) openServerFile(root, rel, line !== undefined ? { line } : undefined)
+  }
   /** A configuration run again from the Tests tab: main works out how far it narrows, and the toast says when less. */
   const rerunTests = (configId: string, failuresOnly: boolean): void => {
     if (!currentProject) return
@@ -8808,7 +8833,8 @@ export default function App(): React.JSX.Element {
                     problems={shellServerRoot ? serverProblems : problems}
                     problemsServer={
                       shellServerRoot
-                        ? { name: shellServerRoot.runtimeName, project: shellServerRoot.projectName, notice: serverProblemsNotice }
+                        ? // A notice stands in place of the rows: shown only while there is none (a test row is one)
+                          { name: shellServerRoot.runtimeName, project: shellServerRoot.projectName, notice: (serverProblems?.length ?? 0) > 0 ? null : serverProblemsNotice }
                         : undefined
                     }
                     onOpenProblem={(file, line, column) =>
@@ -8817,11 +8843,19 @@ export default function App(): React.JSX.Element {
                         : openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
                     }
                     problemActions={contextOn ? (shellServerRoot ? (shellServerFull ? { fix: fixServerProblems } : undefined) : { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems }) : undefined}
-                    onRefreshProblems={() => (shellServerRoot ? serverLspLoops.current.get(shellServerRoot.runtimeId)?.refresh() : setProblemsAsk((n) => n + 1))}
-                    testsEnabled={testsOn}
-                    testResults={testResults}
-                    onOpenTest={(file, line) => openFile(file, line !== undefined ? { line } : undefined)}
-                    onRerunTests={rerunTests}
+                    onRefreshProblems={() => {
+                      if (!shellServerRoot) {
+                        setProblemsAsk((n) => n + 1)
+                        return
+                      }
+                      serverLspLoops.current.get(shellServerRoot.runtimeId)?.refresh()
+                      ;(problemsTestsShared ? serverTests : problemsTestsApart).refresh()
+                    }}
+                    testsEnabled={testsOn && (serverRunRoot === null || serverTestsRoot !== null)}
+                    testResults={serverRunRoot !== null ? serverTests.results : testResults}
+                    onOpenTest={(file, line) => (serverRunRoot !== null ? openServerTest(file, line) : openFile(file, line !== undefined ? { line } : undefined))}
+                    onRerunTests={serverRunRoot !== null ? (id, failuresOnly) => void serverRuns.rerunTests(id, failuresOnly) : rerunTests}
+                    testsRerunOff={serverRunRoot !== null ? serverRunActionsOff : null}
                     onSendRunLog={(runId) => {
                       // A run's log to an agent (spec W4): what its console holds, through the same preview as a selection
                       const run = runs.find((r) => r.runId === runId)

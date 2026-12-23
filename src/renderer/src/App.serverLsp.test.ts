@@ -31,12 +31,13 @@ describe('App and server language servers', () => {
   it('shows the server project’s rows in the Problems tab, or why there are none', () => {
     expect(app).toContain('problemsRoot={shellServerRoot ? shellServerRoot.path : currentProject}')
     expect(app).toContain('problems={shellServerRoot ? serverProblems : problems}')
-    const rows = between('const serverProblems = ', '\n  }, [')
+    // Server tests (design §5.11): the language server rows are serverLspProblems, joined with the test rows
+    const rows = between('const serverLspProblems = ', '\n  }, [')
     expect(rows).toContain('serverProblemRows(answer, { id: shellServerRoot.projectId, path: shellServerRoot.path })')
     const note = between('const serverProblemsNotice = ', '\n  })()')
     expect(note).toContain("t('problems.server.off')")
     expect(note).toContain("t('problems.server.update')")
-    expect(app).toMatch(/problemsServer=\{\s*shellServerRoot\s*\? \{ name: shellServerRoot\.runtimeName, project: shellServerRoot\.projectName, notice: serverProblemsNotice \}/)
+    expect(app).toMatch(/problemsServer=\{\s*shellServerRoot\s*\? (?:\/\/[^\n]*\n\s*)*\{ name: shellServerRoot\.runtimeName, project: shellServerRoot\.projectName, notice: \(serverProblems\?\.length \?\? 0\) > 0 \? null : serverProblemsNotice \}/)
   })
 
   it('opens a server row in its server file tab, at its line', () => {
@@ -46,7 +47,7 @@ describe('App and server language servers', () => {
   it('offers only 고치기 on server rows, which drafts a Job on that server and project', () => {
     // Real check: a read-only pairing makes no Job there, so its rows offer nothing (the Jobs view's + 새 작업 is off too)
     // The refresh button reads a server project's rows again, at once (final review M7)
-    expect(app).toMatch(/onRefreshProblems=\{\(\) => \(shellServerRoot \? serverLspLoops\.current\.get\(shellServerRoot\.runtimeId\)\?\.refresh\(\) : setProblemsAsk\(\(n\) => n \+ 1\)\)\}/)
+    expect(app).toMatch(/onRefreshProblems=\{\(\) => \{\s*if \(!shellServerRoot\) \{\s*setProblemsAsk\(\(n\) => n \+ 1\)\s*return\s*\}\s*serverLspLoops\.current\.get\(shellServerRoot\.runtimeId\)\?\.refresh\(\)/)
     expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \(shellServerFull \? \{ fix: fixServerProblems \} : undefined\) : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
     expect(app).toContain("const shellServerFull = shellServerRoot !== null && pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)?.permission === 'full-control'")
     const fix = between('const fixServerProblems = ', '\n  }\n')

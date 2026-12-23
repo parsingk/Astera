@@ -60,7 +60,7 @@ describe('the Problems tab off (Phase 1 gate)', () => {
   it('draws the tab only on an explicit on, and asks main for problems only then', () => {
     expect(app).toMatch(/problemsEnabled=\{problemsOn\}/)
     // Final review I1: the shown tab falls back to Run while the Problems tab is off, whoever asked for it
-    expect(app).toMatch(/shownBottomTab\(\{\s*wanted: bottomTab,\s*runAvailable,\s*kubeAvailable,\s*gitAvailable: gitInstalled,\s*problemsAvailable: workspaceFeatures\?\.problemsTab === true,\s*serverProject: shellServerRoot !== null,\s*testsAvailable: workspaceFeatures\?\.testsTab === true,\s*terminalIds: terminals\.map\(\(x\) => x\.id\)\s*\}\)/)
+    expect(app).toMatch(/shownBottomTab\(\{\s*wanted: bottomTab,\s*runAvailable,\s*kubeAvailable,\s*gitAvailable: gitInstalled,\s*problemsAvailable: workspaceFeatures\?\.problemsTab === true,\s*serverProject: shellServerRoot !== null,\s*testsAvailable: workspaceFeatures\?\.testsTab === true && \(serverRunRoot === null \|\| serverTestsRoot !== null\),\s*terminalIds: terminals\.map\(\(x\) => x\.id\)\s*\}\)/)
     expect(app).toMatch(/const problemsOn = workspaceFeatures\?\.problemsTab === true/)
     expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!problemsOn\) return\s*if \(!currentProject\) \{\s*setProblems\(\[\]\)/)
   })
@@ -88,7 +88,8 @@ describe('the Problems tab off (Phase 1 gate)', () => {
 
   // Phase 3 Part 2: the Tests tab follows the Problems tab's rules
   it('asks main for test results only while the Tests tab is on, and moves the bottom panel off it while it is off', () => {
-    expect(app).toMatch(/testsEnabled=\{testsOn\}/)
+    // Server tests (design §5.10): a server project's Tests tab also needs its Runtime to keep results
+    expect(app).toMatch(/testsEnabled=\{testsOn && \(serverRunRoot === null \|\| serverTestsRoot !== null\)\}/)
     expect(app).toMatch(/const testsOn = workspaceFeatures\?\.testsTab === true/)
     expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!testsOn\) return\s*if \(!currentProject\) \{\s*setTestResults\(\[\]\)/)
     expect(app).toMatch(/if \(workspaceFeatures\?\.testsTab === false\) setBottomTab\(\(cur\) => \(cur === 'tests' \? 'run' : cur\)\)\s*\}, \[workspaceFeatures\?\.testsTab\]\)/)
