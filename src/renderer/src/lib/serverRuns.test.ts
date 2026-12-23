@@ -194,6 +194,15 @@ describe('isLoopbackUrl', () => {
     for (const u of ['http://example.com:5173/', 'http://10.0.0.5:3000', 'not a url', 'http://localhost.example.com/'])
       expect(isLoopbackUrl(u), u).toBe(false)
   })
+
+  // Final review (server runs), Minor 7: servers print the address they listen on, often every interface or a name under
+  // localhost, and each of those opened in this computer's browser reached this computer instead of the server
+  it("reads every-interface and *.localhost addresses as the server's own too", () => {
+    for (const u of ['http://0.0.0.0:8000/', 'http://[::]:8000', 'http://app.localhost:3000/', 'http://[::ffff:127.0.0.1]:80', 'http://LOCALHOST:1/'])
+      expect(isLoopbackUrl(u), u).toBe(true)
+    for (const u of ['http://0.0.0.1:8000/', 'http://localhostx:1/', 'http://[::2]:80'])
+      expect(isLoopbackUrl(u), u).toBe(false)
+  })
 })
 
 // useServerRuns cannot render under vitest's node environment, so its wiring is pinned by its text

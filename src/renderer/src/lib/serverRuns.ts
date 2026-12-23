@@ -155,7 +155,17 @@ export function isLoopbackUrl(url: string): boolean {
   } catch {
     return false
   }
-  return host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host)
+  // Loopback, a name under localhost (RFC 6761), and every interface (0.0.0.0, [::]), which a server prints for the
+  // address it listens on: each reaches this computer, not the server, when opened here
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    host === '[::]' ||
+    host === '0.0.0.0' ||
+    /^127(\.\d{1,3}){3}$/.test(host) ||
+    /^\[::ffff:(7f[0-9a-f]{2}:[0-9a-f]{1,4}|127(\.\d{1,3}){3})\]$/.test(host)
+  )
 }
 
 /** The toolbar's configuration for a server project, as the local toolbar picks its own (core/run/selection.ts): the one
