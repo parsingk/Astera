@@ -10,7 +10,7 @@
 // the Runtime's pushes arrive with its subscriptions in a later phase.
 import { randomUUID } from 'node:crypto'
 import { SERVER_LSP_CAPABILITY, SERVER_LSP_CONTROLS, SERVER_LSP_READS } from '../../core/remote/serverLsp'
-import { CONSOLES_WATCH_MAX, SERVER_RUN_CAPABILITY, SERVER_RUN_CONTROLS, SERVER_RUN_READS } from '../../core/remote/serverRuns'
+import { CONSOLES_WATCH_MAX, SERVER_RUN_CAPABILITY, SERVER_RUN_CONTROLS, SERVER_RUN_READS, SERVER_TESTS_CAPABILITY, SERVER_TESTS_CONTROLS, SERVER_TESTS_READS } from '../../core/remote/serverRuns'
 import { RemoteError } from '../../core/remote/client'
 import type { PtyStreamHandlers, RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
@@ -130,7 +130,9 @@ const CAPABILITY_OF: Record<string, string> = {
   // Server language servers (design §5.2): every one, so an older Runtime is asked for none
   ...Object.fromEntries([...SERVER_LSP_READS, ...SERVER_LSP_CONTROLS].map((cmd) => [cmd, SERVER_LSP_CAPABILITY])),
   // Server runs (design §5.3): every one, so an older Runtime is asked for none
-  ...Object.fromEntries([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS].map((cmd) => [cmd, SERVER_RUN_CAPABILITY]))
+  ...Object.fromEntries([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS].map((cmd) => [cmd, SERVER_RUN_CAPABILITY])),
+  // Server tests (design §5.3): their own, so a Host that runs configurations but keeps no results is asked neither
+  ...Object.fromEntries([...SERVER_TESTS_READS, ...SERVER_TESTS_CONTROLS].map((cmd) => [cmd, SERVER_TESTS_CAPABILITY]))
 }
 
 /** The git writes, which the Host lets run ten minutes (a first push of a large branch, a slow hook, a write queued
@@ -343,7 +345,7 @@ export function createRemoteRuntimeClient(a: {
       // The change ran: a refresh that fails after it must not turn its answer into "could not be asked" (review M-2).
       // A session command (Phase 9b) changes no orchestration state: a keystroke must not cost a state read, and a files
       // command changes a project's folder, not the orchestration state. Nor does a server terminal's (final review I2), nor a
-      // server run's or its configurations' (server runs design §5.3)
+      // server run's, its configurations' or a rerun of its tests (server runs design §5.3)
       if (
         r.status >= 200 &&
         r.status < 300 &&
@@ -352,7 +354,8 @@ export function createRemoteRuntimeClient(a: {
         !cmd.startsWith('files-') &&
         !cmd.startsWith('terminals-') &&
         !cmd.startsWith('consoles-') &&
-        !cmd.startsWith('run-configs-')
+        !cmd.startsWith('run-configs-') &&
+        !cmd.startsWith('tests-')
       )
         await refresh().catch(() => undefined)
       return { status: r.status, body: r.body }

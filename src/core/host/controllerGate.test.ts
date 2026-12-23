@@ -168,6 +168,15 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     }
   })
 
+  // Server tests design §5.10: the results are a read, a rerun needs full control
+  it('lists tests-list as a read and tests-rerun as a control', () => {
+    expect(CONTROLLER_READ_COMMANDS).toContain('tests-list')
+    expect(controllerRefusal('tests-list', p('read-only'))).toBeNull()
+    expect(CONTROLLER_CONTROL_COMMANDS).toContain('tests-rerun')
+    expect(controllerRefusal('tests-rerun', p('read-only'))?.status).toBe(403)
+    expect(controllerRefusal('tests-rerun', p('full-control'))).toBeNull()
+  })
+
   // Remote governance design §5.1: the Runtime report is a read; that it answers only a person is the Host's own check
   it('control-plane-report is open at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('control-plane-report')

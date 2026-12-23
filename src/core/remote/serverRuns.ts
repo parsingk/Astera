@@ -15,5 +15,11 @@ export const SERVER_DOCKER_KINDS = ['compose', 'dockerfile'] as const satisfies 
 export const SERVER_RUN_READS = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link'] as const
 export const SERVER_RUN_CONTROLS = ['run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize'] as const
 
+/** Server tests (design §5.9, §5.10): a server project's test results listed, and a configuration rerun whole or only
+ *  its failures. Their own capability, so a Host that runs configurations but keeps no results is asked neither. */
+export const SERVER_TESTS_CAPABILITY = 'remote.tests'
+export const SERVER_TESTS_READS = ['tests-list'] as const
+export const SERVER_TESTS_CONTROLS = ['tests-rerun'] as const
+
 /** The longest a `consoles-watch` waits on the Host for a change. */
 export const CONSOLES_WATCH_MAX = 25_000

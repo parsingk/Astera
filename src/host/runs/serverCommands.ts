@@ -1,6 +1,7 @@
-// The `run-configs-*` and `consoles-*` commands a paired computer sends (server runs design §5.3): a server project's
-// run configurations, read and saved; its runs, started, watched, stopped, typed into and sized; a run's recent output
-// and the file a console link names. Only a person controller gets any of them (an agent or an unsaid client is
+// The `run-configs-*`, `consoles-*` and `tests-*` commands a paired computer sends (server runs design §5.3): a server
+// project's run configurations, read and saved; its runs, started, watched, stopped, typed into and sized; a run's recent
+// output and the file a console link names; its runs' test results, listed, and a configuration rerun whole or only its
+// failures (§5.10). Only a person controller gets any of them (an agent or an unsaid client is
 // refused, reads too): what runs on the server is the person's to watch in their Run tab. The gate (controllerGate.ts)
 // has already kept a read-only pairing to the reads; this checks again, so the rule holds wherever it is called from.
 import type { ControllerPrincipal } from '../../core/host/orchProtocol'
@@ -8,21 +9,27 @@ import type { OrchState } from '../../core/orchestration/state'
 import { findProjectByKey } from '../../core/orchestration/projects'
 import { isSamePath } from '../../core/files/tree'
 import { SESSION_INPUT_MAX } from '../../core/remote/sessions'
-import { CONSOLES_WATCH_MAX, SERVER_RUN_CONTROLS, SERVER_RUN_READS } from '../../core/remote/serverRuns'
+import { CONSOLES_WATCH_MAX, SERVER_RUN_CONTROLS, SERVER_RUN_READS, SERVER_TESTS_CONTROLS, SERVER_TESTS_READS } from '../../core/remote/serverRuns'
 import { RepairNeeded } from '../../core/settings/repairNeeded'
 import { isLang } from '../../core/i18n'
 import { withLoginPath, type LoginPathCache } from '../../core/sessions/loginPath'
 import { listJdks } from '../../core/run/scan/jdkScanner'
 import { listPythonInterpreters } from '../../core/run/scan/pythonScanner'
 import { listDotnetProjects } from '../../core/run/scan/dotnetScanner'
-import { configsRevision, readServerConfigs, saveServerConfigs } from './configs'
+import { configsRevision, readServerConfigs, saveServerConfigs, serverPathGuard } from './configs'
 import { readStoredRunConfigs } from '../../core/run/runConfigsFile'
 import { ServerRunRefused, type ServerRuns } from './serverRuns'
+import type { ServerTests } from './serverTests'
+import { loadRunConfigs } from '../../core/run/load'
+import { buildRunContext } from '../../core/run/build'
+import { rerunArgs, type RerunPlan } from '../../core/tests/rerun'
+import type { TestRunResult } from '../../core/tests/model'
+import type { RunConfig } from '../../core/run/config'
 
-/** The names this file answers, for a controller. */
-export const SERVER_RUN_COMMANDS: ReadonlySet<string> = new Set([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS])
+/** The names this file answers, for a controller: the runs' and their test results'. */
+export const SERVER_RUN_COMMANDS: ReadonlySet<string> = new Set([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS, ...SERVER_TESTS_READS, ...SERVER_TESTS_CONTROLS])
 /** The commands that change something: one answered 2xx is an effect, so a resend with its request id replays it. */
-export const SERVER_RUN_CONTROL_COMMANDS: ReadonlySet<string> = new Set(SERVER_RUN_CONTROLS)
+export const SERVER_RUN_CONTROL_COMMANDS: ReadonlySet<string> = new Set([...SERVER_RUN_CONTROLS, ...SERVER_TESTS_CONTROLS])
 const CONTROL = SERVER_RUN_CONTROL_COMMANDS
 
 /** The longest console link target one `consoles-link` may carry: a path, with room. */
@@ -59,6 +66,8 @@ export async function serverRunCommand(a: {
   caller: { principal: ControllerPrincipal; agent: boolean }
   state: OrchState
   runs: ServerRuns
+  /** The runs' test results (server runs design §5.9). */
+  tests: ServerTests
   configsFile: string
   platform: NodeJS.Platform
   appAttached(): boolean
@@ -100,6 +109,9 @@ export async function serverRunCommand(a: {
       case 'run-configs-set': {
         const project = projectOf(args.root)
         if ('status' in project) return project
+        // What named a test report before: a configuration that no longer does takes its last result with it, as
+        // run.saveConfigs does on this computer. A damaged file is refused by the save below
+        const before = await readStoredRunConfigs(a.configsFile, project.path).catch(() => [])
         const saved = await saveServerConfigs({
           file: a.configsFile,
           root: project.path,
@@ -109,7 +121,10 @@ export async function serverRunCommand(a: {
           configs: args.configs
         })
         // The other computers' watches answer now, naming the new revision, and read the list again
-        if (saved.status === 200 && (saved.body as { ok?: unknown }).ok === true) a.runs.changed(project.path)
+        if (saved.status === 200 && (saved.body as { ok?: unknown }).ok === true) {
+          await a.tests.forgetGone(project.path, before, (saved.body as { configs: RunConfig[] }).configs)
+          a.runs.changed(project.path)
+        }
         return saved
       }
       case 'run-configs-helpers': {
@@ -135,7 +150,7 @@ export async function serverRunCommand(a: {
         // again when either moved (another computer saved, the server's app attached), or its own first read failed. No
         // revision for a damaged file, which the list's read refuses by name
         const revision = await readStoredRunConfigs(a.configsFile, project.path).then(configsRevision, () => null)
-        return { status: 200, body: { ...body, configs: { revision, appAttached: a.appAttached() } } }
+        return { status: 200, body: { ...body, configs: { revision, appAttached: a.appAttached() }, testsSeq: a.tests.seqOf(project.path) } }
       }
       case 'consoles-start': {
         const project = projectOf(args.root)
@@ -143,6 +158,43 @@ export async function serverRunCommand(a: {
         if (typeof args.config !== 'string' || args.config === '') return coded(400, 'INVALID_CONFIG', 'consoles-start needs a configuration: its id')
         const lang = isLang(args.lang) ? { lang: args.lang } : {}
         return { status: 200, body: await a.runs.start({ root: project.path, projectId: project.id, configId: args.config, by, ...lang }) }
+      }
+      case 'tests-list': {
+        const project = projectOf(args.root)
+        if ('status' in project) return project
+        return { status: 200, body: { results: await a.tests.list(project.path) } }
+      }
+      case 'tests-rerun': {
+        // As tests.rerun on this computer (main/ipc.ts): the filter comes from the stored result and configuration, never
+        // from text the computer sends, built for this server's shell
+        const project = projectOf(args.root)
+        if ('status' in project) return project
+        if (typeof args.config !== 'string' || args.config === '') return coded(400, 'INVALID_CONFIG', 'tests-rerun needs a configuration: its id')
+        const stored = await readStoredRunConfigs(a.configsFile, project.path)
+        const config = stored.find((c) => c.id === args.config)
+        if (!config) return coded(404, 'CONFIG_NOT_FOUND', `no stored configuration ${JSON.stringify(args.config)} in this project`)
+        let plan: RerunPlan = { append: '', scope: 'all' }
+        let base: TestRunResult | undefined
+        if (args.failures === true) {
+          base = (await a.tests.list(project.path)).find((r) => r.configId === config.id)
+          if (base) {
+            const { files } = await loadRunConfigs({ projectPath: project.path, stored, assertAllowedPath: serverPathGuard(project.path) })
+            plan = rerunArgs(config, base, buildRunContext(files, a.platform))
+          } else plan = { append: '', scope: 'all', why: 'not-narrowable' }
+        }
+        // The mark goes on the pressed configuration's own run, not on a before-launch step's
+        const reran = plan.scope !== 'all' ? base : undefined
+        const lang = isLang(args.lang) ? { lang: args.lang } : {}
+        const started = await a.runs.start({
+          root: project.path,
+          projectId: project.id,
+          configId: config.id,
+          by,
+          ...lang,
+          ...(plan.append !== '' ? { append: plan.append } : {}),
+          ...(reran ? { onRoot: (runId: string) => a.tests.markRerun(runId, reran) } : {})
+        })
+        return { status: 200, body: { ...started, scope: plan.scope, ...(plan.why !== undefined ? { why: plan.why } : {}) } }
       }
     }
     const runId = runOf(args.id, cmd !== 'consoles-stop' && cmd !== 'consoles-dismiss')

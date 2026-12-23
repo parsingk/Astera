@@ -89,7 +89,7 @@ import { createAcpSessionManager, type AcpSessionManager } from './acpSessions'
 import { createAgentTerminals } from './agentTerminals'
 import { createServerShells } from './serverShells'
 import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverShells'
-import { SERVER_RUN_CAPABILITY } from '../core/remote/serverRuns'
+import { SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY } from '../core/remote/serverRuns'
 import { createServerRuns } from './runs/serverRuns'
 import { createServerTests } from './runs/serverTests'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
@@ -1206,7 +1206,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, REPORT_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1605,7 +1605,7 @@ async function main(): Promise<void> {
       }
     },
     // Server runs (server runs design §5.3): a paired computer's run configurations and runs
-    serverRuns: { runs: serverRuns, loginPath },
+    serverRuns: { runs: serverRuns, tests: serverTests, loginPath },
     agentProfiles,
     modelProfiles,
     // The same store and check the agent managers start a session on a profile with, for `sessions create`

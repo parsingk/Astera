@@ -25,6 +25,10 @@ describe('the Host keeps the test results of its runs (design §5.9)', () => {
     expect(index).toMatch(/createServerTests\(\{ dir: path\.join\(profileDir, 'server-test-results'\)/)
     expect(index).toMatch(/onExited: \(s, cwd\) =>[\s\S]*?serverTests\.recordExit\(s, cwd\)[\s\S]*?if \(kept\) serverRuns\.changed\(s\.projectPath\)/)
   })
+  it('names remote.tests in its hello and hands the store to the commands', () => {
+    expect(index).toMatch(/capabilities: \[[^\]]*SERVER_TESTS_CAPABILITY/)
+    expect(index).toMatch(/serverRuns: \{ runs: serverRuns, tests: serverTests, loginPath \}/)
+  })
 })
 
 describe('the Host keeps one login shell PATH for its runs and checks', () => {

@@ -65,6 +65,8 @@ export const CONTROLLER_READ_COMMANDS = [
   'consoles-watch',
   'consoles-output',
   'consoles-link',
+  // Server tests (design §5.10): a server project's test results
+  'tests-list',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -160,7 +162,9 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'consoles-stop',
   'consoles-dismiss',
   'consoles-input',
-  'consoles-resize'
+  'consoles-resize',
+  // Server tests (design §5.10): a configuration rerun, whole or only its failures
+  'tests-rerun'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

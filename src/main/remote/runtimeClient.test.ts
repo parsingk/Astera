@@ -357,6 +357,20 @@ describe('remote sessions through the client', () => {
     for (const cmd of all) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
     expect(f.calls).toEqual([])
   })
+  // Server tests design §5.3: their own capability, so a Host that runs configurations but keeps no results is asked
+  // neither; no state read after them
+  it('asks a Runtime for the test commands only when its hello names remote.tests', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.run'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['tests-list', 'tests-rerun']) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.run', 'remote.tests'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await d.command('tests-list', { root: 'p1' })
+    await d.command('tests-rerun', { root: 'p1', config: 'user:a' })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['tests-list', 'tests-rerun'])
+  })
   it('gives consoles-watch its wait plus 15 s, and reads no state after a run command', async () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))
     f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.run'] })

@@ -8,6 +8,9 @@ import { emptyState, type OrchState } from '../../core/orchestration/state'
 import { serverRunCommand } from './serverCommands'
 import { ServerRunRefused, type ServerRuns } from './serverRuns'
 import { configsRevision } from './configs'
+import type { ServerTests } from './serverTests'
+import type { RunConfig } from '../../core/run/config'
+import type { TestCase, TestRunResult } from '../../core/tests/model'
 
 const NOW = '2026-12-23T00:00:00.000Z'
 let dirs: string[] = []
@@ -20,7 +23,7 @@ type Principal = { clientId: string; name: string; permission: 'full-control' | 
 const person: Principal = { clientId: 'c1', name: 'laptop', permission: 'full-control', kind: 'person' }
 const reader: Principal = { ...person, permission: 'read-only' }
 
-async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean } = {}) {
+async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; results?: TestRunResult[] } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-srvcmd-'))
   dirs.push(dir)
   const root = path.join(dir, 'web')
@@ -41,6 +44,13 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean } = {
     rootOf: vi.fn((id: string) => roots.get(id) ?? null),
     changed: vi.fn()
   } satisfies ServerRuns
+  const tests = {
+    recordExit: vi.fn(async () => false),
+    markRerun: vi.fn(),
+    list: vi.fn(async (_root: string) => o.results ?? []),
+    forgetGone: vi.fn(async () => {}),
+    seqOf: vi.fn(() => 7)
+  } satisfies ServerTests
   const run = (cmd: string, args: Record<string, unknown> = {}, principal: Principal = person, agent = false) =>
     serverRunCommand({
       cmd,
@@ -48,6 +58,7 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean } = {
       caller: { principal: principal as never, agent },
       state,
       runs,
+      tests,
       configsFile,
       platform: 'linux',
       appAttached: () => o.appAttached ?? false,
@@ -58,11 +69,11 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean } = {
         dotnetProjects: vi.fn(async () => [])
       }
     })
-  return { run, runs, root, configsFile }
+  return { run, runs, tests, root, configsFile }
 }
 
-const READS = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link']
-const CONTROLS = ['run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize']
+const READS = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link', 'tests-list']
+const CONTROLS = ['run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize', 'tests-rerun']
 
 describe('serverRunCommand', () => {
   it('refuses every command to an agent, reads included', async () => {
@@ -79,7 +90,7 @@ describe('serverRunCommand', () => {
     for (const cmd of CONTROLS) expect(await h.run(cmd, { root: 'p1', id: 'run-1', config: 'user:a' }, reader), cmd).toMatchObject({ status: 403 })
     expect(await h.run('consoles-watch', { root: 'p1', wait: 0 }, reader)).toEqual({
       status: 200,
-      body: { cursor: 3, service: 's1', now: 5, runs: [], launches: [], configs: { revision: configsRevision([]), appAttached: false } }
+      body: { cursor: 3, service: 's1', now: 5, runs: [], launches: [], configs: { revision: configsRevision([]), appAttached: false }, testsSeq: 7 }
     })
     expect(h.runs.watch).toHaveBeenCalledWith({ root: h.root, caller: 'c1', wait: 0 })
     expect(await h.run('consoles-output', { id: 'run-1' }, reader)).toEqual({ status: 200, body: { text: 'hi', end: 2 } })
@@ -100,6 +111,7 @@ describe('serverRunCommand', () => {
       caller: { principal: person as never, agent: false },
       state: { ...emptyState(), projects: [{ id: 'p1', path: h.root, name: 'web', addedAt: NOW }] },
       runs: h.runs,
+      tests: h.tests,
       configsFile: h.configsFile,
       platform: 'linux',
       appAttached: () => false,
@@ -114,7 +126,7 @@ describe('serverRunCommand', () => {
 
   it('answers 404 for a project the server does not have, and for a run of none of its projects', async () => {
     const h = await rig()
-    for (const cmd of ['run-configs-get', 'run-configs-set', 'run-configs-helpers', 'consoles-watch', 'consoles-start'])
+    for (const cmd of ['run-configs-get', 'run-configs-set', 'run-configs-helpers', 'consoles-watch', 'consoles-start', 'tests-list', 'tests-rerun'])
       expect(await h.run(cmd, { root: 'nope', config: 'user:a' }), cmd).toMatchObject({ status: 404 })
     for (const cmd of ['consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize', 'consoles-output', 'consoles-link']) {
       const args = { data: 'x', cols: 80, rows: 24, target: 'package.json' }
@@ -215,6 +227,95 @@ describe('serverRunCommand', () => {
     expect(await h.run('run-configs-get', { root: 'p1' })).toMatchObject({ status: 409, body: { code: 'REPAIR_NEEDED' } })
     h.runs.start.mockRejectedValueOnce(new (await import('../../core/settings/repairNeeded')).RepairNeeded('damaged', 'run-configs.json'))
     expect(await h.run('consoles-start', { root: 'p1', config: 'user:a' })).toMatchObject({ status: 409, body: { code: 'REPAIR_NEEDED' } })
+  })
+
+  // Server tests (design §5.9, §5.10)
+  describe('tests', () => {
+    const pyCfg = { id: 'user:py', name: 'unit', type: 'pytest', interpreter: 'python3', testReport: { format: 'junit-xml', path: 'out/pytest.xml' } } as RunConfig
+    const failing = (name: string): TestCase => ({ id: `tests/test_a.py::${name}`, file: 'tests/test_a.py', suite: [], name, status: 'failed' })
+    const resultOf = (cases: TestCase[]): TestRunResult => ({
+      schemaVersion: 1,
+      projectPath: '/x',
+      cwd: '/x',
+      configId: 'user:py',
+      configName: 'unit',
+      format: 'junit-xml',
+      runId: 'r0',
+      startedAt: NOW,
+      endedAt: NOW,
+      outcome: 'failed',
+      cases,
+      counts: { passed: 0, failed: cases.length, skipped: 0, errored: 0 }
+    })
+    const store = async (file: string, root: string, list: RunConfig[]): Promise<void> => fs.writeFile(file, JSON.stringify({ [root]: list }), 'utf8')
+
+    it("lists a project's results for a read-only pairing", async () => {
+      const results = [resultOf([failing('test_one')])]
+      const h = await rig({ results })
+      expect(await h.run('tests-list', { root: 'p1' }, reader)).toEqual({ status: 200, body: { results } })
+      expect(h.tests.list).toHaveBeenCalledWith(h.root)
+    })
+
+    it('refuses tests-rerun to a read-only pairing', async () => {
+      const h = await rig()
+      expect(await h.run('tests-rerun', { root: 'p1', config: 'user:py', failures: true }, reader)).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+      expect(h.runs.start).not.toHaveBeenCalled()
+    })
+
+    it('reruns only the failures: the filter on the pressed configuration, the mark on its run', async () => {
+      const base = resultOf([failing('test_one'), failing('test_two')])
+      const h = await rig({ results: [base] })
+      await store(h.configsFile, h.root, [pyCfg])
+      const answered = await h.run('tests-rerun', { root: 'p1', config: 'user:py', failures: true, lang: 'ko' })
+      expect(answered).toEqual({ status: 200, body: { launchId: 'L1', firstRunId: 'run-1', scope: 'failures' } })
+      const call = h.runs.start.mock.calls[0][0] as Parameters<ServerRuns['start']>[0]
+      expect(call).toMatchObject({ root: h.root, projectId: 'p1', configId: 'user:py', by: 'c1', lang: 'ko' })
+      expect(call.append).toBe(' tests/test_a.py::test_one tests/test_a.py::test_two')
+      call.onRoot?.('run-9')
+      expect(h.tests.markRerun).toHaveBeenCalledWith('run-9', base)
+    })
+
+    it('reruns the whole configuration when there is no result to narrow, and says why', async () => {
+      const h = await rig()
+      await store(h.configsFile, h.root, [pyCfg])
+      expect(await h.run('tests-rerun', { root: 'p1', config: 'user:py', failures: true })).toEqual({
+        status: 200,
+        body: { launchId: 'L1', firstRunId: 'run-1', scope: 'all', why: 'not-narrowable' }
+      })
+      const call = h.runs.start.mock.calls[0][0] as Parameters<ServerRuns['start']>[0]
+      expect(call.append ?? '').toBe('')
+      expect(call.onRoot).toBeUndefined()
+    })
+
+    it('reruns the whole configuration when asked to', async () => {
+      const h = await rig({ results: [resultOf([failing('test_one')])] })
+      await store(h.configsFile, h.root, [pyCfg])
+      expect(await h.run('tests-rerun', { root: 'p1', config: 'user:py' })).toEqual({ status: 200, body: { launchId: 'L1', firstRunId: 'run-1', scope: 'all' } })
+      expect(h.tests.list).not.toHaveBeenCalled()
+    })
+
+    it('answers 404 for a configuration that is not stored, and 400 for none', async () => {
+      const h = await rig()
+      expect(await h.run('tests-rerun', { root: 'p1', config: 'user:none' })).toMatchObject({ status: 404, body: { code: 'CONFIG_NOT_FOUND' } })
+      expect(await h.run('tests-rerun', { root: 'p1' })).toMatchObject({ status: 400 })
+      expect(h.runs.start).not.toHaveBeenCalled()
+    })
+
+    it('maps a refused start as consoles-start does', async () => {
+      const h = await rig({ start: async () => Promise.reject(new ServerRunRefused('RUNTIME_BUSY', 'busy')) })
+      await store(h.configsFile, h.root, [pyCfg])
+      expect(await h.run('tests-rerun', { root: 'p1', config: 'user:py' })).toEqual({ status: 429, body: { code: 'RUNTIME_BUSY', error: 'busy' } })
+    })
+
+    it('lets go of the results of configurations a save removed or stopped naming a report', async () => {
+      const h = await rig()
+      await store(h.configsFile, h.root, [pyCfg])
+      const plain = { ...pyCfg, testReport: undefined }
+      const answered = await h.run('run-configs-set', { root: 'p1', revision: configsRevision([pyCfg]), configs: [plain] })
+      expect(answered).toMatchObject({ status: 200, body: { ok: true } })
+      expect(h.tests.forgetGone).toHaveBeenCalledWith(h.root, [pyCfg], [expect.objectContaining({ id: 'user:py' })])
+      expect(h.tests.forgetGone.mock.invocationCallOrder[0]).toBeLessThan(h.runs.changed.mock.invocationCallOrder[0])
+    })
   })
 
   it('stops, dismisses and reads a run of the project', async () => {

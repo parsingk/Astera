@@ -6517,7 +6517,8 @@ describe('server runs for a paired computer', () => {
       watch: async () => ({ cursor: 1, runs: [], launches: [] }),
       rootOf: () => '/srv/web'
     }
-    return { stopped, serverRuns: { runs, loginPath: { fresh: async () => null } } }
+    const tests = { recordExit: async () => false, markRerun: () => {}, list: async () => [{ configId: 'user:t' }], forgetGone: async () => {}, seqOf: () => 1 }
+    return { stopped, serverRuns: { runs, tests, loginPath: { fresh: async () => null } } }
   }
   const person = { role: 'controller' as const, principal: { clientId: 'cli_run', name: 'laptop', permission: 'full-control' as const, kind: 'person' as const }, toOthers: () => {} }
 
@@ -6530,6 +6531,16 @@ describe('server runs for a paired computer', () => {
     const again = await orch.call({ cmd: 'consoles-stop', args: { id: 'run-1' }, sessionId: '', from: person, request: 'req-stop-1' })
     expect(again).toEqual({ ...first, replayed: true })
     expect(f.stopped).toEqual(['run-1'])
+  })
+
+  // Server tests design §5.10: the store the Host keeps reaches the command
+  it("lists a server project's test results through the store it was given", async () => {
+    await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify({ ...emptyState(), projects: [{ id: 'p1', path: '/srv/web', name: 'web', addedAt: NOW }] }), 'utf8')
+    const f = serverRunFakes()
+    const orch = orchOver({ serverRuns: f.serverRuns as never })
+    await orch.ready()
+    const listed = await orch.call({ cmd: 'tests-list', args: { root: 'web' }, sessionId: '', from: person })
+    expect(listed).toMatchObject({ status: 200, body: { results: [{ configId: 'user:t' }] } })
   })
 
   it('keeps no receipt for a refused control', async () => {
