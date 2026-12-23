@@ -3,6 +3,7 @@
 // link forgets where it was and waits 10 s or for the link; nothing is asked while nobody can see the window. The rows
 // read as the local Run tab reads runs, and the ▶ this computer pressed is followed until its run starts or it fails.
 import type { RunConfig, RunStatus, SaveConfigsResult } from '../../../core/types'
+import { pickRunSelection } from '../../../core/run/selection'
 import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
 
 /** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
@@ -153,4 +154,13 @@ export function isLoopbackUrl(url: string): boolean {
     return false
   }
   return host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host)
+}
+
+/** The toolbar's configuration for a server project, as the local toolbar picks its own (core/run/selection.ts): the one
+ *  picked if it is still there, else the running one, else the first. The running one is remembered as a list read
+ *  remembers what it picks locally; the first, picked for want of any, is not, as the runs arrive after the
+ *  configurations and a run found a moment later still takes the toolbar (real check, server runs). */
+export function serverRunPick(configs: RunConfig[], remembered: string | undefined, liveConfigId: string | undefined): { id: string | null; remember: boolean } {
+  const id = pickRunSelection(configs, remembered, liveConfigId)
+  return { id, remember: id !== null && id !== remembered && id === liveConfigId }
 }

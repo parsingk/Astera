@@ -176,7 +176,7 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
-import { isLoopbackUrl, serverApplyResult } from './lib/serverRuns'
+import { isLoopbackUrl, serverApplyResult, serverRunPick } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
 import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
@@ -4361,9 +4361,18 @@ export default function App(): React.JSX.Element {
   const [serverRunSelectedId, setServerRunSelectedId] = useState<string | null>(null)
   const serverRunSelectedBy = useRef<Record<string, string>>({})
   const serverRunKey = serverRunRoot === null ? null : `${serverRunRoot.runtimeId}\n${serverRunRoot.projectId}`
+  /** The configuration of a run still going on the server, which the toolbar takes when nothing was picked, as locally. */
+  const serverRunLiveConfig = serverRuns.rows.find((r) => r.status !== 'exited')?.configId
   useEffect(() => {
-    setServerRunSelectedId(serverRunKey === null ? null : pickRunSelection(serverRunConfigs, serverRunSelectedBy.current[serverRunKey]))
-  }, [serverRunKey, serverRunConfigs])
+    if (serverRunKey === null) {
+      setServerRunSelectedId(null)
+      return
+    }
+    const remembered = serverRunSelectedBy.current[serverRunKey]
+    const p = serverRunPick(serverRunConfigs, remembered, serverRunLiveConfig)
+    setServerRunSelectedId(p.id)
+    if (p.remember) serverRunSelectedBy.current[serverRunKey] = p.id!
+  }, [serverRunKey, serverRunConfigs, serverRunLiveConfig])
   const applyServerRunSelection = (id: string | null): void => {
     setServerRunSelectedId(id)
     if (serverRunKey === null) return

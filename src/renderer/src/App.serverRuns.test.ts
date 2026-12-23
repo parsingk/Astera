@@ -21,6 +21,14 @@ describe('App: a server project\'s runs', () => {
     expect(app).toMatch(/const runAvailable = currentProject !== null \|\| serverRunRoot !== null/)
   })
 
+  it('picks the toolbar\'s configuration with serverRunPick, the running one when nothing was picked', () => {
+    expect(app).toMatch(/const serverRunLiveConfig = serverRuns\.rows\.find\(\(r\) => r\.status !== 'exited'\)\?\.configId/)
+    const pick = between('const serverRunLiveConfig = ', '\n  const applyServerRunSelection')
+    expect(pick).toMatch(/serverRunPick\(serverRunConfigs, remembered, serverRunLiveConfig\)/)
+    expect(pick).toMatch(/if \(p\.remember\) serverRunSelectedBy\.current\[serverRunKey\] = p\.id/)
+    expect(pick).toMatch(/\}, \[serverRunKey, serverRunConfigs, serverRunLiveConfig\]\)/)
+  })
+
   it('gives each server run console a serverRunSource, kept while its pty and pairing stay', () => {
     const source = between('const serverRunSourceOf = ', '\n  }\n')
     expect(source).toMatch(/serverRunSource\(\{/)

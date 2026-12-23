@@ -1,8 +1,9 @@
 // A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting request per server project in
 // view, its rows read as the local Run tab reads runs, and the launches this computer pressed followed once.
 import { describe, it, expect } from 'vitest'
-import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
+import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, serverRunPick, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
 import { WATCH_BACKOFF_MS } from './serverWatch'
+import type { RunConfig } from '../../../core/types'
 
 const answer = (cursor: number, over: Partial<ServerRunsAnswer> = {}): ServerRunsAnswer => ({ cursor, runs: [], launches: [], ...over })
 
@@ -111,6 +112,26 @@ describe('followLaunch', () => {
     expect(followLaunch({ ...held, failed: true }, answer(5, { launches: [{ launchId: 'L1', failed: { configName: 'main', reason: 'x' } }] }))).toEqual({ done: true })
     // A launch the server no longer keeps (it restarted, or twenty newer) is let go
     expect(followLaunch(held, answer(6, { launches: [{ launchId: 'L9' }] }))).toEqual({ done: true })
+  })
+})
+
+// Real check (server runs): after a restart the toolbar showed the first configuration while another one ran on the
+// server; the local toolbar takes the running one when nothing was picked, and keeps it once taken
+describe('serverRunPick', () => {
+  const cfgs = (...ids: string[]): RunConfig[] => ids.map((id) => ({ id, name: id, type: 'npm', script: id }) as RunConfig)
+  it('takes the running configuration when nothing was picked, and remembers it', () => {
+    expect(serverRunPick(cfgs('test', 'dev'), undefined, 'dev')).toEqual({ id: 'dev', remember: true })
+  })
+  it('keeps a configuration the person picked over the running one, with nothing new to remember', () => {
+    expect(serverRunPick(cfgs('test', 'dev'), 'test', 'dev')).toEqual({ id: 'test', remember: false })
+  })
+  it('shows the first one when nothing was picked and nothing runs, without remembering it', () => {
+    // A run the loop finds a moment later still takes the toolbar
+    expect(serverRunPick(cfgs('test', 'dev'), undefined, undefined)).toEqual({ id: 'test', remember: false })
+    expect(serverRunPick([], undefined, 'dev')).toEqual({ id: null, remember: false })
+  })
+  it('takes the running one in place of a picked configuration that is gone', () => {
+    expect(serverRunPick(cfgs('test', 'dev'), 'gone', 'dev')).toEqual({ id: 'dev', remember: true })
   })
 })
 
