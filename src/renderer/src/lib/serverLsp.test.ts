@@ -269,14 +269,30 @@ describe('serverProblemRows', () => {
 // changes closed the form a moment after it opened
 describe('serverFixStep', () => {
   const fix = { runtimeId: 'rt1', projectId: 'p1' }
+  const v = (o: Partial<Parameters<typeof serverFixStep>[1]>): Parameters<typeof serverFixStep>[1] => ({
+    runtime: 'rt1',
+    project: null,
+    projectFor: null,
+    projects: null,
+    reached: true,
+    ...o
+  })
   it('waits for the server’s projects before it picks one, and opens the form only on that server and project', () => {
-    expect(serverFixStep(fix, { runtime: 'local', project: null, projectFor: null })).toBe('wait')
     // Chosen, but the view resets its project for a new Runtime: nothing is opened on a project about to go
-    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p1', projectFor: null })).toBe('wait')
-    expect(serverFixStep(fix, { runtime: 'rt1', project: null, projectFor: null })).toBe('wait')
-    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p0', projectFor: 'rt1' })).toBe('pick')
-    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p1', projectFor: 'rt1' })).toBe('open')
+    expect(serverFixStep(fix, v({ project: 'p1' }))).toBe('wait')
+    expect(serverFixStep(fix, v({}))).toBe('wait')
+    expect(serverFixStep(fix, v({ project: 'p0', projectFor: 'rt1', projects: ['p0', 'p1', 'unregistered'] }))).toBe('pick')
+    expect(serverFixStep(fix, v({ project: 'p1', projectFor: 'rt1', projects: ['p0', 'p1', 'unregistered'] }))).toBe('open')
     // The projects of the server before do not count for this one
-    expect(serverFixStep(fix, { runtime: 'rt1', project: 'p1', projectFor: 'rt0' })).toBe('wait')
+    expect(serverFixStep(fix, v({ project: 'p1', projectFor: 'rt0', projects: ['p1'] }))).toBe('wait')
+  })
+
+  it('lets a draft go when the Jobs view moves to another Runtime, the server has no such project, or it did not answer (final review M4)', () => {
+    // The person pointed the Jobs view elsewhere before the projects came: the draft does not open later
+    expect(serverFixStep(fix, v({ runtime: 'local' }))).toBe('drop')
+    expect(serverFixStep(fix, v({ runtime: 'rt2', projectFor: 'rt2', projects: ['p1'] }))).toBe('drop')
+    expect(serverFixStep(fix, v({ project: 'p0', projectFor: 'rt1', projects: ['p0', 'unregistered'] }))).toBe('drop')
+    // The view's stand-in list for a server that did not answer: no form for a Job it could not make
+    expect(serverFixStep(fix, v({ project: 'unregistered', projectFor: 'rt1', projects: ['unregistered'], reached: false }))).toBe('unreachable')
   })
 })

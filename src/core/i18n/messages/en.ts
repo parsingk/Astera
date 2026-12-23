@@ -2186,6 +2186,7 @@ export const en: Record<keyof typeof ko, string> = {
   'lsp.server.appAttached': 'Astera is open on this server, so its settings are changed there',
   'lsp.server.offline': 'The server could not download {title} from the internet. You can enter a path to an install already on the server below',
   'lsp.server.offline.noPath': 'The server could not download {title} from the internet. Install it again when the server can reach the internet',
+  'lsp.fix.unreachable': 'Could not reach {server}, so no Job form was opened',
   'lsp.install': 'Install',
   'lsp.installing': 'Installing',
   'lsp.remove': 'Remove',

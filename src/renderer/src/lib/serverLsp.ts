@@ -212,8 +212,21 @@ export function serverProblemRows(a: ServerLspAnswer, project: { id: string; pat
  *  (`projectFor`), then the project is picked, then it opens (real check 12-23: it opened and closed at once). */
 export function serverFixStep(
   fix: { runtimeId: string; projectId: string },
-  view: { runtime: string; project: string | null; projectFor: string | null }
-): 'wait' | 'pick' | 'open' {
-  if (view.runtime !== fix.runtimeId || view.projectFor !== fix.runtimeId) return 'wait'
+  view: {
+    runtime: string
+    project: string | null
+    projectFor: string | null
+    /** The ids the Jobs view lists for its Runtime, or null before any came. */
+    projects: readonly string[] | null
+    /** False while that list is the view's stand-in for a Runtime that did not answer. */
+    reached: boolean
+  }
+): 'wait' | 'pick' | 'open' | 'drop' | 'unreachable' {
+  // The person pointed the Jobs view elsewhere: the draft does not open later, when they come back (final review M4)
+  if (view.runtime !== fix.runtimeId) return 'drop'
+  if (view.projectFor !== fix.runtimeId || view.projects === null) return 'wait'
+  // A server that did not answer makes no Job: no form for one
+  if (!view.reached) return 'unreachable'
+  if (!view.projects.includes(fix.projectId)) return 'drop'
   return view.project === fix.projectId ? 'open' : 'pick'
 }

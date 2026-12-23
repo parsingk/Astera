@@ -2125,6 +2125,7 @@ export const ja: Catalog = {
   'lsp.server.appAttached': 'このサーバーで Astera アプリが開いているため、設定はそのアプリで変更します',
   'lsp.server.offline': 'サーバーがインターネットから {title} を取得できませんでした。サーバーにある既存のインストールのパスを下の欄に入力できます',
   'lsp.server.offline.noPath': 'サーバーがインターネットから {title} を取得できませんでした。サーバーがインターネットにつながるときにもう一度インストールしてください',
+  'lsp.fix.unreachable': '{server} に接続できないため、ジョブのフォームを開きませんでした',
   'lsp.install': 'インストール',
   'lsp.installing': 'インストール中',
   'lsp.remove': '削除',

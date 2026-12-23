@@ -6175,16 +6175,28 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     // A server problems draft opens once the Jobs view holds its server's projects and the project
     if (remoteFix === null) return
-    const step = serverFixStep(remoteFix, { runtime: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor })
+    const step = serverFixStep(remoteFix, {
+      runtime: jobsRuntime,
+      project: remoteProject,
+      projectFor: remoteProjectFor,
+      projects: remoteProjects?.map((p) => p.id) ?? null,
+      reached: remoteProjects?.[0] !== UNREGISTERED_PROJECT
+    })
     if (step === 'wait') return
     if (step === 'pick') {
       setRemoteProject(remoteFix.projectId)
       return
     }
-    setRemoteNewRunDraft({ objective: remoteFix.objective, cwd: remoteFix.cwd })
     setRemoteFix(null)
+    if (step === 'unreachable') {
+      toast.error(t('lsp.fix.unreachable', { server: pairedRuntimes.find((r) => r.runtimeId === remoteFix.runtimeId)?.name ?? remoteFix.runtimeId }))
+      return
+    }
+    if (step === 'drop') return
+    setRemoteNewRunDraft({ objective: remoteFix.objective, cwd: remoteFix.cwd })
     setRemoteNewRunOpen(true)
-  }, [remoteFix, jobsRuntime, remoteProject, remoteProjectFor])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteFix, jobsRuntime, remoteProject, remoteProjectFor, remoteProjects])
   /** The explorer's project's test results (Phase 3 Part 2, main/testResults.ts): undefined while asked for. Asked again
    *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
   const testsOn = workspaceFeatures?.testsTab === true
