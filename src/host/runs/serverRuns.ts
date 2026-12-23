@@ -74,8 +74,18 @@ export interface ServerRunsAnswer {
 }
 
 export interface ServerRuns {
-  /** `lang` is the pressing computer's: a refusal and a launch's failure are read there, beside its own words. */
-  start(a: { root: string; projectId: string; configId: string; by: string; lang?: Lang }): Promise<{ launchId: string; firstRunId: string }>
+  /** `lang` is the pressing computer's: a refusal and a launch's failure are read there, beside its own words. `append`
+   *  goes on the pressed configuration's own command only (a rerun of its failures, server runs design §5.10), and
+   *  `onRoot` is told that configuration's run whenever the launch gets to it. */
+  start(a: {
+    root: string
+    projectId: string
+    configId: string
+    by: string
+    lang?: Lang
+    append?: string
+    onRoot?(runId: string): void
+  }): Promise<{ launchId: string; firstRunId: string }>
   stop(runId: string): boolean
   dismiss(runId: string): boolean
   /** Types into the run as the computer that sent it, as a server shell types. */
@@ -111,6 +121,8 @@ interface ServerRunsDeps {
   log(m: string): void
   /** The Host's own language, for a start that names none. */
   t: (key: string, params?: Record<string, string | number>) => string
+  /** A run ended, with the folder it worked in: where its test report is read (server runs design §5.9). Once a run. */
+  onExited?(s: RunStatus, cwd: string): void
 }
 
 export function createServerRuns(d: ServerRunsDeps): ServerRuns {
@@ -139,7 +151,18 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
     waiters.delete(root)
     for (const w of ws ?? []) w()
   }
-  runs.onStatus = (s) => bump(s.projectPath)
+  /** The runs whose end onExited heard: a status sent again after it does not tell it twice. */
+  const ended = new Set<string>()
+  runs.onStatus = (s) => {
+    bump(s.projectPath)
+    if (s.status !== 'exited' || ended.has(s.runId)) return
+    ended.add(s.runId)
+    try {
+      d.onExited?.(s, runs.cwdOf(s.runId) ?? s.projectPath)
+    } catch (e) {
+      d.log(`run ${s.runId} end not handled: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 
   const busy = (say: ServerRunsDeps['t']): ServerRunRefused =>
     new ServerRunRefused('RUNTIME_BUSY', say('serverRun.busy', { max: SERVER_RUNS_LIVE_MAX }))
@@ -242,7 +265,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
           projectPath: a.root,
           projectName,
           config: step.config,
-          command: step.command,
+          command: stepId === a.configId && a.append ? `${step.command}${a.append}` : step.command,
           note: { projectId: a.projectId, by: a.by, launchId: launch.launchId }
         }
         const decision = decideStart(runs.listByProject(a.root), step.config)
@@ -255,7 +278,9 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
         }
         notes.set(started.runId, { by: a.by, launchId: launch.launchId })
         for (const id of notes.keys()) if (runs.get(id) === null) notes.delete(id)
+        for (const id of ended) if (runs.get(id) === null) ended.delete(id)
         configOfRun.set(started.runId, stepId)
+        if (stepId === a.configId) a.onRoot?.(started.runId)
         return started
       },
       whenExited: async (runId) => {
@@ -289,6 +314,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       if (s === null || s.status !== 'exited') return false
       runs.dismiss(runId)
       notes.delete(runId)
+      ended.delete(runId)
       bump(s.projectPath)
       return true
     },

@@ -20,6 +20,13 @@ describe('the Host offers its runs to a paired computer', () => {
   })
 })
 
+describe('the Host keeps the test results of its runs (design §5.9)', () => {
+  it('keeps them in server-test-results under the profile, from each run that ends, and wakes the watches', () => {
+    expect(index).toMatch(/createServerTests\(\{ dir: path\.join\(profileDir, 'server-test-results'\)/)
+    expect(index).toMatch(/onExited: \(s, cwd\) =>[\s\S]*?serverTests\.recordExit\(s, cwd\)[\s\S]*?if \(kept\) serverRuns\.changed\(s\.projectPath\)/)
+  })
+})
+
 describe('the Host keeps one login shell PATH for its runs and checks', () => {
   it('asks the passwd entry for the login shell, warms the cache at start and hands it to the checks', () => {
     expect(index).toMatch(/const loginPath = createLoginPathCache\(\{[\s\S]*?os\.userInfo\(\)\.shell/)

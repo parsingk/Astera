@@ -18,6 +18,7 @@ let spawned: Array<{ file: string; args: string[] | string; opts: { cwd: string;
 let registry: PtyRegistry
 let runs: ServerRuns
 let loginPath: string | null
+let exits: Array<{ runId: string; status: string; cwd: string }>
 
 const build: RunConfig = { id: 'user:build', name: 'build', type: 'shell', command: 'make' }
 const main: RunConfig = { id: 'user:main', name: 'main', type: 'shell', command: 'serve', beforeLaunch: ['user:build'] }
@@ -36,7 +37,8 @@ function service(): ServerRuns {
     configsFile,
     loginPath: { fresh: async () => loginPath, current: () => loginPath },
     log: () => {},
-    t: (key, params) => t('en', key as never, params)
+    t: (key, params) => t('en', key as never, params),
+    onExited: (s, cwd) => void exits.push({ runId: s.runId, status: s.status, cwd })
   })
 }
 
@@ -52,6 +54,7 @@ beforeEach(async () => {
   configsFile = path.join(dir, 'run-configs.json')
   spawned = []
   loginPath = null
+  exits = []
   registry = new PtyRegistry({
     spawn: (file, args, opts) => {
       let onExit: (e: { exitCode: number }) => void = () => {}
@@ -134,6 +137,28 @@ describe('createServerRuns', () => {
     await vi.waitFor(async () => expect((await answer()).runs.map((r) => r.configName)).toEqual(['build', 'main']))
     const a = await answer()
     expect(a.launches).toEqual([{ launchId, focusRunId: a.runs[1].runId }])
+  })
+
+  // Server tests (design §5.9): a run's end is where its test report is read
+  it('tells onExited once when a run exits, with its working folder', async () => {
+    await store([{ ...dev, cwd: 'sub' }])
+    const { firstRunId } = await press('user:dev')
+    expect(exits).toEqual([])
+    ptyOf(firstRunId).exit(1)
+    await vi.waitFor(() => expect(exits).toEqual([{ runId: firstRunId, status: 'exited', cwd: path.join(root, 'sub') }]))
+  })
+
+  it("adds append to the pressed configuration's command only, and tells onRoot its run", async () => {
+    await store([build, { ...main, command: 'vitest run' }])
+    const onRoot = vi.fn()
+    const { firstRunId } = await runs.start({ root, projectId: 'p1', configId: 'user:main', by: 'c1', append: " -t 'a b'", onRoot })
+    expect(spawned[0].args).toEqual(['-c', 'make'])
+    expect(onRoot).not.toHaveBeenCalled()
+    ptyOf(firstRunId).exit(0)
+    await vi.waitFor(() => expect(spawned).toHaveLength(2))
+    expect(spawned[1].args).toEqual(['-c', "vitest run -t 'a b'"])
+    const mainRun = (await answer()).runs.find((r) => r.configName === 'main')!
+    expect(onRoot).toHaveBeenCalledWith(mainRun.runId)
   })
 
   it('two presses of one configuration at once leave one live run', async () => {

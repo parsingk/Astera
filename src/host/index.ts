@@ -91,6 +91,7 @@ import { createServerShells } from './serverShells'
 import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverShells'
 import { SERVER_RUN_CAPABILITY } from '../core/remote/serverRuns'
 import { createServerRuns } from './runs/serverRuns'
+import { createServerTests } from './runs/serverTests'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -1394,6 +1395,9 @@ async function main(): Promise<void> {
   })
   // Server runs (server runs design §5.2): a paired computer's ▶ on a server project, run here from the configurations in
   // this profile's run-configs.json, with the login shell's PATH first
+  // Their test results (design §5.9): kept as a run of a configuration naming a report ends, apart from the results this
+  // machine's own app keeps; a watching computer hears of one through the runs' watch
+  const serverTests = createServerTests({ dir: path.join(profileDir, 'server-test-results'), configsFile: path.join(profileDir, 'run-configs.json') })
   const serverRuns = createServerRuns({
     registry,
     platform: process.platform,
@@ -1401,7 +1405,14 @@ async function main(): Promise<void> {
     configsFile: path.join(profileDir, 'run-configs.json'),
     loginPath,
     log: (m) => log.write(`server runs: ${m}`),
-    t: (key, params) => t(wiring ? wiring.checks.langNow() : 'en', key as MessageKey, params)
+    t: (key, params) => t(wiring ? wiring.checks.langNow() : 'en', key as MessageKey, params),
+    onExited: (s, cwd) =>
+      void serverTests.recordExit(s, cwd).then(
+        (kept) => {
+          if (kept) serverRuns.changed(s.projectPath)
+        },
+        (e: unknown) => log.write(`server runs: test result of run ${s.runId} not kept: ${e instanceof Error ? e.message : String(e)}`)
+      )
   })
   const lspOpenSets = createLspOpenSets({
     sync: (open, interpreters) => lspManager.sync(open, interpreters),
