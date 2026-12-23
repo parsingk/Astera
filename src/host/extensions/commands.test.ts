@@ -830,7 +830,8 @@ describe('createHostExtensions, Codex accounts', () => {
     })
     expect(await h.call('extensions-plugin-set-enabled', { id: 'review@market', enabled: false })).toMatchObject({ status: 200 })
     await waitLong(() => expect(h.syncCount()).toBe(1))
-    expect(enabledAtSync).toEqual([false])
+    // The sync is counted when it is called; what it read lands after its read finishes (flaked under load)
+    await waitLong(() => expect(enabledAtSync).toEqual([false]))
 
     expect((await h.call('extensions-sync')).status).toBe(200)
     await waitLong(() => expect(h.syncCount()).toBe(2))
