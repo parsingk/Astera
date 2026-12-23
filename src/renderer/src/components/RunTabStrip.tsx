@@ -1,8 +1,10 @@
+import { useEffect, useRef } from 'react'
 import type { RunStatus } from '../../../core/types'
 import { labelRuns } from '../../../core/run/instances'
 import { formatRunDuration } from '../../../core/run/duration'
 import { useI18n } from '../i18n/I18nProvider'
 import { Globe, X } from 'lucide-react'
+import { wheelShift } from './tabStrip'
 
 /** The tab strip above the console: one tab per run of the current project, in seat order — state dot,
  *  label (repeats of a configuration are numbered by labelRuns), exit code once finished, the Validation
@@ -32,6 +34,26 @@ export function RunTabStrip({
   actionsOff?: string | null
 }): React.JSX.Element {
   const { t } = useI18n()
+  // The strip scrolls sideways with no scrollbar shown: the shown run's tab is brought into sight when the console moves
+  // to it, and a mouse wheel scrolls it sideways, as the editor tabs do
+  const tabsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    tabsRef.current?.querySelector(':scope > .run-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [selectedId, runs.length])
+  const empty = runs.length === 0
+  // Not React's onWheel: React adds wheel as passive, where preventDefault is not heard
+  useEffect(() => {
+    const strip = tabsRef.current
+    if (!strip) return
+    const onWheel = (e: WheelEvent): void => {
+      const shift = wheelShift(e.deltaX, e.deltaY, strip.scrollWidth > strip.clientWidth)
+      if (shift === null) return
+      e.preventDefault()
+      strip.scrollLeft += shift
+    }
+    strip.addEventListener('wheel', onWheel, { passive: false })
+    return () => strip.removeEventListener('wheel', onWheel)
+  }, [empty])
   if (runs.length === 0) return <div className="run-tabstrip run-tabstrip-empty" role="note" aria-label={t('run.panel.tab')}>{t('run.panel.empty')}</div>
   const labels = new Map(labelRuns(runs).map((l) => [l.runId, l.label]))
   const selected = runs.find((r) => r.runId === selectedId) ?? null
@@ -47,7 +69,7 @@ export function RunTabStrip({
     }
   return (
     <div className="run-tabstrip">
-      <div className="run-tabs" role="tablist" aria-label={t('run.panel.tab')}>
+      <div ref={tabsRef} className="run-tabs" role="tablist" aria-label={t('run.panel.tab')}>
         {runs.map((r) => (
           <span
             key={r.runId}
