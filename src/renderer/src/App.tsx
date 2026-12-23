@@ -175,6 +175,10 @@ import { foldPathCase, parentDir } from '../../core/files/paths'
 import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/markdownView'
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
+import { useServerRuns } from './hooks/useServerRuns'
+import { isLoopbackUrl } from './lib/serverRuns'
+import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
+import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
 import * as explorerPinStore from './lib/explorerPin'
 import { explorerProjectOf, explorerRootOf, pendingRunAction, revealKeepsPin, samePath, tabProjects } from './lib/explorerPin'
@@ -4343,6 +4347,43 @@ export default function App(): React.JSX.Element {
    *  there), else the workspace root's (real check, scene 1). */
   const shellServerRoot = explorerServerRoot ?? workspaceServerRoot
   const shellServerLink = useServerLink(shellServerRoot?.runtimeId ?? null)
+  /** The server project in view runs its own configurations when its Runtime has `remote.run` (server runs design §5.8):
+   *  the Run tab and the title bar's toolbar are its then. An older Host's project has neither, as before. */
+  const serverRunRuntime = shellServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)
+  const serverRunRoot = shellServerRoot !== null && serverCaps(serverRunRuntime).run ? shellServerRoot : null
+  const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
+  const serverRunReadOnly = serverRunRuntime?.permission !== 'full-control'
+  /** Why ▶, stop and ✕ are off for the server's runs: the server out of reach first, then a read-only pairing. */
+  const serverRunActionsOff = serverRunRoot === null ? null : serverRuns.offline ? t('serverRun.offline') : serverRunReadOnly ? t('serverRun.readOnly') : null
+  const serverRunConfigs = useMemo(() => serverRuns.configs?.configs ?? [], [serverRuns.configs])
+  /** The toolbar's configuration for the server project in view, remembered per server project as runSelectedByProject
+   *  remembers this computer's. */
+  const [serverRunSelectedId, setServerRunSelectedId] = useState<string | null>(null)
+  const serverRunSelectedBy = useRef<Record<string, string>>({})
+  const serverRunKey = serverRunRoot === null ? null : `${serverRunRoot.runtimeId}\n${serverRunRoot.projectId}`
+  useEffect(() => {
+    setServerRunSelectedId(serverRunKey === null ? null : pickRunSelection(serverRunConfigs, serverRunSelectedBy.current[serverRunKey]))
+  }, [serverRunKey, serverRunConfigs])
+  const applyServerRunSelection = (id: string | null): void => {
+    setServerRunSelectedId(id)
+    if (serverRunKey === null) return
+    if (id) serverRunSelectedBy.current[serverRunKey] = id
+    else delete serverRunSelectedBy.current[serverRunKey]
+  }
+  /** The run whose console the Run tab shows: the one picked or started, else the first live one, as locally. */
+  const serverRunShownId = serverRuns.runs.some((r) => r.runId === serverRuns.selected) ? serverRuns.selected : pickRunToShow(serverRuns.runs)
+  /** ▶ on the server: the Run tab opens on it, and the run the server starts is selected when its answer comes. */
+  const serverRunStart = (configId: string | null = serverRunSelectedId): void => {
+    if (serverRunRoot === null || !configId || serverRunActionsOff !== null) return
+    setBottomTab('run')
+    setRunPanelOpen(true)
+    void serverRuns.start(configId)
+  }
+  /** One console source per server run, kept while its pty and the pairing's reach stay (a new one connects again). */
+  const serverRunSources = useRef(new Map<string, RunConsoleSource>())
+  useEffect(() => {
+    for (const id of [...serverRunSources.current.keys()]) if (!serverRuns.rows.some((r) => r.runId === id)) serverRunSources.current.delete(id)
+  }, [serverRuns.rows])
   /** Why a terminal cannot open on that server, said, or null when it can. */
   const workspaceShellOff = ((): string | null => {
     if (shellServerRoot === null) return null
@@ -5569,6 +5610,26 @@ export default function App(): React.JSX.Element {
     if (linkDestination(url, { modifier, hasProject: currentProjectRef.current !== null }) === 'preview') openBrowserTab(previewTargetOf(url))
     else void window.api.system.openExternal(url)
   }
+  /** A link in a server run's console (server runs design §5.6): an address on the server's loopback is the server's own,
+   *  not this computer's, so it opens nothing; any other opens as it does from a local console. */
+  const openServerRunUrl = (url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+    if (isLoopbackUrl(url)) {
+      toast.info(t('serverRun.loopback'))
+      return
+    }
+    openUrl(url, ev)
+  }
+  const serverRunSourceOf = (runId: string): RunConsoleSource => {
+    const root = serverRunRoot!
+    const row = serverRuns.rows.find((r) => r.runId === runId)
+    const a = { runtimeId: root.runtimeId, runId, ptyId: row?.ptyId ?? null, readOnly: serverRunReadOnly }
+    const want = serverRunSourceKey(a)
+    const held = serverRunSources.current.get(runId)
+    if (held?.key === want) return held
+    const made = serverRunSource({ ...a, call: remoteCall, bus: sessionBus, api: window.api.remoteSessions, on: window.api.on, t: (key) => t(key) })
+    serverRunSources.current.set(runId, made)
+    return made
+  }
   const openUrlRef = useRef(openUrl)
   openUrlRef.current = openUrl
 
@@ -5952,7 +6013,7 @@ export default function App(): React.JSX.Element {
   bottomRootRef.current = bottomRoot
   // The Run tab is there for as long as a project is. Rows are closed one by one in the list; with none
   // left the tab shows where to start one rather than disappearing.
-  const runAvailable = currentProject !== null
+  const runAvailable = currentProject !== null || serverRunRoot !== null
   // The Kubernetes tab is there while kubectl is found, its log has entries or a port forward is listed.
   const kubeAvailable = kubectlFound || kubeOps.log.length > 0 || forwards.forwards.length > 0
   /** 아래쪽 패널에 실제로 넘길 탭. 여러 자리(closeTerminal, 터미널 목록 효과, 초기값)가 'run' 을
@@ -6864,6 +6925,12 @@ export default function App(): React.JSX.Element {
    *  configuration when the manager deletes it or the temporary cap evicts it), which the rail says in the same
    *  words (rerunGone). Sending the dead id would show the person a raw NO_CONFIG. */
   const rerunBlocked = (): MessageKey | null => {
+    if (serverRunRoot !== null) {
+      if (serverRunActionsOff !== null) return serverRuns.offline ? 'serverRun.offline' : 'serverRun.readOnly'
+      const run = serverRunShownId ? serverRuns.runs.find((r) => r.runId === serverRunShownId) : undefined
+      if (!run) return 'action.blocked.noSelectedRun'
+      return serverRunConfigs.some((c) => c.id === run.configId) ? null : 'run.rail.rerunGone'
+    }
     const run = selectedRunId ? runs.find((r) => r.runId === selectedRunId) : undefined
     if (!run) return 'action.blocked.noSelectedRun'
     return runConfigs.some((c) => c.id === run.configId) ? null : 'run.rail.rerunGone'
@@ -7366,26 +7433,55 @@ export default function App(): React.JSX.Element {
     'pane.focusDown': paneKeyAction('pane.focusDown'),
     // ▶ for the toolbar's selection.
     'run.run': {
-      blockedBy: () => (!currentProject ? 'action.blocked.noProject' : !runSelectedId ? 'action.blocked.noRunConfig' : null),
-      run: () => runStart()
+      blockedBy: () =>
+        serverRunRoot !== null
+          ? serverRuns.offline
+            ? 'serverRun.offline'
+            : serverRunReadOnly
+              ? 'serverRun.readOnly'
+              : !serverRunSelectedId
+                ? 'action.blocked.noRunConfig'
+                : null
+          : !currentProject
+            ? 'action.blocked.noProject'
+            : !runSelectedId
+              ? 'action.blocked.noRunConfig'
+              : null,
+      run: () => (serverRunRoot !== null ? serverRunStart() : runStart())
     },
     // The expansion the toolbar's ⏹ makes (toolbarState.stopTargets), so a compound stops every live member.
     'run.stop': {
-      blockedBy: () => (toolbarState(runs, runSelectedId, runConfigs).stopTargets.length > 0 ? null : 'action.blocked.nothingRunning'),
-      run: () => toolbarState(runs, runSelectedId, runConfigs).stopTargets.forEach(runStop)
+      blockedBy: () =>
+        serverRunRoot !== null && serverRunActionsOff !== null
+          ? serverRuns.offline
+            ? 'serverRun.offline'
+            : 'serverRun.readOnly'
+          : (serverRunRoot !== null ? toolbarState(serverRuns.runs, serverRunSelectedId, serverRunConfigs) : toolbarState(runs, runSelectedId, runConfigs)).stopTargets.length > 0
+            ? null
+            : 'action.blocked.nothingRunning',
+      run: () =>
+        serverRunRoot !== null
+          ? toolbarState(serverRuns.runs, serverRunSelectedId, serverRunConfigs).stopTargets.forEach(serverRuns.stop)
+          : toolbarState(runs, runSelectedId, runConfigs).stopTargets.forEach(runStop)
     },
     // What the run list's ↻ does: restart the selected run's own configuration.
     'run.rerun': {
       blockedBy: rerunBlocked,
       run: () => {
+        if (rerunBlocked() !== null) return
+        if (serverRunRoot !== null) {
+          const configId = serverRuns.runs.find((r) => r.runId === serverRunShownId)?.configId
+          if (configId) serverRunStart(configId)
+          return
+        }
         const configId = runs.find((r) => r.runId === selectedRunId)?.configId
-        if (configId && rerunBlocked() === null) runStart(configId)
+        if (configId) runStart(configId)
       }
     },
     // The toolbar and its menu exist only for an open project. Forcing the menu open with none would arm it to
     // spring open by itself the next time a project opens, since RunConfigMenu is controlled and mounts open.
     'run.selectConfig': {
-      blockedBy: () => (currentProjectRef.current ? null : 'action.blocked.noProject'),
+      blockedBy: () => (currentProjectRef.current || serverRunRoot !== null ? null : 'action.blocked.noProject'),
       run: () => setRunMenuOpen((v) => !v)
     },
     // The placeholder's and a group's + button: the same gate (canStart), then the new-session dialog.
@@ -7440,6 +7536,8 @@ export default function App(): React.JSX.Element {
    *  explains. Shared by the toolbar's ⋮ item and the configuration menu's "Edit '<name>'…" row — the
    *  only difference between them is which configuration the dialog opens on. */
   const openRunManager = (initialSelectedId?: string): void => {
+    // A server project's configurations are edited on the server (server runs design §5.8), not as this computer's
+    if (serverRunRoot !== null) return
     if (!currentProject || !runContext) return
     setManagerFor({
       projectPath: currentProject,
@@ -7838,7 +7936,7 @@ export default function App(): React.JSX.Element {
           )
         }
         runSlot={
-          currentProject ? (
+          currentProject || serverRunRoot !== null ? (
             // The title bar toggles maximize on a double-click, and that is a React handler, so it
             // reaches anything inside it. `-webkit-app-region: no-drag` on .tb-run does not help —
             // that only stops the window being dragged by this widget, which is a different gesture.
@@ -7846,16 +7944,21 @@ export default function App(): React.JSX.Element {
             // event stops here, the same way .tb-controls stops it for the window buttons.
             <div className="tb-run" onDoubleClick={(e) => e.stopPropagation()}>
               <RunToolbar
-                configs={runConfigs}
-                selectedId={runSelectedId}
-                onSelect={(id) => applyRunSelection(currentProject, id)}
-                runs={runs}
-                onRun={() => runStart()}
+                configs={serverRunRoot !== null ? serverRunConfigs : runConfigs}
+                selectedId={serverRunRoot !== null ? serverRunSelectedId : runSelectedId}
+                onSelect={(id) => (serverRunRoot !== null ? applyServerRunSelection(id) : applyRunSelection(currentProject, id))}
+                runs={serverRunRoot !== null ? serverRuns.runs : runs}
+                onRun={() => (serverRunRoot !== null ? serverRunStart() : runStart())}
                 onRunConfig={(id) => {
+                  if (serverRunRoot !== null) {
+                    applyServerRunSelection(id)
+                    serverRunStart(id)
+                    return
+                  }
                   applyRunSelection(currentProject, id)
                   runStart(id)
                 }}
-                onStop={runStop}
+                onStop={serverRunRoot !== null ? serverRuns.stop : runStop}
                 onOpenManager={() => openRunManager()}
                 onEditConfig={(id) => openRunManager(id)}
                 activeRuns={activeRuns}
@@ -7864,6 +7967,7 @@ export default function App(): React.JSX.Element {
                 menuOpen={runMenuOpen}
                 onMenuOpenChange={setRunMenuOpen}
                 shortcut={runSelectConfigShortcut}
+                actionsOff={serverRunActionsOff}
               />
             </div>
           ) : null
@@ -8626,13 +8730,25 @@ export default function App(): React.JSX.Element {
                 {runPanelOpen && (
                   <BottomPanel
                     runAvailable={runAvailable}
-                    runs={runs}
-                    configIds={runConfigs.map((c) => c.id)}
-                    selectedRunId={selectedRunId}
-                    onSelectRun={setSelectedRunId}
-                    onStopRun={runStop}
-                    onRerun={(configId) => runStart(configId)}
-                    onDismissRun={runDismiss}
+                    runs={serverRunRoot !== null ? serverRuns.runs : runs}
+                    configIds={(serverRunRoot !== null ? serverRunConfigs : runConfigs).map((c) => c.id)}
+                    selectedRunId={serverRunRoot !== null ? serverRunShownId : selectedRunId}
+                    onSelectRun={serverRunRoot !== null ? serverRuns.select : setSelectedRunId}
+                    onStopRun={serverRunRoot !== null ? serverRuns.stop : runStop}
+                    onRerun={(configId) => (serverRunRoot !== null ? serverRunStart(configId) : runStart(configId))}
+                    onDismissRun={serverRunRoot !== null ? serverRuns.dismiss : runDismiss}
+                    serverRun={
+                      serverRunRoot === null
+                        ? undefined
+                        : {
+                            source: serverRunSourceOf,
+                            byOther: (id) => serverRuns.rows.some((r) => r.runId === id && r.byOther),
+                            offline: serverRuns.offline,
+                            readOnly: serverRunReadOnly,
+                            onOpenFile: (rel, at) => openServerFile(serverRunRoot, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined),
+                            onOpenUrl: openServerRunUrl
+                          }
+                    }
                     onOpenFile={openLinkedPath}
                     onOpenFolder={openLinkedFolder}
                     onOpenUrl={openUrl}

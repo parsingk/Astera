@@ -46,7 +46,7 @@ export function BottomPanel({
   onOpenFile,
   onOpenFolder,
   onOpenUrl,
-  runSourceOf,
+  serverRun,
   onOpenPreview,
   onSendRunLog,
   contextEnabled,
@@ -115,8 +115,19 @@ export function BottomPanel({
   onOpenFolder?: (path: string) => void
   /** A URL link in a console or a terminal was activated — App's link rule routes it. */
   onOpenUrl: (url: string, ev: MouseEvent) => void
-  /** Where a run's console reads from: this app's run unless said (a server project's runs, server runs design §5.8). */
-  runSourceOf?: (runId: string) => RunConsoleSource
+  /** The Run tab shows a server project's runs (server runs design §5.8): each console reads its run through `source`,
+   *  a run another computer started is marked, and a read-only pairing or a server out of reach turns the actions off
+   *  with the line that says why. Absent, the runs are this computer's. */
+  serverRun?: {
+    source(runId: string): RunConsoleSource
+    byOther(runId: string): boolean
+    offline: boolean
+    readOnly: boolean
+    /** A path link in a server run's console, relative to its project root (a terminal's links stay `onOpenFile`). */
+    onOpenFile: (rel: string, at: { line?: number; col?: number }) => void
+    /** A URL link in a server run's console. */
+    onOpenUrl: (url: string, ev: MouseEvent) => void
+  }
   /** Open a running server's address in a preview tab — the run tab's globe button. */
   onOpenPreview: (url: string) => void
   /** The rail's send-to-agent for a run (spec W4): App opens the context preview from what its console holds. */
@@ -191,6 +202,9 @@ export function BottomPanel({
   newTerminalMenu?: NewTerminalMenu | null
 }): React.JSX.Element {
   const { t } = useI18n()
+  /** Why a server run's ▶, stop and ✕ are off: the server out of reach first (it is why nothing answers now), then a
+   *  read-only pairing. */
+  const runActionsOff = serverRun === undefined ? null : serverRun.offline ? t('serverRun.offline') : serverRun.readOnly ? t('serverRun.readOnly') : null
   /** Where the + menu is open, under the button: fixed, as the tab list scrolls sideways and would clip it. */
   const [menuAt, setMenuAt] = useState<{ left: number; top: number } | null>(null)
   const menuOpen = menuAt !== null
@@ -563,10 +577,19 @@ export function BottomPanel({
               onScrollToEnd={() => selectedRunId && bump(setScrollNonces, selectedRunId)}
               onClear={() => selectedRunId && bump(setClearNonces, selectedRunId)}
               onToggleFind={() => selectedRunId && setFindOpen((prev) => ({ ...prev, [selectedRunId]: !prev[selectedRunId] }))}
-              onSendToAgent={contextEnabled ? onSendRunLog : undefined}
+              onSendToAgent={contextEnabled && serverRun === undefined ? onSendRunLog : undefined}
+              actionsOff={runActionsOff}
             />
             <div className="run-main">
-              <RunTabStrip runs={runs} selectedId={selectedRunId} now={now} onSelect={onSelectRun} onDismiss={onDismissRun} onOpenPreview={onOpenPreview} />
+              <RunTabStrip
+                runs={runs}
+                selectedId={selectedRunId}
+                now={now}
+                onSelect={onSelectRun}
+                onDismiss={onDismissRun}
+                onOpenPreview={onOpenPreview}
+                {...(serverRun !== undefined ? { byOther: serverRun.byOther, actionsOff: runActionsOff } : {})}
+              />
               <div className="run-consoles">
                 {runs.map((r) => (
                   <div
@@ -576,13 +599,13 @@ export function BottomPanel({
                   >
                     <RunPanel
                       runId={r.runId}
-                      source={runSourceOf ? runSourceOf(r.runId) : localRunSource(r.runId)}
+                      source={serverRun !== undefined ? serverRun.source(r.runId) : localRunSource(r.runId)}
                       clearNonce={clearNonces[r.runId] ?? 0}
                       scrollToEndNonce={scrollNonces[r.runId] ?? 0}
                       findOpen={!!findOpen[r.runId]}
                       onFindOpenChange={(open) => setFindOpen((prev) => ({ ...prev, [r.runId]: open }))}
-                      onOpenFile={onOpenFile}
-                      onOpenUrl={onOpenUrl}
+                      onOpenFile={serverRun?.onOpenFile ?? onOpenFile}
+                      onOpenUrl={serverRun?.onOpenUrl ?? onOpenUrl}
                     />
                   </div>
                 ))}

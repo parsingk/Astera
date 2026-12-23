@@ -37,10 +37,12 @@ describe('shownBottomTab', () => {
     expect(shownBottomTab({ ...bare, wanted: 'problems', serverProject: true, problemsAvailable: false })).toBe('run')
   })
 
-  // Server runs design §5.8: the Run tab shows a server project's runs, so it stands with no project here
-  it('keeps the Run tab for a server project in view with no project here', () => {
+  // Server runs design §5.8: the Run tab stands for a server project whose Host runs configurations (App's runAvailable),
+  // and an older Host's project falls back as it did
+  it('keeps the Run tab for a server project whose Host runs configurations, and not for an older one', () => {
     const bare = { ...home, kubeAvailable: false, runAvailable: false }
-    expect(shownBottomTab({ ...bare, wanted: 'run', serverProject: true, terminalIds: ['t1'] })).toBe('run')
+    expect(shownBottomTab({ ...bare, runAvailable: true, wanted: 'run', serverProject: true, terminalIds: ['t1'] })).toBe('run')
+    expect(shownBottomTab({ ...bare, wanted: 'run', serverProject: true, terminalIds: ['t1'] })).toBe('t1')
     expect(shownBottomTab({ ...bare, wanted: 'run', terminalIds: ['t1'] })).toBe('t1')
   })
 

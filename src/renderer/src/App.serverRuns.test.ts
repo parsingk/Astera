@@ -1,0 +1,65 @@
+// A server project's Run tab and toolbar in App (server runs design §5.6, §5.8). App cannot render under vitest's node
+// environment, so how it wires them is pinned by its text.
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const app = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'App.tsx'), 'utf8')
+const between = (from: string, to: string): string => {
+  const i = app.indexOf(from)
+  expect(i, from).toBeGreaterThan(-1)
+  const j = app.indexOf(to, i + from.length)
+  expect(j, to).toBeGreaterThan(i)
+  return app.slice(i, j)
+}
+
+describe('App: a server project\'s runs', () => {
+  it('has a Run tab for a server project whose Runtime runs configurations', () => {
+    expect(app).toMatch(/const serverRunRoot = shellServerRoot !== null && serverCaps\(serverRunRuntime\)\.run \? shellServerRoot : null/)
+    expect(app).toMatch(/const serverRuns = useServerRuns\(serverRunRoot, \{ enabled: serverRunRoot !== null \}\)/)
+    expect(app).toMatch(/const runAvailable = currentProject !== null \|\| serverRunRoot !== null/)
+  })
+
+  it('gives each server run console a serverRunSource, kept while its pty and pairing stay', () => {
+    const source = between('const serverRunSourceOf = ', '\n  }\n')
+    expect(source).toMatch(/serverRunSource\(\{/)
+    expect(source).toMatch(/ptyId: row\?\.ptyId \?\? null/)
+    expect(source).toMatch(/readOnly: serverRunReadOnly/)
+    expect(source).toMatch(/call: remoteCall/)
+    expect(source).toMatch(/held\?\.key === want/)
+    const prop = between('serverRun={', '\n                    }')
+    expect(prop).toMatch(/source: serverRunSourceOf/)
+    expect(prop).toMatch(/byOther: \(id\) => serverRuns\.rows\.some\(\(r\) => r\.runId === id && r\.byOther\)/)
+    expect(prop).toMatch(/offline: serverRuns\.offline/)
+    expect(prop).toMatch(/readOnly: serverRunReadOnly/)
+  })
+
+  it('opens a server console\'s link with openServerFile, and says a loopback address is the server\'s', () => {
+    // A run console's links, not the panel's: a local terminal beside it keeps opening this computer's files
+    const prop = between('serverRun={', '\n                    }')
+    expect(prop).toMatch(/onOpenFile: \(rel, at\) => openServerFile\(serverRunRoot, rel, at\.line !== undefined/)
+    expect(prop).toMatch(/onOpenUrl: openServerRunUrl/)
+    const url = between('const openServerRunUrl = ', '\n  }\n')
+    expect(url).toMatch(/if \(isLoopbackUrl\(url\)\) \{\s*toast\.info\(t\('serverRun\.loopback'\)\)\s*return/)
+    expect(url).toMatch(/openUrl\(url, ev\)/)
+    expect(app).toMatch(/onOpenFile=\{openLinkedPath\}/)
+    expect(app).toMatch(/onOpenUrl=\{openUrl\}/)
+  })
+
+  it('opens no preview for a server run: only the local run:status handler reads previewUrl', () => {
+    const reads = [...app.matchAll(/previewUrl/g)].map((m) => m.index!)
+    const handler = app.indexOf("window.api.on('run:status'")
+    expect(handler).toBeGreaterThan(-1)
+    for (const at of reads) expect(at).toBeGreaterThan(handler)
+  })
+
+  it("drives the toolbar with the server's configurations and runs, and keeps the global badge this computer's", () => {
+    const bar = between('<RunToolbar', '/>')
+    expect(bar).toMatch(/configs=\{serverRunRoot !== null \? serverRunConfigs : runConfigs\}/)
+    expect(bar).toMatch(/runs=\{serverRunRoot !== null \? serverRuns\.runs : runs\}/)
+    expect(bar).toMatch(/activeRuns=\{activeRuns\}/)
+    expect(bar).toMatch(/actionsOff=\{serverRunActionsOff\}/)
+    expect(app).toMatch(/runSlot=\{\s*currentProject \|\| serverRunRoot !== null \?/)
+  })
+})

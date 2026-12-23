@@ -12,6 +12,10 @@ const RETRY_MS = 2_000
 
 type Call = (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
 
+/** What a server run's source is keyed by: the console connects again when the run's pty or the pairing's reach moves. */
+export const serverRunSourceKey = (a: { runtimeId: string; runId: string; ptyId: string | null; readOnly: boolean }): string =>
+  `${remoteSessionKey(a.runtimeId, a.runId)}:${a.ptyId ?? ''}:${a.readOnly ? 'r' : 'w'}`
+
 export function serverRunSource(a: {
   runtimeId: string
   runId: string
@@ -26,7 +30,7 @@ export function serverRunSource(a: {
   const key = remoteSessionKey(a.runtimeId, a.runId)
   const input = new InputCoalescer((data) => a.call(a.runtimeId, 'consoles-input', { id: a.runId, data }), { dropAfterFailure: true })
   return {
-    key: `${key}:${a.ptyId ?? ''}:${a.readOnly ? 'r' : 'w'}`,
+    key: serverRunSourceKey(a),
     connect: (h) => {
       let disposed = false
       let exited = false

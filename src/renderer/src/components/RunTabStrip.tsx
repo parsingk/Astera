@@ -15,7 +15,9 @@ export function RunTabStrip({
   now,
   onSelect,
   onDismiss,
-  onOpenPreview
+  onOpenPreview,
+  byOther,
+  actionsOff
 }: {
   runs: RunStatus[]
   selectedId: string | null
@@ -24,6 +26,10 @@ export function RunTabStrip({
   onDismiss: (runId: string) => void
   /** Open a running server's page in a preview tab. Offered only on runs that printed an address. */
   onOpenPreview: (url: string) => void
+  /** A server project's run another computer started (server runs design §5.8): its tab carries a small mark. */
+  byOther?: (runId: string) => boolean
+  /** The line saying why a server run's ✕ is off (a read-only pairing, the server out of reach); null or absent, on. */
+  actionsOff?: string | null
 }): React.JSX.Element {
   const { t } = useI18n()
   if (runs.length === 0) return <div className="run-tabstrip run-tabstrip-empty" role="note" aria-label={t('run.panel.tab')}>{t('run.panel.empty')}</div>
@@ -54,6 +60,7 @@ export function RunTabStrip({
           >
             <span className={`run-tab-dot ${r.status}`} title={r.status === 'stopping' ? t('run.panel.stopping') : undefined} />
             <span className="run-tab-label">{labels.get(r.runId)}</span>
+            {byOther?.(r.runId) === true && <span className="run-tag run-tag-other">{t('serverRun.byOther')}</span>}
             {r.validation === true && (
               <span className="run-tag" title={t('run.validation.tag')}>
                 {t('run.validation.tag')}
@@ -84,8 +91,9 @@ export function RunTabStrip({
               <button
                 type="button"
                 className="run-tab-close"
-                title={t('run.panel.close')}
+                title={actionsOff ?? t('run.panel.close')}
                 aria-label={t('run.panel.close')}
+                disabled={!!actionsOff}
                 onClick={(e) => {
                   e.stopPropagation() // keeps close from also selecting the tab
                   onDismiss(r.runId)

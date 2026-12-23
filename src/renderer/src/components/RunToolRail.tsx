@@ -16,7 +16,8 @@ export function RunToolRail({
   onScrollToEnd,
   onClear,
   onToggleFind,
-  onSendToAgent
+  onSendToAgent,
+  actionsOff
 }: {
   run: RunStatus | null
   /** The run's configuration was deleted since it started: ↻ has nowhere to go, so it is disabled with
@@ -31,6 +32,9 @@ export function RunToolRail({
   onToggleFind: () => void
   /** Omitted while sending to an agent is turned off in Settings > General (Phase 1 gate): no button then. */
   onSendToAgent?: (runId: string) => void
+  /** The line saying why ↻ and stop are off for a server run (a read-only pairing, the server out of reach, server
+   *  runs design §5.8); reading the console stays on. Null or absent, on. */
+  actionsOff?: string | null
 }): React.JSX.Element {
   const { t } = useI18n()
   const none = run === null
@@ -39,14 +43,14 @@ export function RunToolRail({
       <button
         type="button"
         className="run-rail-btn rerun"
-        title={rerunGone ? t('run.rail.rerunGone') : t('run.action.rerun')}
+        title={actionsOff ? actionsOff : rerunGone ? t('run.rail.rerunGone') : t('run.action.rerun')}
         aria-label={t('run.action.rerun')}
-        disabled={none || rerunGone}
+        disabled={none || rerunGone || !!actionsOff}
         onClick={() => run && onRerun(run.configId)}
       >
         <RotateCw size={14} />
       </button>
-      <button type="button" className="run-rail-btn stop" title={t('run.action.stop')} aria-label={t('run.action.stop')} disabled={run?.status !== 'running'} onClick={() => run && onStop(run.runId)}>
+      <button type="button" className="run-rail-btn stop" title={actionsOff ?? t('run.action.stop')} aria-label={t('run.action.stop')} disabled={run?.status !== 'running' || !!actionsOff} onClick={() => run && onStop(run.runId)}>
         <Square size={12} fill="currentColor" strokeWidth={0} />
       </button>
       <span className="run-rail-sep" />

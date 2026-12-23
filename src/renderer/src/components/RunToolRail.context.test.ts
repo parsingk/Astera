@@ -16,7 +16,8 @@ describe('a run log to an agent', () => {
   it('has a rail button for the selected run, off with no run, and none without a handler', () => {
     expect(rail).toMatch(/onSendToAgent\?: \(runId: string\) => void/)
     expect(rail).toMatch(/\{onSendToAgent && \(\s*<button type="button" className="run-rail-btn" title=\{t\('context\.run\.send'\)\}/)
-    expect(bottom).toMatch(/onSendToAgent=\{contextEnabled \? onSendRunLog : undefined\}/)
+    // A server run's console has none (server runs design §5.8): the preview picks sessions of a project on this computer
+    expect(bottom).toMatch(/onSendToAgent=\{contextEnabled && serverRun === undefined \? onSendRunLog : undefined\}/)
     expect(rail).toMatch(/title=\{t\('context\.run\.send'\)\}[^>]*disabled=\{none\}[^>]*onClick=\{\(\) => run && onSendToAgent\(run\.runId\)\}/)
   })
 
@@ -26,7 +27,8 @@ describe('a run log to an agent', () => {
   })
 
   it('opens the preview from what the console holds, for sessions in the run\'s project', () => {
-    expect(bottom).toMatch(/onSendToAgent=\{contextEnabled \? onSendRunLog : undefined\}/)
+    // A server run's console has none (server runs design §5.8): the preview picks sessions of a project on this computer
+    expect(bottom).toMatch(/onSendToAgent=\{contextEnabled && serverRun === undefined \? onSendRunLog : undefined\}/)
     expect(app).toMatch(/onSendRunLog=\{\(runId\) => \{/)
     const send = app.slice(app.indexOf('onSendRunLog={(runId) => {'), app.indexOf('onSendRunLog={(runId) => {') + 1400)
     expect(send).toMatch(/readRunConsole\(runId\)/)
