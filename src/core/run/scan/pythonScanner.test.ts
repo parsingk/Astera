@@ -129,7 +129,9 @@ describe('liveScannerDeps under an environment', () => {
       await fsp.writeFile(file, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n', 'utf8')
       await fsp.chmod(file, 0o755)
       const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ''}` }
-      expect((await liveScannerDeps(env).findOnPath(name)).toLowerCase()).toContain(dir.toLowerCase())
+      // Compared as real paths: Windows CI's temp folder is a short (8.3) name, and `where` answers the long one
+      const found = await liveScannerDeps(env).findOnPath(name)
+      expect((await fsp.realpath(found.split(/\r?\n/)[0])).toLowerCase()).toBe((await fsp.realpath(file)).toLowerCase())
       expect(await liveScannerDeps().findOnPath(name)).toBe('')
       expect(liveScannerDeps(env).envPath?.()).toBe(env.PATH)
     } finally {
