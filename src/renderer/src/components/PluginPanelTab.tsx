@@ -148,7 +148,7 @@ export function PluginPanelTab({
   // loaded again when the band comes or goes
   return (
     <>
-      {remoteBand && <PluginRemoteBand />}
+      {bandShown(remoteBand, state.phase) && <PluginRemoteBand />}
       <PluginPanelView
         state={state}
         title={title}
@@ -191,6 +191,12 @@ export function PluginRemoteBand(): React.JSX.Element {
       {t('plugin.panel.remoteBand')}
     </div>
   )
+}
+
+/** Whether the remote band is drawn over what the tab shows now: over its page, and while that is being asked for, never
+ *  over the note of a panel that is not shown (turned off, Safe Mode, its page gone), which says its own reason. */
+export function bandShown(remoteBand: boolean | undefined, phase: PanelState['phase']): boolean {
+  return remoteBand === true && (phase === 'shown' || phase === 'preparing')
 }
 
 /** What a panel tab draws for each state; apart from PluginPanelTab so each is tested without a DOM. */
