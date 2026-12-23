@@ -10,7 +10,7 @@ import { PTY_LOST_SIGHT_EXIT_CODE } from '../../core/sessions/pty'
 import { readTestReport, type TestReportFs } from '../../core/tests/read'
 import { createTestResults, resultOfRun } from '../../core/tests/results'
 import type { TestRunResult } from '../../core/tests/model'
-import { readablePath } from '../../core/files/remoteFiles'
+import { openChecked, readablePath } from '../../core/files/remoteFiles'
 import { promises as fs } from 'node:fs'
 
 export interface ServerTests {
@@ -31,18 +31,28 @@ const reporting = (list: readonly RunConfig[]): Map<string, string> =>
 
 /**
  * The file calls the report reader makes, each through the project's read rules first: a path the rules refuse is read
- * as a file that cannot be opened (`unreadable`), one that is not there as missing.
+ * as a file that cannot be opened (`unreadable`), one that is not there as missing. A report is opened only as the
+ * regular file the rules just saw, as `files-read` opens one: a link swapped in since, or a pipe, is not opened.
  */
 export function serverReportFs(root: string): TestReportFs {
+  const refused = (message: string, code: 'ENOENT' | 'EACCES'): Error => Object.assign(new Error(message), { code })
   const allowed = async (p: string): Promise<string> => {
     const rel = path.relative(root, p).split(path.sep).join('/')
     const real = await readablePath(root, rel, { credentials: false })
     if (typeof real === 'string') return real
-    throw Object.assign(new Error(real.refused.message), { code: real.refused.code === 'FILE_NOT_FOUND' ? 'ENOENT' : 'EACCES' })
+    throw refused(real.refused.message, real.refused.code === 'FILE_NOT_FOUND' ? 'ENOENT' : 'EACCES')
   }
   return {
     stat: async (p) => fs.stat(await allowed(p)),
-    readFile: async (p) => fs.readFile(await allowed(p), 'utf8'),
+    readFile: async (p) => {
+      const opened = await openChecked(await allowed(p))
+      if (opened === null) throw refused(`${path.basename(p)} is not a file`, 'EACCES')
+      try {
+        return await opened.handle.readFile('utf8')
+      } finally {
+        await opened.handle.close()
+      }
+    },
     readdir: async (p) => fs.readdir(await allowed(p))
   }
 }

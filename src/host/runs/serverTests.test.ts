@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import type { RunConfig, RunStatus } from '../../core/run/config'
 import type { TestRunResult } from '../../core/tests/model'
-import { createServerTests, type ServerTests } from './serverTests'
+import { execFileSync } from 'node:child_process'
+import { createServerTests, serverReportFs, type ServerTests } from './serverTests'
 
 let dir: string
 let root: string
@@ -101,6 +102,21 @@ describe('createServerTests', () => {
     const [r] = await tests.list(root)
     expect(r.cases.map((c) => c.name)).not.toContain('secret')
   })
+
+  // Final review (server tests), Minor 7: the report was read by its path after the check, so whatever was put there since
+  // (a link swapped in, a pipe) was opened. It is opened only as the regular file the check saw, as files-read opens one.
+  it('opens a report only as a regular file, anything else reads unreadable', async () => {
+    await fs.mkdir(path.join(root, 'out', 'junit.xml'), { recursive: true })
+    await expect(serverReportFs(root).readFile(path.join(root, 'out', 'junit.xml'))).rejects.toMatchObject({ code: 'EACCES' })
+    await report(junit([{ name: 'adds' }]), 'out/a.xml')
+    await expect(serverReportFs(root).readFile(path.join(root, 'out', 'a.xml'))).resolves.toContain('adds')
+  })
+
+  it.skipIf(process.platform === 'win32')('opens no pipe put where the report goes, so a read never waits on it', async () => {
+    await fs.mkdir(path.join(root, 'out'))
+    execFileSync('mkfifo', [path.join(root, 'out', 'junit.xml')])
+    await expect(serverReportFs(root).readFile(path.join(root, 'out', 'junit.xml'))).rejects.toMatchObject({ code: 'EACCES' })
+  }, 5000)
 
   it('says missing for a report the run did not write', async () => {
     await store([testCfg])
