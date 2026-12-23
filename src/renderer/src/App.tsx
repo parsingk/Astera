@@ -176,7 +176,7 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
-import { isLoopbackUrl, serverApplyResult, serverRunPick } from './lib/serverRuns'
+import { isLoopbackUrl, serverApplyResult, serverRunPick, serverRunShown } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
 import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
@@ -4379,8 +4379,11 @@ export default function App(): React.JSX.Element {
     if (id) serverRunSelectedBy.current[serverRunKey] = id
     else delete serverRunSelectedBy.current[serverRunKey]
   }
-  /** The run whose console the Run tab shows: the one picked or started, else the first live one, as locally. */
-  const serverRunShownId = serverRuns.runs.some((r) => r.runId === serverRuns.selected) ? serverRuns.selected : pickRunToShow(serverRuns.runs)
+  /** The run whose console the Run tab shows: the one picked or started, else the one shown last while it is listed (a run
+   *  that ends stays on screen, as locally), else the first live one. */
+  const serverRunLastShown = useRef<string | null>(null)
+  const serverRunShownId = serverRunShown(serverRuns.runs, serverRuns.selected, serverRunLastShown.current)
+  serverRunLastShown.current = serverRunShownId
   /** ▶ on the server: the Run tab opens on it, and the run the server starts is selected when its answer comes. */
   const serverRunStart = (configId: string | null = serverRunSelectedId): void => {
     if (serverRunRoot === null || !configId || serverRunActionsOff !== null) return

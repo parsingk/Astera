@@ -3,7 +3,7 @@
 // link forgets where it was and waits 10 s or for the link; nothing is asked while nobody can see the window. The rows
 // read as the local Run tab reads runs, and the ▶ this computer pressed is followed until its run starts or it fails.
 import type { RunConfig, RunStatus, SaveConfigsResult } from '../../../core/types'
-import { pickRunSelection } from '../../../core/run/selection'
+import { pickRunSelection, pickRunToShow } from '../../../core/run/selection'
 import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
 
 /** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
@@ -163,4 +163,13 @@ export function isLoopbackUrl(url: string): boolean {
 export function serverRunPick(configs: RunConfig[], remembered: string | undefined, liveConfigId: string | undefined): { id: string | null; remember: boolean } {
   const id = pickRunSelection(configs, remembered, liveConfigId)
   return { id, remember: id !== null && id !== remembered && id === liveConfigId }
+}
+
+/** The run whose console a server project's Run tab shows: the one picked or started once it is listed, else the one it
+ *  showed last while that is listed (a run that ends stays on screen, as locally, and so does the last one while a run
+ *  just started is not listed yet), else the first live one or the first (real check, server runs). */
+export function serverRunShown(runs: ReadonlyArray<{ runId: string; status: string }>, selected: string | null, lastShown: string | null): string | null {
+  if (selected !== null && runs.some((r) => r.runId === selected)) return selected
+  if (lastShown !== null && runs.some((r) => r.runId === lastShown)) return lastShown
+  return pickRunToShow(runs)
 }

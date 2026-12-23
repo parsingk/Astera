@@ -1,7 +1,7 @@
 // A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting request per server project in
 // view, its rows read as the local Run tab reads runs, and the launches this computer pressed followed once.
 import { describe, it, expect } from 'vitest'
-import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, serverRunPick, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
+import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
 import { WATCH_BACKOFF_MS } from './serverWatch'
 import type { RunConfig } from '../../../core/types'
 
@@ -132,6 +132,26 @@ describe('serverRunPick', () => {
   })
   it('takes the running one in place of a picked configuration that is gone', () => {
     expect(serverRunPick(cfgs('test', 'dev'), 'gone', 'dev')).toEqual({ id: 'dev', remember: true })
+  })
+})
+
+// Real check (server runs): stopping the run on screen, never picked on this start, moved the console to another run;
+// the local Run tab keeps a run on screen while it is listed
+describe('serverRunShown', () => {
+  const runs = (...xs: Array<[string, string]>): Array<{ runId: string; status: string }> => xs.map(([runId, status]) => ({ runId, status }))
+  it('shows the run picked or started once it is listed', () => {
+    expect(serverRunShown(runs(['a', 'exited'], ['b', 'running']), 'a', 'b')).toBe('a')
+  })
+  it('keeps the run it showed when that one ends, rather than moving to another', () => {
+    expect(serverRunShown(runs(['test', 'exited'], ['dev', 'exited']), null, 'dev')).toBe('dev')
+  })
+  it('keeps the run it showed while a run just started is not listed yet', () => {
+    expect(serverRunShown(runs(['dev', 'exited']), 'new-run', 'dev')).toBe('dev')
+  })
+  it('shows the first live run, else the first, when nothing it showed is listed', () => {
+    expect(serverRunShown(runs(['a', 'exited'], ['b', 'running']), null, 'gone')).toBe('b')
+    expect(serverRunShown(runs(['a', 'exited']), null, null)).toBe('a')
+    expect(serverRunShown([], null, 'gone')).toBeNull()
   })
 })
 

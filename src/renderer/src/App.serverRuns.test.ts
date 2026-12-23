@@ -29,6 +29,10 @@ describe('App: a server project\'s runs', () => {
     expect(pick).toMatch(/\}, \[serverRunKey, serverRunConfigs, serverRunLiveConfig\]\)/)
   })
 
+  it('keeps the run on screen when it ends, with serverRunShown and the run shown last', () => {
+    expect(app).toMatch(/const serverRunShownId = serverRunShown\(serverRuns\.runs, serverRuns\.selected, serverRunLastShown\.current\)\s*serverRunLastShown\.current = serverRunShownId/)
+  })
+
   it('gives each server run console a serverRunSource, kept while its pty and pairing stay', () => {
     const source = between('const serverRunSourceOf = ', '\n  }\n')
     expect(source).toMatch(/serverRunSource\(\{/)
