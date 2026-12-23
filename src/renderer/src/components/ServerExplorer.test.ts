@@ -233,4 +233,12 @@ describe('ServerExplorer keyboard view and outside folders (final review I3, m10
     // a click on a folder goes the same way
     expect(src).toMatch(/if \(row\.kind === 'dir'\) open\(row\)/)
   })
+
+  // Plugin "remote unsupported" marks (design 2026-12-23): a file a plugin's panel would offer to open on this computer
+  // gets the App's lines after the explorer's own, and a folder or the empty area gets none
+  it('adds what the App says about plugins after its own items, for a file row only', () => {
+    const src = readFileSync(join(__dirname, 'ServerExplorer.tsx'), 'utf8')
+    expect(src).toMatch(/openWith\?: \(rel: string\) => MenuItem\[\]/)
+    expect(src).toMatch(/items=\{\[\s*\.\.\.serverMenuItems\([\s\S]*?\),\s*\.\.\.\(menu\.row\?\.kind === 'file' && openWith \? openWith\(menu\.row\.rel\) : \[\]\)\s*\]\}/)
+  })
 })

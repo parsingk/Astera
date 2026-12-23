@@ -231,7 +231,7 @@ import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { SidebarPluginHead } from './components/SidebarPluginHead'
 import { changedPanelTab, openedPanelTab, savedPluginTab } from './lib/pluginTabs'
-import { panelProject, panelRemoteBand } from './lib/pluginRemote'
+import { panelProject, panelRemoteBand, remoteOpenInItems } from './lib/pluginRemote'
 import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
@@ -8349,6 +8349,7 @@ export default function App(): React.JSX.Element {
                   if (sameRoot(explorerServerRoot, workspaceServerRoot)) setWorkspaceServerBranch(c.git?.branch ?? null)
                 }}
                 onOutside={() => toast.info(t('workspace.server.outsideLink'))}
+                openWith={(rel) => remoteOpenInItems(pluginRows, rel, t)}
                 caps={serverCaps(pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId))}
                 permission={pairedRuntimes.find((r) => r.runtimeId === explorerServerRoot.runtimeId)?.permission}
                 onRenamed={(from, to) => handleServerRenamed(explorerServerRoot, from, to)}

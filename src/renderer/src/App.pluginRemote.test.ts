@@ -46,4 +46,10 @@ describe('App.tsx hands a plugin panel no project while a remote project is in v
     expect(src).not.toContain("c.projectRoot ?? currentProject ?? ''")
     expect(src).not.toContain("x.projectRoot || (currentProject ?? '')")
   })
+
+  it('the remote explorer says plugins cannot open its files', () => {
+    const at = src.indexOf('<ServerExplorer')
+    const area = src.slice(at, src.indexOf('/>', at))
+    expect(area).toContain('openWith={(rel) => remoteOpenInItems(pluginRows, rel, t)}')
+  })
 })

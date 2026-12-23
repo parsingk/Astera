@@ -20,7 +20,7 @@ import { serverPathOf } from '../lib/serverPath'
 import type { ChangedFile } from '../../../core/git/changedFile'
 import { resolveFileIcon, resolveFolderIcon } from '../../../core/files/icons'
 import { FileIcon } from './FileIcon'
-import { ContextMenu } from './ContextMenu'
+import { ContextMenu, type MenuItem } from './ContextMenu'
 import { ExplorerFolderPicker, type ExplorerPicker, type PickerRequest } from './ExplorerFolderPicker'
 import { useI18n } from '../i18n/I18nProvider'
 import { pollWhileVisible } from '../lib/visiblePoll'
@@ -135,7 +135,8 @@ export function ServerExplorer({
   onRenamed,
   onDeleted,
   onCreatedFile,
-  onDownload
+  onDownload,
+  openWith
 }: {
   root: RemoteRoot
   source: ServerSource
@@ -164,6 +165,9 @@ export function ServerExplorer({
   /** A file made here: the App opens it. */
   onCreatedFile?: (rel: string) => void
   onDownload?: (rel: string) => void
+  /** What the App adds to a file's menu after the explorer's own items: that a plugin cannot open a remote file
+   *  (lib/pluginRemote.ts), as FileExplorer's openWith adds a plugin's "Open in" on this computer. */
+  openWith?: (rel: string) => MenuItem[]
 }): React.JSX.Element {
   const { t, tm } = useI18n()
   const ops = caps?.ops === true
@@ -640,23 +644,26 @@ export function ServerExplorer({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={serverMenuItems(
-            menu.row,
-            root,
-            platform,
-            {
-              open: () => menu.row && open(menu.row),
-              copy,
-              newFile: () => startNew('newFile', menu.row),
-              newFolder: () => startNew('newFolder', menu.row),
-              rename: () => menu.row && startRename(menu.row),
-              remove: () => void (menu.row && remove(menu.row)),
-              download: () => menu.row && onDownload?.(menu.row.rel),
-              history: () => setHistoryOpen(true)
-            },
-            { ops, chunk: caps?.chunk === true, write },
-            (k) => (k === 'explorer.menu.delete' ? t(k, { del: deleteKey() }) : t(k))
-          )}
+          items={[
+            ...serverMenuItems(
+              menu.row,
+              root,
+              platform,
+              {
+                open: () => menu.row && open(menu.row),
+                copy,
+                newFile: () => startNew('newFile', menu.row),
+                newFolder: () => startNew('newFolder', menu.row),
+                rename: () => menu.row && startRename(menu.row),
+                remove: () => void (menu.row && remove(menu.row)),
+                download: () => menu.row && onDownload?.(menu.row.rel),
+                history: () => setHistoryOpen(true)
+              },
+              { ops, chunk: caps?.chunk === true, write },
+              (k) => (k === 'explorer.menu.delete' ? t(k, { del: deleteKey() }) : t(k))
+            ),
+            ...(menu.row?.kind === 'file' && openWith ? openWith(menu.row.rel) : [])
+          ]}
           onClose={() => setMenu(null)}
         />
       )}
