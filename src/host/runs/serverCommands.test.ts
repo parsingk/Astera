@@ -42,7 +42,8 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; resu
     link: vi.fn(async (_id: string, target: string) => (target === 'package.json' ? { rel: 'package.json' } : null)),
     watch: vi.fn(async () => ({ cursor: 3, service: 's1', now: 5, runs: [], launches: [] })),
     rootOf: vi.fn((id: string) => roots.get(id) ?? null),
-    changed: vi.fn()
+    changed: vi.fn(),
+    closing: vi.fn()
   } satisfies ServerRuns
   const tests = {
     recordExit: vi.fn(async () => false),

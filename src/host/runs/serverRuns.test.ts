@@ -148,6 +148,19 @@ describe('createServerRuns', () => {
     await vi.waitFor(() => expect(exits).toEqual([{ runId: firstRunId, status: 'exited', cwd: path.join(root, 'sub') }]))
   })
 
+  // Final review (server tests), Important 2: a Host that leaves kills its runs, and a run killed so is not a run that
+  // ended. A report folder then holds only the classes that finished, so its result would read passed. As on this
+  // computer, whose app keeps nothing for a run it lost sight of, the run's earlier result stays.
+  it('tells onExited of no run that ends once the Host is leaving, and still wakes the watch', async () => {
+    await store([dev])
+    const { firstRunId } = await press('user:dev')
+    const before = await answer()
+    runs.closing()
+    ptyOf(firstRunId).exit(143)
+    await vi.waitFor(async () => expect((await answer()).cursor).toBeGreaterThan(before.cursor))
+    expect(exits).toEqual([])
+  })
+
   it("adds append to the pressed configuration's command only, and tells onRoot its run", async () => {
     await store([build, { ...main, command: 'vitest run' }])
     const onRoot = vi.fn()

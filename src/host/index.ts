@@ -532,6 +532,8 @@ async function main(): Promise<void> {
           await disposeWithin(pluginAudit.drain(), LEAVE_LOG_FLUSH_CAP_MS, () => {})
           // And the tokens read since the last save, capped the same way. Never rejects.
           await disposeWithin(tokenStore.save(), LEAVE_LOG_FLUSH_CAP_MS, () => {})
+          // A server run killed here did not finish: its configuration keeps the result it had (server tests final review I2)
+          serverRuns.closing()
           registry.killAll()
           procs.killAll()
           // Every buffered log line on disk before the exits below are armed (stage 3, task 3). First the

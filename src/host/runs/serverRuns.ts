@@ -99,6 +99,9 @@ export interface ServerRuns {
   rootOf(runId: string): string | null
   /** The project's configurations changed: its waiting watches answer now. */
   changed(root: string): void
+  /** The Host is leaving and kills its runs next: a run that ends from here on is no run that finished, so onExited is
+   *  told of none (its configuration's earlier result stays, as this computer's app keeps none for a run it lost). */
+  closing(): void
 }
 
 /** A refusal the command layer answers with its own status (host/runs/serverCommands.ts). */
@@ -153,9 +156,10 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
   }
   /** The runs whose end onExited heard: a status sent again after it does not tell it twice. */
   const ended = new Set<string>()
+  let leaving = false
   runs.onStatus = (s) => {
     bump(s.projectPath)
-    if (s.status !== 'exited' || ended.has(s.runId)) return
+    if (s.status !== 'exited' || ended.has(s.runId) || leaving) return
     ended.add(s.runId)
     try {
       d.onExited?.(s, runs.cwdOf(s.runId) ?? s.projectPath)
@@ -368,6 +372,9 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       return answerFor(a.root, a.caller)
     },
     rootOf: (runId) => runs.get(runId)?.projectPath ?? null,
-    changed: (root) => bump(root)
+    changed: (root) => bump(root),
+    closing: () => {
+      leaving = true
+    }
   }
 }
