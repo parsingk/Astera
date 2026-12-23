@@ -37,7 +37,7 @@ describe('App and server language servers', () => {
     const note = between('const serverProblemsNotice = ', '\n  })()')
     expect(note).toContain("t('problems.server.off')")
     expect(note).toContain("t('problems.server.update')")
-    expect(app).toMatch(/problemsServer=\{\s*shellServerRoot\s*\? (?:\/\/[^\n]*\n\s*)*\{ name: shellServerRoot\.runtimeName, project: shellServerRoot\.projectName, notice: \(serverProblems\?\.length \?\? 0\) > 0 \? null : serverProblemsNotice \}/)
+    expect(app).toMatch(/problemsServer=\{\s*shellServerRoot\s*\? (?:\/\/[^\n]*\n\s*)*\{ name: shellServerRoot\.runtimeName, project: shellServerRoot\.projectName, notice: \(serverProblems\?\.length \?\? 0\) > 0 \? null : serverProblemsNotice, tests: problemsTestsRoot !== null \}/)
   })
 
   it('opens a server row in its server file tab, at its line', () => {
