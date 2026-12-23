@@ -30,7 +30,7 @@ export interface ParsedReport {
   truncated?: true
 }
 
-/** The last result of a configuration a person ran (main/testResults.ts): what its report said, or `stopped` for a run
+/** The last result of a configuration a person ran (core/tests/results.ts): what its report said, or `stopped` for a run
  *  stopped by request, `stale` when the report was an earlier run's, `scope: 'failures'` for a rerun of the failures. */
 export interface TestRunResult {
   schemaVersion: 1

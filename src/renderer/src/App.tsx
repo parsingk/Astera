@@ -6295,7 +6295,7 @@ export default function App(): React.JSX.Element {
     setRemoteNewRunOpen(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteFix, jobsRuntime, remoteProject, remoteProjectFor, remoteProjects])
-  /** The explorer's project's test results (Phase 3 Part 2, main/testResults.ts): undefined while asked for. Asked again
+  /** The explorer's project's test results (Phase 3 Part 2, core/tests/results.ts): undefined while asked for. Asked again
    *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
   const testsOn = workspaceFeatures?.testsTab === true
   const [testResults, setTestResults] = useState<TestRunResult[] | undefined>(undefined)

@@ -1,15 +1,16 @@
-// The last test result of each configuration a person runs (Phase 3 Part 2, design §5 Part 2 item 3), kept under
-// userData, one file per configuration. Written when such a run ends; a Task's check never writes here (its failures
+// The last test result of each configuration a person runs (Phase 3 Part 2, design §5 Part 2 item 3), kept one file per
+// configuration: under the app's userData for this computer's runs, under the Host profile for a server's (server runs
+// design §5.9). Written when such a run ends; a Task's check never writes here (its failures
 // reach the person as that check's diagnostics), so one failure never shows twice.
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { isUnder } from '../core/context/contextRef'
-import type { RunStatus } from '../core/run/config'
-import type { RunConfig } from '../core/run/types'
-import { PTY_LOST_SIGHT_EXIT_CODE } from '../core/sessions/pty'
-import type { readTestReport } from '../core/tests/read'
-import type { TestCase, TestRunResult, TestStatus } from '../core/tests/model'
+import { isUnder } from '../context/contextRef'
+import type { RunStatus } from '../run/config'
+import type { RunConfig } from '../run/types'
+import { PTY_LOST_SIGHT_EXIT_CODE } from '../sessions/pty'
+import type { readTestReport } from './read'
+import type { TestCase, TestRunResult, TestStatus } from './model'
 
 export type { TestRunResult }
 

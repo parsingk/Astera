@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { RunStatus } from '../core/run/config'
-import type { RunConfig } from '../core/run/types'
-import { createTestResults, resultOfRun, type TestRunResult } from './testResults'
+import type { RunStatus } from '../run/config'
+import type { RunConfig } from '../run/types'
+import { createTestResults, resultOfRun, type TestRunResult } from './results'
 
 // Phase 3 Part 2: the last test result of each configuration a person runs, kept in main
 let dir: string

@@ -1930,7 +1930,7 @@ export interface CoreApi {
   problems: {
     list(projectPath: string): Promise<Diagnostic[]>
   }
-  /** The last test result of each configuration of a project (Phase 3 Part 2, main/testResults.ts) */
+  /** The last test result of each configuration of a project (Phase 3 Part 2, core/tests/results.ts) */
   /** Language servers (Phase 3 Part 3): the editor's open files and saves, and Settings > language servers */
   lsp: {
     setOpen(files: LspOpenFile[]): Promise<void>
