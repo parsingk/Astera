@@ -176,7 +176,7 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
-import { isLoopbackUrl } from './lib/serverRuns'
+import { isLoopbackUrl, serverApplyResult } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
 import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
@@ -4379,6 +4379,26 @@ export default function App(): React.JSX.Element {
     setRunPanelOpen(true)
     void serverRuns.start(configId)
   }
+  /** The configuration editor open on the server project in view (its key), and the configuration it opened on. It
+   *  shows only while that project stays in view and its list is read. */
+  const [serverManagerFor, setServerManagerFor] = useState<{ key: string; initialSelectedId?: string } | null>(null)
+  const serverManagerShown = serverManagerFor !== null && serverManagerFor.key === serverRunKey && serverRuns.configs !== null
+  /** The editor's Apply for a server project: a refusal whole is said in a toast (the editor names refused items only),
+   *  and the list is read again when the server's state may have moved (its app attached, a Docker kind refused). */
+  const serverManagerApply = async (list: RunConfig[]): Promise<SaveConfigsResult & { changed?: true }> => {
+    const r = await serverRuns.saveConfigs(list)
+    if (typeof r === 'object' && 'refused' in r) {
+      toast.error(
+        r.refused === 'OFFLINE'
+          ? t('serverRun.offline')
+          : r.refused === 'APP_ATTACHED' ? t('serverRun.config.appAttached')
+          : r.refused === 'KIND_UNSUPPORTED' ? t('serverRun.config.dockerReadOnly')
+          : t('run.config.saveFailed', { detail: r.refused })
+      )
+      if (r.refused !== 'OFFLINE') void serverRuns.reloadConfigs()
+    }
+    return serverApplyResult(r, list)
+  }
   /** One console source per server run, kept while its pty and the pairing's reach stay (a new one connects again). */
   const serverRunSources = useRef(new Map<string, RunConsoleSource>())
   useEffect(() => {
@@ -5264,7 +5284,7 @@ export default function App(): React.JSX.Element {
   // suppression right after it. The dialog is pinned to the project (and context) it was opened
   // with, not the live currentProject, so this is just "was it opened" — managerFor going null on
   // close drops the suppression in the same render as the unmount.
-  const runManagerVisible = managerFor !== null
+  const runManagerVisible = managerFor !== null || serverManagerShown
   // OR-ed onto the value the other modals already set above — runManagerVisible depends on
   // currentProject, which is not computed yet at that point in the component. The history modal joins
   // the same chain: while it is open the shortcuts must not reach the workbench behind it.
@@ -7536,8 +7556,15 @@ export default function App(): React.JSX.Element {
    *  explains. Shared by the toolbar's ⋮ item and the configuration menu's "Edit '<name>'…" row — the
    *  only difference between them is which configuration the dialog opens on. */
   const openRunManager = (initialSelectedId?: string): void => {
-    // A server project's configurations are edited on the server (server runs design §5.8), not as this computer's
-    if (serverRunRoot !== null) return
+    // A server project's configurations are the server's (server runs design §5.8): the editor opens on its list, once read
+    if (serverRunRoot !== null) {
+      if (serverRuns.configs === null) {
+        if (serverRuns.offline) toast.info(t('serverRun.offline'))
+        return
+      }
+      setServerManagerFor({ key: `${serverRunRoot.runtimeId}\n${serverRunRoot.projectId}`, ...(initialSelectedId !== undefined ? { initialSelectedId } : {}) })
+      return
+    }
     if (!currentProject || !runContext) return
     setManagerFor({
       projectPath: currentProject,
@@ -10045,6 +10072,26 @@ export default function App(): React.JSX.Element {
             setManagerFor(null)
             setManagerInitialSelectedId(undefined)
           }}
+        />
+      )}
+      {serverManagerShown && serverRunRoot !== null && serverRuns.configs !== null && (
+        <RunConfigManager
+          key={serverManagerFor!.key}
+          configs={serverRuns.configs.configs}
+          context={serverRuns.configs.context}
+          isSpringBoot={serverRuns.configs.isSpringBoot}
+          isPythonProject={serverRuns.configs.isPythonProject}
+          hasDockerfile={serverRuns.configs.hasDockerfile}
+          projectPath={serverRunRoot.path}
+          initialSelectedId={serverManagerFor!.initialSelectedId}
+          server={{
+            helpers: serverRuns.helpers,
+            readOnlyIds: serverRuns.configs.readOnlyIds,
+            lock: serverRunReadOnly ? 'readOnly' : serverRuns.configs.appAttached ? 'appAttached' : null,
+            reload: async () => (await serverRuns.reloadConfigs())?.configs ?? null
+          }}
+          onApply={serverManagerApply}
+          onClose={() => setServerManagerFor(null)}
         />
       )}
       {openRun && detailDoor && (

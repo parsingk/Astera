@@ -2,7 +2,7 @@
 // project the Run tab shows, answering at once on a change on the server and else after 25 s; a failure or a dropped
 // link forgets where it was and waits 10 s or for the link; nothing is asked while nobody can see the window. The rows
 // read as the local Run tab reads runs, and the ▶ this computer pressed is followed until its run starts or it fails.
-import type { RunStatus } from '../../../core/types'
+import type { RunConfig, RunStatus, SaveConfigsResult } from '../../../core/types'
 import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
 
 /** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
@@ -129,6 +129,19 @@ export function followLaunch(
     ...(l.failed && !held.failed ? { failed: { ...l.failed } } : {}),
     done: l.focusRunId !== undefined || l.failed !== undefined
   }
+}
+
+/** What saving a server project's configurations came to (`run-configs-set`): saved, refused because another computer
+ *  saved first, refused items named, or refused whole (the code, or OFFLINE when the server did not answer). */
+export type ServerConfigsSave = 'ok' | 'changed' | { errors: Extract<SaveConfigsResult, { ok: false }>['errors'] } | { refused: string }
+
+/** The configuration editor's Apply outcome for a server save: a refusal whole names no item (App says it in a toast),
+ *  and `changed` is its own outcome, the editor's offer to read the list again. */
+export function serverApplyResult(r: ServerConfigsSave, saved: RunConfig[]): SaveConfigsResult & { changed?: true } {
+  if (r === 'ok') return { ok: true, configs: saved }
+  if (r === 'changed') return { ok: false, errors: [], changed: true }
+  if ('errors' in r) return { ok: false, errors: r.errors }
+  return { ok: false, errors: [] }
 }
 
 /** An address on the machine itself: a server run's is the server's own, not this computer's. */

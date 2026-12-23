@@ -63,3 +63,25 @@ describe('App: a server project\'s runs', () => {
     expect(app).toMatch(/runSlot=\{\s*currentProject \|\| serverRunRoot !== null \?/)
   })
 })
+
+describe("App: a server project's configuration editor", () => {
+  it("opens on the server's list, with its locks read live and Apply through saveConfigs", () => {
+    const open = between('const openRunManager = ', '\n  }\n')
+    expect(open).toMatch(/if \(serverRunRoot !== null\) \{\s*if \(serverRuns\.configs === null\) \{\s*if \(serverRuns\.offline\) toast\.info\(t\('serverRun\.offline'\)\)\s*return\s*\}\s*setServerManagerFor\(/)
+    const dialog = between('{serverManagerShown && serverRunRoot !== null && serverRuns.configs !== null && (', '/>')
+    expect(dialog).toMatch(/configs=\{serverRuns\.configs\.configs\}/)
+    expect(dialog).toMatch(/context=\{serverRuns\.configs\.context\}/)
+    expect(dialog).toMatch(/projectPath=\{serverRunRoot\.path\}/)
+    expect(dialog).toMatch(/lock: serverRunReadOnly \? 'readOnly' : serverRuns\.configs\.appAttached \? 'appAttached' : null/)
+    expect(dialog).toMatch(/readOnlyIds: serverRuns\.configs\.readOnlyIds/)
+    expect(dialog).toMatch(/helpers: serverRuns\.helpers/)
+    expect(dialog).toMatch(/reload: async \(\) => \(await serverRuns\.reloadConfigs\(\)\)\?\.configs \?\? null/)
+    expect(dialog).toMatch(/onApply=\{serverManagerApply\}/)
+    const apply = between('const serverManagerApply = ', '\n  }\n')
+    expect(apply).toMatch(/const r = await serverRuns\.saveConfigs\(list\)/)
+    expect(apply).toMatch(/return serverApplyResult\(r, list\)/)
+    expect(apply).toMatch(/'APP_ATTACHED' \? t\('serverRun\.config\.appAttached'\)/)
+    // The workbench's shortcuts stay away while it is open, as with this computer's editor
+    expect(app).toMatch(/const runManagerVisible = managerFor !== null \|\| serverManagerShown/)
+  })
+})

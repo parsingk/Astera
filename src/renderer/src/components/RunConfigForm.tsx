@@ -45,7 +45,9 @@ export function RunConfigForm({
   projectPath,
   onChange,
   folders,
-  onFolderChange
+  onFolderChange,
+  server = false,
+  locked = false
 }: {
   /** The selected item as the dialog's draft holds it — the local copy is reseeded from it whenever
    *  the selection changes. */
@@ -85,6 +87,11 @@ export function RunConfigForm({
    *  field only files a configuration into a folder that exists, or takes it out. */
   folders: string[]
   onFolderChange: (folder: string) => void
+  /** A server project's configuration (server runs design §5.8): this computer's folder and file pickers would name
+   *  this computer's paths, so none is offered; the person types a path relative to the project and the Host checks it. */
+  server?: boolean
+  /** Every field off: a server's stored Docker configuration, a read-only pairing, or a server app attached. */
+  locked?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
 
@@ -241,7 +248,8 @@ export function RunConfigForm({
       : []
 
   return (
-    <>
+    // A fieldset turns every control under it off at once, the Select's trigger and the chips' buttons included
+    <fieldset className="rcm-fieldset" disabled={locked}>
       <div className="rcm-section">{t('run.section.configuration')}</div>
       <div className="field">
         <label>{t('run.form.nameLabel')}</label>
@@ -321,9 +329,11 @@ export function RunConfigForm({
               onChange={(e) => update({ ...draft, file: e.target.value })}
               onBlur={normalizeOnBlur}
             />
-            <button type="button" onClick={() => void pickFile()}>
-              {t('run.form.fileBrowse')}
-            </button>
+            {!server && (
+              <button type="button" onClick={() => void pickFile()}>
+                {t('run.form.fileBrowse')}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -381,9 +391,11 @@ export function RunConfigForm({
                 onChange={(v) => update({ ...draft, project: v })}
                 ariaLabel={t('run.field.project')}
               />
-              <button type="button" onClick={() => void pickProject()}>
-                {t('run.form.projectBrowse')}
-              </button>
+              {!server && (
+                <button type="button" onClick={() => void pickProject()}>
+                  {t('run.form.projectBrowse')}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -417,9 +429,11 @@ export function RunConfigForm({
                 onChange={(v) => update({ ...draft, javaHome: v || undefined })}
                 ariaLabel={t('run.field.javaHome')}
               />
-              <button type="button" onClick={() => void pickJdk()}>
-                {t('run.form.jdkBrowse')}
-              </button>
+              {!server && (
+                <button type="button" onClick={() => void pickJdk()}>
+                  {t('run.form.jdkBrowse')}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -522,9 +536,11 @@ export function RunConfigForm({
                 onChange={(v) => update({ ...draft, interpreter: v || undefined })}
                 ariaLabel={t('run.field.interpreter')}
               />
-              <button type="button" onClick={() => void pickInterpreter()}>
-                {t('run.form.interpreterBrowse')}
-              </button>
+              {!server && (
+                <button type="button" onClick={() => void pickInterpreter()}>
+                  {t('run.form.interpreterBrowse')}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -539,9 +555,11 @@ export function RunConfigForm({
               onChange={(e) => update({ ...draft, composeFile: e.target.value })}
               onBlur={normalizeOnBlur}
             />
-            <button type="button" onClick={() => void pickComposeFile()}>
-              {t('run.form.composeFileBrowse')}
-            </button>
+            {!server && (
+              <button type="button" onClick={() => void pickComposeFile()}>
+                {t('run.form.composeFileBrowse')}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -589,9 +607,11 @@ export function RunConfigForm({
               onChange={(e) => update({ ...draft, dockerfilePath: e.target.value })}
               onBlur={normalizeOnBlur}
             />
-            <button type="button" onClick={() => void pickDockerfilePath()}>
-              {t('run.form.dockerfilePathBrowse')}
-            </button>
+            {!server && (
+              <button type="button" onClick={() => void pickDockerfilePath()}>
+                {t('run.form.dockerfilePathBrowse')}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -717,9 +737,11 @@ export function RunConfigForm({
               onChange={(e) => update({ ...draft, cwd: e.target.value })}
               onBlur={normalizeOnBlur}
             />
-            <button type="button" onClick={() => void pickCwd()}>
-              {t('run.form.cwdBrowse')}
-            </button>
+            {!server && (
+              <button type="button" onClick={() => void pickCwd()}>
+                {t('run.form.cwdBrowse')}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -789,6 +811,6 @@ export function RunConfigForm({
           preview has to track what they are typing, not what was last saved. A compound has no
           command to assemble, and its member list already says what will run, so it gets no preview. */}
       {draft.type !== 'compound' && <div className="rcm-resolved">{buildCommand(draft, context)}</div>}
-    </>
+    </fieldset>
   )
 }

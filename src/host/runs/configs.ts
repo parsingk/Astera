@@ -15,9 +15,10 @@ import { readStoredRunConfigs, writeStoredRunConfigs } from '../../core/run/runC
 import { saveConfigsBatch } from '../../core/run/saveConfigs'
 import { readablePath } from '../../core/files/remoteFiles'
 import { isPathWithin } from '../../core/files/tree'
+import { SERVER_DOCKER_KINDS as DOCKER_KINDS } from '../../core/remote/serverRuns'
 
 /** The kinds a paired computer neither makes nor changes (the person chose the command-line kinds, 2026-12-23). */
-export const SERVER_DOCKER_KINDS: ReadonlySet<string> = new Set(['compose', 'dockerfile'])
+export const SERVER_DOCKER_KINDS: ReadonlySet<string> = new Set<string>(DOCKER_KINDS)
 /** The most one save may carry: a project's configurations, with room. */
 export const SERVER_CONFIGS_MAX_BYTES = 256 * 1024
 

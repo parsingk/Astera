@@ -7,7 +7,7 @@ import type { RunContext } from '../../../core/run/build'
 import { useI18n } from '../i18n/I18nProvider'
 import { remoteCall } from '../lib/remoteSessions'
 import { serverLinkOf, useServerLink } from '../lib/serverLinks'
-import { createServerRunsLoop, followLaunch, runStatusOf, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
+import { createServerRunsLoop, followLaunch, runStatusOf, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
 import { toast } from '../lib/toast'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
@@ -24,7 +24,7 @@ export interface ServerConfigsAnswer {
   hasDockerfile: boolean
 }
 
-export type ServerConfigsSave = 'ok' | 'changed' | { errors: unknown[] } | { refused: string }
+export type { ServerConfigsSave }
 
 export interface ServerRunsView {
   configs: ServerConfigsAnswer | null
@@ -34,7 +34,8 @@ export interface ServerRunsView {
   start(configId: string): Promise<void>
   stop(runId: string): void
   dismiss(runId: string): void
-  reloadConfigs(): Promise<void>
+  /** The configurations read again; the answer, or null when the server did not give one. */
+  reloadConfigs(): Promise<ServerConfigsAnswer | null>
   saveConfigs(configs: RunConfig[]): Promise<ServerConfigsSave>
   helpers(): Promise<{ jdks: Jdk[]; pythonInterpreters: PythonInterpreter[]; dotnetProjects: string[] }>
   selected: string | null
@@ -62,12 +63,14 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
   const tRef = useRef(t)
   tRef.current = t
 
-  const reloadConfigs = useCallback(async (): Promise<void> => {
-    if (runtimeId === null || projectId === null) return
+  const reloadConfigs = useCallback(async (): Promise<ServerConfigsAnswer | null> => {
+    if (runtimeId === null || projectId === null) return null
     const key = `${runtimeId}\n${projectId}`
     const r = await remoteCall(runtimeId, 'run-configs-get', { root: projectId }).catch(() => null)
-    if (current.current !== key) return
-    if (r?.status === 200) setConfigs(r.body as ServerConfigsAnswer)
+    if (current.current !== key || r?.status !== 200) return null
+    const answer = r.body as ServerConfigsAnswer
+    setConfigs(answer)
+    return answer
   }, [runtimeId, projectId])
 
   useEffect(() => {
@@ -164,7 +167,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
       if (runtimeId === null || projectId === null || configs === null) return { refused: 'OFFLINE' }
       const r = await remoteCall(runtimeId, 'run-configs-set', { root: projectId, revision: configs.revision, configs: list }).catch(() => null)
       if (r === null) return { refused: 'OFFLINE' }
-      const body = r.body as { ok?: boolean; errors?: unknown[] }
+      const body = r.body as { ok?: boolean; errors?: Extract<ServerConfigsSave, { errors: unknown }>['errors'] }
       if (r.status === 200 && body.ok === true) {
         await reloadConfigs()
         return 'ok'

@@ -31,6 +31,7 @@ import { RunConfigForm } from './RunConfigForm'
 import { RunTypePicker } from './RunTypePicker'
 import { AlertTriangle, ChevronDown, ChevronUp, Copy, FolderPlus, Minus, Plus, Search } from 'lucide-react'
 import { backdropProps } from '../lib/backdrop'
+import { SERVER_DOCKER_KINDS } from '../../../core/remote/serverRuns'
 
 /** The error element of a refused Apply — SaveConfigsResult's own shape, not restated, so a reason
  *  added to SaveReason without a `run.manager.reason.*` catalogue entry fails typecheck here instead
@@ -58,7 +59,8 @@ export function RunConfigManager({
   projectPath,
   initialSelectedId,
   onApply,
-  onClose
+  onClose,
+  server
 }: {
   configs: RunConfig[]
   context: RunContext
@@ -78,10 +80,21 @@ export function RunConfigManager({
   initialSelectedId?: string
   /** Apply: the stored list becomes this list, or nothing changes and the refused items are named. The
    *  caller refetches run.list on success so the toolbar follows. */
-  onApply: (configs: RunConfig[]) => Promise<SaveConfigsResult>
+  onApply: (configs: RunConfig[]) => Promise<SaveConfigsResult & { changed?: true }>
   /** The actual close. Every close request inside the dialog goes through requestClose() below, which
    *  asks about unsaved edits first. */
   onClose: () => void
+  /** A server project's configurations (server runs design §5.4, §5.8): the JDKs, interpreters and .NET projects come
+   *  from the server; its stored Docker configurations are read-only, and a read-only pairing or the server's own app
+   *  attached turns editing off. Apply answering `changed` (another computer saved first) offers to read the server's
+   *  list again. */
+  server?: {
+    helpers(): Promise<{ jdks: Jdk[]; pythonInterpreters: PythonInterpreter[]; dotnetProjects: string[] }>
+    readOnlyIds: string[]
+    lock: 'readOnly' | 'appAttached' | null
+    /** The server's list again, seeds included; null when it could not be read. */
+    reload(): Promise<RunConfig[] | null>
+  }
 }): React.JSX.Element {
   const { t } = useI18n()
 
@@ -97,8 +110,16 @@ export function RunConfigManager({
   /** The folder whose heading is being renamed inline, if any. Renaming rewrites every member
    *  (renameFolder), so each of them is then marked ● — they did all change. */
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null)
+  /** Another computer saved this server project's configurations since the dialog read them. */
+  const [changed, setChanged] = useState(false)
 
   const selected = draft.items.find((c) => c.id === selectedId) ?? null
+  /** Editing is off for the whole list, and why. */
+  const lockLine = server?.lock === 'readOnly' ? t('serverRun.readOnly') : server?.lock === 'appAttached' ? t('serverRun.config.appAttached') : null
+  const locked = lockLine !== null
+  const readOnlyIds = new Set(server?.readOnlyIds ?? [])
+  /** The selected configuration is the server's stored Docker one: kept as it is. */
+  const selectedReadOnly = !!selected && readOnlyIds.has(selected.id)
   const isSeed = !!selected && isSeedId(selected.id)
   const { dirty, ids: dirtyIds } = useMemo(() => dirtyOf(draft, baseline), [draft, baseline])
   const rejected = new Set(applyErrors.map((e) => e.id))
@@ -120,6 +141,10 @@ export function RunConfigManager({
     setApplying(true)
     try {
       const result = await onApply(commitList(draft))
+      if (result.changed === true) {
+        setChanged(true)
+        return false
+      }
       if (result.ok) {
         setBaseline(result.configs)
         setApplyErrors([])
@@ -152,6 +177,18 @@ export function RunConfigManager({
     }).then((discard) => {
       if (discard) onClose()
     })
+  }
+
+  /** The server's list read again into the dialog: the person chose it over the edits made since. */
+  const reload = async (): Promise<void> => {
+    if (server === undefined) return
+    const list = await server.reload()
+    if (list === null) return
+    setDraft(draftOf(list))
+    setBaseline(list.filter((c) => !isSeedId(c.id)))
+    setSelectedId((cur) => (cur !== null && list.some((c) => c.id === cur) ? cur : (list[0]?.id ?? null)))
+    setApplyErrors([])
+    setChanged(false)
   }
 
   const ok = (): void => {
@@ -189,6 +226,7 @@ export function RunConfigManager({
   // rather than inside the form.
   const [jdks, setJdks] = useState<Jdk[] | null>(null)
   useEffect(() => {
+    if (server !== undefined) return
     let cancelled = false
     window.api.run
       .listJdks()
@@ -207,6 +245,7 @@ export function RunConfigManager({
   // projects has to re-fetch rather than reuse a stale list.
   const [pythonInterpreters, setPythonInterpreters] = useState<PythonInterpreter[] | null>(null)
   useEffect(() => {
+    if (server !== undefined) return
     let cancelled = false
     setPythonInterpreters(null)
     window.api.run
@@ -226,6 +265,7 @@ export function RunConfigManager({
   // the compose file, if any, lives inside the project.
   const [composeServices, setComposeServices] = useState<string[] | null>(null)
   useEffect(() => {
+    if (server !== undefined) return
     let cancelled = false
     setComposeServices(null)
     window.api.run
@@ -246,6 +286,7 @@ export function RunConfigManager({
   // "depends on projectPath" shape as the two effects above.
   const [dotnetProjects, setDotnetProjects] = useState<string[] | null>(null)
   useEffect(() => {
+    if (server !== undefined) return
     let cancelled = false
     setDotnetProjects(null)
     window.api.run
@@ -260,6 +301,27 @@ export function RunConfigManager({
       cancelled = true
     }
   }, [projectPath])
+
+  // A server project's lists come from the server in one call (run-configs-helpers): its JDKs and interpreters, found
+  // with its user's login PATH, and its .NET project files. Compose is not offered there, so it has no services hint.
+  const serverHelpers = server?.helpers
+  useEffect(() => {
+    if (serverHelpers === undefined) return
+    let cancelled = false
+    const none = { jdks: [], pythonInterpreters: [], dotnetProjects: [] }
+    void serverHelpers()
+      .catch(() => none)
+      .then((h) => {
+        if (cancelled) return
+        setJdks(h.jdks)
+        setPythonInterpreters(h.pythonInterpreters)
+        setDotnetProjects(h.dotnetProjects)
+        setComposeServices([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [serverHelpers])
 
   // The script Select's candidate list — the npm-typed entries already in the project's configuration
   // list (seeds from package.json, plus any user npm configurations), deduplicated.
@@ -325,12 +387,13 @@ export function RunConfigManager({
             </label>
             <div className="rcm-tools">
               <div className="rtp-anchor">
-                <button title={t('run.manager.add')} onClick={() => setPickerOpen((v) => !v)}>
+                <button title={t('run.manager.add')} disabled={locked} onClick={() => setPickerOpen((v) => !v)}>
                   <Plus size={13} />
                 </button>
                 {pickerOpen && (
                   <RunTypePicker
                     detected={detectedTypes}
+                    without={server !== undefined ? SERVER_DOCKER_KINDS : undefined}
                     onPick={(type) => {
                       const id = newId()
                       const name = t(`run.type.${type}` as MessageKey)
@@ -348,7 +411,7 @@ export function RunConfigManager({
               <button
                 type="button"
                 title={t('run.manager.remove')}
-                disabled={!selected || isSeed}
+                disabled={!selected || isSeed || locked || selectedReadOnly}
                 onClick={() => {
                   if (!selected) return
                   // The selection has to move off the row that is leaving, or the form pane goes blank
@@ -363,7 +426,7 @@ export function RunConfigManager({
               <button
                 type="button"
                 title={t('run.manager.duplicate')}
-                disabled={!selected}
+                disabled={!selected || locked || selectedReadOnly}
                 onClick={() => {
                   if (!selected) return
                   const id = newId()
@@ -377,7 +440,7 @@ export function RunConfigManager({
               <button
                 type="button"
                 title={t('run.manager.newFolder')}
-                disabled={!selected}
+                disabled={!selected || locked || selectedReadOnly}
                 onClick={() => {
                   if (!selected) return
                   // A folder is created by putting something in it — there is no way to make an empty
@@ -401,7 +464,7 @@ export function RunConfigManager({
               <button
                 type="button"
                 title={t('run.manager.moveUp')}
-                disabled={!selected || !canMoveItem(draft, selected.id, -1)}
+                disabled={!selected || locked || !canMoveItem(draft, selected.id, -1)}
                 onClick={() => selected && setDraft(moveItem(draft, selected.id, -1))}
               >
                 <ChevronUp size={13} />
@@ -409,7 +472,7 @@ export function RunConfigManager({
               <button
                 type="button"
                 title={t('run.manager.moveDown')}
-                disabled={!selected || !canMoveItem(draft, selected.id, 1)}
+                disabled={!selected || locked || !canMoveItem(draft, selected.id, 1)}
                 onClick={() => selected && setDraft(moveItem(draft, selected.id, 1))}
               >
                 <ChevronDown size={13} />
@@ -439,7 +502,8 @@ export function RunConfigManager({
                       <div
                         className="rcm-group"
                         title={t('run.manager.renameFolder')}
-                        onDoubleClick={() => setRenamingFolder(g.key)}
+                        // A rename rewrites every member: not with editing off, nor over a read-only member
+                        onDoubleClick={() => !locked && !g.items.some((c) => readOnlyIds.has(c.id)) && setRenamingFolder(g.key)}
                       >
                         <FileIcon id="folder" tone="mute" />
                         {g.key}
@@ -489,8 +553,11 @@ export function RunConfigManager({
             </div>
           </div>
           <div className="rcm-form">
+            {selected && selectedReadOnly && !locked && <div className="rcm-locked">{t('serverRun.config.dockerReadOnly')}</div>}
             {selected && (
               <RunConfigForm
+                server={server !== undefined}
+                locked={locked || selectedReadOnly}
                 config={selected}
                 context={context}
                 isSpringBoot={isSpringBoot}
@@ -515,9 +582,14 @@ export function RunConfigManager({
           </div>
         </div>
         <div className="rcm-footer">
-          <span className={`rcm-footer-msg${applyErrors.length > 0 ? ' error' : ''}`}>
-            {applyErrors.length > 0 ? reasonText(applyErrors[0]) : t('run.manager.seedHint')}
+          <span className={`rcm-footer-msg${changed || applyErrors.length > 0 ? ' error' : ''}`}>
+            {changed ? t('serverRun.config.changed') : applyErrors.length > 0 ? reasonText(applyErrors[0]) : (lockLine ?? t('run.manager.seedHint'))}
           </span>
+          {changed && (
+            <button type="button" onClick={() => void reload()}>
+              {t('serverRun.config.reload')}
+            </button>
+          )}
           <button type="button" onClick={requestClose}>
             {t('common.cancel')}
           </button>

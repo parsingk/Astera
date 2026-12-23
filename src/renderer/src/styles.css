@@ -2229,6 +2229,11 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
    promotes it into a plain (non-italic) user configuration copy (core/run/config.ts promoteSeed). */
 .rcm-item.seed { font-style: italic; color: var(--text-dim); }
 .rcm-form { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+/* RunConfigForm's fields sit in a fieldset only so one `disabled` turns them all off (a server's read-only
+   configuration): it draws nothing of its own, and its children stay the column's items. */
+.rcm-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
+/* Why the selected server configuration cannot be changed, over its form. */
+.rcm-locked { font-size: 12px; color: var(--text-dim); }
 /* Every "찾아보기…"/"Browse…" row in the form — a text input or a .path-select next to a button, inside
    a plain .row (display:flex). The buttons carry no class of their own, so the only rule reaching them
    is the global `button`, which sets neither flex-shrink nor white-space. The input's width:100% makes
