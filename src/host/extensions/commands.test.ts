@@ -1054,7 +1054,7 @@ describe('createHostExtensions, Codex accounts', () => {
 
   it('every minute it asks for a sync only for a waiting account none of whose sessions is alive, and the stop stops both timers', async () => {
     const h = await pluginRig({ codex: true })
-    const ticks = new Map<number, () => void>()
+    const ticks = new Map<number, () => unknown>()
     const stopped: number[] = []
     const stop = h.ext.keepCheckingClaudePlugins({
       every: (ms, fn) => {
@@ -1067,7 +1067,10 @@ describe('createHostExtensions, Codex accounts', () => {
     await waitLong(() => expect(h.syncCount()).toBe(1))
     const minute = ticks.get(60_000)!
     const tick = async (): Promise<void> => {
-      minute()
+      // A tick's work is settled with its promise, so none of it lands after the next step changes the accounts
+      const work = minute()
+      expect(work).toBeInstanceOf(Promise)
+      await work
       await quiet()
     }
 

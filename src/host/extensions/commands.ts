@@ -89,8 +89,8 @@ export interface HostExtensions {
    *  after the sweep, and every CODEX_WAITING_RETRY_MS when an account waiting for its sessions to end has none alive
    *  now. Returns the stop of every timer; none keeps the process alive. */
   keepCheckingClaudePlugins(o?: {
-    /** Test injection: how the check is repeated; returns the stop. */
-    every?: (ms: number, fn: () => void) => () => void
+    /** Test injection: how the check is repeated; returns the stop. A tick's promise settles when its work is done. */
+    every?: (ms: number, fn: () => void | Promise<void>) => () => void
   }): () => void
 }
 
@@ -444,7 +444,7 @@ export function createHostExtensions(d: {
       if (d.claudePluginRun === undefined) return () => {}
       const every =
         o.every ??
-        ((ms: number, fn: () => void) => {
+        ((ms: number, fn: () => void | Promise<void>) => {
           const t = setInterval(fn, ms)
           t.unref?.()
           return () => clearInterval(t)
@@ -468,8 +468,8 @@ export function createHostExtensions(d: {
       // minute once none of its sessions is alive; a tick with no account waiting reads one file and does nothing, and a
       // waiting account that is still busy would only be left waiting again.
       requestCodexSync()
-      const stopWaiting = every(CODEX_WAITING_RETRY_MS, () => {
-        void codexRows()
+      const stopWaiting = every(CODEX_WAITING_RETRY_MS, () =>
+        codexRows()
           .then(async (rows) => {
             const waiting = rows.filter((r) => r.waiting)
             if (waiting.length === 0) return
@@ -477,7 +477,7 @@ export function createHostExtensions(d: {
             if (waiting.some((r) => !live.has(r.accountId))) requestCodexSync()
           })
           .catch((e: unknown) => log(`codex plugins: the check for an account left waiting did not run (${message(e)})`))
-      })
+      )
       return () => {
         stopChecking()
         stopWaiting()
