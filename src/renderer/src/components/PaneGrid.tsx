@@ -881,7 +881,7 @@ export function PaneGrid({
         return (
           <div
             key={tabId}
-            className="terminal-slot"
+            className="terminal-slot plugin-slot"
             style={
               visible
                 ? {
@@ -906,6 +906,7 @@ export function PaneGrid({
                 title={info.title}
                 nonce={pluginNonces[tabId] ?? 0}
                 active={visible && pane.id === activePaneId}
+                remoteBand={info.remoteBand === true}
                 onFocus={() => onFocusPane(pane.id)}
               />
             )}

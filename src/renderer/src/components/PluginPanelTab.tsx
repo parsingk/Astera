@@ -35,12 +35,16 @@ export function PluginPanelTab({
   title,
   nonce,
   active = false,
+  remoteBand,
   onFocus
 }: {
   pluginId: string
   panelId: string
   /** The project the panel was opened in, `''` for none. */
   projectRoot: string
+  /** A remote project is in view and this panel, whose plugin reads the open project, was handed none (plugin "remote
+   *  unsupported" marks): the app says so above the page. */
+  remoteBand?: boolean
   /** Where it is drawn, the sidebar or a tab, and what a tab its panel opened is for. Read when main is asked, so a tab
    *  changing what it is for is not loaded again. */
   place: PanelPlace
@@ -140,36 +144,52 @@ export function PluginPanelTab({
     }
   }, [pluginId, panelId, projectRoot, attempt])
 
+  // The band is a sibling before the view, never a wrapper around it: the view keeps its place, so its page is not
+  // loaded again when the band comes or goes
   return (
-    <PluginPanelView
-      state={state}
-      title={title}
-      active={active}
-      nonce={nonce}
-      askedFrom={askedFrom}
-      onReopen={() => {
-        askedFrom.current = null
-        auto.current = false
-        setAttempt((n) => n + 1)
-      }}
-      onGone={() => setState({ phase: 'gone' })}
-      // Main ended the guest (the plugin installed again, turned off or removed): ask again, so the tab shows the new
-      // page or says why not (Phase 2 step 4b); a closed tab asks nothing
-      onEnded={() => {
-        if (!mounted.current) return
-        askedFrom.current = null
-        if (autoReopens.current < AUTO_REOPEN_MAX) {
-          autoReopens.current += 1
-          auto.current = true
+    <>
+      {remoteBand && <PluginRemoteBand />}
+      <PluginPanelView
+        state={state}
+        title={title}
+        active={active}
+        nonce={nonce}
+        askedFrom={askedFrom}
+        onReopen={() => {
+          askedFrom.current = null
+          auto.current = false
           setAttempt((n) => n + 1)
-        } else setState({ phase: 'gone' })
-      }}
-      onLoaded={() => {
-        autoReopens.current = 0
-        auto.current = false
-      }}
-      onFocus={onFocus}
-    />
+        }}
+        onGone={() => setState({ phase: 'gone' })}
+        // Main ended the guest (the plugin installed again, turned off or removed): ask again, so the tab shows the new
+        // page or says why not (Phase 2 step 4b); a closed tab asks nothing
+        onEnded={() => {
+          if (!mounted.current) return
+          askedFrom.current = null
+          if (autoReopens.current < AUTO_REOPEN_MAX) {
+            autoReopens.current += 1
+            auto.current = true
+            setAttempt((n) => n + 1)
+          } else setState({ phase: 'gone' })
+        }}
+        onLoaded={() => {
+          autoReopens.current = 0
+          auto.current = false
+        }}
+        onFocus={onFocus}
+      />
+    </>
+  )
+}
+
+/** The app's own line above a plugin's page while a remote project is in view: the plugin does not work there, and was
+ *  handed no project in place of this computer's (remote workspace spec RW-43). */
+export function PluginRemoteBand(): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <div className="plugin-remote-band" role="note">
+      {t('plugin.panel.remoteBand')}
+    </div>
   )
 }
 

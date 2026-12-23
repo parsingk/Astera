@@ -78,6 +78,8 @@ export interface PluginPanelTabInfo {
   file?: string
   /** What it was asked for again before its page loaded, which that page is then told; never saved. */
   asked?: string
+  /** It wears the remote band now (lib/pluginRemote.ts): found as it is drawn, never saved. */
+  remoteBand?: boolean
   /** The plugin's display name, or its id. */
   pluginName: string
   /** The project the panel was opened in, which its page may ask for; `''` for none. */

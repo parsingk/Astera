@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { PluginPanelView, focusIsFree } from './PluginPanelTab'
+import { PluginPanelView, PluginRemoteBand, focusIsFree } from './PluginPanelTab'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: string) => key, tm: (m: unknown) => String(m) })
@@ -180,5 +180,36 @@ describe('the focus a page takes once ready', () => {
   // Finding 2: focus the palette gives back as it closes is not the person moving into the panel
   it('switches the pane on the guest’s focus only when the app did not give it', () => {
     expect(src).toMatch(/const focus = \(\): void => \{\s*if \(!focusGivenByApp\(view\)\) latest\.current\.onFocus\(\)\s*\}/)
+  })
+})
+
+// Plugin "remote unsupported" marks (design 2026-12-23): the app's own band above a plugin's page, never part of the page
+describe('the remote band', () => {
+  const read = (rel: string): string => readFileSync(path.join(here, rel), 'utf8')
+
+  it('says the plugin does not work with remote projects, as a note', () => {
+    const html = renderToStaticMarkup(createElement(PluginRemoteBand))
+    expect(html).toBe('<div class="plugin-remote-band" role="note">plugin.panel.remoteBand</div>')
+  })
+
+  // The band is a sibling before the view, so the view keeps its place and its page is not loaded again when the band
+  // comes or goes (a no-project tab seen in a remote view, then in a local one)
+  it('sits before the view in one fragment, so the page stays loaded when it comes and goes', () => {
+    expect(src).toMatch(/<>\s*\{remoteBand && <PluginRemoteBand \/>\}\s*<PluginPanelView/)
+    expect(src).toMatch(/remoteBand\?: boolean/)
+  })
+
+  it('a plugin tab’s slot stacks the band over the page and is told whether to show it', () => {
+    const grid = read('PaneGrid.tsx')
+    expect(grid).toMatch(/className="terminal-slot plugin-slot"/)
+    expect(grid).toMatch(/remoteBand=\{info\.remoteBand === true\}/)
+    expect(read('WorkbenchTabs.tsx')).toMatch(/remoteBand\?: boolean/)
+  })
+
+  it('the slot is a column whose page takes what the band leaves', () => {
+    const css = read('../styles.css')
+    expect(css).toContain('.plugin-slot { flex-direction: column; }')
+    expect(css).toContain('.plugin-slot > .plugin-view, .plugin-slot > .plugin-panel-note { flex: 1; min-height: 0; height: auto; }')
+    expect(css).toMatch(/\.plugin-remote-band \{ flex: none;/)
   })
 })
