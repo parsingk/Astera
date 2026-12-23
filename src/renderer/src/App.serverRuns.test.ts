@@ -95,7 +95,9 @@ describe("App: a server project's configuration editor", () => {
     const apply = between('const serverManagerApply = ', '\n  }\n')
     expect(apply).toMatch(/const r = await serverRuns\.saveConfigs\(list\)/)
     expect(apply).toMatch(/return serverApplyResult\(r, list\)/)
-    expect(apply).toMatch(/'APP_ATTACHED' \? t\('serverRun\.config\.appAttached'\)/)
+    // Final review (server runs), Minor 3: every refusal the app can name is worded (REPAIR_NEEDED, TOO_LARGE, a read-only
+    // pairing), the bare code only for one it cannot
+    expect(apply).toMatch(/toast\.error\(serverRefusal\(r\.refused, t\) \?\? t\('run\.config\.saveFailed', \{ detail: r\.refused \}\)\)/)
     // The workbench's shortcuts stay away while it is open, as with this computer's editor
     expect(app).toMatch(/const runManagerVisible = managerFor !== null \|\| serverManagerShown/)
   })

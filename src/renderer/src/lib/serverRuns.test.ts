@@ -1,7 +1,7 @@
 // A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting request per server project in
 // view, its rows read as the local Run tab reads runs, and the launches this computer pressed followed once.
 import { describe, it, expect } from 'vitest'
-import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
+import { createServerRunsLoop, followLaunch, isLoopbackUrl, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
 import { WATCH_BACKOFF_MS } from './serverWatch'
 import type { RunConfig } from '../../../core/types'
 
@@ -145,6 +145,27 @@ describe('useServerRuns sends its language with a start', () => {
     const hook = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'useServerRuns.ts'), 'utf8')
     expect(hook).toMatch(/remoteCall\(runtimeId, 'consoles-start', \{ root: projectId, config: configId, lang \}\)/)
     expect(hook).toMatch(/const \{ t, lang \} = useI18n\(\)/)
+  })
+})
+
+// Final review (server runs), Minor 3: a refused ▶ or Apply showed the Host's code or its English sentence
+describe('serverRefusal', () => {
+  const t = (key: string, p?: object): string => (p ? `${key} ${JSON.stringify(p)}` : key)
+  it('words each refusal the app can name, and leaves the rest to the detail', () => {
+    expect(serverRefusal('RUNTIME_BUSY', t)).toBe('serverRun.busy {"max":16}')
+    expect(serverRefusal('RUNTIME_PERMISSION_DENIED', t)).toBe('serverRun.readOnly')
+    expect(serverRefusal('CONFIG_NOT_FOUND', t)).toBe('serverRun.configGone')
+    expect(serverRefusal('ROOT_NOT_FOUND', t)).toBe('serverRun.projectGone')
+    expect(serverRefusal('AMBIGUOUS_ROOT', t)).toBe('serverRun.projectGone')
+    expect(serverRefusal('CWD_REFUSED', t)).toBe('serverRun.cwdRefused')
+    expect(serverRefusal('REPAIR_NEEDED', t)).toBe('serverRun.config.repairNeeded')
+    expect(serverRefusal('TOO_LARGE', t)).toBe('serverRun.config.tooLarge')
+    expect(serverRefusal('APP_ATTACHED', t)).toBe('serverRun.config.appAttached')
+    expect(serverRefusal('KIND_UNSUPPORTED', t)).toBe('serverRun.config.dockerReadOnly')
+    expect(serverRefusal('OFFLINE', t)).toBe('serverRun.offline')
+    expect(serverRefusal('CONFIG_INCOMPLETE', t)).toBeNull()
+    expect(serverRefusal('START_FAILED', t)).toBeNull()
+    expect(serverRefusal(undefined, t)).toBeNull()
   })
 })
 

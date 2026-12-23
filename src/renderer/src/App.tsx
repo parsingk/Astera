@@ -176,7 +176,7 @@ import { cycleViewMode, isMdViewMode, type MdViewMode } from '../../core/files/m
 import type { UndoEntry } from '../../core/files/undo'
 import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
-import { isLoopbackUrl, serverApplyResult, serverRunPick, serverRunShown } from './lib/serverRuns'
+import { isLoopbackUrl, serverApplyResult, serverRefusal, serverRunPick, serverRunShown } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
 import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
@@ -4400,13 +4400,7 @@ export default function App(): React.JSX.Element {
   const serverManagerApply = async (list: RunConfig[]): Promise<SaveConfigsResult & { changed?: true }> => {
     const r = await serverRuns.saveConfigs(list)
     if (typeof r === 'object' && 'refused' in r) {
-      toast.error(
-        r.refused === 'OFFLINE'
-          ? t('serverRun.offline')
-          : r.refused === 'APP_ATTACHED' ? t('serverRun.config.appAttached')
-          : r.refused === 'KIND_UNSUPPORTED' ? t('serverRun.config.dockerReadOnly')
-          : t('run.config.saveFailed', { detail: r.refused })
-      )
+      toast.error(serverRefusal(r.refused, t) ?? t('run.config.saveFailed', { detail: r.refused }))
       if (r.refused !== 'OFFLINE') void serverRuns.reloadConfigs()
     }
     return serverApplyResult(r, list)

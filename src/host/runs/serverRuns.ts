@@ -26,10 +26,10 @@ import { isPathWithin } from '../../core/files/tree'
 import { hostPtyFactory } from '../spawner'
 import type { PtyRegistry } from '../registry'
 import { t as tIn, type Lang, type MessageKey } from '../../core/i18n'
+import { SERVER_RUNS_LIVE_MAX } from '../../core/remote/serverRuns'
 import { serverPathGuard } from './configs'
 
-/** The most runs live at once on one server, across its projects: a press past it is refused, not queued. */
-export const SERVER_RUNS_LIVE_MAX = 16
+export { SERVER_RUNS_LIVE_MAX }
 /** The longest a watch waits for a change before it answers the same. */
 export const SERVER_RUNS_WAIT_MAX = 25_000
 /** The launches a project keeps for its watchers: the latest, enough for every computer pressing ▶ around the same time. */

@@ -5,6 +5,9 @@ import type { RunConfigType } from '../run/types'
 
 export const SERVER_RUN_CAPABILITY = 'remote.run'
 
+/** The most runs live at once on one server, across its projects: a press past it is refused, not queued. */
+export const SERVER_RUNS_LIVE_MAX = 16
+
 /** The kinds a paired computer neither makes nor changes (the person chose the command-line kinds, 2026-12-23): the Host
  *  refuses them new or changed, and the app's editor offers none and shows a stored one read-only. */
 export const SERVER_DOCKER_KINDS = ['compose', 'dockerfile'] as const satisfies readonly RunConfigType[]

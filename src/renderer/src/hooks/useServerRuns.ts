@@ -7,7 +7,7 @@ import type { RunContext } from '../../../core/run/build'
 import { useI18n } from '../i18n/I18nProvider'
 import { remoteCall } from '../lib/remoteSessions'
 import { serverLinkOf, useServerLink } from '../lib/serverLinks'
-import { createServerRunsLoop, followLaunch, runStatusOf, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
+import { createServerRunsLoop, followLaunch, runStatusOf, serverRefusal, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
 import { toast } from '../lib/toast'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
@@ -129,13 +129,9 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
         loop.current?.now()
         return
       }
-      const code = codeOf(r?.body)
       toast.error(
-        code === 'RUNTIME_BUSY'
-          ? t('serverRun.busy', { max: 16 })
-          : r === null
-            ? t('serverRun.offline')
-            : t('serverRun.launchFailed', { name, reason: errorOf(r.body) || String(r.status) })
+        serverRefusal(r === null ? 'OFFLINE' : codeOf(r.body), t) ??
+          t('serverRun.launchFailed', { name, reason: errorOf(r?.body) || String(r?.status) })
       )
     },
     [runtimeId, projectId, configs, t, lang]

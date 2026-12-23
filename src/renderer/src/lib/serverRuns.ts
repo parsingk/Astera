@@ -5,6 +5,8 @@
 import type { RunConfig, RunStatus, SaveConfigsResult } from '../../../core/types'
 import { pickRunSelection, pickRunToShow } from '../../../core/run/selection'
 import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
+import { SERVER_RUNS_LIVE_MAX } from '../../../core/remote/serverRuns'
+import type { MessageKey, MessageParams } from '../../../core/i18n'
 
 /** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
 export interface ServerRunRow {
@@ -172,4 +174,34 @@ export function serverRunShown(runs: ReadonlyArray<{ runId: string; status: stri
   if (selected !== null && runs.some((r) => r.runId === selected)) return selected
   if (lastShown !== null && runs.some((r) => r.runId === lastShown)) return lastShown
   return pickRunToShow(runs)
+}
+
+/** What a refusal of the server's (a code it answered, or OFFLINE) says in this app's words, or null when its own detail
+ *  is the reason (an incomplete configuration, said by the Host in this computer's language; a start that failed). */
+export function serverRefusal(code: string | undefined, t: (key: MessageKey, params?: MessageParams) => string): string | null {
+  switch (code) {
+    case 'OFFLINE':
+      return t('serverRun.offline')
+    case 'RUNTIME_BUSY':
+      return t('serverRun.busy', { max: SERVER_RUNS_LIVE_MAX })
+    case 'RUNTIME_PERMISSION_DENIED':
+      return t('serverRun.readOnly')
+    case 'CONFIG_NOT_FOUND':
+      return t('serverRun.configGone')
+    case 'ROOT_NOT_FOUND':
+    case 'AMBIGUOUS_ROOT':
+      return t('serverRun.projectGone')
+    case 'CWD_REFUSED':
+      return t('serverRun.cwdRefused')
+    case 'REPAIR_NEEDED':
+      return t('serverRun.config.repairNeeded')
+    case 'TOO_LARGE':
+      return t('serverRun.config.tooLarge')
+    case 'APP_ATTACHED':
+      return t('serverRun.config.appAttached')
+    case 'KIND_UNSUPPORTED':
+      return t('serverRun.config.dockerReadOnly')
+    default:
+      return null
+  }
 }
