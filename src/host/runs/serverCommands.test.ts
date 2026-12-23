@@ -138,6 +138,14 @@ describe('serverRunCommand', () => {
     expect(await h.run('consoles-start', { root: 'p1' })).toMatchObject({ status: 400 })
   })
 
+  it("passes the pressing computer's language to the start, and only one this Astera knows", async () => {
+    const h = await rig()
+    await h.run('consoles-start', { root: 'p1', config: 'user:a', lang: 'ko' })
+    expect(h.runs.start).toHaveBeenLastCalledWith({ root: h.root, projectId: 'p1', configId: 'user:a', by: 'c1', lang: 'ko' })
+    await h.run('consoles-start', { root: 'p1', config: 'user:a', lang: 'xx' })
+    expect(h.runs.start).toHaveBeenLastCalledWith({ root: h.root, projectId: 'p1', configId: 'user:a', by: 'c1' })
+  })
+
   it('answers a console link only inside the project', async () => {
     const h = await rig()
     expect(await h.run('consoles-link', { id: 'run-1', target: 'package.json' })).toEqual({ status: 200, body: { rel: 'package.json' } })

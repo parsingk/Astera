@@ -10,6 +10,7 @@ import { isSamePath } from '../../core/files/tree'
 import { SESSION_INPUT_MAX } from '../../core/remote/sessions'
 import { CONSOLES_WATCH_MAX, SERVER_RUN_CONTROLS, SERVER_RUN_READS } from '../../core/remote/serverRuns'
 import { RepairNeeded } from '../../core/settings/repairNeeded'
+import { isLang } from '../../core/i18n'
 import { withLoginPath, type LoginPathCache } from '../../core/sessions/loginPath'
 import { listJdks } from '../../core/run/scan/jdkScanner'
 import { listPythonInterpreters } from '../../core/run/scan/pythonScanner'
@@ -129,7 +130,8 @@ export async function serverRunCommand(a: {
         const project = projectOf(args.root)
         if ('status' in project) return project
         if (typeof args.config !== 'string' || args.config === '') return coded(400, 'INVALID_CONFIG', 'consoles-start needs a configuration: its id')
-        return { status: 200, body: await a.runs.start({ root: project.path, projectId: project.id, configId: args.config, by }) }
+        const lang = isLang(args.lang) ? { lang: args.lang } : {}
+        return { status: 200, body: await a.runs.start({ root: project.path, projectId: project.id, configId: args.config, by, ...lang }) }
       }
     }
     const runId = runOf(args.id)

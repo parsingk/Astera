@@ -25,6 +25,7 @@ import { readablePath } from '../../core/files/remoteFiles'
 import { isPathWithin } from '../../core/files/tree'
 import { hostPtyFactory } from '../spawner'
 import type { PtyRegistry } from '../registry'
+import { t as tIn, type Lang, type MessageKey } from '../../core/i18n'
 import { serverPathGuard } from './configs'
 
 /** The most runs live at once on one server, across its projects: a press past it is refused, not queued. */
@@ -68,7 +69,8 @@ export interface ServerRunsAnswer {
 }
 
 export interface ServerRuns {
-  start(a: { root: string; projectId: string; configId: string; by: string }): Promise<{ launchId: string; firstRunId: string }>
+  /** `lang` is the pressing computer's: a refusal and a launch's failure are read there, beside its own words. */
+  start(a: { root: string; projectId: string; configId: string; by: string; lang?: Lang }): Promise<{ launchId: string; firstRunId: string }>
   stop(runId: string): boolean
   dismiss(runId: string): boolean
   /** Types into the run as the computer that sent it, as a server shell types. */
@@ -92,7 +94,7 @@ export class ServerRunRefused extends Error {
   }
 }
 
-export function createServerRuns(d: {
+interface ServerRunsDeps {
   registry: PtyRegistry
   platform: NodeJS.Platform
   killRunner?: KillRunner
@@ -100,8 +102,11 @@ export function createServerRuns(d: {
   configsFile: string
   loginPath: Pick<LoginPathCache, 'fresh' | 'current'>
   log(m: string): void
+  /** The Host's own language, for a start that names none. */
   t: (key: string, params?: Record<string, string | number>) => string
-}): ServerRuns {
+}
+
+export function createServerRuns(d: ServerRunsDeps): ServerRuns {
   const runs = new RunManager(
     // No `pty-opened`: no local app is told of a server run
     hostPtyFactory({ registry: d.registry, onOpened: () => {} }),
@@ -128,8 +133,8 @@ export function createServerRuns(d: {
   }
   runs.onStatus = (s) => bump(s.projectPath)
 
-  const busy = (): ServerRunRefused =>
-    new ServerRunRefused('RUNTIME_BUSY', d.t('serverRun.busy', { max: SERVER_RUNS_LIVE_MAX }))
+  const busy = (say: ServerRunsDeps['t']): ServerRunRefused =>
+    new ServerRunRefused('RUNTIME_BUSY', say('serverRun.busy', { max: SERVER_RUNS_LIVE_MAX }))
 
   const ptyIdOf = (runId: string): string | null => {
     let found: string | null = null
@@ -173,7 +178,9 @@ export function createServerRuns(d: {
   })
 
   const start: ServerRuns['start'] = async (a) => {
-    if (runs.listActive().length >= SERVER_RUNS_LIVE_MAX) throw busy()
+    const lang = a.lang
+    const say: ServerRunsDeps['t'] = lang === undefined ? d.t : (key, params) => tIn(lang, key as MessageKey, params)
+    if (runs.listActive().length >= SERVER_RUNS_LIVE_MAX) throw busy(say)
     await d.loginPath.fresh()
     const stored = await readStoredRunConfigs(d.configsFile, a.root)
     // A refusal of the guard is a working folder that leads out of the project now (a link made since it was saved)
@@ -187,7 +194,7 @@ export function createServerRuns(d: {
     }
     let prepared: Awaited<ReturnType<typeof prepareLaunch>>
     try {
-      prepared = await prepareLaunch({ projectPath: a.root, rootId: a.configId, stored, assertAllowedPath: guarded, t: d.t })
+      prepared = await prepareLaunch({ projectPath: a.root, rootId: a.configId, stored, assertAllowedPath: guarded, t: say })
     } catch (e) {
       if (e instanceof ServerRunRefused) throw e
       const message = e instanceof Error ? e.message : String(e)
@@ -224,7 +231,7 @@ export function createServerRuns(d: {
           note: { projectId: a.projectId, by: a.by, launchId: launch.launchId }
         }
         const decision = decideStart(runs.listByProject(a.root), step.config)
-        if (decision.action === 'start' && runs.listActive().length >= SERVER_RUNS_LIVE_MAX) throw busy()
+        if (decision.action === 'start' && runs.listActive().length >= SERVER_RUNS_LIVE_MAX) throw busy(say)
         let started: RunStatus
         try {
           started = decision.action === 'restart' ? await runs.restart(decision.runId, opts) : runs.start(opts)
@@ -242,7 +249,7 @@ export function createServerRuns(d: {
         if (code !== 0 && stepId !== undefined && upstream.has(stepId))
           fail(
             nameOf(plan.focusId),
-            code === null ? d.t('serverRun.stepStopped', { name: nameOf(stepId) }) : d.t('serverRun.stepExited', { name: nameOf(stepId), code })
+            code === null ? say('serverRun.stepStopped', { name: nameOf(stepId) }) : say('serverRun.stepExited', { name: nameOf(stepId), code })
           )
         return code
       },

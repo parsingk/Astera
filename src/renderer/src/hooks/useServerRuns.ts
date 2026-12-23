@@ -48,7 +48,7 @@ const errorOf = (body: unknown): string =>
   body !== null && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string' ? (body as { error: string }).error : ''
 
 export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }): ServerRunsView {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [configs, setConfigs] = useState<ServerConfigsAnswer | null>(null)
   const [answer, setAnswer] = useState<ServerRunsAnswer | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -120,7 +120,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
   const start = useCallback(
     async (configId: string): Promise<void> => {
       if (runtimeId === null || projectId === null) return
-      const r = await remoteCall(runtimeId, 'consoles-start', { root: projectId, config: configId }).catch(() => null)
+      const r = await remoteCall(runtimeId, 'consoles-start', { root: projectId, config: configId, lang }).catch(() => null)
       const name = configs?.configs.find((c) => c.id === configId)?.name ?? configId
       if (r?.status === 200) {
         const { launchId, firstRunId } = r.body as { launchId: string; firstRunId: string }
@@ -138,7 +138,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
             : t('serverRun.launchFailed', { name, reason: errorOf(r.body) || String(r.status) })
       )
     },
-    [runtimeId, projectId, configs, t]
+    [runtimeId, projectId, configs, t, lang]
   )
 
   const stop = useCallback(

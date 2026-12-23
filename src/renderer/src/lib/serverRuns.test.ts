@@ -137,6 +137,17 @@ describe('serverRunPick', () => {
 
 // Real check (server runs): stopping the run on screen, never picked on this start, moved the console to another run;
 // the local Run tab keeps a run on screen while it is listed
+describe('useServerRuns sends its language with a start', () => {
+  it('names the language the toast is read in', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const path = await import('node:path')
+    const hook = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'useServerRuns.ts'), 'utf8')
+    expect(hook).toMatch(/remoteCall\(runtimeId, 'consoles-start', \{ root: projectId, config: configId, lang \}\)/)
+    expect(hook).toMatch(/const \{ t, lang \} = useI18n\(\)/)
+  })
+})
+
 describe('serverRunShown', () => {
   const runs = (...xs: Array<[string, string]>): Array<{ runId: string; status: string }> => xs.map(([runId, status]) => ({ runId, status }))
   it('shows the run picked or started once it is listed', () => {

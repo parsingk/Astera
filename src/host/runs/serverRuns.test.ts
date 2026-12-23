@@ -112,6 +112,21 @@ describe('createServerRuns', () => {
     expect((await answer()).runs.map((r) => r.configName)).toEqual(['build'])
   })
 
+  // Real check (server runs): the reason came in the server's language beside the pressing computer's own words
+  it("words a launch's failure and its refusals in the pressing computer's language", async () => {
+    await store([build, main, many])
+    const { firstRunId, launchId } = await runs.start({ root, projectId: 'p1', configId: 'user:main', by: 'c1', lang: 'ko' })
+    ptyOf(firstRunId).exit(1)
+    await vi.waitFor(async () =>
+      expect((await answer()).launches).toEqual([{ launchId, failed: { configName: 'main', reason: t('ko', 'serverRun.stepExited', { name: 'build', code: 1 }) } }])
+    )
+    for (let i = 0; i < SERVER_RUNS_LIVE_MAX; i++) await press('user:many')
+    await expect(runs.start({ root, projectId: 'p1', configId: 'user:many', by: 'c1', lang: 'ko' })).rejects.toMatchObject({
+      code: 'RUNTIME_BUSY',
+      message: t('ko', 'serverRun.busy', { max: SERVER_RUNS_LIVE_MAX })
+    })
+  })
+
   it('moves the launch focus to the pressed configuration once it starts', async () => {
     await store([build, main])
     const { firstRunId, launchId } = await press('user:main')
