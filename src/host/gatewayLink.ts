@@ -259,11 +259,15 @@ export function attachGatewayLink(o: {
         // Sessions only (security audit SEC-7, §4.8): the person's own shell tabs, Run consoles and checks are not a
         // controller's to read, and are answered as a pty that does not exist. And a server shell (server terminal design
         // 1.1), to the computer that opened it alone, while it is a person there with full control: to any other, the
-        // same computer at read-only or as an agent included, it does not exist either.
+        // same computer at read-only or as an agent included, it does not exist either. And a server run (server runs
+        // design §5.5): the runs this server started for its paired computers are theirs to watch, any person paired with
+        // it at any permission, the way the Run tab is shared; an agent's controller still gets none, and the app's own
+        // runs and checks (`run`) stay out of reach.
         const meta = o.ptys.metaOf(f.pty)
         const shellOfCaller =
           meta?.kind === 'shell' && shellOwnerOf(meta) === principal.clientId && principal.kind === 'person' && principal.permission === 'full-control'
-        if (meta?.kind !== 'session' && !shellOfCaller) return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
+        const serverRunForPerson = meta?.kind === 'server-run' && principal.kind === 'person'
+        if (meta?.kind !== 'session' && !shellOfCaller && !serverRunForPerson) return refuse('RUNTIME_NOT_FOUND', `no pty ${f.pty} on this Runtime (or its output is no longer kept)`)
         const key = keyOf(f.conn, f.sub)
         // The same id again replaces the old subscription (a resubscribe after a gap).
         if (subs.has(key)) dropSub(key)

@@ -485,6 +485,37 @@ describe('attachGatewayLink pty subscriptions (Phase 8)', () => {
     })
   })
 
+  // Server runs design §5.5: a run the server started for its paired computers is theirs to watch, a read-only person's
+  // too; an agent's controller gets no pty, nor does anyone get the app's own runs (a check, a run of the server's app)
+  describe('a server run', () => {
+    const runRig = async (o: { permission?: 'read-only' | 'full-control'; surface?: 'desktop' | 'mcp'; kind?: 'server-run' | 'run' } = {}) => {
+      const p = ptyRig()
+      const s = await setup({ ptys: p.registry })
+      const c = await s.pairClient(o.permission ?? 'full-control')
+      p.registry.open({ id: 'run-pty', file: 'sh', args: ['-c', 'npm test'], opts: { cwd: '/srv/repo', cols: 80, rows: 24, env: {} }, meta: { kind: o.kind ?? 'server-run', id: 'run_1', restore: { projectId: 'p1', by: 'someone-else' } } })
+      s.send({ t: 'auth', conn: 'c1', tokenHash: sha256Base64url(c.token), client: { surface: o.surface ?? 'desktop' } })
+      await s.settle()
+      s.frames.length = 0
+      s.send({ t: 'subscribe', conn: 'c1', sub: 's1', pty: 'run-pty' })
+      return s
+    }
+    it('a person paired read-only may subscribe to a server-run pty', async () => {
+      const s = await runRig({ permission: 'read-only' })
+      await eventually(() => expect(of(s.frames, 'subscribed')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')).toEqual([])
+    })
+    it('an agent controller may not subscribe to a server-run pty', async () => {
+      const s = await runRig({ surface: 'mcp' })
+      await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+    })
+    it('a run pty (a check or a server app run) stays refused', async () => {
+      const s = await runRig({ kind: 'run' })
+      await eventually(() => expect(of(s.frames, 'sub-error')).toHaveLength(1))
+      expect(of(s.frames, 'sub-error')[0]).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+    })
+  })
+
   it('the 65th subscription on one connection is RUNTIME_BUSY', async () => {
     const s = await ready()
     for (let i = 0; i < SUBS_PER_CONN + 1; i++) s.send({ t: 'subscribe', conn: 'c1', sub: `s${i}`, pty: 'p1' })

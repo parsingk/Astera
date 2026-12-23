@@ -611,6 +611,27 @@ describe('attachPtyHost: a server shell reaches no local app', () => {
     expect(h.heard.some((m) => m.t === 'pty-data' && m.id === 'p-s')).toBe(true)
   })
 
+  // Server runs design §5.2: a run a paired computer started on the server is the same: its output and its keys are the
+  // paired computers' (gatewayLink.ts), not the server's own app's
+  it('a server-run pty is neither told to, listed for, nor reached by a local app', () => {
+    const h = rig()
+    const runNote = { kind: 'server-run' as const, id: 'run_1', restore: { projectId: 'p1', by: 'c1' } }
+    const pty = h.open('p-run', runNote as unknown as typeof shellNote)
+    pty.emit('compiling\r\n')
+    h.registry.resizeFor('p-run', 'controller:c1', 100, 30)
+    for (const socket of [1, 2]) {
+      const [reply] = h.ask({ t: 'pty-list' }, socket)
+      expect((reply as Extract<HostMessage, { t: 'pty-listed' }>).entries.map((e) => e.id)).toEqual([])
+    }
+    const toRun = ([{ t: 'pty-write', id: 'p-run', data: 'y\r' }, { t: 'pty-attach', id: 'p-run' }, { t: 'pty-kill', id: 'p-run' }] as ClientMessage[]).map((m) => h.ask(m))
+    const toNone = ([{ t: 'pty-write', id: 'p-none', data: 'y\r' }, { t: 'pty-attach', id: 'p-none' }, { t: 'pty-kill', id: 'p-none' }] as ClientMessage[]).map((m) => h.ask(m))
+    expect(toRun).toEqual(toNone)
+    expect(pty.sent).toEqual([])
+    pty.exit(0)
+    expect(h.heard.filter((m) => 'id' in m && m.id === 'p-run')).toEqual([])
+    expect(h.heard.filter((m) => m.t === 'pty-opened')).toEqual([])
+  })
+
   it("an app's pty-write, pty-resize, pty-kill and pty-attach to a shell are answered as to an unknown id", () => {
     const h = rig()
     const pty = h.open('p-sh', shellNote)

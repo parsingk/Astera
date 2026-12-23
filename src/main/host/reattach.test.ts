@@ -71,6 +71,16 @@ describe('reattachSessions', () => {
     expect(h.adopted).toEqual([])
   })
 
+  // Server runs design §5.2: a run the server started for a paired computer is hidden the same way, and left alone the same
+  // way were it ever listed
+  it('leaves a server run alone: neither adopted, attached, killed nor refused', async () => {
+    const h = deps({ list: async () => [entry({ id: 'p-run', meta: { kind: 'server-run', id: 'run_1', restore: { projectId: 'p1', by: 'c1' } } })] })
+    expect(await reattachSessions(h.d as never)).toEqual({ adopted: 0, refused: 0, sessions: [], chats: [] })
+    expect(h.killed).toEqual([])
+    expect(h.attached).toEqual([])
+    expect(h.adopted).toEqual([])
+  })
+
   it('hands each entry to the manager its kind names, and asks the Host to replay', async () => {
     const h = deps()
     const res = await reattachSessions(h.d as never)

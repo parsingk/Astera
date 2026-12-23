@@ -52,6 +52,9 @@ export type PtyHandler = ((m: ClientMessage, send: (h: HostMessage) => void, fro
   pausedHeld(): number
 }
 
+/** The kinds no local app is told of: a paired computer's shell, and the runs the server started for its paired computers. */
+const hiddenKind = (kind: string | undefined): boolean => kind === 'shell' || kind === 'server-run'
+
 export function attachPtyHost(a: {
   registry: PtyRegistry
   /** Test seam; defaults to the process's. A reattach redraws on POSIX only (issue #8). */
@@ -62,20 +65,21 @@ export function attachPtyHost(a: {
    *  is listed only to an app that yields HOST_YIELD_AGENT_TERMINALS. Absent, no socket is shown one. */
   yieldsOf?(socket: number): ReadonlySet<string> | null
 }): PtyHandler {
-  /** **A server shell is its opener's alone** (server terminal design 1.1): a paired computer reads it over the link, and
-   *  no local app hears, lists or reaches it. The app's sweep kills a live pty whose kind it cannot adopt, so an app
-   *  running on this machine would end the person's shell on the server. */
-  const isShell = (id: string): boolean => a.registry.metaOf(id)?.kind === 'shell'
+  /** **A server shell is its opener's alone** (server terminal design 1.1), and **a server run its paired computers'**
+   *  (server runs design §5.2): a paired computer reads it over the link, and no local app hears, lists or reaches it.
+   *  The app's sweep kills a live pty whose kind it cannot adopt, so an app running on this machine would end the
+   *  person's shell, or the run they started, on the server. */
+  const isHidden = (id: string): boolean => hiddenKind(a.registry.metaOf(id)?.kind)
   // Each chunk as today to a client without `pty-seq`; each ring event with its seq to one with it (a chunk over the
   // ring's piece size is several events there).
   a.registry.onData((id, data) => {
-    if (!isShell(id)) a.broadcast({ t: 'pty-data', id, data }, (_y, f) => !f.has(HOST_FEATURE_PTY_SEQ))
+    if (!isHidden(id)) a.broadcast({ t: 'pty-data', id, data }, (_y, f) => !f.has(HOST_FEATURE_PTY_SEQ))
   })
   a.registry.onEvent((id, e) => {
-    if (e.kind === 'data' && !isShell(id)) a.broadcast({ t: 'pty-data', id, data: e.data, seq: e.seq }, (_y, f) => f.has(HOST_FEATURE_PTY_SEQ))
+    if (e.kind === 'data' && !isHidden(id)) a.broadcast({ t: 'pty-data', id, data: e.data, seq: e.seq }, (_y, f) => f.has(HOST_FEATURE_PTY_SEQ))
   })
   a.registry.onExit((id, exitCode) => {
-    if (!isShell(id)) a.broadcast({ t: 'pty-exit', id, exitCode })
+    if (!isHidden(id)) a.broadcast({ t: 'pty-exit', id, exitCode })
   })
   /** A pty's size as the apps hear it, with its session, so the tab can show it whole when it does not own it. */
   const sizeMessage = (id: string, size: { cols: number; rows: number }): HostMessage => {
@@ -83,7 +87,7 @@ export function attachPtyHost(a: {
     return { t: 'pty-size', id, ...(session !== undefined ? { session } : {}), cols: size.cols, rows: size.rows, owned: a.registry.localOwns(id) }
   }
   a.registry.onSize((id, size) => {
-    if (!isShell(id)) a.broadcast(sizeMessage(id, size))
+    if (!isHidden(id)) a.broadcast(sizeMessage(id, size))
   })
   // **An agent terminal is for an app that can hold one** (S5b Task 8). Its pty is opened on this registry by the agent
   // terminals' manager, not through a spawner, so it is announced here, at its opening (a start, or a resume on the same
@@ -110,7 +114,7 @@ export function attachPtyHost(a: {
     }
     // A message on a shell's id is answered as one on an id this Host does not have: nothing typed, sized, read, noted,
     // paused or ended, and nothing said. A spawn reusing its id is refused by the registry as any reused id is.
-    if (PTY_MESSAGES.has(m.t) && m.t !== 'pty-spawn' && 'id' in m && typeof m.id === 'string' && isShell(m.id)) return true
+    if (PTY_MESSAGES.has(m.t) && m.t !== 'pty-spawn' && 'id' in m && typeof m.id === 'string' && isHidden(m.id)) return true
     switch (m.t) {
       case 'pty-spawn': {
         // Any program, with any arguments, environment and folder, outside every sandbox: the app's own connection asks
@@ -171,8 +175,8 @@ export function attachPtyHost(a: {
         // kill each one it found alive.
         const entries = a.registry.list()
         const yields = from ? a.yieldsOf?.(from.socket) : null
-        // A shell is listed to no app at all (above).
-        const shown = entries.filter((e) => e.meta?.kind !== 'shell')
+        // A shell or a server run is listed to no app at all (above).
+        const shown = entries.filter((e) => !hiddenKind(e.meta?.kind))
         send({ t: 'pty-listed', entries: yields && holdsAgents(yields) ? shown : shown.filter((e) => e.meta?.kind !== 'agent') })
         return true
       }

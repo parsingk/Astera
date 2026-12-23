@@ -114,9 +114,10 @@ export async function reattachSessions(deps: ReattachDeps): Promise<ReattachResu
       refused += 1
       continue
     }
-    // A paired computer's shell on this machine (server terminal design 1.1): a Host lists none to an app, and one that
-    // ever did would list a person's live shell held for another computer, which is not this app's to adopt or to end.
-    if (e.meta.kind === 'shell') continue
+    // A paired computer's shell on this machine (server terminal design 1.1), or a run the server started for one (server
+    // runs design §5.2): a Host lists none to an app, and one that ever did would list a person's live shell or run held
+    // for another computer, which is not this app's to adopt or to end.
+    if (e.meta.kind === 'shell' || e.meta.kind === 'server-run') continue
     // Already ours and running — nothing to take back, and nothing wrong with it either, so it is
     // neither adopted nor refused. It is still reported as a live session below: the boot cleanup reads
     // that list to tell a live orchestration worker from one it should write off, and a worker the app

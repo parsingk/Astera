@@ -172,6 +172,25 @@ describe('RunManager', () => {
     expect(spawned[0].opts.meta?.restore).not.toHaveProperty('validation')
   })
 
+  // Server runs design §5.2: the server's own runs for its paired computers are a pty kind of their own, carrying who
+  // pressed ▶ and in which project, so nothing that takes the app's 'run' ptys takes them
+  describe('a manager for server runs', () => {
+    it('notes its ptys server-run with the extra note', () => {
+      const metas: unknown[] = []
+      const m = new RunManager((_f, _a, o) => (metas.push(o.meta), new FakePty()), 'linux', () => {}, () => ({}), 'server-run')
+      m.start(startOpts({ note: { projectId: 'p1', by: 'c1', launchId: 'L1' } }))
+      expect(metas[0]).toMatchObject({ kind: 'server-run', restore: { projectId: 'p1', by: 'c1', launchId: 'L1', configId: cfg.id } })
+    })
+
+    it('the app manager still notes run, and adopts no server-run pty', () => {
+      const s = setup()
+      s.mgr.start(startOpts())
+      expect(s.spawned[0].opts.meta).toMatchObject({ kind: 'run' })
+      const restore = { projectPath: 'D:/p', projectName: 'p', configId: 'cfg', configName: 'dev', command: 'x', cwd: 'D:/p', seq: 0, startedAt: 1 }
+      expect(s.mgr.adopt({ kind: 'server-run', id: 'r1', pty: new FakePty(), restore })).toBeNull()
+    })
+  })
+
   describe('adopt', () => {
     const restore = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       projectPath: 'D:/p',

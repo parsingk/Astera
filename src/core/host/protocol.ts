@@ -376,8 +376,11 @@ export interface PtyMeta {
    *  its `agt_` session id and `restore` is `{ agentId, cwd, title }`.
    *  `shell`: a shell a paired computer opened on this machine (server terminal design 1.1, host/serverShells.ts): `id` is
    *  its `sh_` id and `restore` is `{ owner, projectId, title }`, `owner` the pairing's clientId. No local app is told of
-   *  one or reaches it (host/ptyHost.ts). */
-  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent' | 'shell'
+   *  one or reaches it (host/ptyHost.ts).
+   *  `server-run`: a run a paired computer started on this machine (server runs design §5.2, host/runs/serverRuns.ts):
+   *  `id` is its run id and `restore` is a run's note plus `{ projectId, by, launchId? }`, `by` the starting pairing's
+   *  clientId. Hidden from a local app as a shell is; every paired person may watch it (host/gatewayLink.ts). */
+  kind: 'session' | 'run' | 'terminal' | 'chat' | 'agent' | 'shell' | 'server-run'
   /** The app's own id for this thing, not the Host's id for the pty. */
   id: string
   restore: Record<string, unknown>
