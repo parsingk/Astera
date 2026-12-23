@@ -180,7 +180,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
   const start: ServerRuns['start'] = async (a) => {
     const lang = a.lang
     const say: ServerRunsDeps['t'] = lang === undefined ? d.t : (key, params) => tIn(lang, key as MessageKey, params)
-    if (runs.listActive().length >= SERVER_RUNS_LIVE_MAX) throw busy(say)
+    // No cap here: ▶ on a running configuration restarts it and adds no run. The cap is the first step's, as it starts
     await d.loginPath.fresh()
     const stored = await readStoredRunConfigs(d.configsFile, a.root)
     // A refusal of the guard is a working folder that leads out of the project now (a link made since it was saved)
@@ -219,6 +219,11 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       bump(a.root)
     }
 
+    // A first step refused (the cap, a start that failed) leaves no launch behind: nothing pressed it into being
+    const forget = (e: unknown): never => {
+      launches.set(a.root, (launches.get(a.root) ?? []).filter((l) => l !== launch))
+      throw e
+    }
     const first = await executeLaunch(plan, {
       startOne: async (stepId) => {
         const step = steps.get(stepId)
@@ -258,7 +263,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
         bump(a.root)
       },
       onFailed: (stepId, detail) => fail(nameOf(stepId), detail)
-    })
+    }).catch(forget)
     return { launchId: launch.launchId, firstRunId: first.runId }
   }
 

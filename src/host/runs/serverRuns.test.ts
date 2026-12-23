@@ -145,8 +145,26 @@ describe('createServerRuns', () => {
   it('refuses a seventeenth live run', async () => {
     await store([many])
     for (let i = 0; i < SERVER_RUNS_LIVE_MAX; i++) await press('user:many')
+    const before = (await answer()).launches
     await expect(press('user:many')).rejects.toMatchObject({ code: 'RUNTIME_BUSY', message: '16 runs are already going on the server' })
     expect(spawned).toHaveLength(SERVER_RUNS_LIVE_MAX)
+    expect((await answer()).launches).toEqual(before)
+  })
+
+  // Final review (server runs), Minor 1: the cap was checked before the plan too, so ▶ on a running configuration, which
+  // only restarts it, was refused with 16 runs going
+  it('restarts a running configuration with sixteen runs going, since a restart adds none', async () => {
+    await store([dev, many])
+    const first = await press('user:dev')
+    for (let i = 0; i < SERVER_RUNS_LIVE_MAX - 1; i++) await press('user:many')
+    expect(live(await answer())).toHaveLength(SERVER_RUNS_LIVE_MAX)
+    const again = await press('user:dev')
+    expect(again.firstRunId).not.toBe(first.firstRunId)
+    await vi.waitFor(async () => {
+      const now = live(await answer())
+      expect(now).toHaveLength(SERVER_RUNS_LIVE_MAX)
+      expect(now.filter((r) => r.configId === 'user:dev').map((r) => r.runId)).toEqual([again.firstRunId])
+    })
   })
 
   it('refuses a configuration it does not have, and one left incomplete', async () => {
