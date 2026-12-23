@@ -7581,6 +7581,9 @@ export default function App(): React.JSX.Element {
         if (serverRuns.offline) toast.info(t('serverRun.offline'))
         return
       }
+      // Read again as it opens: the server's own app may have attached or let go since the list was read, and the lock
+      // follows the answer before anything is typed
+      void serverRuns.reloadConfigs()
       setServerManagerFor({ key: `${serverRunRoot.runtimeId}\n${serverRunRoot.projectId}`, ...(initialSelectedId !== undefined ? { initialSelectedId } : {}) })
       return
     }
