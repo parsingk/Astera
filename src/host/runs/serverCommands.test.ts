@@ -1,0 +1,186 @@
+// The run-configs and consoles commands a paired computer sends (server runs design §5.3): who may send which, by project
+// and run id, with each refusal the status the screens read.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { emptyState, type OrchState } from '../../core/orchestration/state'
+import { serverRunCommand } from './serverCommands'
+import { ServerRunRefused, type ServerRuns } from './serverRuns'
+import { configsRevision } from './configs'
+
+const NOW = '2026-12-23T00:00:00.000Z'
+let dirs: string[] = []
+afterEach(async () => {
+  for (const d of dirs) await fs.rm(d, { recursive: true, force: true })
+  dirs = []
+})
+
+type Principal = { clientId: string; name: string; permission: 'full-control' | 'read-only'; kind?: 'person' | 'agent' | 'unsaid' }
+const person: Principal = { clientId: 'c1', name: 'laptop', permission: 'full-control', kind: 'person' }
+const reader: Principal = { ...person, permission: 'read-only' }
+
+async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean } = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-srvcmd-'))
+  dirs.push(dir)
+  const root = path.join(dir, 'web')
+  await fs.mkdir(root)
+  await fs.writeFile(path.join(root, 'package.json'), '{"scripts":{"dev":"vite"}}', 'utf8')
+  const configsFile = path.join(dir, 'run-configs.json')
+  const state: OrchState = { ...emptyState(), projects: [{ id: 'p1', path: root, name: 'web', addedAt: NOW }] }
+  const roots = new Map<string, string>([['run-1', root], ['run-far', path.join(dir, 'elsewhere')]])
+  const runs = {
+    start: vi.fn(o.start ?? (async () => ({ launchId: 'L1', firstRunId: 'run-1' }))),
+    stop: vi.fn(() => true),
+    dismiss: vi.fn(() => true),
+    input: vi.fn(() => true),
+    resize: vi.fn(() => true),
+    output: vi.fn(() => ({ text: 'hi', end: 2 })),
+    link: vi.fn(async (_id: string, target: string) => (target === 'package.json' ? { rel: 'package.json' } : null)),
+    watch: vi.fn(async () => ({ cursor: 3, runs: [], launches: [] })),
+    rootOf: vi.fn((id: string) => roots.get(id) ?? null)
+  } satisfies ServerRuns
+  const run = (cmd: string, args: Record<string, unknown> = {}, principal: Principal = person, agent = false) =>
+    serverRunCommand({
+      cmd,
+      args,
+      caller: { principal: principal as never, agent },
+      state,
+      runs,
+      configsFile,
+      platform: 'linux',
+      appAttached: () => o.appAttached ?? false,
+      loginPath: { fresh: async () => '/home/u/.nvm/bin' },
+      helpers: {
+        jdks: vi.fn(async () => []),
+        pythonInterpreters: vi.fn(async () => []),
+        dotnetProjects: vi.fn(async () => [])
+      }
+    })
+  return { run, runs, root, configsFile }
+}
+
+const READS = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link']
+const CONTROLS = ['run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize']
+
+describe('serverRunCommand', () => {
+  it('refuses every command to an agent, reads included', async () => {
+    const h = await rig()
+    for (const cmd of [...READS, ...CONTROLS]) {
+      expect(await h.run(cmd, { root: 'p1', id: 'run-1' }, person, true), cmd).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+      expect(await h.run(cmd, { root: 'p1', id: 'run-1' }, { ...person, kind: 'agent' }), cmd).toMatchObject({ status: 403 })
+    }
+    expect(h.runs.start).not.toHaveBeenCalled()
+  })
+
+  it('refuses a control to a read-only pairing and answers its reads', async () => {
+    const h = await rig()
+    for (const cmd of CONTROLS) expect(await h.run(cmd, { root: 'p1', id: 'run-1', config: 'user:a' }, reader), cmd).toMatchObject({ status: 403 })
+    expect(await h.run('consoles-watch', { root: 'p1', wait: 0 }, reader)).toEqual({ status: 200, body: { cursor: 3, runs: [], launches: [] } })
+    expect(h.runs.watch).toHaveBeenCalledWith({ root: h.root, caller: 'c1', wait: 0 })
+    expect(await h.run('consoles-output', { id: 'run-1' }, reader)).toEqual({ status: 200, body: { text: 'hi', end: 2 } })
+    expect((await h.run('run-configs-get', { root: 'p1' }, reader)).status).toBe(200)
+    expect(await h.run('run-configs-helpers', { root: 'p1' }, reader)).toEqual({ status: 200, body: { jdks: [], pythonInterpreters: [], dotnetProjects: [] } })
+  })
+
+  it('looks the helpers up with the login shell PATH first', async () => {
+    const h = await rig()
+    const helpers = {
+      jdks: vi.fn(async (_env: NodeJS.ProcessEnv): Promise<unknown[]> => []),
+      pythonInterpreters: vi.fn(async (_root: string, _env: NodeJS.ProcessEnv): Promise<unknown[]> => []),
+      dotnetProjects: vi.fn(async (_root: string): Promise<string[]> => [])
+    }
+    await serverRunCommand({
+      cmd: 'run-configs-helpers',
+      args: { root: 'p1' },
+      caller: { principal: person as never, agent: false },
+      state: { ...emptyState(), projects: [{ id: 'p1', path: h.root, name: 'web', addedAt: NOW }] },
+      runs: h.runs,
+      configsFile: h.configsFile,
+      platform: 'linux',
+      appAttached: () => false,
+      loginPath: { fresh: async () => '/home/u/.nvm/bin' },
+      helpers
+    })
+    const env = helpers.jdks.mock.calls[0][0]
+    expect(env.PATH?.startsWith('/home/u/.nvm/bin')).toBe(true)
+    expect(helpers.pythonInterpreters).toHaveBeenCalledWith(h.root, env)
+    expect(helpers.dotnetProjects).toHaveBeenCalledWith(h.root)
+  })
+
+  it('answers 404 for a project the server does not have, and for a run of none of its projects', async () => {
+    const h = await rig()
+    for (const cmd of ['run-configs-get', 'run-configs-set', 'run-configs-helpers', 'consoles-watch', 'consoles-start'])
+      expect(await h.run(cmd, { root: 'nope', config: 'user:a' }), cmd).toMatchObject({ status: 404 })
+    for (const cmd of ['consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize', 'consoles-output', 'consoles-link']) {
+      const args = { data: 'x', cols: 80, rows: 24, target: 'package.json' }
+      expect(await h.run(cmd, { ...args, id: 'run-none' }), cmd).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
+      expect(await h.run(cmd, { ...args, id: 'run-far' }), cmd).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
+    }
+    expect(h.runs.stop).not.toHaveBeenCalled()
+  })
+
+  it('maps a start refusal to its status: 429 busy, 404 unknown configuration, 409 incomplete or a folder out', async () => {
+    const cases: Array<[ServerRunRefused['code'], number]> = [
+      ['RUNTIME_BUSY', 429],
+      ['CONFIG_NOT_FOUND', 404],
+      ['CONFIG_INCOMPLETE', 409],
+      ['CWD_REFUSED', 409],
+      ['START_FAILED', 500]
+    ]
+    for (const [code, status] of cases) {
+      const h = await rig({ start: async () => Promise.reject(new ServerRunRefused(code, 'no')) })
+      expect(await h.run('consoles-start', { root: 'p1', config: 'user:a' }), code).toEqual({ status, body: { code, error: 'no' } })
+    }
+    const h = await rig()
+    expect(await h.run('consoles-start', { root: 'p1', config: 'user:a' })).toEqual({ status: 200, body: { launchId: 'L1', firstRunId: 'run-1' } })
+    expect(h.runs.start).toHaveBeenCalledWith({ root: h.root, projectId: 'p1', configId: 'user:a', by: 'c1' })
+    expect(await h.run('consoles-start', { root: 'p1' })).toMatchObject({ status: 400 })
+  })
+
+  it('answers a console link only inside the project', async () => {
+    const h = await rig()
+    expect(await h.run('consoles-link', { id: 'run-1', target: 'package.json' })).toEqual({ status: 200, body: { rel: 'package.json' } })
+    expect(await h.run('consoles-link', { id: 'run-1', target: '../x' })).toEqual({ status: 200, body: { rel: null } })
+    expect(await h.run('consoles-link', { id: 'run-1', target: 'x'.repeat(4097) })).toMatchObject({ status: 400 })
+  })
+
+  it('types and sizes as the computer that sent it, within bounds', async () => {
+    const h = await rig()
+    expect(await h.run('consoles-input', { id: 'run-1', data: 'y\r' })).toEqual({ status: 200, body: { ok: true } })
+    expect(h.runs.input).toHaveBeenCalledWith('run-1', 'y\r', 'c1')
+    expect(await h.run('consoles-input', { id: 'run-1', data: 'x'.repeat(64 * 1024 + 1) })).toMatchObject({ status: 400 })
+    expect(await h.run('consoles-input', { id: 'run-1' })).toMatchObject({ status: 400 })
+    expect(await h.run('consoles-resize', { id: 'run-1', cols: 100, rows: 30 })).toEqual({ status: 200, body: { ok: true } })
+    expect(h.runs.resize).toHaveBeenCalledWith('run-1', 100, 30, 'c1')
+    for (const bad of [{ cols: 0, rows: 30 }, { cols: 1.5, rows: 30 }, { cols: 100 }]) expect(await h.run('consoles-resize', { id: 'run-1', ...bad })).toMatchObject({ status: 400 })
+    h.runs.input.mockReturnValueOnce(false)
+    expect(await h.run('consoles-input', { id: 'run-1', data: 'y' })).toMatchObject({ status: 409, body: { code: 'RUN_ENDED' } })
+  })
+
+  it('saves configurations through the server rules, and refuses while the app is attached', async () => {
+    const h = await rig({ appAttached: true })
+    const configs = [{ id: 'user:a', name: 'a', type: 'shell', command: 'echo a' }]
+    expect(await h.run('run-configs-set', { root: 'p1', revision: configsRevision([]), configs })).toMatchObject({ status: 409, body: { code: 'APP_ATTACHED' } })
+    const g = await rig()
+    expect(await g.run('run-configs-set', { root: 'p1', revision: configsRevision([]), configs })).toMatchObject({ status: 200, body: { ok: true } })
+    const got = await g.run('run-configs-get', { root: 'p1' })
+    expect((got.body as { configs: Array<{ id: string }> }).configs.map((c) => c.id)).toContain('user:a')
+  })
+
+  it('answers 409 for a damaged configurations file', async () => {
+    const h = await rig()
+    await fs.writeFile(h.configsFile, '{ broken', 'utf8')
+    expect(await h.run('run-configs-get', { root: 'p1' })).toMatchObject({ status: 409, body: { code: 'REPAIR_NEEDED' } })
+    h.runs.start.mockRejectedValueOnce(new (await import('../../core/settings/repairNeeded')).RepairNeeded('damaged', 'run-configs.json'))
+    expect(await h.run('consoles-start', { root: 'p1', config: 'user:a' })).toMatchObject({ status: 409, body: { code: 'REPAIR_NEEDED' } })
+  })
+
+  it('stops, dismisses and reads a run of the project', async () => {
+    const h = await rig()
+    expect(await h.run('consoles-stop', { id: 'run-1' })).toEqual({ status: 200, body: { ok: true } })
+    expect(await h.run('consoles-dismiss', { id: 'run-1' })).toEqual({ status: 200, body: { ok: true } })
+    h.runs.dismiss.mockReturnValueOnce(false)
+    expect(await h.run('consoles-dismiss', { id: 'run-1' })).toMatchObject({ status: 409, body: { code: 'RUN_LIVE' } })
+  })
+})

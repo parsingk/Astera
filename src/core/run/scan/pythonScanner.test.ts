@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createPythonScanner, type PythonScannerDeps } from './pythonScanner'
+import { promises as fsp } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createPythonScanner, liveScannerDeps, type PythonScannerDeps } from './pythonScanner'
 
 const STUB = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe'
 const SYSTEM = 'C:\\Python311\\python.exe'
@@ -113,5 +116,24 @@ describe('createPythonScanner().listOutside', () => {
     // Asked again for the same root, nothing runs again
     await scanner.listOutside('d:\\PROJ')
     expect(m.version).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Server runs design §5.3: a server's Host looks interpreters up on its login shell's PATH, not its service PATH
+describe('liveScannerDeps under an environment', () => {
+  it('looks a name up on the PATH it was given, and keys its cache on that PATH', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'astera-py-'))
+    try {
+      const name = 'astera-fake-python-probe'
+      const file = path.join(dir, process.platform === 'win32' ? `${name}.cmd` : name)
+      await fsp.writeFile(file, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n', 'utf8')
+      await fsp.chmod(file, 0o755)
+      const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ''}` }
+      expect((await liveScannerDeps(env).findOnPath(name)).toLowerCase()).toContain(dir.toLowerCase())
+      expect(await liveScannerDeps().findOnPath(name)).toBe('')
+      expect(liveScannerDeps(env).envPath?.()).toBe(env.PATH)
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
   })
 })

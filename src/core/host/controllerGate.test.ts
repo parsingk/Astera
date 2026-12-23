@@ -154,6 +154,20 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     }
   })
 
+  // Server runs design §5.3: the configurations, the runs, their output and a console link are reads; a save, a start, a
+  // stop, a dismissal, a keystroke and a size need full control. That only a person may send any is the Host's check
+  it('lists the five server run reads and six controls as such', () => {
+    for (const cmd of ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link']) {
+      expect(CONTROLLER_READ_COMMANDS).toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))).toBeNull()
+    }
+    for (const cmd of ['run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize']) {
+      expect(CONTROLLER_CONTROL_COMMANDS).toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))?.status).toBe(403)
+      expect(controllerRefusal(cmd, p('full-control'))).toBeNull()
+    }
+  })
+
   // Remote governance design §5.1: the Runtime report is a read; that it answers only a person is the Host's own check
   it('control-plane-report is open at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('control-plane-report')

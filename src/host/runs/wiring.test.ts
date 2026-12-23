@@ -9,6 +9,17 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const index = readFileSync(path.join(here, '..', 'index.ts'), 'utf8')
 const driving = readFileSync(path.join(here, '..', 'drivingWiring.ts'), 'utf8')
 
+const orch = readFileSync(path.join(here, '..', 'orch.ts'), 'utf8')
+
+describe('the Host offers its runs to a paired computer', () => {
+  it('builds one service, names remote.run in its hello and hands the commands to serverRunCommand', () => {
+    expect(index).toMatch(/const serverRuns = createServerRuns\(\{[\s\S]*?loginPath,/)
+    expect(index).toMatch(/capabilities: \[[^\]]*SERVER_RUN_CAPABILITY/)
+    expect(index).toMatch(/serverRuns,/)
+    expect(orch).toMatch(/SERVER_RUN_COMMANDS\.has\(cmd\)[\s\S]*?from\?\.role !== 'controller'[\s\S]*?serverRunCommand\(\{[\s\S]*?appAttached: \(\) => a\.hasApp\(\)/)
+  })
+})
+
 describe('the Host keeps one login shell PATH for its runs and checks', () => {
   it('asks the passwd entry for the login shell, warms the cache at start and hands it to the checks', () => {
     expect(index).toMatch(/const loginPath = createLoginPathCache\(\{[\s\S]*?os\.userInfo\(\)\.shell/)

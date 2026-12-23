@@ -58,6 +58,13 @@ export const CONTROLLER_READ_COMMANDS = [
   'lsp-status',
   'lsp-log',
   'lsp-settings',
+  // Server runs (design §5.3): a project's run configurations and the form's helpers, the runs, a run's output and a
+  // console link. That only a person may send any is the Host's check (host/runs/serverCommands.ts)
+  'run-configs-get',
+  'run-configs-helpers',
+  'consoles-watch',
+  'consoles-output',
+  'consoles-link',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',
@@ -146,7 +153,14 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   'lsp-install',
   'lsp-remove',
   'lsp-restart',
-  'lsp-settings-set'
+  'lsp-settings-set',
+  // Server runs (design §5.3): a save, a start, a stop, a dismissal, a keystroke and a size
+  'run-configs-set',
+  'consoles-start',
+  'consoles-stop',
+  'consoles-dismiss',
+  'consoles-input',
+  'consoles-resize'
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)

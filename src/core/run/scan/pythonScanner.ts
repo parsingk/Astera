@@ -41,7 +41,9 @@ export interface PythonScannerDeps {
   gate?: Probe
 }
 
-const liveDeps: PythonScannerDeps = {
+/** The scanner's real lookups, under `env` when given (a server's Host passes its login shell's PATH, server runs design
+ *  §5.3), else this process's own environment. */
+export const liveScannerDeps = (env?: NodeJS.ProcessEnv): PythonScannerDeps => ({
   platform: process.platform,
   access: (p) => fs.access(p),
   // where/which are shell built-ins that look a bare name up on PATH, so shell:true is correct for
@@ -49,7 +51,7 @@ const liveDeps: PythonScannerDeps = {
   findOnPath: (name) =>
     new Promise((resolve) => {
       const finder = process.platform === 'win32' ? 'where' : 'which'
-      execFile(shellLine(finder, [name]), [], { shell: true, timeout: 5000, windowsHide: true }, (err, stdout) =>
+      execFile(shellLine(finder, [name]), [], { shell: true, timeout: 5000, windowsHide: true, ...(env ? { env } : {}) }, (err, stdout) =>
         resolve(err ? '' : String(stdout))
       )
     }),
@@ -58,11 +60,13 @@ const liveDeps: PythonScannerDeps = {
   // verify()). Python 3.4+ writes the version to stdout; Python 2 wrote it to stderr — both are passed.
   version: (exe) =>
     new Promise((resolve) => {
-      execFile(exe, ['--version'], { timeout: 5000, windowsHide: true }, (_err, stdout, stderr) =>
+      execFile(exe, ['--version'], { timeout: 5000, windowsHide: true, ...(env ? { env } : {}) }, (_err, stdout, stderr) =>
         resolve(`${stdout}\n${stderr}`)
       )
-    })
-}
+    }),
+  ...(env ? { envPath: () => env.PATH } : {})
+})
+const liveDeps = liveScannerDeps()
 
 export interface PythonScanner {
   /** The detected interpreters for one project: its venv (if any) plus whatever is on PATH, deduped.
@@ -192,9 +196,20 @@ export function createPythonScanner(deps: PythonScannerDeps = liveDeps): PythonS
 
 const scanner = createPythonScanner()
 
-/** The detected Python interpreters for one project (see createPythonScanner). */
-export function listPythonInterpreters(projectPath: string): Promise<PythonInterpreter[]> {
-  return scanner.list(projectPath)
+/** A scanner per PATH a Host was asked under, each with its own cache; a handful at most (one login shell PATH). */
+const scannersByPath = new Map<string, PythonScanner>()
+
+/** The detected Python interpreters for one project (see createPythonScanner), looked up under `env` when given. */
+export function listPythonInterpreters(projectPath: string, env?: NodeJS.ProcessEnv): Promise<PythonInterpreter[]> {
+  if (!env) return scanner.list(projectPath)
+  const key = env.PATH ?? ''
+  let s = scannersByPath.get(key)
+  if (!s) {
+    if (scannersByPath.size >= 4) scannersByPath.clear()
+    s = createPythonScanner(liveScannerDeps(env))
+    scannersByPath.set(key, s)
+  }
+  return s.list(projectPath)
 }
 
 /** The detected Python interpreters outside a project, nothing of it run (createPythonScanner's listOutside). */

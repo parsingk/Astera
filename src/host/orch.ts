@@ -6,6 +6,7 @@ import { PLUGIN_COMMANDS, pluginsCommand } from './plugins/commands'
 import { EXTENSION_COMMANDS, type HostExtensions } from './extensions/commands'
 import { LSP_COMMANDS, lspCommand } from './lsp/commands'
 import { SERVER_LSP_COMMANDS, serverLspCommand } from './lsp/serverCommands'
+import { SERVER_RUN_COMMANDS, serverRunCommand } from './runs/serverCommands'
 import { AGENT_PROFILE_COMMANDS, type HostAgentProfiles } from './agentProfiles/commands'
 import { MODEL_PROFILE_COMMANDS, type HostModelProfiles } from './modelProfiles/commands'
 import { POLICY_COMMANDS, type HostPolicies } from './audit/policyCommands'
@@ -707,6 +708,9 @@ export function createHostOrch(a: {
      *  for, and the Python interpreter and virtual environment a project would get. Absent: a controller's answer 501. */
     server?: Pick<Parameters<typeof serverLspCommand>[0], 'openSets' | 'store' | 'interpreterFor' | 'venvFound'>
   }
+  /** Server runs (server runs design §5.3): what a paired computer's `run-configs-*` and `consoles-*` reach, the
+   *  server's runs and the login shell PATH their helpers are found on. Absent: a controller's answer 501. */
+  serverRuns?: Pick<Parameters<typeof serverRunCommand>[0], 'runs' | 'loginPath'>
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>
@@ -2557,6 +2561,26 @@ export function createHostOrch(a: {
                   appAttached: () => a.hasApp()
                 })
               : { status: 501, body: { error: 'this Host does not run language servers for a paired computer' } }
+          return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Server runs** (server runs design §5.3), a paired computer's alone: the gate above kept a read-only pairing to
+        // the reads; who may send any at all (a person) is serverRunCommand's to say. This machine's app runs its own.
+        if (SERVER_RUN_COMMANDS.has(cmd)) {
+          const answered =
+            from?.role !== 'controller'
+              ? { status: 400, body: { error: `${cmd} is for a paired computer` } }
+              : a.serverRuns && from.principal
+                ? await serverRunCommand({
+                    cmd,
+                    args,
+                    caller: { principal: from.principal, agent: agentCaller({ sessionId, role: from.role, principal: from.principal }) },
+                    state: store.get(),
+                    ...a.serverRuns,
+                    configsFile: path.join(a.profileDir, 'run-configs.json'),
+                    platform: process.platform,
+                    appAttached: () => a.hasApp()
+                  })
+                : { status: 501, body: { error: 'this Host does not run configurations for a paired computer' } }
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
         }
         if (SERVER_LSP_COMMANDS.has(cmd) && !LSP_COMMANDS.has(cmd)) {

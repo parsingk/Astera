@@ -347,6 +347,36 @@ describe('remote sessions through the client', () => {
     expect(f.calls.map((x) => x.cmd)).toEqual(['sessions-input'])
     expect(f.calls[0].request).toMatch(/^desk_/)
   })
+  // Server runs design §5.3: a Runtime whose hello lacks remote.run is asked for none of its commands; a watch waits its
+  // wait plus 15 s; and none of them changes orchestration state, so none is followed by a state read
+  it('asks a Runtime for the run commands only when its hello names remote.run', async () => {
+    const all = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link', 'run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize']
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.lsp'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of all) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+  })
+  it('gives consoles-watch its wait plus 15 s, and reads no state after a run command', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.run'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await c.command('consoles-watch', { root: 'p1', wait: 25_000 })
+    await c.command('consoles-watch', { root: 'p1', wait: 99_000 })
+    await c.command('consoles-watch', { root: 'p1' })
+    await c.command('consoles-start', { root: 'p1', config: 'user:a' })
+    await c.command('run-configs-set', { root: 'p1', configs: [] })
+    await c.command('consoles-input', { id: 'r1', data: 'y' })
+    expect(f.calls.map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ['consoles-watch', 40_000],
+      ['consoles-watch', 40_000],
+      ['consoles-watch', 15_000],
+      ['consoles-start', undefined],
+      ['run-configs-set', undefined],
+      ['consoles-input', undefined]
+    ])
+  })
+
   // Final review I2: a keystroke in a server terminal cost a state read too
   it('a terminals command changes no orchestration state, so it reads no state after it', async () => {
     const f = fakeLink(() => ({ status: 200, body: { written: 1 } }))
