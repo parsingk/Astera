@@ -149,6 +149,79 @@ describe('createServerLspLoop', () => {
     loop.stop()
     release()
   })
+
+  it('does not take the cursor back from an answer to a request made before a new set (final review M8)', async () => {
+    let files = A
+    const asks: Array<number | undefined> = []
+    const pending: Array<(a: ServerLspAnswer) => void> = []
+    let clock = 0
+    const loop = createServerLspLoop({
+      open: async () => true,
+      problems: (cursor) => {
+        asks.push(cursor)
+        return new Promise((r) => pending.push(r))
+      },
+      files: () => files,
+      linkUp: () => true,
+      paused: () => false,
+      onAnswer: () => {},
+      sleep: async (ms) => void (clock += ms),
+      now: () => clock
+    })
+    const tick = () => new Promise((r) => setTimeout(r, 10))
+    await tick()
+    pending[0](answer(1))
+    await tick()
+    expect(asks).toEqual([undefined, 1])
+    // A tab opened in another project while the second request waits; then that request answers
+    files = B
+    loop.changed()
+    await tick()
+    pending[1](answer(2))
+    await tick()
+    expect(asks).toEqual([undefined, 1, undefined])
+    loop.stop()
+    pending[2](answer(3))
+  })
+
+  it('reads again at once on refresh, while a waiting request is still open (final review M7)', async () => {
+    const opens: ServerLspFile[][] = []
+    const asks: Array<number | undefined> = []
+    const answers: Array<ServerLspAnswer | null> = []
+    let release: () => void = () => {}
+    let up = true
+    const loop = createServerLspLoop({
+      open: async (f) => {
+        opens.push(f)
+        return true
+      },
+      problems: (cursor) => {
+        asks.push(cursor)
+        if (asks.length === 1) return new Promise((r) => (release = () => r(answer(1))))
+        return Promise.resolve(answer(asks.length))
+      },
+      files: () => A,
+      linkUp: () => up,
+      paused: () => false,
+      onAnswer: (a) => answers.push(a),
+      sleep: async () => {},
+      now: () => 0
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    loop.refresh()
+    await new Promise((r) => setTimeout(r, 10))
+    // The set goes again (the server may have let it lapse) and the rows come without waiting
+    expect(opens).toEqual([A, A])
+    expect(asks).toEqual([undefined, undefined])
+    expect(answers).toEqual([answer(2)])
+    // Not while the link is down
+    up = false
+    loop.refresh()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(opens).toHaveLength(2)
+    loop.stop()
+    release()
+  })
 })
 
 describe('serverProblemRows', () => {

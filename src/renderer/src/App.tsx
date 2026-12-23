@@ -31,7 +31,7 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
-import { createServerLspLoop, serverFixStep, serverLspFiles, serverProblemRows, type ServerLspAnswer } from './lib/serverLsp'
+import { createServerLspLoop, serverFixStep, serverLspFiles, serverProblemRows, type ServerLspAnswer, type ServerLspLoop } from './lib/serverLsp'
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
@@ -6087,7 +6087,7 @@ export default function App(): React.JSX.Element {
   const serverLspRuntimesKey = serverLspRuntimes.join('\n')
   /** Each server's latest answer; a server whose loop stopped has none. */
   const [serverLspAnswers, setServerLspAnswers] = useState<Readonly<Record<string, ServerLspAnswer>>>({})
-  const serverLspLoops = useRef(new Map<string, { stop(): void; changed(): void }>())
+  const serverLspLoops = useRef(new Map<string, ServerLspLoop>())
   useEffect(() => {
     // Server language servers: a loop per server, started when it gains a language file and stopped when it has none
     const want = new Set(serverLspRuntimes)
@@ -8639,7 +8639,7 @@ export default function App(): React.JSX.Element {
                         : openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
                     }
                     problemActions={contextOn ? (shellServerRoot ? (shellServerFull ? { fix: fixServerProblems } : undefined) : { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems }) : undefined}
-                    onRefreshProblems={() => setProblemsAsk((n) => n + 1)}
+                    onRefreshProblems={() => (shellServerRoot ? serverLspLoops.current.get(shellServerRoot.runtimeId)?.refresh() : setProblemsAsk((n) => n + 1))}
                     testsEnabled={testsOn}
                     testResults={testResults}
                     onOpenTest={(file, line) => openFile(file, line !== undefined ? { line } : undefined)}

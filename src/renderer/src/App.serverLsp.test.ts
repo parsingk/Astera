@@ -45,6 +45,8 @@ describe('App and server language servers', () => {
 
   it('offers only 고치기 on server rows, which drafts a Job on that server and project', () => {
     // Real check: a read-only pairing makes no Job there, so its rows offer nothing (the Jobs view's + 새 작업 is off too)
+    // The refresh button reads a server project's rows again, at once (final review M7)
+    expect(app).toMatch(/onRefreshProblems=\{\(\) => \(shellServerRoot \? serverLspLoops\.current\.get\(shellServerRoot\.runtimeId\)\?\.refresh\(\) : setProblemsAsk\(\(n\) => n \+ 1\)\)\}/)
     expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \(shellServerFull \? \{ fix: fixServerProblems \} : undefined\) : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
     expect(app).toContain("const shellServerFull = shellServerRoot !== null && pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)?.permission === 'full-control'")
     const fix = between('const fixServerProblems = ', '\n  }\n')

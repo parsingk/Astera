@@ -39,6 +39,14 @@ export function serverLspFiles(tabs: readonly ServerFileTab[]): Map<string, Serv
 const keyOf = (files: readonly ServerLspFile[]): string =>
   JSON.stringify(files.map((f) => `${f.project}\n${f.path}`).sort())
 
+export interface ServerLspLoop {
+  stop(): void
+  /** The open set changed: it goes now, not after the waiting request. */
+  changed(): void
+  /** The person asked (the Problems tab's refresh): the set again and the rows at once (final review M7). */
+  refresh(): void
+}
+
 export function createServerLspLoop(o: {
   /** `lsp-open` with the whole set; false when it failed. */
   open(files: ServerLspFile[]): Promise<boolean>
@@ -52,11 +60,13 @@ export function createServerLspLoop(o: {
   onAnswer(a: ServerLspAnswer | null): void
   sleep(ms: number): Promise<void>
   now(): number
-}): { stop(): void; changed(): void } {
+}): ServerLspLoop {
   let stopped = false
   /** The set the server last took, or null when it must be sent again (first round, a failure, a reconnect). */
   let sent: string | null = null
   let cursor: number | undefined
+  /** Moves on with each set the server took: an answer to a request made before it does not take its cursor (M8). */
+  let epoch = 0
   let forgotten = false
   let opening: Promise<boolean> = Promise.resolve(true)
 
@@ -74,6 +84,7 @@ export function createServerLspLoop(o: {
       sent = key
       // The next answer comes at once, with the new set's projects
       cursor = undefined
+      epoch += 1
       return true
     })
     return opening
@@ -107,6 +118,7 @@ export function createServerLspLoop(o: {
         continue
       }
       forgotten = false
+      const asked = epoch
       const a = await o.problems(cursor)
       if (stopped) break
       if (a === null) {
@@ -115,7 +127,7 @@ export function createServerLspLoop(o: {
         await o.sleep(WATCH_BACKOFF_MS)
         continue
       }
-      cursor = a.cursor
+      if (asked === epoch) cursor = a.cursor
       o.onAnswer(a)
     }
   }
@@ -127,6 +139,16 @@ export function createServerLspLoop(o: {
     changed: () => {
       if (stopped || !o.linkUp() || o.paused()) return
       void sendSet()
+    },
+    refresh: () => {
+      if (stopped || !o.linkUp() || o.paused()) return
+      // The set goes again (the server may have let it lapse), and the rows are read now, beside a request still waiting
+      sent = null
+      void sendSet().then(async (ok) => {
+        if (!ok || stopped || o.files().length === 0) return
+        const a = await o.problems(undefined)
+        if (a !== null && !stopped) o.onAnswer(a)
+      })
     }
   }
 }
