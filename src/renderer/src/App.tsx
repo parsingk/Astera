@@ -6161,6 +6161,8 @@ export default function App(): React.JSX.Element {
    *  Jobs view is pointed there first; the form opens once it holds them (choosing a Runtime or project closes a form). */
   const [remoteFix, setRemoteFix] = useState<{ runtimeId: string; projectId: string; objective: string; cwd: string } | null>(null)
   const [remoteNewRunDraft, setRemoteNewRunDraft] = useState<{ objective: string; cwd: string } | null>(null)
+  /** Whether the server project in view is paired with full control: a read-only pairing makes no Job there. */
+  const shellServerFull = shellServerRoot !== null && pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)?.permission === 'full-control'
   const fixServerProblems = (rows: Diagnostic[]): void => {
     const root = shellServerRoot
     if (root === null) return
@@ -8636,7 +8638,7 @@ export default function App(): React.JSX.Element {
                         ? openServerFile(shellServerRoot, relativeTo(shellServerRoot.path, file), line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
                         : openFile(file, line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)
                     }
-                    problemActions={contextOn ? (shellServerRoot ? { fix: fixServerProblems } : { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems }) : undefined}
+                    problemActions={contextOn ? (shellServerRoot ? (shellServerFull ? { fix: fixServerProblems } : undefined) : { send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems }) : undefined}
                     onRefreshProblems={() => setProblemsAsk((n) => n + 1)}
                     testsEnabled={testsOn}
                     testResults={testResults}

@@ -44,7 +44,9 @@ describe('App and server language servers', () => {
   })
 
   it('offers only 고치기 on server rows, which drafts a Job on that server and project', () => {
-    expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \{ fix: fixServerProblems \} : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
+    // Real check: a read-only pairing makes no Job there, so its rows offer nothing (the Jobs view's + 새 작업 is off too)
+    expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \(shellServerFull \? \{ fix: fixServerProblems \} : undefined\) : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
+    expect(app).toContain("const shellServerFull = shellServerRoot !== null && pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId)?.permission === 'full-control'")
     const fix = between('const fixServerProblems = ', '\n  }\n')
     expect(fix).toContain('problemsObjective(rows, root.path)')
     expect(fix).toContain('setJobsRuntime(root.runtimeId)')

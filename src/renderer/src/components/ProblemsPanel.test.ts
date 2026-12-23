@@ -83,7 +83,7 @@ describe('ProblemsPanel', () => {
 
   it('wires sending through the W4 preview and fixing through a dry run first, then the draft on a refusal', () => {
     // A server project in view gives only fix (server language servers design §5.5, App.serverLsp.test.ts)
-    expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \{ fix: fixServerProblems \} : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
+    expect(app).toMatch(/problemActions=\{contextOn \? \(shellServerRoot \? \(shellServerFull \? \{ fix: fixServerProblems \} : undefined\) : \{ send: sendProblems, fix: fixProblems, dismiss: dismissProblems, undismiss: undismissProblems \}\) : undefined\}/)
     expect(app).toMatch(/const made = problemsContext\(\{ rows, root, files \}\)/)
     expect(app).toMatch(/openContextPreview\(made\.ref, contextText\(made\.ref, made\.excerpt, made\.language\)\)/)
     // Phase 3 Part 4: the dry run, the confirmation and the call are one flow, requestRepair, the diff's findings use too
