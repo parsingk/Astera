@@ -32,8 +32,8 @@ describe('the language servers in the Host', () => {
   })
 
   it('pushes problems and server states to the apps', () => {
-    expect(index).toMatch(/emit: \(files\) => server\.broadcast\(\{ t: 'lsp-diagnostics', files \}\)/)
-    expect(index).toMatch(/state: \(servers\) => server\.broadcast\(\{ t: 'lsp-state', servers \}\)/)
+    expect(index).toMatch(/emit: \(files\) => \{\s*server\.broadcast\(\{ t: 'lsp-diagnostics', files \}\)\s*lspStore\.files\(files\)\s*\}/)
+    expect(index).toMatch(/state: \(servers\) => \{\s*server\.broadcast\(\{ t: 'lsp-state', servers \}\)\s*lspStore\.servers\(servers\)\s*\}/)
     expect(server).toMatch(/'lsp-diagnostics': 'app'/)
     expect(server).toMatch(/'lsp-state': 'app'/)
   })

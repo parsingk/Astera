@@ -7,6 +7,7 @@ import type { Diagnostic, DiagnosticProducer } from '../core/problems/diagnostic
 import type { TestRunResult } from '../core/tests/model'
 import type { LspFileDiagnostics, LspServerStatus } from '../core/lsp/model'
 import { LSP_SERVERS } from '../core/lsp/languages'
+import { changedAfter } from '../core/lsp/stale'
 import { UNC_LIKE } from './run/resolveLink'
 
 /** How many stats one ask runs at once. A share that stops answering holds a libuv thread per stat for its timeout
@@ -26,9 +27,6 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane))
   return out
 }
-
-/** Whether a file changed after a finding about it was made: what marks a row `changed`. */
-const changedAfter = (st: { mtimeMs: number }, producedAt: string | undefined): boolean => producedAt !== undefined && st.mtimeMs > Date.parse(producedAt)
 
 /** A file's modification time, or null when it is not there. */
 export async function statMtime(abs: string): Promise<{ mtimeMs: number } | null> {

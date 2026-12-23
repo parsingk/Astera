@@ -190,6 +190,7 @@ import { createNpm } from './plugins/npm'
 import { createLspInstaller } from './lsp/install'
 import { LSP_STOP_CAP_MS, createLspManager } from './lsp/manager'
 import { createLspOpenSets } from './lsp/openSets'
+import { createLspProblemStore } from './lsp/problemStore'
 import { createInterpreterLookup, pathInterpreters } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
@@ -1318,14 +1319,22 @@ async function main(): Promise<void> {
   const lspInstaller = createLspInstaller({ profileDir, npm: lspNpm })
   /** The app connection whose open set the servers serve (final review M6). */
   let lspSyncSocket: number | null = null
+  // Server language servers (design §5.2): what a paired computer reads with its waiting call
+  const lspStore = createLspProblemStore({ stat: (p) => fsp.stat(p).then((st) => ({ mtimeMs: st.mtimeMs }), () => null), platform: process.platform })
   const lspManager = createLspManager({
     profileDir,
     exec: process.execPath,
     env: process.env,
     installer: lspInstaller,
     settings: () => readLanguageServers(path.join(profileDir, 'app-settings.json')),
-    emit: (files) => server.broadcast({ t: 'lsp-diagnostics', files }),
-    state: (servers) => server.broadcast({ t: 'lsp-state', servers }),
+    emit: (files) => {
+      server.broadcast({ t: 'lsp-diagnostics', files })
+      lspStore.files(files)
+    },
+    state: (servers) => {
+      server.broadcast({ t: 'lsp-state', servers })
+      lspStore.servers(servers)
+    },
     log: (m) => log.write(m)
   })
   // Server language servers (design §5.1): the app's open files and each paired computer's, joined for the manager; a
