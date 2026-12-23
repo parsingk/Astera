@@ -149,6 +149,27 @@ describe('createLspManager', () => {
     await r.m.stopAll()
   })
 
+  it('opens a file again that came back where an open one was deleted (real check: renamed away and back on the server)', async () => {
+    const r = rig({ files: { [at(A, 'a.ts')]: 'one' } })
+    r.m.sync([{ path: at(A, 'a.ts'), root: A }], {})
+    await r.m.settled()
+    const s = r.sessions[0]
+    delete r.files[at(A, 'a.ts')]
+    r.m.saved([], [at(A, 'a.ts')])
+    await r.m.settled()
+    expect(s.closes).toEqual([at(A, 'a.ts')])
+    r.files[at(A, 'a.ts')] = 'back'
+    r.m.saved([at(A, 'a.ts')])
+    await r.m.settled()
+    expect(s.opens).toEqual([[at(A, 'a.ts'), 'one'], [at(A, 'a.ts'), 'back']])
+    // A file no open set names is still not opened by a change to it
+    r.files[at(A, 'other.ts')] = 'x'
+    r.m.saved([at(A, 'other.ts')])
+    await r.m.settled()
+    expect(s.opens.map(([p]) => p)).toEqual([at(A, 'a.ts'), at(A, 'a.ts')])
+    await r.m.stopAll()
+  })
+
   it('never runs more than four servers: the least recently used one stops for a fifth', async () => {
     const roots = ['r1', 'r2', 'r3', 'r4', 'r5'].map((n) => path.resolve(n))
     const files = Object.fromEntries(roots.map((root) => [at(root, 'a.ts'), 'x']))

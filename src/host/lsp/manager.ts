@@ -483,6 +483,8 @@ export function createLspManager(d: {
           }
           if (open) return
           if (skipped.has(k)) reapply = true
+          // One the open set names came back after it was deleted (renamed away and back, a branch switched): opened again
+          if (!gone && lastOpen.some((f) => fold(f.path) === k)) reapply = true
           // A Python file it has not open: pyright is told, since it watches nothing itself (final review I3)
           if (!pythonWatched(p)) return
           for (const srv of servers.values()) if (srv.language === 'python' && srv.session !== null && within(srv.root, p)) srv.session.changed(p, gone ? 'deleted' : 'changed')
