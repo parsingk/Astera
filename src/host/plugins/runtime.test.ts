@@ -1142,12 +1142,29 @@ describe('notification plugins, against what a person would not expect (plugin 3
 
   // M4: a notification that was fresh when it was first sent is tried until it is sent or given up, not skipped as stale
   it('keeps trying a notification that grows old while it fails, rather than counting it stale', async () => {
-    const { r, ring } = runtime()
-    r.start(provider('w3', `let n = 0; export default { send(no, ctx) { if (++n <= 5) throw new Error('down'); ctx.log.info('sent ' + no.id) } }`))
-    await until(() => expect(r.status('w3')?.status).toBe('running'))
-    append(ring, new Date(Date.now() - 60 * 60_000 + 100).toISOString())
-    await until(() => expect(logOf(r, 'w3')).toContain('sent ev_aaaaaaaaaaaa_1'))
-    expect(logOf(r, 'w3')).not.toContain('skipped')
+    // Fresh when first tried, two hours older on the Host's clock while the plugin still fails. It was a notification
+    // 100 ms short of an hour, which under load was already an hour old at its first look (flaked, 2026-12-23).
+    const down = path.join(dir, 'w3 down')
+    writeFileSync(down, '1')
+    const real = Date.now.bind(Date)
+    let skew = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + skew)
+    try {
+      const { r, ring } = runtime({}, { delivery: { logEvery: 1 } })
+      r.start(provider('w3', `import { existsSync } from 'node:fs'
+        export default { send(no, ctx) { if (existsSync(${JSON.stringify(down)})) throw new Error('down'); ctx.log.info('sent ' + no.id) } }`))
+      await until(() => expect(r.status('w3')?.status).toBe('running'))
+      append(ring)
+      await until(() => expect(logOf(r, 'w3')).toContain('failed (try 1)'))
+      skew = 2 * 60 * 60_000
+      await until(() => expect(logOf(r, 'w3')).toContain('failed (try 2)'))
+      rmSync(down)
+      await until(() => expect(logOf(r, 'w3')).toContain('sent ev_aaaaaaaaaaaa_1'))
+      expect(logOf(r, 'w3')).not.toContain('skipped')
+    } finally {
+      clock.mockRestore()
+      rmSync(down, { force: true })
+    }
   }, 90_000)
 
   // 3c final review, re-graded from "declined": the give-up hour is the deliverer's own forward-only clock (3b M1)
