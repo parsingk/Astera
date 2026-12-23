@@ -1,9 +1,11 @@
-// A read-only look at the profile's run-configs.json, for the one process that must never write it.
+// The Host's look at the profile's run-configs.json. It reads it for its checks and the CLI; it writes one project's key
+// only for a paired computer and only while no app is attached to it (server runs design §5.4: that app owns the file
+// and rewrites it from memory, so the command refuses with APP_ATTACHED before this is reached), never otherwise.
 //
 // **Why this exists beside RunConfigStore.** The Host answers `listRunConfigs` itself when the app is
 // not there to ask (src/host/orchDeps.ts), so `run-configs list` and `tasks add --validate` work with
 // Astera closed. `RunConfigStore.load()` cannot be that read: on a corrupt file it copies it aside to
-// `.bak` and starts empty, which is a write, and the app is the file's only writer. Same reasoning as
+// `.bak` and starts empty, which is a write the app alone may make. Same reasoning as
 // core/accounts/accountsFile.ts, and the same answer to a damaged file.
 //
 // **What the Host reads, and why that is enough of a boundary.** The app lists a folder only after
@@ -11,11 +13,13 @@
 // of those registries. It is only ever handed a Job's `cwd` out of the orchestration state, and what
 // comes back is the folder's top-level names and three build files, reduced to `{id, name, type}`.
 import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import type { RunConfig } from './config'
 import { migrateRunConfigs } from './migrate'
 import { loadRunConfigs } from './load'
 import type { OrchRunConfig } from '../orchestration/command'
 import { RepairNeeded } from '../settings/repairNeeded'
+import { writeThroughTmp } from '../accounts/fileQueue'
 
 /** One configuration as the orchestration layer sees it. **The one projection**: the app's
  *  `listRunConfigs` (ipc.ts) and this file's reader both go through it, so a configuration's command,
@@ -63,6 +67,16 @@ export async function readRunConfigsFile(filePath: string, projectPath: string):
  */
 export async function readStoredRunConfigs(filePath: string, projectPath: string): Promise<RunConfig[]> {
   return migrateRunConfigs((await readMap(filePath))[projectPath], { allowIncomplete: true })
+}
+
+/** One project's stored list replaced, every other project kept, written through a temporary file. A file that cannot be
+ *  read as a map throws `RepairNeeded` as the readers do, and nothing is written: a damaged file is the app's to repair,
+ *  not this writer's to overwrite. */
+export async function writeStoredRunConfigs(filePath: string, projectPath: string, configs: RunConfig[]): Promise<void> {
+  const map = await readMap(filePath)
+  map[projectPath] = configs
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+  await writeThroughTmp(filePath, JSON.stringify(map, null, 2))
 }
 
 async function readMap(filePath: string): Promise<Record<string, unknown>> {

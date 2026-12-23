@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { allowingJobCwds, readRunConfigsFile, readStoredRunConfigs } from './runConfigsFile'
+import { allowingJobCwds, readRunConfigsFile, readStoredRunConfigs, writeStoredRunConfigs } from './runConfigsFile'
 import { RepairNeeded } from '../settings/repairNeeded'
 
 let dir: string
@@ -129,5 +129,28 @@ describe('a corrupt run-configs.json', () => {
       expect(err).toBeInstanceOf(RepairNeeded)
       expect((err as RepairNeeded).file).toBe('run-configs.json')
     }
+  })
+})
+
+// The Host writes one project's key for a paired computer (server runs design §5.4)
+describe('writeStoredRunConfigs', () => {
+  const a = { id: 'u1', name: 'a', type: 'shell' as const, command: 'echo a' }
+  const b = { id: 'u2', name: 'b', type: 'shell' as const, command: 'echo b' }
+
+  it('replaces the project key and keeps every other project', async () => {
+    await fs.writeFile(file, JSON.stringify({ [project]: [a], other: [b] }), 'utf8')
+    await writeStoredRunConfigs(file, project, [b])
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ [project]: [b], other: [b] })
+  })
+
+  it('makes the file when there is none', async () => {
+    await writeStoredRunConfigs(file, project, [a])
+    expect(await readStoredRunConfigs(file, project)).toEqual([a])
+  })
+
+  it('refuses a damaged file and leaves it as it is', async () => {
+    await fs.writeFile(file, '{ broken', 'utf8')
+    await expect(writeStoredRunConfigs(file, project, [a])).rejects.toBeInstanceOf(RepairNeeded)
+    expect(await fs.readFile(file, 'utf8')).toBe('{ broken')
   })
 })
