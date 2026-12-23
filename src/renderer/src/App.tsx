@@ -231,6 +231,7 @@ import { readPluginRail, type PluginRail } from '../../core/settings/pluginRail'
 import { PluginPanelTab } from './components/PluginPanelTab'
 import { SidebarPluginHead } from './components/SidebarPluginHead'
 import { changedPanelTab, openedPanelTab, savedPluginTab } from './lib/pluginTabs'
+import { panelProject, panelRemoteBand } from './lib/pluginRemote'
 import type { PanelOpenMessage } from '../../core/plugins/panelTabs'
 import { usePluginRows } from './lib/pluginRows'
 import { noticesSeenAfter, noticesToMark, readSeenNotices, unseenNotices } from './lib/pluginNotices'
@@ -2653,8 +2654,8 @@ export default function App(): React.JSX.Element {
     releaseTab(id)
     setPluginTabs((prev) =>
       prev.some((x) => x.id === id)
-        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || (currentProject ?? '') } : x))
-        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: c.projectRoot ?? currentProject ?? '' }]
+        ? prev.map((x) => (x.id === id ? { ...x, title: c.panelTitle, pluginName: c.pluginName, projectRoot: x.projectRoot || panelProject(currentProject, pluginRemoteView) } : x))
+        : [...prev, { id, pluginId: c.pluginId, panelId: c.panelId, title: c.panelTitle, pluginName: c.pluginName, projectRoot: c.projectRoot ?? panelProject(currentProject, pluginRemoteView) }]
     )
     setPluginNonces((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
     const placed = placePluginTab(layoutRef.current, c.pluginId, c.panelId, { activePaneId: activePaneIdRef.current })
@@ -4353,6 +4354,9 @@ export default function App(): React.JSX.Element {
    *  this computer's runs, so a server project pinned in the explorer never takes ▶ from the local file being edited.
    *  With no tab naming a project, the server project in view (the explorer's, else the one held). */
   const runServerRoot = activeWorkspaceRoot === null ? shellServerRoot : workspaceServerRoot
+  /** A remote project is in view, by that same rule, so the Run tab and a plugin's panel never disagree on one screen:
+   *  a panel is handed no project then, never this computer's (lib/pluginRemote.ts, remote workspace spec RW-43). */
+  const pluginRemoteView = runServerRoot !== null
   /** That server project runs its own configurations when its Runtime has `remote.run` (server runs design §5.8): the
    *  Run tab and the title bar's toolbar are its then. An older Host's project has neither, as before. */
   const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
@@ -5974,9 +5978,11 @@ export default function App(): React.JSX.Element {
     () =>
       pluginTabs.map((p) => {
         const icon = pluginRows === null ? undefined : panelIconOf(pluginRows, p.pluginId, p.panelId)
-        return icon ? { ...p, icon } : p
+        // A tab with no project, seen while a remote project is in view, says its plugin does not work there
+        const remoteBand = panelRemoteBand(pluginRows, p.pluginId, p.projectRoot, pluginRemoteView)
+        return icon || remoteBand ? { ...p, ...(icon ? { icon } : {}), ...(remoteBand ? { remoteBand } : {}) } : p
       }),
-    [pluginTabs, pluginRows]
+    [pluginTabs, pluginRows, pluginRemoteView]
   )
   // What plugins' Host code set in their status items since the list was read (batch C design §1a), by item key. A plugin
   // gone from the list, or no longer running, keeps none: its process ending sets each back anyway
@@ -5996,6 +6002,8 @@ export default function App(): React.JSX.Element {
   // A plugin's status items (Phase 2 remaining): text that runs one of its commands, at most six in all
   const statusItems = useMemo(() => (pluginRows === null ? [] : statusItemsOf(pluginRows, liveStatusText)), [pluginRows, liveStatusText])
   const shownPluginView = pluginSidebar === null ? undefined : sidebarViews.find((v) => v.key === pluginSidebar)
+  /** The project the sidebar's panel is prepared with: none while a remote project is in view. */
+  const sidebarPanelProject = panelProject(currentProject, pluginRemoteView)
   pluginOfferedRef.current = shownPluginView !== undefined
   const sidebarPane: 'explorer' | 'jobs' | 'understanding' | 'plugin' | 'sessions' = explorerOpen
     ? 'explorer'
@@ -8527,10 +8535,11 @@ export default function App(): React.JSX.Element {
                   onOpenTab={() => openPluginPanel({ ...shownPluginView, panelTitle: panelInfo(pluginRows ?? [], shownPluginView.pluginId, shownPluginView.panelId)?.title ?? shownPluginView.title })}
                 />
                 <PluginPanelTab
-                  key={`${shownPluginView.key}|${currentProject ?? ''}`}
+                  key={`${shownPluginView.key}|${sidebarPanelProject}`}
                   pluginId={shownPluginView.pluginId}
                   panelId={shownPluginView.panelId}
-                  projectRoot={currentProject ?? ''}
+                  projectRoot={sidebarPanelProject}
+                  remoteBand={panelRemoteBand(pluginRows, shownPluginView.pluginId, sidebarPanelProject, pluginRemoteView)}
                   place={IN_SIDEBAR}
                   title={shownPluginView.title}
                   nonce={0}
