@@ -56,6 +56,7 @@ export function BottomPanel({
   onOpenProblem,
   problemActions,
   problemsServer,
+  problemsLanguageServers,
   onRefreshProblems,
   testsEnabled,
   testResults,
@@ -146,6 +147,8 @@ export function BottomPanel({
   problemActions?: React.ComponentProps<typeof ProblemsPanel>['actions']
   /** A server project's problems (server language servers design §5.5): whose they are, and why there are none. */
   problemsServer?: React.ComponentProps<typeof ProblemsPanel>['server']
+  /** This computer's language servers' switch, for the Problems tab's line. */
+  problemsLanguageServers?: boolean
   /** The Tests tab (Phase 3 Part 2): turned on in Settings > General, the project's results (undefined while asked),
    *  where a case opens, and a rerun of a configuration, whole or only its failures. */
   testsEnabled: boolean
@@ -631,6 +634,7 @@ export function BottomPanel({
               onRefresh={onRefreshProblems}
               actions={problemActions}
               server={problemsServer}
+              languageServers={problemsLanguageServers}
             />
           </div>
         )}

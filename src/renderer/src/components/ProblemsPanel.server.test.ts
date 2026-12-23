@@ -46,6 +46,20 @@ describe('ProblemsPanel for a server project', () => {
     expect(draw({ problems: [], server: { name: 'dev-box', project: 'repo', notice: null } })).toContain(ko('problems.server.empty'))
   })
 
+  // Server tests real check (design §5.11): the line named only the language servers while failed tests were listed
+  it("says the server's last test results are listed too when its Runtime keeps them", () => {
+    const html = draw({ server: { name: 'dev-box', project: 'repo', notice: null, tests: true } })
+    expect(html).toContain(ko('problems.server.scopeTests', { server: 'dev-box', project: 'repo' }))
+    expect(html).not.toContain(ko('problems.server.scope', { server: 'dev-box', project: 'repo' }))
+  })
+
+  it("says this computer's rows come from Jobs and test results, and the language servers while their switch is on", () => {
+    expect(draw({})).toContain(ko('problems.scope'))
+    const lsp = draw({ languageServers: true })
+    expect(lsp).toContain(ko('problems.scopeLsp'))
+    expect(lsp).not.toContain(ko('problems.scope'))
+  })
+
   it('shows the notice in place of the rows', () => {
     const html = draw({ server: { name: 'dev-box', project: 'repo', notice: ko('problems.server.update') } })
     expect(html).toContain(ko('problems.server.update'))

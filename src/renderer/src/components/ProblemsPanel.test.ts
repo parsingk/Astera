@@ -110,9 +110,11 @@ describe('ProblemsPanel', () => {
   })
 
   it('says why the list is empty, and what it is made of', () => {
-    for (const key of ['problems.noProject', 'problems.filteredEmpty', 'problems.unavailable', 'problems.scope', 'problems.loading']) {
+    for (const key of ['problems.noProject', 'problems.filteredEmpty', 'problems.unavailable', 'problems.loading']) {
       expect(src).toContain(`t('${key}')`)
     }
+    // What it is made of: rendered in ProblemsPanel.server.test.ts, by source (server tests real check)
+    expect(src).toContain(`t(languageServers ? 'problems.scopeLsp' : 'problems.scope')`)
     // A server project says its own empty list (server language servers design §5.5)
     expect(src).toContain(`t(server ? 'problems.server.empty' : 'problems.empty')`)
   })

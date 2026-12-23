@@ -32,7 +32,10 @@ describe("App: a server project's tests", () => {
 
   it("puts the server project's failed tests among its Problems rows, the notice only when no row is left", () => {
     expect(app).toMatch(/const serverProblems = useMemo\(\(\) => withTestRows\(serverLspProblems, serverTestRows\(problemsTestResults\)\), \[serverLspProblems, problemsTestResults\]\)/)
-    expect(app).toMatch(/notice: \(serverProblems\?\.length \?\? 0\) > 0 \? null : serverProblemsNotice/)
+    expect(app).toMatch(/notice: \(serverProblems\?\.length \?\? 0\) > 0 \? null : serverProblemsNotice, tests: problemsTestsRoot !== null \}/)
+    // This computer's line names the language servers while their switch is on
+    expect(app).toMatch(/problemsLanguageServers=\{workspaceFeatures\?\.languageServers === true\}/)
+    expect(bottom).toMatch(/languageServers=\{problemsLanguageServers\}/)
   })
 
   it("reads the Problems project's results apart when it is not the Run tab's project, and again on refresh", () => {

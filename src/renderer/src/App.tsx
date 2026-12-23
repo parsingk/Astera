@@ -8834,9 +8834,10 @@ export default function App(): React.JSX.Element {
                     problemsServer={
                       shellServerRoot
                         ? // A notice stands in place of the rows: shown only while there is none (a test row is one)
-                          { name: shellServerRoot.runtimeName, project: shellServerRoot.projectName, notice: (serverProblems?.length ?? 0) > 0 ? null : serverProblemsNotice }
+                          { name: shellServerRoot.runtimeName, project: shellServerRoot.projectName, notice: (serverProblems?.length ?? 0) > 0 ? null : serverProblemsNotice, tests: problemsTestsRoot !== null }
                         : undefined
                     }
+                    problemsLanguageServers={workspaceFeatures?.languageServers === true}
                     onOpenProblem={(file, line, column) =>
                       shellServerRoot
                         ? openServerFile(shellServerRoot, relativeTo(shellServerRoot.path, file), line !== undefined ? { line, ...(column !== undefined ? { col: column } : {}) } : undefined)

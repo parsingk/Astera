@@ -56,7 +56,8 @@ export function ProblemsPanel({
   onOpen,
   onRefresh,
   actions,
-  server
+  server,
+  languageServers
 }: {
   /** The explorer's project, or null with none open. */
   projectRoot: string | null
@@ -73,8 +74,11 @@ export function ProblemsPanel({
     undismiss?: (rows: Diagnostic[]) => void
   }
   /** A server project's problems (server language servers design §5.5): whose they are, and why there are none when
-   *  the server cannot answer (`notice`, shown in place of the rows). */
-  server?: { name: string; project: string; notice: string | null }
+   *  the server cannot answer (`notice`, shown in place of the rows). `tests`: its Runtime keeps test results, so its
+   *  failed tests are listed too (server runs design §5.11). */
+  server?: { name: string; project: string; notice: string | null; tests?: boolean }
+  /** This computer's language servers' switch: on, the line says their rows are listed too. */
+  languageServers?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
   const [severities, setSeverities] = useState<ReadonlySet<DiagnosticSeverity>>(() => new Set(['error', 'warning', 'info']))
@@ -217,7 +221,12 @@ export function ProblemsPanel({
           <RefreshCw size={12} />
         </button>
       </div>
-      <p className="problems-scope">{server ? t('problems.server.scope', { server: server.name, project: server.project }) : t('problems.scope')}</p>
+      {/* Where the rows come from, naming each source that can list one */}
+      <p className="problems-scope">
+        {server
+          ? t(server.tests ? 'problems.server.scopeTests' : 'problems.server.scope', { server: server.name, project: server.project })
+          : t(languageServers ? 'problems.scopeLsp' : 'problems.scope')}
+      </p>
       {note !== null ? (
         <p className="problems-note">{note}</p>
       ) : (
