@@ -3,6 +3,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { RunConfig } from '../core/run/config'
 import { migrateRunConfigs } from '../core/run/migrate'
+import { oneAtATime } from '../core/accounts/fileQueue'
 
 /** A parsed file's map, each project's list read as load reads it; null for anything that is not a map. */
 function mapOf(parsed: unknown): Record<string, RunConfig[]> | null {
@@ -69,7 +70,11 @@ export class RunConfigStore {
 
   /** Takes the file again when its mtime moved since the last read or write. A file gone, unreadable or damaged keeps
    *  what the store holds: copying it aside is load's, at start. */
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
+    return oneAtATime(this.filePath, () => this.refreshNow())
+  }
+
+  private async refreshNow(): Promise<void> {
     let mtime: number
     try {
       mtime = (await fs.stat(this.filePath)).mtimeMs
@@ -82,15 +87,20 @@ export class RunConfigStore {
     this.seenMtime = mtime
   }
 
-  async save(projectPath: string, configs: RunConfig[]): Promise<void> {
+  /** Saves and refreshes are taken one at a time: each reads the file, waits, then puts its map in place, and two at
+   *  once would each put back the map it read without the other's change. */
+  save(projectPath: string, configs: RunConfig[]): Promise<void> {
+    return oneAtATime(this.filePath, () => this.saveNow(projectPath, configs))
+  }
+
+  private async saveNow(projectPath: string, configs: RunConfig[]): Promise<void> {
     // Another writer's projects are kept: the file's map as it is now, when it is one, else what this store holds
-    const onDisk = await this.readMap()
-    if (onDisk) this.map = onDisk
-    this.map[projectPath] = configs
+    const map = { ...((await this.readMap()) ?? this.map), [projectPath]: configs }
     await fs.mkdir(path.dirname(this.filePath), { recursive: true })
     const tmp = `${this.filePath}.${randomUUID()}.tmp`
-    await fs.writeFile(tmp, JSON.stringify(this.map, null, 2), 'utf8')
+    await fs.writeFile(tmp, JSON.stringify(map, null, 2), 'utf8')
     await fs.rename(tmp, this.filePath)
+    this.map = map
     await this.noteMtime()
   }
 

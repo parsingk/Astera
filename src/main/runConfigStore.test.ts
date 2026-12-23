@@ -238,6 +238,30 @@ describe('RunConfigStore beside another writer', () => {
     await store.save('A', [a2])
     expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ A: [a2] })
   })
+
+  // Final review (server runs), Minor 5: save and refresh read the file, waited, then put their map in place, so two at
+  // once each wrote the map it read and the later one dropped the earlier one's project
+  it('takes two saves at once one after the other, and keeps both', async () => {
+    const file = path.join(dir, 'run.json')
+    await fs.writeFile(file, JSON.stringify({}), 'utf8')
+    const store = new RunConfigStore(file)
+    await store.load()
+    await Promise.all([store.save('A', [a]), store.save('B', [b])])
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ A: [a], B: [b] })
+    expect([store.get('A'), store.get('B')]).toEqual([[a], [b]])
+  })
+
+  it('a refresh sent beside a save leaves the save in what the store holds', async () => {
+    const file = path.join(dir, 'run.json')
+    await fs.writeFile(file, JSON.stringify({ A: [a] }), 'utf8')
+    const store = new RunConfigStore(file)
+    await store.load()
+    await fs.writeFile(file, JSON.stringify({ A: [a], B: [b] }), 'utf8')
+    await later(file)
+    await Promise.all([store.refresh(), store.save('A', [a2])])
+    expect([store.get('A'), store.get('B')]).toEqual([[a2], [b]])
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ A: [a2], B: [b] })
+  })
 })
 
 // registerIpc cannot run without Electron, so the wiring is guarded by its text, as the *.wiring.test.ts files do
