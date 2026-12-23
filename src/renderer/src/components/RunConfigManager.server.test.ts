@@ -114,6 +114,16 @@ describe('the configuration editor for a server project', () => {
     expect(html).toMatch(new RegExp(`title="${ko('run.manager.add')}" disabled=""`))
   })
 
+  // Real check (server runs): a locked form's fields took no typing yet looked as editable as an open one
+  it('dims the fields of a locked form, so they do not look editable', () => {
+    const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles.css'), 'utf8')
+    const rule = css.match(/\.rcm-fieldset:disabled input,[^{]*\{[^}]*\}/)
+    expect(rule?.[0]).toMatch(/\.rcm-fieldset:disabled button/)
+    expect(rule?.[0]).toMatch(/\.rcm-fieldset:disabled textarea/)
+    expect(rule?.[0]).toMatch(/opacity: 0\.5/)
+    expect(rule?.[0]).toMatch(/cursor: not-allowed/)
+  })
+
   it('offers to reload when another computer changed the configurations', () => {
     // App reads the server's answer as the dialog's: a changed revision is its own outcome
     expect(serverApplyResult('changed', [node])).toEqual({ ok: false, errors: [], changed: true })

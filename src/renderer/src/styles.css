@@ -2232,6 +2232,8 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* RunConfigForm's fields sit in a fieldset only so one `disabled` turns them all off (a server's read-only
    configuration): it draws nothing of its own, and its children stay the column's items. */
 .rcm-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
+/* A locked form's fields take no typing: they look it (real check, server runs). */
+.rcm-fieldset:disabled input, .rcm-fieldset:disabled textarea, .rcm-fieldset:disabled button { opacity: 0.5; cursor: not-allowed; }
 /* Why the selected server configuration cannot be changed, over its form. */
 .rcm-locked { font-size: 12px; color: var(--text-dim); }
 /* Every "찾아보기…"/"Browse…" row in the form — a text input or a .path-select next to a button, inside
