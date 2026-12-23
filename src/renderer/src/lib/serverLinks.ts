@@ -63,6 +63,11 @@ export function noteServerPing(runtimeId: string, r: { ok?: unknown; code?: stri
   noteServerAnswer(runtimeId, !up, at, up ? undefined : hostOffOf(r?.code, r?.reason))
 }
 
+/** The Runtimes among `ids` whose link is down, each once and in order (null is a place with no server): what App asks
+ *  every 10 s, as a link comes back only by an answer (real check, server runs). */
+export const downServers = (ids: ReadonlyArray<string | null>): string[] =>
+  [...new Set(ids.filter((id): id is string => id !== null && serverLinkOf(id).down))]
+
 /** The Runtime's link as last seen; the same object until it changes. */
 export const serverLinkOf = (runtimeId: string): ServerLink => links.get(runtimeId) ?? UNKNOWN
 

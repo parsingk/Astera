@@ -130,8 +130,12 @@ describe('App and server file tabs', () => {
     expect(app).toContain('const serverGitSource = explorerServerRoot !== null ? explorerServerSource : workspaceServerSource')
     expect(app).toContain('const gitServerShown = serverGitRoot !== null')
   })
-  it('asks a Runtime whose link is down every 10 s', () => {
-    expect(app).toMatch(/return pollWhileVisible\(\(\) => void pingServer\(runtimeId\), 10_000\)/)
+  // Real check (server runs): the explorer's server project too, not only the workspace root's, so its Run tab and
+  // terminals come back with the link rather than waiting for a click in the explorer
+  it('asks every server in view whose link is down every 10 s, the explorer\'s as well as the workspace root\'s', () => {
+    expect(app).toMatch(/const downInViewKey = downServers\(\[workspaceServerRoot\?\.runtimeId \?\? null, shellServerRoot\?\.runtimeId \?\? null\]\)\.join\(' '\)/)
+    expect(app).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(serverLinkOf\(id\)\.down\) void pingServer\(id\)\s*\}, 10_000\)[\s\S]{0,200}\}, \[downInViewKey\]\)/)
+    expect(app).not.toMatch(/if \(!workspaceServerDown \|\| workspaceServerRoot === null\) return/)
   })
   it('shows the banner over the workspace while its server is down, and the server line in place of the Git item', () => {
     expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner\s+name=\{workspaceServerRoot\.runtimeName\}\s+onReconnect=\{\(\) => void pingServer\(workspaceServerRoot\.runtimeId\)\}/)

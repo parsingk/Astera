@@ -111,7 +111,7 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { canTurnOnServer, noteServerList, noteServerPing, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { canTurnOnServer, downServers, noteServerList, noteServerPing, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverStatusParts } from './lib/serverStatus'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
@@ -4467,12 +4467,19 @@ export default function App(): React.JSX.Element {
       setTurningOnServer(null)
     }
   }
+  /** The servers in view whose link is down, the workspace root's and the explorer's, each asked every 10 s while it
+   *  stays down (real check, server runs): the explorer's server project is not the workspace root, and its Run tab and
+   *  terminals said the server was out of reach long after the link was back, until something in the explorer asked. */
+  const downInViewKey = downServers([workspaceServerRoot?.runtimeId ?? null, shellServerRoot?.runtimeId ?? null]).join(' ')
   useEffect(() => {
-    if (!workspaceServerDown || workspaceServerRoot === null) return
-    const runtimeId = workspaceServerRoot.runtimeId
-    return pollWhileVisible(() => void pingServer(runtimeId), 10_000)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceServerDown, workspaceServerRoot?.runtimeId])
+    if (downInViewKey === '') return
+    const stops = downInViewKey.split(' ').map((id) =>
+      pollWhileVisible(() => {
+        if (serverLinkOf(id).down) void pingServer(id)
+      }, 10_000)
+    )
+    return () => stops.forEach((stop) => stop())
+  }, [downInViewKey])
   /** The workspace server project's branch for the status bar, read when the project changes and after a save. */
   const [workspaceServerBranch, setWorkspaceServerBranch] = useState<string | null>(null)
   /** Moved after the person's own save to a server file: the server explorer and Git view read again. */

@@ -1,6 +1,6 @@
 // Remote workspace screens design §2.8: whether a Runtime's link is down, and when the screen last read from it.
 import { describe, expect, it, vi } from 'vitest'
-import { canTurnOnServer, isHostOff, noteServerAnswer, noteServerList, noteServerPing, reconnectingKey, serverLinkOf, subscribeServerLinks } from './serverLinks'
+import { canTurnOnServer, downServers, isHostOff, noteServerAnswer, noteServerList, noteServerPing, reconnectingKey, serverLinkOf, subscribeServerLinks } from './serverLinks'
 
 describe('server links', () => {
   it('an offline answer marks the Runtime down, the next answer up with the time it was read', () => {
@@ -118,5 +118,17 @@ describe('who may turn it on', () => {
     expect(canTurnOnServer({ permission: 'read-only', ssh: { destination: 'box' } })).toBe(false)
     expect(canTurnOnServer({ permission: 'full-control' })).toBe(false)
     expect(canTurnOnServer(undefined)).toBe(false)
+  })
+})
+
+// Real check (server runs): a server project opened only in the explorer is not the workspace root, and nothing asked
+// its Runtime again after the link dropped, so the Run tab said the server was out of reach long after it was back
+describe('the servers in view whose link is down', () => {
+  it('lists each down one once, in order, and leaves out the ones up and the empty places', () => {
+    noteServerAnswer('rt-dv-a', true)
+    noteServerAnswer('rt-dv-b', false)
+    noteServerAnswer('rt-dv-c', true)
+    expect(downServers([null, 'rt-dv-c', 'rt-dv-a', 'rt-dv-b', 'rt-dv-c', 'rt-dv-unknown'])).toEqual(['rt-dv-c', 'rt-dv-a'])
+    expect(downServers([null, null])).toEqual([])
   })
 })
