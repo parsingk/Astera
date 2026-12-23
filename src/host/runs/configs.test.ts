@@ -119,6 +119,25 @@ describe('saveServerConfigs', () => {
     expect(r).toMatchObject({ status: 200, body: { ok: false, errors: [{ id: 'user:a', reason: 'INVALID_CWD' }] } })
   })
 
+  // Final review (server runs), Minor 4: the revision check and the write were apart by awaits, so two Applies at once
+  // (two projects, or two computers on one) read the same file and the later rename dropped the other's change
+  it('takes two saves at once one after the other: both projects kept, and a second save over one revision refused', async () => {
+    const other = path.join(dir, 'other')
+    await fs.mkdir(other, { recursive: true })
+    const rev = configsRevision([])
+    const [a, b, c] = await Promise.all([
+      save({ configs: [npmA] }),
+      saveServerConfigs({ file, root: other, platform: 'linux', appAttached: false, revision: rev, configs: [{ ...npmA, id: 'user:o', name: 'o' }] }),
+      save({ configs: [npmA2] })
+    ])
+    expect(a).toMatchObject({ status: 200, body: { ok: true } })
+    expect(b).toMatchObject({ status: 200, body: { ok: true } })
+    expect(c).toMatchObject({ status: 409, body: { code: 'CONFIGS_CHANGED' } })
+    const all = await stored()
+    expect(all[root]).toEqual([npmA])
+    expect(all[other]).toEqual([{ ...npmA, id: 'user:o', name: 'o' }])
+  })
+
   it('writes the project key only, keeping every other project', async () => {
     await store([npmA], { elsewhere: [composeB] })
     await save({ revision: configsRevision([npmA]), configs: [npmA2] })

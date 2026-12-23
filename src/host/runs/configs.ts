@@ -13,6 +13,7 @@ import { hasPythonProject } from '../../core/run/python'
 import { loadRunConfigs } from '../../core/run/load'
 import { readStoredRunConfigs, writeStoredRunConfigs } from '../../core/run/runConfigsFile'
 import { saveConfigsBatch } from '../../core/run/saveConfigs'
+import { oneAtATime } from '../../core/accounts/fileQueue'
 import { readablePath } from '../../core/files/remoteFiles'
 import { isPathWithin } from '../../core/files/tree'
 import { SERVER_DOCKER_KINDS as DOCKER_KINDS } from '../../core/remote/serverRuns'
@@ -74,8 +75,18 @@ export async function readServerConfigs(a: { file: string; root: string; platfor
 }
 
 /** The configuration editor's Apply for a server project: the stored list becomes `configs`, as run.saveConfigs does on
- *  this computer, with the server's rules above around it. */
-export async function saveServerConfigs(a: {
+ *  this computer, with the server's rules above around it. One save at a time per configurations file: the revision
+ *  check, the Docker rule and the write are one step, so two Applies at once (two projects, or two computers on one)
+ *  never read the same file and drop each other's change. */
+export async function saveServerConfigs(a: Parameters<typeof saveNow>[0]): Promise<Answer> {
+  let answer: Answer | undefined
+  await oneAtATime(a.file, async () => {
+    answer = await saveNow(a)
+  })
+  return answer as Answer
+}
+
+async function saveNow(a: {
   file: string
   root: string
   platform: NodeJS.Platform
