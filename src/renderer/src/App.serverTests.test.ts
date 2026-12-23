@@ -18,6 +18,10 @@ describe("App: a server project's tests", () => {
     expect(app).toMatch(/testsAvailable: workspaceFeatures\?\.testsTab === true && \(serverRunRoot === null \|\| serverTestsRoot !== null\)/)
     expect(app).toMatch(/testsEnabled=\{testsOn && \(serverRunRoot === null \|\| serverTestsRoot !== null\)\}/)
     expect(app).toMatch(/testResults=\{serverRunRoot !== null \? serverTests\.results : testResults\}/)
+    // Final review (server tests), declined 8: this computer's results were read while a server project's were shown
+    expect(app).toMatch(/const localTestsOn = testsOn && serverRunRoot === null/)
+    expect(app).toMatch(/if \(!localTestsOn\) return\s*if \(!currentProject\)/)
+    expect(app).toMatch(/\}, \[localTestsOn, currentProject, testsAsk\]\)/)
   })
 
   it('opens a server case in the server file and reruns through the server runs hook, off while actions are off', () => {

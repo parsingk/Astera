@@ -91,7 +91,8 @@ describe('the Problems tab off (Phase 1 gate)', () => {
     // Server tests (design §5.10): a server project's Tests tab also needs its Runtime to keep results
     expect(app).toMatch(/testsEnabled=\{testsOn && \(serverRunRoot === null \|\| serverTestsRoot !== null\)\}/)
     expect(app).toMatch(/const testsOn = workspaceFeatures\?\.testsTab === true/)
-    expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!testsOn\) return\s*if \(!currentProject\) \{\s*setTestResults\(\[\]\)/)
+    expect(app).toMatch(/const localTestsOn = testsOn && serverRunRoot === null/)
+    expect(app).toMatch(/useEffect\(\(\) => \{\s*if \(!localTestsOn\) return\s*if \(!currentProject\) \{\s*setTestResults\(\[\]\)/)
     expect(app).toMatch(/if \(workspaceFeatures\?\.testsTab === false\) setBottomTab\(\(cur\) => \(cur === 'tests' \? 'run' : cur\)\)\s*\}, \[workspaceFeatures\?\.testsTab\]\)/)
   })
 

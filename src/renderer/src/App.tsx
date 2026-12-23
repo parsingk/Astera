@@ -6317,15 +6317,17 @@ export default function App(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteFix, jobsRuntime, remoteProject, remoteProjectFor, remoteProjects])
   /** The explorer's project's test results (Phase 3 Part 2, core/tests/results.ts): undefined while asked for. Asked again
-   *  when main says a run left a result (tests:changed) and when the switch or the project changes. */
+   *  when main says a run left a result (tests:changed) and when the switch or the project changes; not asked while the
+   *  Tests tab shows a server project's (design §5.10), and asked again when it is back. */
   const testsOn = workspaceFeatures?.testsTab === true
+  const localTestsOn = testsOn && serverRunRoot === null
   const [testResults, setTestResults] = useState<TestRunResult[] | undefined>(undefined)
   const [testsAsk, setTestsAsk] = useState(0)
   useEffect(() => {
     setTestResults(undefined)
   }, [currentProject])
   useEffect(() => {
-    if (!testsOn) return
+    if (!localTestsOn) return
     if (!currentProject) {
       setTestResults([])
       return
@@ -6342,7 +6344,7 @@ export default function App(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [testsOn, currentProject, testsAsk])
+  }, [localTestsOn, currentProject, testsAsk])
   useEffect(() => window.api.on('tests:changed', () => setTestsAsk((n) => n + 1)), [])
   // A bottom panel on the Tests tab when its switch goes off moves to Run, as the Problems tab's does
   useEffect(() => {
