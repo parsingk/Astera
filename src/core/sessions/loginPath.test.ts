@@ -6,7 +6,7 @@
 // 확인할 수 없다 — 터미널에서 앱을 실행하면 부모 셸의 PATH 를 그대로 물려받아 프로브가 없어도
 // 통과하기 때문이다. 그래서 플랫폼 분기의 증거는 이 검사뿐이다.
 import { describe, it, expect, vi } from 'vitest'
-import { createLoginPathCache, readLoginPath, withLoginPath } from './loginPath'
+import { createLoginPathCache, PROBE_BOUND_MS, readLoginPath, runProbeShell, withLoginPath } from './loginPath'
 
 /** 프로브 출력의 모양 — 마커 사이에 PATH 를 끼운 것 */
 const probeOutput = (p: string): string => `__ASTERA_PATH__${p}__END__`
@@ -127,6 +127,69 @@ describe('createLoginPathCache', () => {
     expect(r.calls).toHaveLength(2)
   })
 
+  // Final review (server runs), Important 1: an rc file that blocks (a read, a prompt, a hung home folder) left the one
+  // shared probe unsettled, and every later ▶ on that server waited on it until the Host restarted
+  it('gives up on a probe that never answers at its bound, keeps the last value and probes again later', async () => {
+    vi.useFakeTimers()
+    try {
+      let now = 0
+      let hang = false
+      const calls: number[] = []
+      const c = createLoginPathCache({
+        platform: 'linux',
+        shell: () => '/bin/bash',
+        now: () => now,
+        run: (): Promise<string> => {
+          calls.push(now)
+          return hang ? new Promise<string>(() => {}) : Promise.resolve(marked('/a'))
+        }
+      })
+      expect(await c.fresh()).toBe('/a')
+      hang = true
+      now = 61_000
+      c.current()
+      await vi.advanceTimersByTimeAsync(PROBE_BOUND_MS)
+      now = 62_000
+      expect(await c.fresh()).toBe('/a')
+      now = 130_000
+      c.current()
+      expect(calls).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a first probe that never answers gives null within its bound', async () => {
+    vi.useFakeTimers()
+    try {
+      const c = createLoginPathCache({ platform: 'linux', shell: () => '/bin/bash', run: () => new Promise<string>(() => {}) })
+      const got = c.fresh()
+      await vi.advanceTimersByTimeAsync(PROBE_BOUND_MS)
+      expect(await got).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Final review (server runs), Minor 10: ▶ waited for a whole login shell (nvm, conda: up to 2 s) each minute
+  it('answers the value it holds at once and asks again in the background once it is old', async () => {
+    let now = 0
+    let release: (v: string) => void = () => {}
+    let n = 0
+    const c = createLoginPathCache({
+      platform: 'linux',
+      shell: () => '/bin/bash',
+      now: () => now,
+      run: () => (++n === 1 ? Promise.resolve(marked('/a')) : new Promise<string>((r) => (release = r)))
+    })
+    expect(await c.fresh()).toBe('/a')
+    now = 61_000
+    expect(await c.fresh()).toBe('/a')
+    expect(n).toBe(2)
+    release(marked('/b'))
+    await vi.waitFor(() => expect(c.current()).toBe('/b'))
+  })
+
   it('current() asks again in the background once the value is old, and answers what it holds meanwhile', async () => {
     let now = 0
     const r = recorder(marked('/a'))
@@ -157,5 +220,30 @@ describe('withLoginPath', () => {
     expect(withLoginPath({ PATH: '/usr/bin:/bin', X: '1' }, '/n/bin:/usr/bin')).toEqual({ PATH: '/n/bin:/usr/bin:/bin', X: '1' })
     const env = { PATH: '/usr/bin' }
     expect(withLoginPath(env, null)).toBe(env)
+  })
+})
+
+// Final review (server runs), Important 1: an interactive shell ignores SIGTERM, which is all execFile's timeout sent, and
+// stdin was an open pipe a `read` in an rc file waited on. A real shell, so POSIX only (CI's Linux and macOS).
+describe.skipIf(process.platform === 'win32')('runProbeShell', () => {
+  it('gives the shell no input, so a read in an rc file ends at once', async () => {
+    const started = Date.now()
+    expect(await runProbeShell('/bin/sh', ['-c', 'read x; echo after-read'])).toBe('after-read\n')
+    expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it('kills a shell that ignores SIGTERM at its bound, children included, and answers within it', async () => {
+    const started = Date.now()
+    await expect(runProbeShell('/bin/sh', ['-c', "trap '' TERM; sleep 30 & sleep 30; wait"], 500)).rejects.toThrow(/timed out/)
+    expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it('answers what the shell printed before it was killed when the markers are there', async () => {
+    const out = await runProbeShell('/bin/sh', ['-c', "trap '' TERM; echo '__ASTERA_PATH__/x__END__'; sleep 30"], 500)
+    expect(out).toContain('__ASTERA_PATH__/x__END__')
+  })
+
+  it('answers the output of a shell that exits non-zero, as before', async () => {
+    expect(await runProbeShell('/bin/sh', ['-c', 'echo out; exit 3'])).toBe('out\n')
   })
 })

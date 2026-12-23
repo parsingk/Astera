@@ -22,7 +22,7 @@
 // Why an actual login shell gets run: PATH can be assembled from any of .zshrc/.zprofile/.bash_profile,
 // and homebrew/mise/asdf/nvm all evaluate shellenv from within an rc file. Statically listing candidate
 // directories would miss every one of them.
-import { execFile } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { parseWindowsPathProbe, windowsPathProbe } from './windowsPath'
 
 /** Wraps the value in markers to separate PATH from whatever banners/warnings the rc file prints. */
@@ -97,17 +97,56 @@ export async function readLoginPath(opts: {
   }
 }
 
-/** Runs a probe shell with the 5 s bound; the app's start and the Host's login PATH cache both run it. */
-export function runProbeShell(file: string, args: string[]): Promise<string> {
+/** Runs a probe shell with the 5 s bound; the app's start and the Host's login PATH cache both run it.
+ *
+ *  The shell gets no input (a `read` in an rc file ends at once) and is killed at the bound with everything it started:
+ *  an interactive shell ignores SIGTERM, and a child of the rc file can hold the pipes open past the shell's own end, so
+ *  the answer comes at the bound whatever the shell does. The answer is what it printed by then. */
+export function runProbeShell(file: string, args: string[], timeoutMs: number = PROBE_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', windowsHide: true }, (err, stdout) => {
-      // Treated as success if stdout has the markers even when the exit code is nonzero — it's
-      // common for the rc file's last command to fail and leave the shell exiting non-zero.
-      if (err && !stdout) reject(err)
-      else resolve(stdout)
+    // Its own process group on POSIX, so the kill reaches what the rc file started too
+    const group = process.platform !== 'win32'
+    let child: ChildProcess
+    try {
+      child = spawn(file, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: group })
+    } catch (e) {
+      reject(e instanceof Error ? e : new Error(String(e)))
+      return
+    }
+    let out = ''
+    let done = false
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (d: string) => {
+      if (out.length < PROBE_OUTPUT_MAX) out += d
     })
+    const settle = (err: Error | null): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      // Treated as success if stdout has anything even when the exit code is nonzero — it's common for the rc file's
+      // last command to fail and leave the shell exiting non-zero; the markers decide what is taken
+      if (err && !out) reject(err)
+      else resolve(out)
+    }
+    const timer = setTimeout(() => {
+      try {
+        if (group && child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+        else child.kill('SIGKILL')
+      } catch {
+        // gone already
+      }
+      settle(new Error(`the login shell probe timed out after ${timeoutMs} ms`))
+    }, timeoutMs)
+    child.on('error', (e) => settle(e))
+    child.on('close', (code) => settle(code === 0 ? null : new Error(`the login shell probe exited with ${code}`)))
   })
 }
+
+/** How long the Host's cache waits on one probe before it keeps what it holds: the probe's own bound and a second for the
+ *  kill to land. A probe that never settles (whatever runs it) must not hold every later ▶ behind it. */
+export const PROBE_BOUND_MS = PROBE_TIMEOUT_MS + 1_000
+/** More than any PATH a shell prints; a probe that floods its output is cut here. */
+const PROBE_OUTPUT_MAX = 256 * 1024
 
 /** The login shell's PATH as a server's Host keeps it for the runs it starts and its checks (server runs design §5.2):
  *  a Host started as a service has the unit's fixed PATH, while the person's tools (nvm, pyenv, sdkman) are on the one
@@ -115,7 +154,8 @@ export function runProbeShell(file: string, args: string[]): Promise<string> {
 export interface LoginPathCache {
   /** What it holds now (null before the first probe answers, and on win32); asks again in the background when old. */
   current(): string | null
-  /** The value, probed first when it is older than the bound or was never taken; one probe at a time. */
+  /** The value it holds, at once, asking again in the background when it is old; probed first only when none was ever
+   *  taken. One probe at a time, and none waited on past PROBE_BOUND_MS. */
   fresh(): Promise<string | null>
 }
 
@@ -135,7 +175,15 @@ export function createLoginPathCache(o: {
   let probing: Promise<string | null> | null = null
   const old = (): boolean => takenAt === null || now() - takenAt > ttl
   const probe = (): Promise<string | null> => {
-    probing ??= readLoginPath({ platform: o.platform, shell: o.shell(), run })
+    if (probing) return probing
+    let bound: ReturnType<typeof setTimeout> | undefined
+    probing = Promise.race([
+      readLoginPath({ platform: o.platform, shell: o.shell(), run }),
+      new Promise<null>((resolve) => {
+        bound = setTimeout(() => resolve(null), PROBE_BOUND_MS)
+        ;(bound as { unref?: () => void }).unref?.()
+      })
+    ])
       .then((p) => {
         // A failed probe (null) keeps the last good value, and is asked again only past the bound like a good one
         if (p !== null) value = p
@@ -143,6 +191,7 @@ export function createLoginPathCache(o: {
         return value
       })
       .finally(() => {
+        clearTimeout(bound)
         probing = null
       })
     return probing
@@ -154,7 +203,9 @@ export function createLoginPathCache(o: {
     },
     fresh: async () => {
       if (o.platform === 'win32') return null
-      return old() ? probe() : value
+      if (takenAt === null) return probe()
+      if (old()) void probe()
+      return value
     }
   }
 }
