@@ -79,6 +79,32 @@ describe('saveServerConfigs', () => {
     expect((await stored())[root]).toEqual([npmA, composeB])
   })
 
+  // Final review (server runs), Minor 6: deleting a configuration, or editing a detected one, rewrites every reference to
+  // it, a Docker configuration's before-launch list included, and the whole Apply was refused for a Docker change
+  it("takes a Docker configuration whose before-launch list only follows a deletion or a detected one's promotion", async () => {
+    const withRefs = { ...composeB, beforeLaunch: ['user:a', 'seed:npm:dev'] } as RunConfig
+    await store([npmA, withRefs])
+    const promoted: RunConfig = { id: 'user:n', name: 'dev', type: 'npm', script: 'dev' }
+    const followed = { ...composeB, beforeLaunch: ['user:n'] } as RunConfig
+    const r = await save({ revision: configsRevision([npmA, withRefs]), configs: [promoted, followed] })
+    expect(r).toMatchObject({ status: 200, body: { ok: true } })
+    expect((await stored())[root]).toEqual([promoted, followed])
+  })
+
+  it('still refuses a Docker before-launch list changed any other way', async () => {
+    const withRefs = { ...composeB, beforeLaunch: ['user:a'] } as RunConfig
+    const other: RunConfig = { id: 'user:x', name: 'x', type: 'npm', script: 'x' }
+    await store([npmA, other, withRefs])
+    const rev = configsRevision([npmA, other, withRefs])
+    const added = await save({ revision: rev, configs: [npmA, other, { ...composeB, beforeLaunch: ['user:a', 'user:x'] } as RunConfig] })
+    expect(added).toMatchObject({ status: 400, body: { code: 'KIND_UNSUPPORTED' } })
+    const swapped = await save({ revision: rev, configs: [npmA, other, { ...composeB, beforeLaunch: ['user:x'] } as RunConfig] })
+    expect(swapped).toMatchObject({ status: 400, body: { code: 'KIND_UNSUPPORTED' } })
+    const droppedLive = await save({ revision: rev, configs: [npmA, other, composeB] })
+    expect(droppedLive).toMatchObject({ status: 400, body: { code: 'KIND_UNSUPPORTED' } })
+    expect((await stored())[root]).toEqual([npmA, other, withRefs])
+  })
+
   it('puts a stored Docker configuration back when the list left it out', async () => {
     await store([npmA, composeB])
     const r = await save({ revision: configsRevision([npmA, composeB]), configs: [npmA2] })

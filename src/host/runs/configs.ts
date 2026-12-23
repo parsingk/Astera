@@ -74,6 +74,36 @@ export async function readServerConfigs(a: { file: string; root: string; platfor
   }
 }
 
+/** Two configurations the same but for their before-launch list. */
+function sameBesideRefs(a: RunConfig, b: RunConfig): boolean {
+  const rest = (c: RunConfig): string => {
+    const { beforeLaunch: _refs, ...others } = c as RunConfig & { beforeLaunch?: string[] }
+    return JSON.stringify(others)
+  }
+  return rest(a) === rest(b)
+}
+
+/** Whether a Docker configuration's before-launch list `now` comes from `was` only by the editor's own rewrites
+ *  (core/run/draft.ts retarget): a reference to a configuration the list deleted is dropped, and a detected one's
+ *  reference follows its promoted copy (an id new to the stored list). Nothing added, nothing reordered, and no reference
+ *  to a configuration still there dropped. */
+function followsRefs(was: string[], now: string[], ids: { storedIds: Set<string>; sentIds: Set<string>; dockerIds: Set<string> }): boolean {
+  let j = 0
+  for (const ref of was) {
+    if (j < now.length && now[j] === ref) {
+      j++
+      continue
+    }
+    if (ref.startsWith('seed:') && j < now.length && ids.sentIds.has(now[j]) && !ids.storedIds.has(now[j])) {
+      j++
+      continue
+    }
+    const deleted = !ref.startsWith('seed:') && !ids.sentIds.has(ref) && !ids.dockerIds.has(ref)
+    if (!deleted) return false
+  }
+  return j === now.length
+}
+
 /** The configuration editor's Apply for a server project: the stored list becomes `configs`, as run.saveConfigs does on
  *  this computer, with the server's rules above around it. One save at a time per configurations file: the revision
  *  check, the Docker rule and the write are one step, so two Applies at once (two projects, or two computers on one)
@@ -103,15 +133,22 @@ async function saveNow(a: {
     return coded(409, 'CONFIGS_CHANGED', 'the run configurations changed on the server since they were read: read them again')
   const sent = a.configs as RunConfig[]
   const storedDocker = new Map(stored.filter((c) => SERVER_DOCKER_KINDS.has(c.type)).map((c) => [c.id, c]))
+  const refs = { storedIds: new Set(stored.map((c) => c.id)), sentIds: new Set(sent.map((c) => c?.id)), dockerIds: new Set(storedDocker.keys()) }
+  // A Docker configuration as stored, or with its before-launch list following a deletion or a promotion (followsRefs)
+  const taken = new Map<string, RunConfig>()
   for (const c of sent) {
     if (c === null || typeof c !== 'object' || !SERVER_DOCKER_KINDS.has((c as { type?: unknown }).type as string)) continue
     const was = storedDocker.get(c.id)
-    if (!was || JSON.stringify(was) !== JSON.stringify(c))
+    if (!was || !sameBesideRefs(was, c) || !followsRefs(was.beforeLaunch ?? [], c.beforeLaunch ?? [], refs))
       return coded(400, 'KIND_UNSUPPORTED', `${String(c.name)}: a Docker configuration is made and changed in the server's own app`)
+    taken.set(c.id, c)
   }
-  // The stored Docker configurations, as they are, wherever the list put them or left them out
-  const kept = new Set(sent.map((c) => c?.id))
-  const configs = [...sent.map((c) => (c && storedDocker.has(c.id) ? (storedDocker.get(c.id) as RunConfig) : c)), ...[...storedDocker.values()].filter((c) => !kept.has(c.id))]
+  // The stored Docker configurations wherever the list put them or left them out: as sent when only their references
+  // followed, else as they are
+  const configs = [
+    ...sent.map((c) => (c && storedDocker.has(c.id) ? (taken.get(c.id) ?? (storedDocker.get(c.id) as RunConfig)) : c)),
+    ...[...storedDocker.values()].filter((c) => !refs.sentIds.has(c.id))
+  ]
   const guard = serverPathGuard(a.root)
   const saved = await saveConfigsBatch({
     projectPath: a.root,
