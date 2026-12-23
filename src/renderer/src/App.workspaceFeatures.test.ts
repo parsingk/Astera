@@ -82,7 +82,8 @@ describe('the Problems tab off (Phase 1 gate)', () => {
     )
     expect(app.match(/window\.api\.lsp\.saved\(\[c\.path\]\)/g)).toHaveLength(1)
     expect(app).toMatch(/\['lsp', t\('settings\.tab\.lsp'\)\]/)
-    expect(app).toMatch(/\{settingsTab === 'lsp' && <LanguageServerSettings project=\{currentProject\} \/>\}/)
+    // Server language servers design §5.5: with the paired servers to choose from, the server project in view first
+    expect(app).toMatch(/\{settingsTab === 'lsp' && \(\s*<LanguageServerSettings\s*project=\{currentProject\}\s*serverProject=\{shellServerRoot \? \{ runtimeId: shellServerRoot\.runtimeId, projectId: shellServerRoot\.projectId \} : null\}\s*machines=\{pairedRuntimes\.map\(\(r\) => \(\{ id: r\.runtimeId, name: r\.name, permission: r\.permission, lsp: serverCaps\(r\)\.lsp \}\)\)\}/)
   })
 
   // Phase 3 Part 2: the Tests tab follows the Problems tab's rules

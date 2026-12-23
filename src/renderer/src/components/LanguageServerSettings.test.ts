@@ -11,7 +11,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'en', t: (key: MessageKey, params?: MessageParams) => translate('en', key, params), tm: (m: unknown) => String(m) })
 }))
 
-const { ServerRow, installConfirmBody } = await import('./LanguageServerSettings')
+const { LanguageServerSettings, ServerRow, installConfirmBody, machineItems, machineState } = await import('./LanguageServerSettings')
 const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'LanguageServerSettings.tsx'), 'utf8')
 const en = (key: MessageKey, params?: MessageParams): string => translate('en', key, params)
 
@@ -70,14 +70,66 @@ describe('LanguageServerSettings', () => {
     expect(en('lsp.why.room')).toMatch(/sav/i)
     // Found on screen: a changed path restarts the server at once (refresh), it does not wait for the next start
     expect(en('lsp.path.hint')).toMatch(/restarts/)
-    expect(src).toMatch(/window\.api\.lsp\.restart\(server, root\)/)
+    // Through the machine chosen (lib/lspTarget.ts: this PC's goes to window.api.lsp.restart with the root)
+    expect(src).toMatch(/await target\.restart\(server, rowOf\(server, root\)\)/)
   })
 
   it('installs and removes through the Host, and keeps a project’s venv choice in venvProjects', () => {
-    expect(src).toMatch(/window\.api\.lsp\.install\(/)
-    expect(src).toMatch(/window\.api\.lsp\.remove\(/)
+    // Through the machine chosen; this PC's keeps the venv choice in venvProjects (lspTarget.test.ts)
+    expect(src).toMatch(/await target\.install\(row\.server\)/)
+    expect(src).toMatch(/await target\.remove\(row\.server\)/)
     expect(src).toMatch(/confirmModal\(\{ title: t\('lsp\.installConfirm\.title'/)
-    expect(src).toMatch(/venvProjects: use \? \[\.\.\.s\.python\.venvProjects, project\] : s\.python\.venvProjects\.filter/)
+    expect(src).toMatch(/void save\(settings, \{ project: venvProject, allow: use \}\)/)
     expect(src).toMatch(/window\.api\.on\('lsp:state'/)
   })
 })
+
+// Server language servers (design §5.5): a machine choice at the top, this PC and each paired server, and the same rows
+// for the machine chosen
+describe('LanguageServerSettings for a paired server', () => {
+  const machines = [
+    { id: 'rt1', name: 'dev-box', permission: 'full-control', lsp: true },
+    { id: 'rt_ro', name: 'shared', permission: 'read-only', lsp: true },
+    { id: 'rt_old', name: 'old-box', permission: 'full-control', lsp: false }
+  ]
+  const draw = (serverProject: { runtimeId: string; projectId: string } | null): string =>
+    renderToStaticMarkup(React.createElement(LanguageServerSettings, { project: null, serverProject, machines }))
+
+  it('offers 이 PC and each paired server', () => {
+    expect(machineItems(en, machines)).toEqual([
+      { value: 'local', label: en('lsp.machine.local') },
+      { value: 'rt1', label: 'dev-box' },
+      { value: 'rt_ro', label: 'shared' },
+      { value: 'rt_old', label: 'old-box' }
+    ])
+    const html = draw(null)
+    expect(html).toContain(en('lsp.machine.label'))
+    expect(html).toContain(en('lsp.machine.local'))
+    // The server of the server project in view is chosen first
+    expect(draw({ runtimeId: 'rt1', projectId: 'p1' })).toContain('dev-box')
+  })
+
+  it('on a read-only pairing the controls are off with the read-only line', () => {
+    expect(machineState(machines[1], false)).toEqual({ line: 'lsp.server.readOnly', controls: false, fields: false, rows: true })
+    expect(draw({ runtimeId: 'rt_ro', projectId: 'p1' })).toContain(en('lsp.server.readOnly'))
+    expect(renderToStaticMarkup(React.createElement(ServerRow, { installed: pyright, statuses: [], busy: false, disabled: true, onInstall: noop, onRemove: noop, onLog: noop, onRestart: noop, logs: {} }))).toMatch(/<button type="button" disabled="">/)
+  })
+
+  it('on an older Runtime the update line and no rows', () => {
+    expect(machineState(machines[2], false)).toEqual({ line: 'lsp.server.update', controls: false, fields: false, rows: false })
+    expect(draw({ runtimeId: 'rt_old', projectId: 'p1' })).toContain(en('lsp.server.update'))
+  })
+
+  it("while the server's app is attached the setting fields are off with its line", () => {
+    expect(machineState(machines[0], true)).toEqual({ line: 'lsp.server.appAttached', controls: true, fields: false, rows: true })
+    expect(machineState(null, false)).toEqual({ line: null, controls: true, fields: true, rows: true })
+    expect(machineState(machines[0], false)).toEqual({ line: null, controls: true, fields: true, rows: true })
+  })
+
+  it('reads a server again after each action and every 5 s, and hears lsp:state for this PC only', () => {
+    expect(src).toMatch(/if \(machine !== LOCAL_MACHINE\) \{\s*const timer = setInterval\(\(\) => void refresh\(\), 5_000\)/)
+    expect(src).toMatch(/window\.api\.on\('lsp:state', \(s\) => \{\s*if \(machineRef\.current === LOCAL_MACHINE\) setServers\(s\)/)
+    expect(src).toMatch(/const key = machine !== LOCAL_MACHINE \? installFailureKey\(\(e as \{ code\?: string \}\)\.code\) : null/)
+  })
+})
+

@@ -9659,7 +9659,13 @@ export default function App(): React.JSX.Element {
                 {settingsTab === 'notifications' && <NotificationSettings />}
                 {settingsTab === 'github' && <GithubSettings />}
                 {settingsTab === 'kubernetes' && <KubernetesSettings />}
-                {settingsTab === 'lsp' && <LanguageServerSettings project={currentProject} />}
+                {settingsTab === 'lsp' && (
+                  <LanguageServerSettings
+                    project={currentProject}
+                    serverProject={shellServerRoot ? { runtimeId: shellServerRoot.runtimeId, projectId: shellServerRoot.projectId } : null}
+                    machines={pairedRuntimes.map((r) => ({ id: r.runtimeId, name: r.name, permission: r.permission, lsp: serverCaps(r).lsp }))}
+                  />
+                )}
                 {settingsTab === 'remote' && (
                   <RemoteRuntimesSettings
                     onChanged={() => setPairedChanged((n) => n + 1)}

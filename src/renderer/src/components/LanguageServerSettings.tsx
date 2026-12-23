@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { LSP_SERVERS } from '../../../core/lsp/languages'
 import type { LanguageServerSettings as Settings, LspInstalled, LspServerId, LspServerStatus } from '../../../core/lsp/model'
 import { useI18n } from '../i18n/I18nProvider'
 import { confirmModal } from '../lib/confirm'
 import { toast } from '../lib/toast'
+import { installFailureKey, localLspTarget, serverLspTarget, type LspTarget, type LspTargetRow } from '../lib/lspTarget'
+import { remoteCall } from '../lib/remoteSessions'
+import { Select } from './Select'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
@@ -31,6 +34,7 @@ export function ServerRow({
   installed,
   statuses,
   busy,
+  disabled = false,
   onInstall,
   onRemove,
   onLog,
@@ -40,6 +44,8 @@ export function ServerRow({
   installed: LspInstalled
   statuses: LspServerStatus[]
   busy: boolean
+  /** A paired server this pairing may not change (read-only): Install, Remove and Restart are off. */
+  disabled?: boolean
   onInstall(): void
   onRemove(): void
   onLog(root: string): void
@@ -56,12 +62,12 @@ export function ServerRow({
           {!installed.available ? t('lsp.unavailable') : installed.installed ? t('lsp.installed', { version }) : t('lsp.notInstalled')}
         </span>
         {installed.available && !installed.installed && (
-          <button type="button" disabled={busy} onClick={onInstall}>
+          <button type="button" disabled={busy || disabled} onClick={onInstall}>
             {busy ? t('lsp.installing') : t('lsp.install')}
           </button>
         )}
         {installed.installed && (
-          <button type="button" disabled={busy} onClick={onRemove}>
+          <button type="button" disabled={busy || disabled} onClick={onRemove}>
             {t('lsp.remove')}
           </button>
         )}
@@ -75,7 +81,7 @@ export function ServerRow({
               {t('lsp.log')}
             </button>
             {(s.why === 'crashed' || s.why === 'room') && (
-              <button type="button" onClick={() => onRestart(s.root)}>
+              <button type="button" disabled={disabled} onClick={() => onRestart(s.root)}>
                 {t('lsp.restart')}
               </button>
             )}
@@ -94,57 +100,128 @@ export function ServerRow({
   )
 }
 
+/** This PC in the machine choice. */
+export const LOCAL_MACHINE = 'local'
+
+/** A paired server as the machine choice offers it: its pairing's permission, and whether its hello offers language
+ *  servers (`remote.lsp`). */
+export type LspMachine = { id: string; name: string; permission?: string; lsp: boolean }
+
+/** The machine choice (server language servers design §5.5): this PC first, then each paired server. */
+export function machineItems(t: T, machines: readonly LspMachine[]): Array<{ value: string; label: string }> {
+  return [{ value: LOCAL_MACHINE, label: t('lsp.machine.local') }, ...machines.map((m) => ({ value: m.id, label: m.name }))]
+}
+
+/** What the tab offers for the machine chosen (null: this PC): an older server's Astera answers none of it; a read-only
+ *  pairing reads but changes nothing; a server whose own app is attached keeps its settings there. */
+export function machineState(m: LspMachine | null, appAttached: boolean): { line: MessageKey | null; controls: boolean; fields: boolean; rows: boolean } {
+  if (m === null) return { line: null, controls: true, fields: true, rows: true }
+  if (!m.lsp) return { line: 'lsp.server.update', controls: false, fields: false, rows: false }
+  if (m.permission !== 'full-control') return { line: 'lsp.server.readOnly', controls: false, fields: false, rows: true }
+  if (appAttached) return { line: 'lsp.server.appAttached', controls: true, fields: false, rows: true }
+  return { line: null, controls: true, fields: true, rows: true }
+}
+
 /**
  * Settings › 언어 서버 (Phase 3 Part 3): each server Astera can install (after the person approves its packages), the
  * roots it runs for and its log; each language on or off; the paths that replace Astera's install; pyright's interpreter;
- * and, for the explorer's project, whether pyright may use the virtual environment found in it.
+ * and, for the explorer's project, whether pyright may use the virtual environment found in it. For this PC or, chosen
+ * at the top (server language servers design §5.5), a paired server: the same rows, through its lsp-* commands.
  */
-export function LanguageServerSettings({ project }: { project: string | null }): React.JSX.Element {
+export function LanguageServerSettings({
+  project,
+  serverProject = null,
+  machines = []
+}: {
+  /** The explorer's project on this PC. */
+  project: string | null
+  /** The server project in view, whose server is chosen first and whose venv the server rows offer. */
+  serverProject?: { runtimeId: string; projectId: string } | null
+  machines?: readonly LspMachine[]
+}): React.JSX.Element {
   const { t } = useI18n()
+  const [machine, setMachine] = useState<string>(() =>
+    serverProject !== null && machines.some((m) => m.id === serverProject.runtimeId) ? serverProject.runtimeId : LOCAL_MACHINE
+  )
+  const machineRef = useRef(machine)
+  machineRef.current = machine
+  const chosen = machine === LOCAL_MACHINE ? null : (machines.find((m) => m.id === machine) ?? null)
+  const target = useMemo<LspTarget>(() => (machine === LOCAL_MACHINE ? localLspTarget(() => window.api) : serverLspTarget(machine, remoteCall)), [machine])
+  /** The project whose venv the rows offer: this PC's folder, or the server project's id on its own server. */
+  const venvProject = machine === LOCAL_MACHINE ? project : serverProject !== null && serverProject.runtimeId === machine ? serverProject.projectId : null
   const [installed, setInstalled] = useState<LspInstalled[] | null>(null)
-  const [servers, setServers] = useState<LspServerStatus[]>([])
+  const [servers, setServers] = useState<LspTargetRow[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
   const [drafts, setDrafts] = useState({ typescript: '', python: '', interpreter: '' })
-  const [venv, setVenv] = useState<string | null>(null)
+  const [venv, setVenv] = useState<{ path: string | null; allowed: boolean }>({ path: null, allowed: false })
+  const [appAttached, setAppAttached] = useState(false)
   const [busy, setBusy] = useState<LspServerId | null>(null)
   const [logs, setLogs] = useState<Record<string, Record<string, string[] | undefined>>>({})
   const [loadError, setLoadError] = useState<string | null>(null)
+  const state = machineState(chosen, appAttached)
 
   const refresh = async (): Promise<void> => {
+    const asked = target
     try {
-      const s = await window.api.lsp.status()
+      const s = await asked.status()
+      if (asked !== targetRef.current) return
       setInstalled(s.installed)
       setServers(s.servers)
       setLoadError(null)
     } catch (e) {
-      setLoadError(errorOf(e))
+      if (asked === targetRef.current) setLoadError(errorOf(e))
+    }
+  }
+  const targetRef = useRef(target)
+  targetRef.current = target
+
+  const readSettings = async (): Promise<void> => {
+    const asked = target
+    try {
+      const r = await asked.settings(venvProject)
+      if (asked !== targetRef.current) return
+      setSettings(r.settings)
+      setDrafts({ typescript: r.settings.typescript.path ?? '', python: r.settings.python.path ?? '', interpreter: r.settings.python.interpreter ?? '' })
+      setVenv({ path: r.venv, allowed: r.venvAllowed })
+      setAppAttached(r.appAttached)
+    } catch (e) {
+      if (asked === targetRef.current) setLoadError(errorOf(e))
     }
   }
 
   useEffect(() => {
+    // Another machine: nothing of the last one stays on screen
+    setInstalled(null)
+    setServers([])
+    setSettings(null)
+    setLogs({})
+    setAppAttached(false)
+    setLoadError(null)
+    if (!state.rows) return
     void refresh()
-    window.api.settings.getLanguageServers().then(
-      (s) => {
-        setSettings(s)
-        setDrafts({ typescript: s.typescript.path ?? '', python: s.python.path ?? '', interpreter: s.python.interpreter ?? '' })
-      },
-      (e: unknown) => setLoadError(errorOf(e))
-    )
-    return window.api.on('lsp:state', (s) => setServers(s))
-  }, [])
-
-  useEffect(() => {
-    if (project === null) {
-      setVenv(null)
-      return
+    void readSettings()
+    if (machine !== LOCAL_MACHINE) {
+      const timer = setInterval(() => void refresh(), 5_000)
+      return () => clearInterval(timer)
     }
-    window.api.lsp.venvFor(project).then(setVenv, () => setVenv(null))
-  }, [project])
+    return undefined
+    // The target is the machine's; the venv project follows the explorer
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, venvProject, state.rows])
 
-  const save = async (next: Settings): Promise<void> => {
+  useEffect(
+    () =>
+      window.api.on('lsp:state', (s) => {
+        if (machineRef.current === LOCAL_MACHINE) setServers(s)
+      }),
+    []
+  )
+
+  const save = async (next: Settings, venvChange?: { project: string; allow: boolean }): Promise<void> => {
     try {
-      await window.api.settings.setLanguageServers(next)
+      await target.save(next, venvChange)
       setSettings(next)
+      if (venvChange !== undefined) setVenv((v) => ({ ...v, allowed: venvChange.allow }))
     } catch (e) {
       toast.error(t('lsp.saveFailed', { error: errorOf(e) }))
     }
@@ -155,10 +232,12 @@ export function LanguageServerSettings({ project }: { project: string | null }):
     if (!(await confirmModal({ title: t('lsp.installConfirm.title', { title }), body: installConfirmBody(t, row), confirmLabel: t('lsp.install') }))) return
     setBusy(row.server)
     try {
-      await window.api.lsp.install(row.server)
+      await target.install(row.server)
       toast.success(t('lsp.installDone', { title }))
     } catch (e) {
-      toast.error(t('lsp.installFailed', { title, error: errorOf(e) }))
+      // A server with no internet says so, and where to point it instead (design §6, review focus 4)
+      const key = machine !== LOCAL_MACHINE ? installFailureKey((e as { code?: string }).code) : null
+      toast.error(key !== null ? t(key, { title }) : t('lsp.installFailed', { title, error: errorOf(e) }))
     } finally {
       setBusy(null)
       await refresh()
@@ -170,7 +249,7 @@ export function LanguageServerSettings({ project }: { project: string | null }):
     if (!(await confirmModal({ title: t('lsp.removeConfirm.title', { title }), body: t('lsp.removeConfirm.body'), confirmLabel: t('lsp.remove') }))) return
     setBusy(row.server)
     try {
-      await window.api.lsp.remove(row.server)
+      await target.remove(row.server)
     } catch (e) {
       toast.error(t('lsp.removeFailed', { title, error: errorOf(e) }))
     } finally {
@@ -179,9 +258,11 @@ export function LanguageServerSettings({ project }: { project: string | null }):
     }
   }
 
+  const rowOf = (server: LspServerId, root: string): LspTargetRow => servers.find((s) => s.server === server && s.root === root) ?? { server, root, status: 'stopped' }
+
   const showLog = async (server: LspServerId, root: string): Promise<void> => {
     try {
-      const { lines } = await window.api.lsp.log(server, root)
+      const lines = await target.log(server, rowOf(server, root))
       setLogs((prev) => ({ ...prev, [server]: { ...prev[server], [root]: lines } }))
     } catch (e) {
       toast.error(t('lsp.loadFailed', { error: errorOf(e) }))
@@ -190,21 +271,18 @@ export function LanguageServerSettings({ project }: { project: string | null }):
 
   const restart = async (server: LspServerId, root: string): Promise<void> => {
     try {
-      await window.api.lsp.restart(server, root)
+      await target.restart(server, rowOf(server, root))
     } catch (e) {
       toast.error(t('lsp.restartFailed', { title: LSP_SERVERS[server].title, error: errorOf(e) }))
+    } finally {
+      if (machine !== LOCAL_MACHINE) await refresh()
     }
   }
 
   const useVenv = (use: boolean): void => {
-    if (settings === null || project === null) return
-    const s = settings
-    void save({
-      ...s,
-      python: { ...s.python, venvProjects: use ? [...s.python.venvProjects, project] : s.python.venvProjects.filter((p) => p !== project) }
-    })
+    if (settings === null || venvProject === null) return
+    void save(settings, { project: venvProject, allow: use })
   }
-  const venvAllowed = settings !== null && project !== null && settings.python.venvProjects.includes(project)
 
   const pathField = (language: 'typescript' | 'python', key: 'typescript' | 'python' | 'interpreter', label: MessageKey): React.JSX.Element => (
     <div className="settings-row">
@@ -214,9 +292,10 @@ export function LanguageServerSettings({ project }: { project: string | null }):
         className="settings-gen-input"
         value={drafts[key]}
         spellCheck={false}
+        disabled={!state.fields}
         onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
         onBlur={() => {
-          if (settings === null) return
+          if (settings === null || !state.fields) return
           const value = drafts[key].trim()
           const field = key === 'interpreter' ? 'interpreter' : 'path'
           const lang = { ...settings[language] } as Record<string, unknown>
@@ -232,26 +311,40 @@ export function LanguageServerSettings({ project }: { project: string | null }):
   return (
     <>
       <span className="settings-hint">{t('lsp.hint')}</span>
+      {machines.length > 0 && (
+        <div className="settings-row">
+          <span>{t('lsp.machine.label')}</span>
+          <Select items={machineItems(t, machines)} value={machine} onChange={setMachine} ariaLabel={t('lsp.machine.label')} />
+        </div>
+      )}
+      {state.line !== null && <span className="settings-hint is-warning">{t(state.line)}</span>}
       {loadError !== null && <span className="settings-hint is-warning">{t('lsp.loadFailed', { error: loadError })}</span>}
-      {(installed ?? []).map((row) => (
-        <ServerRow
-          key={row.server}
-          installed={row}
-          statuses={servers.filter((s) => s.server === row.server)}
-          busy={busy === row.server}
-          onInstall={() => void install(row)}
-          onRemove={() => void remove(row)}
-          onLog={(root) => void showLog(row.server, root)}
-          onRestart={(root) => void restart(row.server, root)}
-          logs={logs[row.server] ?? {}}
-        />
-      ))}
-      {settings !== null && (
+      {state.rows &&
+        (installed ?? []).map((row) => (
+          <ServerRow
+            key={row.server}
+            installed={row}
+            statuses={servers.filter((s) => s.server === row.server)}
+            busy={busy === row.server}
+            disabled={!state.controls}
+            onInstall={() => void install(row)}
+            onRemove={() => void remove(row)}
+            onLog={(root) => void showLog(row.server, root)}
+            onRestart={(root) => void restart(row.server, root)}
+            logs={logs[row.server] ?? {}}
+          />
+        ))}
+      {state.rows && settings !== null && (
         <>
           {(['typescript', 'python'] as const).map((language) => (
             <label key={language} className="settings-row">
               <span>{t(`lsp.language.${language}` as MessageKey)}</span>
-              <input type="checkbox" checked={settings[language].enabled} onChange={(e) => void save({ ...settings, [language]: { ...settings[language], enabled: e.target.checked } })} />
+              <input
+                type="checkbox"
+                disabled={!state.fields}
+                checked={settings[language].enabled}
+                onChange={(e) => void save({ ...settings, [language]: { ...settings[language], enabled: e.target.checked } })}
+              />
             </label>
           ))}
           {pathField('typescript', 'typescript', 'lsp.path.typescript')}
@@ -259,11 +352,11 @@ export function LanguageServerSettings({ project }: { project: string | null }):
           <span className="settings-hint">{t('lsp.path.hint')}</span>
           {pathField('python', 'interpreter', 'lsp.interpreter')}
           <span className="settings-hint">{t('lsp.interpreter.hint')}</span>
-          {venv !== null && (
+          {venv.path !== null && (
             <div className="settings-row">
-              <span>{t('lsp.venv.found', { path: venv })}</span>
-              <button type="button" onClick={() => useVenv(!venvAllowed)}>
-                {venvAllowed ? t('lsp.venv.stop') : t('lsp.venv.use')}
+              <span>{t('lsp.venv.found', { path: venv.path })}</span>
+              <button type="button" disabled={!state.fields} onClick={() => useVenv(!venv.allowed)}>
+                {venv.allowed ? t('lsp.venv.stop') : t('lsp.venv.use')}
               </button>
             </div>
           )}
