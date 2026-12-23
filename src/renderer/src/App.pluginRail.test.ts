@@ -58,7 +58,7 @@ describe('App.tsx keeps the left rail to the plugins chosen for it, in their ord
   })
 
   it('saves a change from Settings or the rail and puts the old arrangement back, with a toast, when main cannot save it', () => {
-    expect(src).toContain('<PluginsSettings rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />')
+    expect(src).toContain('<PluginsSettings hasRemote={pairedRuntimes.length > 0} rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />')
     const save = src.slice(src.indexOf('const savePluginRail = '), src.indexOf('\n  }\n', src.indexOf('const savePluginRail = ')))
     expect(save).toContain('window.api.settings.setPluginRail(next).catch(')
     expect(save).toContain('setPluginRail(before)')
