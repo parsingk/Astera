@@ -1,5 +1,6 @@
 import type { MessageKey } from '../../../core/i18n'
 import type { RerunScope, RerunWhy, TestCase, TestRunResult, TestStatus } from '../../../core/tests/model'
+import { underRunFolder } from '../../../core/tests/problems'
 
 /** What the toast says when a rerun of the failures ran by files or whole, for each reason (final review M14); null when
  *  it ran only the failures. */
@@ -77,7 +78,6 @@ export function testTree(r: TestRunResult): TreeNode[] {
 export function caseLocation(r: TestRunResult, c: TestCase): { path: string; line?: number } | null {
   const file = c.failure?.file ?? c.file
   if (file === undefined) return null
-  const sep = r.cwd.includes('\\') ? '\\' : '/'
-  const path = `${r.cwd.replace(/[\\/]+$/, '')}${sep}${file.split('/').join(sep)}`
+  const path = underRunFolder(r.cwd, file)
   return c.failure?.file !== undefined && c.failure.line !== undefined ? { path, line: c.failure.line } : { path }
 }

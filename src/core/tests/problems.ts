@@ -4,10 +4,13 @@
 import type { Diagnostic } from '../problems/diagnostic'
 import type { TestRunResult } from './model'
 
-/** A case's file under the run's folder, with that folder's own separator. */
-const under = (cwd: string, file: string): string => {
-  const sep = cwd.includes('\\') ? '\\' : '/'
-  return `${cwd.replace(/[\\/]+$/, '')}${sep}${file.split('/').join(sep)}`
+/** A case's file under the run's folder, with the separator of that folder's own system: an absolute POSIX folder
+ *  starts with a slash (and may hold a backslash in a name), a Windows one with a drive or a share. Shared with the Tests
+ *  tab's "열기" (renderer/lib/testTree.ts). */
+export function underRunFolder(cwd: string, file: string): string {
+  const posix = cwd.startsWith('/')
+  const sep = posix ? '/' : '\\'
+  return `${cwd.replace(posix ? /\/+$/ : /[\\/]+$/, '')}${sep}${file.split('/').join(sep)}`
 }
 
 /**
@@ -24,7 +27,7 @@ export function testFailureRows(results: readonly TestRunResult[]): Array<{ d: D
       if (c.status !== 'failed' && c.status !== 'errored') continue
       const words = (c.failure?.message ?? '').split('\n')[0].trim()
       const file = c.failure?.file ?? c.file
-      const abs = file !== undefined ? under(r.cwd, file) : undefined
+      const abs = file !== undefined ? underRunFolder(r.cwd, file) : undefined
       rows.push({
         d: {
           schemaVersion: 1,

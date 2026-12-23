@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { TestCase, TestRunResult } from './model'
-import { testFailureRows } from './problems'
+import { testFailureRows, underRunFolder } from './problems'
 
 const result = (o: Partial<TestRunResult> = {}): TestRunResult => ({
   schemaVersion: 1,
@@ -61,5 +61,16 @@ describe('testFailureRows', () => {
         result({ cases: [passed(), skipped()] })
       ])
     ).toEqual([])
+  })
+})
+
+// Final review (server tests), Minor 8: the separator was guessed from a backslash anywhere in the folder, so a Linux
+// folder whose name holds one (legal there) got Windows separators; an absolute POSIX folder starts with a slash
+describe('underRunFolder', () => {
+  it('joins with the separator of the folder\'s own system, a POSIX folder holding a backslash included', () => {
+    expect(underRunFolder('/home/u/a\\b', 'src/x.test.ts')).toBe('/home/u/a\\b/src/x.test.ts')
+    expect(underRunFolder('/srv/web/', 'src/x.test.ts')).toBe('/srv/web/src/x.test.ts')
+    expect(underRunFolder('C:\\repo\\web', 'src/x.test.ts')).toBe('C:\\repo\\web\\src\\x.test.ts')
+    expect(underRunFolder('\\\\host\\share\\web\\', 'x.py')).toBe('\\\\host\\share\\web\\x.py')
   })
 })
