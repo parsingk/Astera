@@ -77,7 +77,8 @@ export function ProblemsPanel({
    *  the server cannot answer (`notice`, shown in place of the rows). `tests`: its Runtime keeps test results, so its
    *  failed tests are listed too (server runs design §5.11). */
   server?: { name: string; project: string; notice: string | null; tests?: boolean }
-  /** This computer's language servers' switch: on, the line says their rows are listed too. */
+  /** The language servers' switch: on, the line says their rows are listed too; off, a server project's line with test
+   *  results names only those. */
   languageServers?: boolean
 }): React.JSX.Element {
   const { t } = useI18n()
@@ -224,7 +225,7 @@ export function ProblemsPanel({
       {/* Where the rows come from, naming each source that can list one */}
       <p className="problems-scope">
         {server
-          ? t(server.tests ? 'problems.server.scopeTests' : 'problems.server.scope', { server: server.name, project: server.project })
+          ? t(server.tests ? (languageServers ? 'problems.server.scopeTests' : 'problems.server.scopeTestsOnly') : 'problems.server.scope', { server: server.name, project: server.project })
           : t(languageServers ? 'problems.scopeLsp' : 'problems.scope')}
       </p>
       {note !== null ? (

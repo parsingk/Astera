@@ -48,9 +48,17 @@ describe('ProblemsPanel for a server project', () => {
 
   // Server tests real check (design §5.11): the line named only the language servers while failed tests were listed
   it("says the server's last test results are listed too when its Runtime keeps them", () => {
-    const html = draw({ server: { name: 'dev-box', project: 'repo', notice: null, tests: true } })
+    const html = draw({ languageServers: true, server: { name: 'dev-box', project: 'repo', notice: null, tests: true } })
     expect(html).toContain(ko('problems.server.scopeTests', { server: 'dev-box', project: 'repo' }))
     expect(html).not.toContain(ko('problems.server.scope', { server: 'dev-box', project: 'repo' }))
+  })
+
+  // Final review (server tests), Minor 5: with the switch off, a test row hides the notice and the line still said the
+  // language servers found the rows
+  it('names only the test results while the language servers are off', () => {
+    const html = draw({ languageServers: false, server: { name: 'dev-box', project: 'repo', notice: null, tests: true } })
+    expect(html).toContain(ko('problems.server.scopeTestsOnly', { server: 'dev-box', project: 'repo' }))
+    expect(html).not.toContain(ko('problems.server.scopeTests', { server: 'dev-box', project: 'repo' }))
   })
 
   it("says this computer's rows come from Jobs and test results, and the language servers while their switch is on", () => {

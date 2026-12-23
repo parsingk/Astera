@@ -1985,6 +1985,7 @@ export const es: Catalog = {
   'problems.scope': 'De las últimas comprobaciones y revisiones de los Jobs que este equipo ejecutó en este proyecto, y de los últimos resultados de pruebas de sus configuraciones de ejecución',
   'problems.server.scope': 'Lo que los servidores de lenguaje de {server} encontraron en los archivos abiertos de {project}',
   'problems.server.scopeTests': 'Lo que los servidores de lenguaje de {server} encontraron en los archivos abiertos de {project}, y los últimos resultados de pruebas de las configuraciones de ejecución que ejecutó',
+  'problems.server.scopeTestsOnly': 'Los últimos resultados de pruebas de las configuraciones de ejecución que {server} ejecutó en {project}',
   'problems.scopeLsp': 'De las últimas comprobaciones y revisiones de los Jobs que este equipo ejecutó en este proyecto, de los últimos resultados de pruebas de sus configuraciones de ejecución y de lo que los servidores de lenguaje encontraron en los archivos abiertos',
   'problems.server.empty': 'No hay problemas en los archivos abiertos',
   'problems.server.update': 'Actualiza Astera en este servidor para ver sus problemas',

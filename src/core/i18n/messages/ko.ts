@@ -2120,6 +2120,7 @@ export const ko = {
   'problems.scope': '이 컴퓨터에서 돈 이 프로젝트 Job 의 마지막 검사와 검토, 실행 구성의 마지막 테스트 결과입니다',
   'problems.server.scope': '{server} 서버의 {project} 프로젝트에서 연 파일을 그 서버의 언어 서버가 검사한 결과입니다',
   'problems.server.scopeTests': '{server} 서버의 {project} 프로젝트에서 연 파일을 그 서버의 언어 서버가 검사한 결과와, 그 서버에서 돈 실행 구성의 마지막 테스트 결과입니다',
+  'problems.server.scopeTestsOnly': '{server} 서버의 {project} 프로젝트에서 그 서버가 돈 실행 구성의 마지막 테스트 결과입니다',
   'problems.scopeLsp': '이 컴퓨터에서 돈 이 프로젝트 Job 의 마지막 검사와 검토, 실행 구성의 마지막 테스트, 연 파일의 언어 서버 검사 결과입니다',
   'problems.server.empty': '연 파일에서 찾은 문제가 없습니다',
   'problems.server.update': '이 서버의 Astera 를 업데이트하면 문제가 보입니다',

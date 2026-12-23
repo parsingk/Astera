@@ -1973,6 +1973,7 @@ export const ja: Catalog = {
   'problems.scope': 'このコンピューターで実行したこのプロジェクトの Job の最後のチェックとレビュー、実行構成の最後のテストの結果です',
   'problems.server.scope': '{server} サーバーの言語サーバーが {project} プロジェクトで開いたファイルに見つけた問題です',
   'problems.server.scopeTests': '{server} サーバーの言語サーバーが {project} プロジェクトで開いたファイルに見つけた問題と、そのサーバーで実行した実行構成の最後のテストの結果です',
+  'problems.server.scopeTestsOnly': '{server} サーバーが {project} プロジェクトで実行した実行構成の最後のテストの結果です',
   'problems.scopeLsp': 'このコンピューターで実行したこのプロジェクトの Job の最後のチェックとレビュー、実行構成の最後のテスト、開いたファイルの言語サーバーの検査の結果です',
   'problems.server.empty': '開いたファイルに問題はありません',
   'problems.server.update': 'このサーバーの Astera を更新すると問題が表示されます',

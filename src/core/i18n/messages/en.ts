@@ -2034,6 +2034,7 @@ export const en: Record<keyof typeof ko, string> = {
   'problems.scope': 'From the last checks and reviews of the Jobs this computer ran in this project, and the last test results of its run configurations',
   'problems.server.scope': "What the {server} server's language servers found in the files open from {project}",
   'problems.server.scopeTests': "What the {server} server's language servers found in the files open from {project}, and the last test results of the run configurations it ran",
+  'problems.server.scopeTestsOnly': 'The last test results of the run configurations the {server} server ran in {project}',
   'problems.scopeLsp': "From the last checks and reviews of the Jobs this computer ran in this project, the last test results of its run configurations, and the language servers' checks of the open files",
   'problems.server.empty': 'No problems in the open files',
   'problems.server.update': 'Update Astera on this server to see its problems',
