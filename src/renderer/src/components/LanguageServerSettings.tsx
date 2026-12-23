@@ -236,7 +236,7 @@ export function LanguageServerSettings({
       toast.success(t('lsp.installDone', { title }))
     } catch (e) {
       // A server with no internet says so, and where to point it instead (design §6, review focus 4)
-      const key = machine !== LOCAL_MACHINE ? installFailureKey((e as { code?: string }).code) : null
+      const key = machine !== LOCAL_MACHINE ? installFailureKey((e as { code?: string }).code, row.server) : null
       toast.error(key !== null ? t(key, { title }) : t('lsp.installFailed', { title, error: errorOf(e) }))
     } finally {
       setBusy(null)

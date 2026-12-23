@@ -137,7 +137,7 @@ describe('LanguageServerSettings for a paired server', () => {
   it('reads a server again after each action and every 5 s, and hears lsp:state for this PC only', () => {
     expect(src).toMatch(/if \(machine !== LOCAL_MACHINE\) \{\s*const timer = setInterval\(\(\) => void refresh\(\), 5_000\)/)
     expect(src).toMatch(/window\.api\.on\('lsp:state', \(s\) => \{\s*if \(machineRef\.current === LOCAL_MACHINE\) setServers\(s\)/)
-    expect(src).toMatch(/const key = machine !== LOCAL_MACHINE \? installFailureKey\(\(e as \{ code\?: string \}\)\.code\) : null/)
+    expect(src).toMatch(/const key = machine !== LOCAL_MACHINE \? installFailureKey\(\(e as \{ code\?: string \}\)\.code, row\.server\) : null/)
   })
 })
 

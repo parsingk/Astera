@@ -101,7 +101,9 @@ export function serverLspTarget(runtimeId: string, call: Call): LspTarget {
 }
 
 /** The person's sentence for a server install that failed: a package that could not be fetched reads as the server
- *  having no internet, which the path setting works around. */
-export function installFailureKey(code: string | undefined): 'lsp.server.offline' | null {
-  return code === 'PLUGIN_NPM_FETCH_FAILED' || code === 'PLUGIN_NPM_FAILED' ? 'lsp.server.offline' : null
+ *  having no internet, pointing to the path setting where the server has one (TypeScript 7, pyright); TypeScript 5 has
+ *  none (real check). */
+export function installFailureKey(code: string | undefined, server: LspServerId): 'lsp.server.offline' | 'lsp.server.offline.noPath' | null {
+  if (code !== 'PLUGIN_NPM_FETCH_FAILED' && code !== 'PLUGIN_NPM_FAILED') return null
+  return server === 'typescript5' ? 'lsp.server.offline.noPath' : 'lsp.server.offline'
 }

@@ -48,10 +48,12 @@ describe('serverLspTarget', () => {
   })
 
   it('an install that could not fetch says the server is offline and points to the path setting', () => {
-    expect(installFailureKey('PLUGIN_NPM_FETCH_FAILED')).toBe('lsp.server.offline')
-    expect(installFailureKey('PLUGIN_NPM_FAILED')).toBe('lsp.server.offline')
-    expect(installFailureKey('LSP_INTEGRITY')).toBeNull()
-    expect(installFailureKey(undefined)).toBeNull()
+    expect(installFailureKey('PLUGIN_NPM_FETCH_FAILED', 'python')).toBe('lsp.server.offline')
+    expect(installFailureKey('PLUGIN_NPM_FAILED', 'typescript')).toBe('lsp.server.offline')
+    // Real check: TypeScript 5 has no path field to point to
+    expect(installFailureKey('PLUGIN_NPM_FAILED', 'typescript5')).toBe('lsp.server.offline.noPath')
+    expect(installFailureKey('LSP_INTEGRITY', 'python')).toBeNull()
+    expect(installFailureKey(undefined, 'python')).toBeNull()
   })
 })
 

@@ -2271,6 +2271,7 @@ export const ko = {
   'lsp.server.update': '이 서버의 Astera 를 업데이트하면 여기서 언어 서버를 관리할 수 있습니다',
   'lsp.server.appAttached': '이 서버에 Astera 앱이 열려 있어, 설정은 그 앱에서 바꿉니다',
   'lsp.server.offline': '서버가 인터넷에서 {title} 을(를) 받지 못했습니다. 서버에 이미 있는 설치 경로를 아래 경로 칸에 적을 수 있습니다',
+  'lsp.server.offline.noPath': '서버가 인터넷에서 {title} 을(를) 받지 못했습니다. 서버가 인터넷에 닿을 때 다시 설치하세요',
   'lsp.install': '설치',
   'lsp.installing': '설치하는 중',
   'lsp.remove': '제거',

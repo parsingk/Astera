@@ -2136,6 +2136,7 @@ export const es: Catalog = {
   'lsp.server.update': 'Actualiza Astera en este servidor para gestionar aquí sus servidores de lenguaje',
   'lsp.server.appAttached': 'Astera está abierto en este servidor, así que su configuración se cambia allí',
   'lsp.server.offline': 'El servidor no pudo descargar {title} de internet. Puedes indicar abajo la ruta de una instalación que ya esté en el servidor',
+  'lsp.server.offline.noPath': 'El servidor no pudo descargar {title} de internet. Vuelve a instalarlo cuando el servidor tenga acceso a internet',
   'lsp.install': 'Instalar',
   'lsp.installing': 'Instalando',
   'lsp.remove': 'Quitar',
