@@ -18,12 +18,18 @@ const rt = (runtimeId: string, over: Partial<RemoteRuntimeInfo> = {}): RemoteRun
 // last hello said it serves
 describe('serverCaps', () => {
   it('serverCaps reads the three capabilities and says no for an offline Runtime never heard', () => {
-    expect(serverCaps(rt('rt_new', { capabilities: ['remote.files', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk'] }))).toEqual({ ops: true, watch: true, chunk: true, gitWrite: false })
-    expect(serverCaps(rt('rt_mid', { capabilities: ['remote.files', 'remote.files-watch'] }))).toEqual({ ops: false, watch: true, chunk: false, gitWrite: false })
-    expect(serverCaps(rt('rt_never', { offline: true }))).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false })
-    expect(serverCaps(undefined)).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false })
+    expect(serverCaps(rt('rt_new', { capabilities: ['remote.files', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk'] }))).toEqual({ ops: true, watch: true, chunk: true, gitWrite: false, lsp: false })
+    expect(serverCaps(rt('rt_mid', { capabilities: ['remote.files', 'remote.files-watch'] }))).toEqual({ ops: false, watch: true, chunk: false, gitWrite: false, lsp: false })
+    expect(serverCaps(rt('rt_never', { offline: true }))).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false, lsp: false })
+    expect(serverCaps(undefined)).toEqual({ ops: false, watch: false, chunk: false, gitWrite: false, lsp: false })
     // Server Git writes (design Part 2): the Git view writes only to a Runtime that serves the git commands
     expect(serverCaps(rt('rt_git', { capabilities: ['remote.files', 'remote.git-write'] })).gitWrite).toBe(true)
+  })
+  // Server language servers (design §5.2): problems are asked only of a Runtime that runs language servers for a
+  // paired computer
+  it('serverCaps reads remote.lsp', () => {
+    expect(serverCaps(rt('rt_lsp', { capabilities: ['remote.files', 'remote.lsp'] })).lsp).toBe(true)
+    expect(serverCaps(rt('rt_old', { capabilities: ['remote.files', 'remote.git-write'] })).lsp).toBe(false)
   })
 })
 

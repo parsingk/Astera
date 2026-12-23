@@ -441,6 +441,37 @@ describe('remote sessions through the client', () => {
     const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
     expect((await d.command('git-status', { root: 'p1' })).status).toBe(200)
   })
+  // Server language servers (design §5.2): a Runtime whose hello lacks remote.lsp is asked for no lsp command
+  it('asks a Runtime for lsp only when its hello names remote.lsp', async () => {
+    const all = ['lsp-open', 'lsp-problems', 'lsp-status', 'lsp-log', 'lsp-settings', 'lsp-install', 'lsp-remove', 'lsp-restart', 'lsp-settings-set']
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.git-write'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of all) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.lsp'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_b', link: f.link })
+    expect((await d.command('lsp-problems', { wait: 0 })).status).toBe(200)
+  })
+  it('gives lsp-problems its wait plus 15 s and an install ten minutes', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.lsp'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-x' })
+    await c.command('lsp-problems', { wait: 25_000 })
+    await c.command('lsp-problems', { wait: 99_000 })
+    await c.command('lsp-problems', {})
+    await c.command('lsp-install', { server: 'python' })
+    await c.command('lsp-remove', { server: 'python' })
+    await c.command('lsp-open', { files: [] })
+    expect(f.calls.filter((x) => x.cmd.startsWith('lsp-')).map((x) => [x.cmd, x.timeoutMs])).toEqual([
+      ['lsp-problems', 40_000],
+      ['lsp-problems', 40_000],
+      ['lsp-problems', 15_000],
+      ['lsp-install', 600_000],
+      ['lsp-remove', 600_000],
+      ['lsp-open', undefined]
+    ])
+  })
   // Server file operations design: the new commands need the capability of the build that serves them
   it('says to update a Runtime without remote.files-ops, remote.files-watch or remote.files-chunk', async () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))

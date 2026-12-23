@@ -9,6 +9,7 @@
 // cannot be reached is marked offline and its last state stale; nothing else changes. Phase 5 refreshes on each read;
 // the Runtime's pushes arrive with its subscriptions in a later phase.
 import { randomUUID } from 'node:crypto'
+import { SERVER_LSP_CAPABILITY, SERVER_LSP_CONTROLS, SERVER_LSP_READS } from '../../core/remote/serverLsp'
 import { RemoteError } from '../../core/remote/client'
 import type { PtyStreamHandlers, RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
@@ -124,7 +125,9 @@ const CAPABILITY_OF: Record<string, string> = {
   'git-commit': 'remote.git-write',
   'git-fetch': 'remote.git-write',
   'git-pull': 'remote.git-write',
-  'git-push': 'remote.git-write'
+  'git-push': 'remote.git-write',
+  // Server language servers (design §5.2): every one, so an older Runtime is asked for none
+  ...Object.fromEntries([...SERVER_LSP_READS, ...SERVER_LSP_CONTROLS].map((cmd) => [cmd, SERVER_LSP_CAPABILITY]))
 }
 
 /** The git writes, which the Host lets run ten minutes (a first push of a large branch, a slow hook, a write queued
@@ -134,7 +137,10 @@ const GIT_WRITE_CALLS: ReadonlySet<string> = new Set(['git-stage', 'git-unstage'
 /** How long a call may take past the link's default (server file operations design): a delete copies a large folder into
  *  history first, a git write may run as long as the Host lets it, and a watch waits by design. */
 export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): number | undefined => {
-  if (cmd === 'files-rm' || GIT_WRITE_CALLS.has(cmd)) return 10 * 60_000
+  // An install fetches a server's package; a removal waits for the server to stop first
+  if (cmd === 'files-rm' || GIT_WRITE_CALLS.has(cmd) || cmd === 'lsp-install' || cmd === 'lsp-remove') return 10 * 60_000
+  // A problems request waits on the Host up to 25 s (none unless asked)
+  if (cmd === 'lsp-problems') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 0) + 15_000
   if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
   return undefined
 }
