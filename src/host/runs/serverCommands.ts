@@ -77,10 +77,11 @@ export async function serverRunCommand(a: {
     if ('error' in found) return coded(404, found.error, `no single project ${JSON.stringify(key)} on this server`)
     return found.project
   }
-  /** A run of one of this server's projects, by its id: one of none of them is no run to this caller. */
-  const runOf = (id: unknown): string | Answer => {
+  /** A run of one of this server's projects, by its id: one of none of them is no run to this caller. Ending one is the
+   *  exception (`listed` false): a run whose project left the list still holds its port, and stop or ✕ must reach it. */
+  const runOf = (id: unknown, listed = true): string | Answer => {
     const root = typeof id === 'string' && id !== '' ? a.runs.rootOf(id) : null
-    if (root === null || !a.state.projects.some((p) => isSamePath(p.path, root)))
+    if (root === null || (listed && !a.state.projects.some((p) => isSamePath(p.path, root))))
       return coded(404, 'RUN_NOT_FOUND', `no run ${JSON.stringify(id)} on this server`)
     return id as string
   }
@@ -134,7 +135,7 @@ export async function serverRunCommand(a: {
         return { status: 200, body: await a.runs.start({ root: project.path, projectId: project.id, configId: args.config, by, ...lang }) }
       }
     }
-    const runId = runOf(args.id)
+    const runId = runOf(args.id, cmd !== 'consoles-stop' && cmd !== 'consoles-dismiss')
     if (typeof runId !== 'string') return runId
     switch (cmd) {
       case 'consoles-stop':

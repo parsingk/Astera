@@ -115,9 +115,22 @@ describe('serverRunCommand', () => {
     for (const cmd of ['consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize', 'consoles-output', 'consoles-link']) {
       const args = { data: 'x', cols: 80, rows: 24, target: 'package.json' }
       expect(await h.run(cmd, { ...args, id: 'run-none' }), cmd).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
+    }
+    for (const cmd of ['consoles-input', 'consoles-resize', 'consoles-output', 'consoles-link']) {
+      const args = { data: 'x', cols: 80, rows: 24, target: 'package.json' }
       expect(await h.run(cmd, { ...args, id: 'run-far' }), cmd).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
     }
     expect(h.runs.stop).not.toHaveBeenCalled()
+  })
+
+  // Final review (server runs), Minor 8: a run whose project left the server's list kept going and holding its port with
+  // nothing able to stop it until the Host restarted. Ending a run the Host holds is always allowed
+  it('stops and dismisses a run the Host holds whose project is no longer listed', async () => {
+    const h = await rig()
+    expect(await h.run('consoles-stop', { id: 'run-far' })).toEqual({ status: 200, body: { ok: true } })
+    expect(h.runs.stop).toHaveBeenCalledWith('run-far')
+    expect(await h.run('consoles-dismiss', { id: 'run-far' })).toEqual({ status: 200, body: { ok: true } })
+    expect(h.runs.dismiss).toHaveBeenCalledWith('run-far')
   })
 
   it('maps a start refusal to its status: 429 busy, 404 unknown configuration, 409 incomplete or a folder out', async () => {
