@@ -438,6 +438,15 @@ Choose the appropriate configuration kind when adding one: Shell, npm, Node.js, 
 cargo, go, Python, pytest, Docker Compose, Dockerfile, .NET, or Compound. Use its fields for that
 tool rather than manually assembling every command. Read the Run console for output and errors.
 
+### On a remote computer
+
+A project opened from a paired Runtime has the same Run tab and Tests tab. Its configurations are stored on that
+computer and run on that computer: a run goes on when this computer drops off, and its console continues when the link
+is back. A web address the remote printed on its own `localhost` opens in a preview tab here, over SSH, from the run
+console, a remote terminal, a remote chat or a Markdown preview, and a configuration's preview URL opens by itself with
+the run. That needs a full-control pairing reached over SSH. The rest, and what a page on one port can reach on
+another, is in [Remote Runtime](remote-runtime.md#preview-a-web-address-on-the-remote).
+
 ### Test results
 
 Add **Test report** to a configuration that runs tests: the format (JUnit XML or Vitest JSON) and where the run writes
@@ -502,9 +511,11 @@ none, problems about packages that are not installed are not shown, since they w
 project is run to find the interpreter. An interpreter you set must be an absolute path, and a `.bat` or `.cmd` one is
 refused.
 
-Not supported, by design: completion, rename, formatting, code actions, hover, go to definition, inlay hints, an
-underline in the editor, and language servers on a remote runtime. Turn the feature off in Settings › General ›
-**Language server diagnostics**.
+A project opened from a paired Runtime is checked by language servers on that computer, installed there from the same
+Settings page.
+
+Not supported, by design: completion, rename, formatting, code actions, hover, go to definition, inlay hints, and an
+underline in the editor. Turn the feature off in Settings › General › **Language server diagnostics**.
 
 ## Isolate work and open a pull request
 

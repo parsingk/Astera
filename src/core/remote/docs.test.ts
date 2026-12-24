@@ -99,6 +99,43 @@ describe('docs/remote-runtime.md', () => {
   ]
   for (const [heading, what, re] of sectionSays) it(`says ${what}, under ${heading.replace(/^#+ /, '')}`, () => expect(section(doc, heading)).toMatch(re))
 
+  // Remote preview design §10: previewing a web address on the Runtime's own loopback, in its own section. Compared
+  // with the line breaks folded, so wrapping a paragraph again does not lose a sentence
+  const flat = (text: string): string => text.replace(/\s+/g, ' ')
+  const preview = '## Preview a web address on the remote'
+  const previewSays: Array<[string, RegExp]> = [
+    ['who may', /full-control pairing[^.]*over SSH/],
+    ['that only a person opens one', /no CLI command, MCP tool, agent or plugin/],
+    ['where an address is acted on', /run console.{0,200}terminal.{0,200}chat.{0,200}Markdown preview/],
+    ['that it lasts as long as its tab', /lasts as long as its tab/],
+    ['that it is a separate ssh connection with one forward added', /separate ssh connection with one forward added/],
+    ["that the config's forwards open with it", /forwards your `~\/\.ssh\/config` has for that host open with it/],
+    ['the port number rule', /same number.{0,300}another free port/],
+    ['who can reach it here', /Any program on this computer can reach it/],
+    ["a page's own requests to other ports", /page's own requests to another port.{0,300}this computer's port of that number/],
+    ['that a page never opens a port', /A page never opens a port/],
+    ['what the tab says when it cannot show the page', /nothing is answering on the remote's port.{0,400}`AllowTcpForwarding`/]
+  ]
+  for (const [what, re] of previewSays) it(`says ${what}, under ${preview.slice(3)}`, () => expect(flat(section(doc, preview))).toMatch(re))
+  it("scopes the ssh options to the Runtime's own connection, and points at the preview's", () =>
+    expect(flat(section(doc, '## Connect over SSH'))).toMatch(
+      /what the Runtime's own connection does: no terminal.{0,200}no forwards or commands from the config.{0,400}#preview-a-web-address-on-the-remote/
+    ))
+  // What the app does on a server project since the file operations, the server terminal, Git writes, language servers,
+  // runs and tests: the sentence that said it could not is gone, and each has its line
+  const inApp = '## Use it from the Astera app'
+  it('no longer says the server project view cannot change files or commit', () => expect(doc).not.toMatch(/does not create, rename, move or delete files/))
+  const appSays: Array<[string, RegExp]> = [
+    ['file operations', /new file or folder, rename and delete/],
+    ['the server terminal', /\*\*Terminal\.\*\*.{0,160}shell on the Runtime/],
+    ['Git writes', /stage, unstage and discard.{0,200}commit.{0,200}fetch, pull and push/],
+    ['that this computer sends no credentials', /this computer's tokens and SSH keys are never sent/],
+    ['language servers', /checked by language servers on the Runtime/],
+    ['runs and tests', /\*\*Run and Tests\.\*\*.{0,300}stored on the Runtime/],
+    ['the preview pointer', /\*\*Preview\.\*\*.{0,300}#preview-a-web-address-on-the-remote/]
+  ]
+  for (const [what, re] of appSays) it(`says ${what}, under ${inApp.slice(3)}`, () => expect(flat(section(doc, inApp))).toMatch(re))
+
   const recipes: Array<[string, RegExp[]]> = [
     ['### Windows', [/runtime serve/, /update-hold/, /LASTEXITCODE -eq 78/, /Register-ScheduledTask/, /Unregister-ScheduledTask/, /S4U/]],
     ['### macOS', [/runtime serve/, /SuccessfulExit/, /keychain/, /not been measured/]],
@@ -172,3 +209,20 @@ describe('docs: connect over SSH', () => {
   it('docs/cli.md sends runtimes add --ssh to the section', () =>
     expect(section(read('docs/cli.md'), '### Remote Runtime')).toMatch(/`astera runtimes add --ssh <destination>`[\s\S]*remote-runtime\.md#connect-over-ssh/))
 })
+
+// Remote preview design §10: the usage guide says the same in a few lines, and no longer says what is no longer true
+describe('docs/usage-guide.md: a project on a remote computer', () => {
+  const guide = read('docs/usage-guide.md')
+  const part = section(guide, '### On a remote computer').replace(/\s+/g, ' ')
+  it('says where a remote project runs', () => expect(part).toMatch(/stored on that computer and run on that computer/))
+  it('says how a web address there is previewed, and by whom', () => {
+    expect(part).toMatch(/opens in a preview tab here, over SSH/)
+    expect(part).toMatch(/full-control pairing reached over SSH/)
+  })
+  it('points at the rest', () => expect(part).toMatch(/remote-runtime\.md#preview-a-web-address-on-the-remote/))
+  it('no longer lists language servers on a remote runtime as unsupported', () => {
+    expect(guide).not.toMatch(/language servers on a remote runtime/)
+    expect(section(guide, '### Language server diagnostics').replace(/\s+/g, ' ')).toMatch(/checked by language servers on that computer/)
+  })
+})
+

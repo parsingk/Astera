@@ -204,9 +204,10 @@ runs with `BatchMode=yes`, so a server that asks for a password or a one-time co
 key to ssh-agent first. On Windows, Astera uses the OpenSSH client that ships with Windows (`ssh-missing` when it is not
 installed: add the Windows optional feature OpenSSH Client).
 
-The other options Astera gives ssh keep your config from changing what it does: no terminal, no agent or X11
-forwarding, no forwards or commands from the config, no shared master connection, and a host key that is unknown or
-changed refuses, whatever the config says.
+The other options Astera gives ssh keep your config from changing what the Runtime's own connection does: no terminal,
+no agent or X11 forwarding, no forwards or commands from the config, no shared master connection, and a host key that
+is unknown or changed refuses, whatever the config says. A preview's connection differs in one thing, the forwards:
+see [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
 
 ### The server's host key
 
@@ -363,17 +364,87 @@ never read from an argument or an environment variable.
 - **Markdown on a server.** A markdown file previews as a local one does, with the project's pictures read from the
   Runtime (a Runtime from before this shows each picture's description instead, and so does a picture outside the
   project or one asked for while the link is down). A link to another file of the project opens it in its own tab; a
-  link, or a link entry in the explorer, that points out of the project opens nothing and says so.
+  link, or a link entry in the explorer, that points out of the project opens nothing and says so. A link to a web
+  address on the Runtime's own computer opens its preview.
 - **Saving and the link.** A save goes through the revision the file was read at: when the file changed on the server
   meanwhile, you choose to take the server's text, overwrite it with yours, or cancel. A read-only pairing opens files
   read-only. When the link drops, what was read stays on screen, editing stops until it is back (your unsaved text and
   undo history stay), and the status bar says when the screen was last read. A Runtime removed in Settings leaves its
   tabs read-only, saying so, until it is paired again. The explorer's ✕ closes that server project: its file and diff
-  tabs close (asking once if one has unsaved text); agent sessions and this computer's tabs stay. The server project
-  view does not create, rename, move or delete files, and does not stage or commit: use the server's terminal or an
-  agent for those.
+  tabs close (asking once if one has unsaved text); agent sessions and this computer's tabs stay.
+- **Files.** With a full-control pairing, a server project's explorer has the local one's new file or folder, rename and
+  delete, with its keys (F2, Delete, Ctrl+Z). A delete keeps a copy on the Runtime first, which Ctrl+Z or the deleted
+  items dialog brings back; past the size it keeps, the question says the delete cannot be undone. A change
+  made on the Runtime, by an agent, a build or a shell, shows in the explorer and in an open tab within about a second
+  while the link is up. Any file downloads to this computer in checked pieces, going on after a dropped link; a text
+  file over 1 MiB opens its first 1 MiB read-only. It does not move by dragging, copy and paste, or upload from this
+  computer.
+- **Git.** With a full-control pairing, a server project's Git view does the daily loop: changes split into staged and
+  unstaged; stage, unstage and discard, a file or all at once; commit with a message, or amend; fetch, pull and push.
+  Pull and push use only the remotes and credentials set up on the Runtime's computer: this computer's tokens and SSH
+  keys are never sent, and a missing credential says so in one line. A discard keeps a copy on the Runtime that the
+  deleted items dialog brings back. History, branches, merge, rebase and stash are done in a terminal there.
+- **Terminal.** With a full-control pairing, the bottom panel opens a shell on the Runtime beside this computer's
+  terminals, marked with the Runtime's name. Opened while a server project is in view, it starts in that project's
+  folder, as the Runtime's user. It keeps running there when the link drops or the app closes, and its tab attaches
+  again with the output in between. Closing the tab ends the shell, and so does a restart of Astera on the Runtime. A
+  read-only pairing opens none, and neither does an agent or an MCP client.
+- **Problems.** TypeScript, JavaScript and Python files of a server project that are open in the editor are checked by
+  language servers on the Runtime, and their problems show in the Problems tab while that project is in view.
+  Settings › **Language servers** installs, removes and restarts a Runtime's servers from here, with the same approval
+  as for this computer.
+- **Run and Tests.** A server project has the same Run tab. Its configurations are stored on the Runtime, ▶ runs them
+  there, and each run has a console with its output, input and links. A run belongs to the Runtime: it goes on when this
+  computer drops off, its console continues when the link is back, and another computer paired with the same Runtime
+  sees the same configurations and runs. A configuration that names its test report fills the Tests tab, with the
+  failures in Problems, and reruns all of it or only the failures there. Runs end with a restart of Astera on the
+  Runtime. Docker Compose and Dockerfile configurations are not made from this computer. A read-only pairing sees all
+  of it and starts nothing.
+- **Preview.** A web address on the Runtime's own computer, such as a dev server's `localhost:5173`, opens in a
+  preview tab here: see [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
 - **Offline.** When the Runtime cannot be reached, its screens show the last state they read, marked as not current,
   and never as failed. Work on the Runtime goes on.
+
+## Preview a web address on the remote
+
+A program on the Runtime's computer that listens on its own loopback, such as a dev server on `localhost:5173`, cannot
+be reached from this computer by that address: `localhost` here is this computer. The app shows such an address in a
+preview tab by forwarding the port over SSH.
+
+- **Who may.** A full-control pairing that is reached over SSH. A read-only pairing, and a Runtime paired with a
+  pairing string, say so in one line and open nothing. Only a person's action in the app opens a preview: no CLI command,
+  MCP tool, agent or plugin does.
+- **Where.** Click the address where the Runtime printed it: a remote run console, a remote terminal (the bottom
+  panel's or a session's), a remote chat, or a remote file's Markdown preview. A run configuration's preview URL opens
+  by itself once a run you started from this window is running. Ctrl or Cmd makes no difference for such an address;
+  any other address opens as it does from this computer. The tab carries the Runtime's name beside its address field.
+- **One connection per port.** Each remote port is a separate ssh connection with one forward added, apart from the
+  Runtime's own connection, and it lasts as long as its tab: closing the last tab on that port ends it, and so does
+  quitting the app. There is no list of forwarded ports to manage.
+- **Your config's forwards.** That connection cannot clear forwards as the Runtime's own connection does: the option
+  that clears them would clear its own. So the forwards your `~/.ssh/config` has for that host open with it
+  (`LocalForward`, `RemoteForward`, `DynamicForward`), as they do when you run `ssh` there yourself. One of yours that
+  fails to bind does not count against the preview.
+- **The port number.** The tab's address is this computer's: the same number as on the remote when that port is free
+  here, and another free port when it is not. The Runtime's name beside the address then carries the remote's number
+  too (`build-box :5173`), and its tooltip says the port moved.
+- **Reach.** The forward listens on this computer's loopback only (`127.0.0.1`, and `::1` where this computer has it).
+  Any program on this computer can reach it while the tab is open, your own browser included (**Open in browser**).
+  Another computer on your network cannot.
+- **Other ports.** A page never opens a port. When a page asks for a new window, or moves the whole tab, to another
+  port of `localhost`, it goes there only when you already opened that port of the same Runtime and it has the same
+  number here. Otherwise the app says the remote's port is not open here yet, and offers to open it. A page's own
+  requests to another port (a script, an API call, a socket) are not intercepted: they go to this computer's port of
+  that number, which is the remote's only while that port's own tab is open on the same number. When a page needs an
+  API on another port, open that port in its own tab first.
+- **When it cannot show the page.** The tab says which: connecting; waiting for the port while the run it belongs to
+  starts; nothing is answering on the remote's port, with Retry; the connection dropped, said over the page it was
+  showing, and it comes back by itself; or the server blocks SSH tunnels (`AllowTcpForwarding` in its sshd settings),
+  with Retry once that is changed. Any other ssh failure is named as it is when pairing
+  ([When it fails](#when-it-fails)).
+- **What it keeps.** A page's cookies and storage are kept per Runtime, apart from this computer's previews and from
+  other Runtimes, and are cleared when the Runtime is removed. A preview tab comes back with the window and connects
+  again when you select it.
 
 ## Use it from the command line
 
