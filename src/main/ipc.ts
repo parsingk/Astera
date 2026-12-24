@@ -5491,7 +5491,7 @@ export function registerIpc(
     emit: (m) => send('remote:preview', m),
     now: Date.now
   })
-  remoteGuests.portsFrom((runtimeId) => previewForwards!.localPorts(runtimeId))
+  remoteGuests.portsFrom((runtimeId) => previewForwards!.ports(runtimeId))
   // An ssh child dies with the document that asked for it, with a renderer that is gone, and with the app: the
   // Kubernetes forwards' three
   onNewDocument.push(() => previewForwards!.stopAll())

@@ -106,8 +106,9 @@ export function createPreviewForwards(deps: {
   retry(forwardId: string): void
   /** The Runtime was paired again, changed or removed: each of its forwards asks the gate again. */
   runtimeChanged(runtimeId: string): void
-  /** The local ports a page of this Runtime may be on now: its forwards that are up or being started again. */
-  localPorts(runtimeId: string): number[]
+  /** The forwards a page of this Runtime may be on now, each as its local port and the remote port it is: those that
+   *  are up or being started again. */
+  ports(runtimeId: string): Array<{ local: number; port: number }>
   stopAll(): void
   size(): number
 } {
@@ -373,10 +374,10 @@ export function createPreviewForwards(deps: {
           revive(e, gate)
         })
     },
-    localPorts: (runtimeId) =>
+    ports: (runtimeId) =>
       [...byId.values()]
         .filter((e) => e.runtimeId === runtimeId && (e.state.kind === 'up' || (e.state.kind === 'dropped' && e.everUp)))
-        .map((e) => e.local),
+        .map((e) => ({ local: e.local, port: e.port })),
     stopAll: () => {
       for (const e of byId.values()) halt(e)
       entries.clear()

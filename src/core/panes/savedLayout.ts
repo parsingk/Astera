@@ -196,7 +196,7 @@ function readMap<K extends string, O extends string = never>(
 const text = (v: unknown): v is string => typeof v === 'string' && v !== ''
 
 /** A stored remote part, or null when it does not read as one. Only what the forward's own rule takes (main's
- *  previewForwards.ts): a target on the remote's loopback, a port a listener can have. */
+ *  registry of forwards): a target on the remote's loopback, a port a listener can have. */
 function readRemotePreview(v: unknown): SavedRemotePreview | null {
   if (!isObject(v)) return null
   const { runtimeId, runtimeName, target, port, projectId, projectName, path } = v

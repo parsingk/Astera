@@ -9,7 +9,9 @@ import {
   guestNavigationAllowed,
   isRemotePreviewPartition,
   permissionAllowed,
+  loopbackPortOf,
   remoteMoveAllowed,
+  remoteMovePorts,
   remotePreviewPartition,
   runtimeOfPartition
 } from './guards'
@@ -162,3 +164,39 @@ describe('remoteMoveAllowed', () => {
     expect(remoteMoveAllowed('', [5173])).toBe(false)
   })
 })
+
+// §7.5: "if this Runtime has that port open on the same local number, it goes there". A forward this computer gave
+// another number is the remote's port only to the tab that is on it: to any other page that number names another port
+// of the remote, which nobody opened
+describe('remoteMovePorts', () => {
+  const forwards = [
+    { local: 5173, port: 5173 },
+    { local: 40001, port: 3000 }
+  ]
+  it('is every forward that is here on its own number', () => {
+    expect(remoteMovePorts(forwards, new Set())).toEqual([5173])
+  })
+  it('and a moved one only for a guest whose own page has been on it', () => {
+    expect(remoteMovePorts(forwards, new Set([40001]))).toEqual([5173, 40001])
+  })
+  it('never a port the guest has been on that is no forward of the Runtime now', () => {
+    expect(remoteMovePorts(forwards, new Set([8080]))).toEqual([5173])
+    expect(remoteMovePorts([], new Set([5173]))).toEqual([])
+  })
+})
+
+describe('loopbackPortOf', () => {
+  it('is the port of an address on this computer’s loopback, by whichever name', () => {
+    expect(loopbackPortOf('http://localhost:5173/x')).toBe(5173)
+    expect(loopbackPortOf('http://127.0.0.1:40001/')).toBe(40001)
+    expect(loopbackPortOf('http://[::1]:3000/')).toBe(3000)
+    expect(loopbackPortOf('http://localhost/')).toBe(80)
+    expect(loopbackPortOf('https://localhost/')).toBe(443)
+  })
+  it('is null for any other address', () => {
+    expect(loopbackPortOf('https://example.com:5173/')).toBeNull()
+    expect(loopbackPortOf('about:blank')).toBeNull()
+    expect(loopbackPortOf('')).toBeNull()
+  })
+})
+

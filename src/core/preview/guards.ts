@@ -83,15 +83,31 @@ export function guestNavigationAllowed(url: string): boolean {
   }
 }
 
+/** The port of an address on this computer's loopback, by whichever name; null for any other address. */
+export function loopbackPortOf(url: string): number | null {
+  if (!isLoopbackUrl(url)) return null
+  const u = new URL(url)
+  return u.port === '' ? (u.protocol === 'https:' ? 443 : 80) : Number(u.port)
+}
+
+/** The local ports a remote preview guest's page may move the whole tab to (remote preview design §7.5), out of its
+ *  Runtime's forwards. One that is here on its own number: the number a page names is then the remote's own. And one
+ *  this computer gave another number only for a guest whose own page has been on it (`been`), which is the tab that
+ *  forward belongs to. To any other page that number names another port of the remote, which nobody opened, so the
+ *  move is refused and the person is offered that port instead. */
+export function remoteMovePorts(forwards: ReadonlyArray<{ local: number; port: number }>, been: ReadonlySet<number>): number[] {
+  return forwards.filter((f) => f.local === f.port || been.has(f.local)).map((f) => f.local)
+}
+
 /** May a remote preview tab's page move the whole tab to `url` (remote preview design §7.5)? Any other site, as in every
  *  preview tab (a sign-in round trip). A loopback address only on one of `localPorts`, the ports that are this
- *  Runtime's own here: the tab's own, and a port of the Runtime open on its own number. Any other loopback port is this
- *  computer's, which a remote page's move must never land on, and a page never opens a forward. */
+ *  Runtime's own for this guest (remoteMovePorts): the tab's own, and a port of the Runtime open on its own number. Any
+ *  other loopback port is this computer's, which a remote page's move must never land on, and a page never opens a
+ *  forward. */
 export function remoteMoveAllowed(url: string, localPorts: readonly number[]): boolean {
   if (!guestNavigationAllowed(url)) return false
-  if (!isLoopbackUrl(url)) return true
-  const u = new URL(url)
-  return localPorts.includes(u.port === '' ? (u.protocol === 'https:' ? 443 : 80) : Number(u.port))
+  const port = loopbackPortOf(url)
+  return port === null || localPorts.includes(port)
 }
 
 /** The agent's tab is held to this machine; the user's preview keeps the wider rule. A `click()` on

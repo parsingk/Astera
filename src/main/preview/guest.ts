@@ -10,8 +10,10 @@ import {
   agentNavigationAllowed,
   certificateAllowed,
   guestAttachAllowed,
+  loopbackPortOf,
   permissionAllowed,
-  remoteMoveAllowed
+  remoteMoveAllowed,
+  remoteMovePorts
 } from '../../core/preview/guards'
 
 /** The permission rule for one partition's session. A sandboxed session's partition (core/preview/guards.ts)
@@ -34,7 +36,7 @@ export function installPreviewGuards(
   keys?: Pick<PageKeys, 'watch'>,
   /** Remote preview tabs (remote preview design §7.5): which Runtime a guest's pages come from, and the local ports
    *  that are that Runtime's own. */
-  remote?: Pick<RemoteGuests, 'runtimeOf' | 'localPorts'>
+  remote?: Pick<RemoteGuests, 'runtimeOf' | 'ports'>
 ): void {
   // The renderer's <webview> tag can carry any attribute; whatever it says, the guest gets these
   // preferences and no preload. A src outside http(s)/blank, or a foreign partition, never attaches.
@@ -78,6 +80,14 @@ export function installPreviewGuards(
       ev.preventDefault()
       callback('')
     })
+    // The loopback ports this guest's own page has been on. A remote preview tab's first load is its own forward's
+    // local port, so that port is in here even when this computer gave it another number than the remote's; another
+    // forward's moved port never is, unless the guest was sent there (remoteMovePorts)
+    const been = new Set<number>()
+    guest.on('did-navigate', (_e, url) => {
+      const port = loopbackPortOf(url)
+      if (port !== null) been.add(port)
+    })
     // No windows of its own. The address goes to the renderer, whose link rule routes it — the same
     // shape as ipc.ts's `send`, guarded the same way. It says which guest asked: a remote preview tab's
     // new window belongs to that tab's Runtime, and only the renderer knows which tab holds the guest.
@@ -107,7 +117,7 @@ export function installPreviewGuards(
       if (!agentNavigationAllowed(to, isAgentGuest(guest.id))) return e.preventDefault()
       const runtimeId = remote?.runtimeOf(guest) ?? null
       if (!remote || runtimeId === null || e.isMainFrame === false) return
-      if (remoteMoveAllowed(to, remote.localPorts(runtimeId))) return
+      if (remoteMoveAllowed(to, remoteMovePorts(remote.ports(runtimeId), been))) return
       e.preventDefault()
       if (!win.isDestroyed()) win.webContents.send('preview:otherPort', { url: to, guestId: guest.id })
     }

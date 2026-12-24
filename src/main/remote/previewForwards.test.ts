@@ -617,21 +617,26 @@ describe('the ports a remote page may move to (§7.5)', () => {
     h.busy.add(3000)
     await up(h, 'tab-2', 3000)
     await up(h, 'tab-3', 9000, 'rt_2')
-    expect(h.reg.localPorts('rt_1').sort()).toEqual([40001, 5173])
-    expect(h.reg.localPorts('rt_2')).toEqual([9000])
-    expect(h.reg.localPorts('rt_9')).toEqual([])
+    // Each with the remote port it is: the guard tells a forward on its own number from one this computer moved
+    const byLocal = (runtimeId: string): Array<{ local: number; port: number }> => h.reg.ports(runtimeId).sort((a, b) => a.local - b.local)
+    expect(byLocal('rt_1')).toEqual([
+      { local: 5173, port: 5173 },
+      { local: 40001, port: 3000 }
+    ])
+    expect(byLocal('rt_2')).toEqual([{ local: 9000, port: 9000 }])
+    expect(byLocal('rt_9')).toEqual([])
     h.starts[0].fwd.end(sshErr('ssh-network'))
     await advance(10)
-    expect(h.reg.localPorts('rt_1').sort()).toEqual([40001, 5173])
+    expect(byLocal('rt_1').map((p) => p.local)).toEqual([5173, 40001])
     h.starts[1].fwd.end(sshErr('ssh-auth'))
     await advance(10)
-    expect(h.reg.localPorts('rt_1')).toEqual([5173])
+    expect(byLocal('rt_1')).toEqual([{ local: 5173, port: 5173 }])
   })
   it('has none while a forward has never been up', async () => {
     const h = harness({ ready: false })
     await h.open('tab-1')
     await advance(50)
-    expect(h.reg.localPorts('rt_1')).toEqual([])
+    expect(h.reg.ports('rt_1')).toEqual([])
   })
 })
 
