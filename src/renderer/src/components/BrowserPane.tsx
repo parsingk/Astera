@@ -24,11 +24,15 @@ import { AnnotationTray } from './AnnotationTray'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { Select } from './Select'
 import type { BrowserTab } from './WorkbenchTabs'
-import { RemotePreviewChip } from './RemotePreviewNotice'
+import { RemotePreviewChip, RemotePreviewNotice } from './RemotePreviewNotice'
+import { isOwnOrigin, remoteViewOf } from '../lib/remotePreview'
+import type { PreviewForwardState } from '../../../core/types'
 
 /** What the pane reports back to App. `loading` is chip state; `url`/`title` follow the page;
  *  `clearAwait` says the first load finished, so the tab stops waiting for its run's server. */
-export type BrowserStatePatch = { url?: string; title?: string; loading?: boolean; clearAwait?: boolean }
+/** `guestId`: the pane's guest, said once when it exists, so App can tell which tab a guest's new window or refused
+ *  move came from (main names the guest, remote preview design §7.5). */
+export type BrowserStatePatch = { url?: string; title?: string; loading?: boolean; clearAwait?: boolean; guestId?: number }
 
 /** `url` is the address that failed, which is not `tab.url`: a tab's address only moves on a
  *  successful navigation, so after a failed one `tab.url` still names the page before it. The
@@ -126,6 +130,8 @@ export function BrowserPane({
   tab,
   serverPending,
   navigateNonce,
+  forward,
+  onRetryForward,
   agentRunning,
   agentTabFocused,
   pointer,
@@ -143,6 +149,12 @@ export function BrowserPane({
   /** Bumped by App's openBrowserTab when an existing tab is reused: the pane loads `tab.url` again
    *  (a reload when it is already there). 0 at mount, and mount does not navigate on it. */
   navigateNonce: number
+  /** A remote preview tab's forward as main last said it (remote preview design §7.4); undefined before main said
+   *  anything, which reads as connecting, and for every tab that is not remote. The page is first loaded only once
+   *  it is up, so a failure from a listener that does not exist yet is never shown or cached (§7.5). */
+  forward?: PreviewForwardState
+  /** Retry on a forward that is blocked or failed: main is asked to start it again. */
+  onRetryForward?: () => void
   /** A script is running in this tab's session right now. Draws the in-use frame and banner, and
    *  arms Esc to stop it. App derives it from agentBusy, the same signal browserSlotDraw keys on. */
   agentRunning: boolean
@@ -199,6 +211,8 @@ export function BrowserPane({
   const [stage, setStage] = useState({ width: 0, height: 0 })
   const [error, setError] = useState<LoadError | null>(null)
   const [gaveUp, setGaveUp] = useState(false)
+  /** A load of a real address finished without failing: a page is on screen unless an error has replaced it since. */
+  const [shown, setShown] = useState(false)
   const [devtools, setDevtools] = useState(false)
   // Right-click inside the page: screen coordinates for the menu, guest coordinates for inspectElement
   const [menu, setMenu] = useState<{ x: number; y: number; gx: number; gy: number } | null>(null)
@@ -234,6 +248,15 @@ export function BrowserPane({
   serverPendingRef.current = serverPending
   const urlRef = useRef(tab.url)
   urlRef.current = tab.url
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  const forwardUp = forward?.kind === 'up'
+  const forwardUpRef = useRef(forwardUp)
+  forwardUpRef.current = forwardUp
+  /** The guest exists (dom-ready), and the tab's address has been loaded into it once. A remote tab's first load
+   *  waits for both the guest and the forward, whichever comes last. */
+  const guestReady = useRef(false)
+  const firstLoad = useRef(false)
   // Read by the serverPending effect below, which is keyed on that prop alone — putting the error
   // state in its dependency array instead would re-run it on every failed load
   const errorRef = useRef(error)
@@ -337,6 +360,7 @@ export function BrowserPane({
       clearRetry()
       setError(null)
       setGaveUp(false)
+      setShown(true)
       onStateRef.current({ clearAwait: true })
     }
     // `about:blank` is how the guest is brought into existence (see the note on the element), not
@@ -352,11 +376,16 @@ export function BrowserPane({
     const onTitle = (e: Electron.PageTitleUpdatedEvent): void => onStateRef.current({ title: e.title })
     const onFail = (e: Electron.DidFailLoadEvent): void => {
       if (!e.isMainFrame) return
-      const kind = loadErrorKind(e.errorCode)
+      const at = e.validatedURL || urlRef.current
+      // A remote tab's own origin is a forward's local listener, which always accepts: a port nobody listens on
+      // there arrives as an empty or reset response, not a refusal, so every failure but an aborted load means
+      // "the port is not answering" (remote preview design §7.6)
+      const code = loadErrorKind(e.errorCode)
+      const kind = code !== 'ignored' && isOwnOrigin(tabRef.current, at) ? 'unreachable' : code
       if (kind === 'ignored') return
       failedThisLoad.current = true
-      setError({ kind, description: e.errorDescription, url: e.validatedURL || urlRef.current })
-      if (kind === 'unreachable' && serverPendingRef.current) scheduleRetry(e.validatedURL || urlRef.current)
+      setError({ kind, description: e.errorDescription, url: at })
+      if (kind === 'unreachable' && serverPendingRef.current) scheduleRetry(at)
     }
     const onGone = (): void => {
       setError({ kind: 'crashed' })
@@ -406,7 +435,11 @@ export function BrowserPane({
         registeredGuestId = view.getWebContentsId()
         void window.api.preview.registerAgentGuest(tab.agentSessionId, registeredGuestId)
       }
-      load(initialUrl.current)
+      onStateRef.current({ guestId: view.getWebContentsId() })
+      guestReady.current = true
+      if (tab.remote && !forwardUpRef.current) return
+      firstLoad.current = true
+      load(tab.remote ? urlRef.current : initialUrl.current)
     }
     view.addEventListener('dom-ready', onDomReady)
     return () => {
@@ -448,10 +481,25 @@ export function BrowserPane({
       load(urlRef.current)
   }, [serverPending])
 
-  // App reused this tab for the same address: load it again. Skipped at mount (nonce 0).
+  // App reused this tab for the same address: load it again. Skipped at mount (nonce 0), and for a remote tab that
+  // has not loaded yet: its first load reads the address as it then is.
   useEffect(() => {
-    if (navigateNonce > 0) load(urlRef.current)
+    if (navigateNonce > 0 && (!tab.remote || firstLoad.current)) load(urlRef.current)
   }, [navigateNonce])
+
+  // The forward came up. The first time, the tab's address is loaded, as it is by then (a forward that had to take
+  // another local port moved it). After a drop or a failure, a tab that was showing an error loads again by itself;
+  // a tab showing a page is left as it is, with whatever the person had typed into it.
+  useEffect(() => {
+    if (!tab.remote || !forwardUp || !guestReady.current) return
+    if (!firstLoad.current) {
+      firstLoad.current = true
+      load(urlRef.current)
+      return
+    }
+    const failed = errorRef.current
+    if (failed) load(failed.kind === 'crashed' ? urlRef.current : failed.url)
+  }, [forwardUp])
 
   const navigateTo = (typed: string): void => {
     const raw = typed.trim()
@@ -804,6 +852,11 @@ export function BrowserPane({
   }))
 
   const waiting = error?.kind === 'unreachable' && serverPending && !gaveUp
+  /** What a remote tab says over or in place of its page; null for a tab that is not remote and over a page that
+   *  loaded. The generic overlay below is drawn only when this has nothing to say. */
+  const remoteView = tab.remote
+    ? remoteViewOf({ state: forward, loadFailed: error?.kind === 'unreachable' && isOwnOrigin(tab, error.url), pageShown: shown && error === null, pending: serverPending, gaveUp })
+    : null
 
   const menuItems: MenuItem[] = menu
     ? [
@@ -893,7 +946,7 @@ export function BrowserPane({
           ↗
         </button>
       </div>
-      <div className={`bp-stage${frame ? ' fixed' : ''}`} ref={stageRef}>
+      <div className={`bp-stage${frame ? ' fixed' : ''}${remoteView?.kind === 'dropped' && remoteView.overPage ? ' remote-dropped' : ''}`} ref={stageRef}>
         {/* allowpopups looks like the opposite of what this pane wants, and it is not. Without it the
             guest's own renderer swallows window.open and target=_blank before the browser process is
             consulted, so main's setWindowOpenHandler never runs and such a link does nothing at all.
@@ -940,28 +993,37 @@ export function BrowserPane({
             </div>
           )
         })()}
-        {error && (
-          <div className="bp-overlay">
-            {waiting ? (
-              <>
-                <span className="bp-spinner" />
-                <div>{t('preview.waiting')}</div>
-              </>
-            ) : (
-              <>
-                <div>
-                  {error.kind === 'unreachable'
-                    ? t('preview.error.unreachable', { host: displayHostOf(error.url) })
-                    : error.kind === 'crashed'
-                      ? t('preview.error.crashed')
-                      : t('preview.error.failed', { detail: error.description })}
-                </div>
-                <button type="button" onClick={() => load(error.kind === 'crashed' ? tab.url : error.url)}>
-                  {t('preview.error.retry')}
-                </button>
-              </>
-            )}
-          </div>
+        {remoteView ? (
+          <RemotePreviewNotice
+            view={remoteView}
+            port={tab.remote?.port ?? 0}
+            onReload={() => load(error && error.kind !== 'crashed' ? error.url : tab.url)}
+            onRetryForward={() => onRetryForward?.()}
+          />
+        ) : (
+          error && (
+            <div className="bp-overlay">
+              {waiting ? (
+                <>
+                  <span className="bp-spinner" />
+                  <div>{t('preview.waiting')}</div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    {error.kind === 'unreachable'
+                      ? t('preview.error.unreachable', { host: displayHostOf(error.url) })
+                      : error.kind === 'crashed'
+                        ? t('preview.error.crashed')
+                        : t('preview.error.failed', { detail: error.description })}
+                  </div>
+                  <button type="button" onClick={() => load(error.kind === 'crashed' ? tab.url : error.url)}>
+                    {t('preview.error.retry')}
+                  </button>
+                </>
+              )}
+            </div>
+          )
         )}
         {popover && (() => {
           const a = annotations.find((x) => x.id === popover.id)

@@ -8,6 +8,7 @@ import {
   gateNotice,
   isOwnOrigin,
   movedRemoteTab,
+  newlyDropped,
   refusalKey,
   refusedAs,
   remoteChip,
@@ -306,5 +307,28 @@ describe('a tab and its forward', () => {
     expect(remoteChipTitle(part(), t)).toBe('preview.remote.chip{"name":"build-box","address":"localhost:5173"}')
     expect(remoteChipTitle(part({ local: 5174 }), t)).toBe('preview.remote.moved{"port":5173,"local":5174}')
     expect(remoteChipTitle(part({ local: null, forwardId: null }), t)).toBe('preview.remote.chip{"name":"build-box","address":"localhost:5173"}')
+  })
+})
+
+describe('newlyDropped: whose link to ask about', () => {
+  const tabs = [tab({ id: 'browser:1', remote: part({ forwardId: 'f1' }) }), tab({ id: 'browser:2', remote: part({ forwardId: 'f2', runtimeId: 'rt_2' }) }), tab({ id: 'browser:3', remote: undefined })]
+  it('names the Runtime of a forward that just dropped, once', () => {
+    const first = newlyDropped(tabs, { f1: { state: { kind: 'dropped' } }, f2: { state: { kind: 'up', blocked: false } } }, new Set())
+    expect(first.runtimes).toEqual(['rt_1'])
+    expect([...first.dropped]).toEqual(['f1'])
+    const again = newlyDropped(tabs, { f1: { state: { kind: 'dropped' } }, f2: { state: { kind: 'up', blocked: false } } }, first.dropped)
+    expect(again.runtimes).toEqual([])
+    expect([...again.dropped]).toEqual(['f1'])
+  })
+  it('asks again when it drops after having come back', () => {
+    const up = newlyDropped(tabs, { f1: { state: { kind: 'up', blocked: false } } }, new Set(['f1']))
+    expect([...up.dropped]).toEqual([])
+    expect(newlyDropped(tabs, { f1: { state: { kind: 'dropped' } } }, up.dropped).runtimes).toEqual(['rt_1'])
+  })
+  it('one ask for a Runtime whose forwards dropped together, and none for a forward no tab uses', () => {
+    const both = [tab({ id: 'browser:1', remote: part({ forwardId: 'f1' }) }), tab({ id: 'browser:2', remote: part({ forwardId: 'f2', port: 8080, local: 8080 }) })]
+    const now = newlyDropped(both, { f1: { state: { kind: 'dropped' } }, f2: { state: { kind: 'dropped' } }, f9: { state: { kind: 'dropped' } } }, new Set())
+    expect(now.runtimes).toEqual(['rt_1'])
+    expect([...now.dropped].sort()).toEqual(['f1', 'f2'])
   })
 })

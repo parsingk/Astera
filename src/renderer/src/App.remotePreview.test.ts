@@ -75,7 +75,7 @@ describe('App: a remote tab’s forward', () => {
     // Asked once for a tab: a second selection while the first is in flight opens nothing more
     expect(connect).toMatch(/if \(remoteConnecting\.current\.has\(tabId\)\) return/)
     const draw = between('const renderBrowser = ', '\n    const serverPending')
-    expect(draw).toMatch(/if \(b\.remote && b\.remote\.forwardId === null\)/)
+    expect(draw).toMatch(/if \(b\.remote && b\.remote\.forwardId === null\)\s*return <RemotePreviewPending /)
   })
   it('is asked for when a restored tab is no longer held', () => {
     expect(app).toMatch(/const remoteTabsToConnect = browserTabs\.filter\(\(b\) => b\.remote && b\.remote\.forwardId === null && !heldTabs\.has\(b\.id\) && remoteRefusals\[b\.id\] === undefined\)/)
@@ -107,5 +107,32 @@ describe('App: where a remote tab stands', () => {
     const pane = read('components/BrowserPane.tsx')
     expect(pane).toMatch(/\{tab\.remote && <RemotePreviewChip remote=\{tab\.remote\} \/>\}\s*<input\s*className="bp-address"/)
     expect(pane).toContain('partition={tab.partition ?? PREVIEW_PARTITION}')
+  })
+})
+
+describe('App: what a remote tab is told (§7.4, §7.6)', () => {
+  const draw = between('const renderBrowser = ', '\n  const sidebarViews')
+
+  it('waits for a remote run as it does for a run of this computer', () => {
+    expect(draw).toMatch(/const serverPending =\s*b\.awaitRunId !== undefined &&\s*\(runs\.some\(\(r\) => r\.runId === b\.awaitRunId && r\.status !== 'exited'\) \|\| serverRuns\.rows\.some\(\(r\) => r\.runId === b\.awaitRunId && r\.status !== 'exited'\)\)/)
+  })
+  it('gets its forward’s state, and its Retry asks main to start it again', () => {
+    expect(draw).toContain('forward={b.remote?.forwardId ? remotePreviews[b.remote.forwardId]?.state : undefined}')
+    expect(draw).toMatch(/onRetryForward=\{\(\) => \{\s*if \(b\.remote\?\.forwardId\) void window\.api\.remote\.preview\.retry\(\{ forwardId: b\.remote\.forwardId \}\)\s*\}\}/)
+  })
+  it('a tab with no forward draws the pending notice, with what main refused, and its Retry asks again as the tab', () => {
+    expect(draw).toMatch(/if \(b\.remote && b\.remote\.forwardId === null\)\s*return <RemotePreviewPending remote=\{b\.remote\} url=\{b\.url\} failure=\{remoteRefusals\[b\.id\]\} onRetry=\{\(\) => void connectRemoteTab\(b\.id\)\} \/>/)
+  })
+  it('knows which guest is which tab, and forgets a closed tab’s', () => {
+    expect(between('const onBrowserState = ', '\n  }')).toContain('if (patch.guestId !== undefined) browserGuests.current.set(patch.guestId, tabId)')
+    expect(between("if (ref.kind === 'browser') {", '\n    }')).toMatch(/for \(const \[guest, tab\] of browserGuests\.current\) if \(tab === tabId\) browserGuests\.current\.delete\(guest\)/)
+  })
+  // Main's restarts wait for the link, and a link's state moves only when something asks (previewForwards.ts)
+  it('asks about the link once when a forward drops, and keeps asking while a remote tab’s Runtime is down', () => {
+    const drop = between('// A forward that just dropped', '\n  }, [remotePreviews])')
+    expect(drop).toContain('newlyDropped(browserTabsRef.current, remotePreviews, droppedForwards.current)')
+    expect(drop).toContain('for (const id of now.runtimes) void pingServer(id)')
+    expect(app).toMatch(/const remoteTabRuntimes = browserTabs\.flatMap\(\(b\) => \(b\.remote\?\.forwardId \? \[b\.remote\.runtimeId\] : \[\]\)\)/)
+    expect(app).toMatch(/const downInViewKey = downServers\(\[workspaceServerRoot\?\.runtimeId \?\? null, shellServerRoot\?\.runtimeId \?\? null, \.\.\.remoteTabRuntimes\]\)\.join\(' '\)/)
   })
 })

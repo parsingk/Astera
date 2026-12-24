@@ -12,6 +12,7 @@ import { HistoryBrowser } from './components/HistoryBrowser'
 import { Select } from './components/Select'
 import { type BrowserTab, type FileTab, type PluginPanelTabInfo, type RecordTab } from './components/WorkbenchTabs'
 import { BrowserPane, type BrowserStatePatch } from './components/BrowserPane'
+import { RemotePreviewPending } from './components/RemotePreviewNotice'
 import { AppMirrorPane } from './components/AppMirrorPane'
 import type { AgentPointerState } from './components/agentOverlay'
 import { FileEditor, buildEditorState, liveEditorView } from './components/FileEditor'
@@ -31,7 +32,7 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
-import { connectedRemoteTab, gateNotice, movedRemoteTab, refusalKey, refusedAs, restoredBrowserTab, sameRemoteTab, savedBrowserOf } from './lib/remotePreview'
+import { connectedRemoteTab, gateNotice, movedRemoteTab, newlyDropped, refusalKey, refusedAs, restoredBrowserTab, sameRemoteTab, savedBrowserOf } from './lib/remotePreview'
 import { useRemotePreviews } from './hooks/useRemotePreviews'
 import { localUrlOf, remoteAddressOf, type RemoteAddress } from '../../core/remote/previewForward'
 import { remotePreviewPartition } from '../../core/preview/guards'
@@ -1298,6 +1299,9 @@ export default function App(): React.JSX.Element {
   /** Plugin tab id → retry nonce (openPluginPanel bumps it: a tab not showing its page asks main again) */
   const [pluginNonces, setPluginNonces] = useState<Record<string, number>>({})
   const browserTabsRef = useRef(browserTabs)
+  /** Which tab each preview guest belongs to, as its pane said when the guest came to be: main names a guest when its
+   *  page asks for a new window or is refused a move (remote preview design §7.5). */
+  const browserGuests = useRef(new Map<number, string>())
   browserTabsRef.current = browserTabs
   /** Browser tab id → loading. Chip state, not tab identity */
   const [browserLoading, setBrowserLoading] = useState<Record<string, boolean>>({})
@@ -3274,6 +3278,7 @@ export default function App(): React.JSX.Element {
       const closing = browserTabsRef.current.find((x) => x.id === tabId)?.remote
       if (closing?.forwardId) void window.api.remote.preview.release({ forwardId: closing.forwardId, tabId })
       setRemoteRefusals(({ [tabId]: _r, ...rest }) => rest)
+      for (const [guest, tab] of browserGuests.current) if (tab === tabId) browserGuests.current.delete(guest)
       setBrowserTabs((prev) => prev.filter((x) => x.id !== tabId))
       setBrowserLoading(({ [tabId]: _l, ...rest }) => rest)
       setBrowserNonce(({ [tabId]: _n, ...rest }) => rest)
@@ -4519,7 +4524,9 @@ export default function App(): React.JSX.Element {
   /** The servers in view whose link is down, the workspace root's and the explorer's, each asked every 10 s while it
    *  stays down (real check, server runs): the explorer's server project is not the workspace root, and its Run tab and
    *  terminals said the server was out of reach long after the link was back, until something in the explorer asked. */
-  const downInViewKey = downServers([workspaceServerRoot?.runtimeId ?? null, shellServerRoot?.runtimeId ?? null]).join(' ')
+  // The Runtimes of open remote preview tabs too: their forwards start again only once the link is known to be back
+  const remoteTabRuntimes = browserTabs.flatMap((b) => (b.remote?.forwardId ? [b.remote.runtimeId] : []))
+  const downInViewKey = downServers([workspaceServerRoot?.runtimeId ?? null, shellServerRoot?.runtimeId ?? null, ...remoteTabRuntimes]).join(' ')
   useEffect(() => {
     if (downInViewKey === '') return
     const stops = downInViewKey.split(' ').map((id) =>
@@ -5739,6 +5746,16 @@ export default function App(): React.JSX.Element {
     )
     setBrowserNonce((prev) => ({ ...prev, ...Object.fromEntries([...ids].map((id) => [id, (prev[id] ?? 0) + 1])) }))
   }, [remotePreviews])
+  /** The forwards already known dropped, so each drop asks about its Runtime's link once. */
+  const droppedForwards = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    // A forward that just dropped: main's restarts wait while the Runtime's link is down, and what this app knows of
+    // a link moves only when something asks, so the link is asked about now; while it stays down the poll of the
+    // servers in view keeps asking, and main starts the forward again once it is back
+    const now = newlyDropped(browserTabsRef.current, remotePreviews, droppedForwards.current)
+    droppedForwards.current = now.dropped
+    for (const id of now.runtimes) void pingServer(id)
+  }, [remotePreviews])
 
   /** Main asks for a session's agent tab on its first open(). One per session, found by session; a
    *  request for a session that already has one is a no-op. Placed in the background: the agent
@@ -5814,6 +5831,7 @@ export default function App(): React.JSX.Element {
   /** What BrowserPane reports. Split across the two states so a page title update does not touch the
    *  loading map and vice versa. */
   const onBrowserState = (tabId: string, patch: BrowserStatePatch): void => {
+    if (patch.guestId !== undefined) browserGuests.current.set(patch.guestId, tabId)
     if (patch.loading !== undefined) {
       const loading = patch.loading
       setBrowserLoading((prev) => (prev[tabId] === loading ? prev : { ...prev, [tabId]: loading }))
@@ -6005,18 +6023,11 @@ export default function App(): React.JSX.Element {
     // A remote tab has no page before it has a forward (remote preview design §7.5): no guest is made for it, so
     // nothing of it can load this computer's port of the same number
     if (b.remote && b.remote.forwardId === null)
-      return (
-        <div className="bp-host">
-          <div className="bp-stage">
-            <div className="bp-overlay">
-              <span className="bp-spinner" />
-              <div>{t('preview.remote.connecting')}</div>
-            </div>
-          </div>
-        </div>
-      )
+      return <RemotePreviewPending remote={b.remote} url={b.url} failure={remoteRefusals[b.id]} onRetry={() => void connectRemoteTab(b.id)} />
+    // The run the tab waits for is alive: a run of this computer, or a remote run of the project in view
     const serverPending =
-      b.awaitRunId !== undefined && runs.some((r) => r.runId === b.awaitRunId && r.status !== 'exited')
+      b.awaitRunId !== undefined &&
+      (runs.some((r) => r.runId === b.awaitRunId && r.status !== 'exited') || serverRuns.rows.some((r) => r.runId === b.awaitRunId && r.status !== 'exited'))
     // Esc cancels the agent only on the tab the user is looking at: the agent's tab is drawn behind
     // other tabs while a script runs, and a key pressed there is theirs.
     const group = layout ? groupOfTab(layout, b.id) : null
@@ -6026,6 +6037,10 @@ export default function App(): React.JSX.Element {
         tab={b}
         serverPending={serverPending}
         navigateNonce={browserNonce[b.id] ?? 0}
+        forward={b.remote?.forwardId ? remotePreviews[b.remote.forwardId]?.state : undefined}
+        onRetryForward={() => {
+          if (b.remote?.forwardId) void window.api.remote.preview.retry({ forwardId: b.remote.forwardId })
+        }}
         agentRunning={b.agentSessionId !== undefined && agentBusy[b.agentSessionId] === true}
         agentTabFocused={agentTabFocused}
         pointer={b.agentSessionId !== undefined ? agentPointer[b.agentSessionId] : undefined}

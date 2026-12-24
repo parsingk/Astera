@@ -3773,6 +3773,12 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* A remote preview tab's Runtime, at the left of its address (remote preview design §7.5): the chip a remote file
    tab has, never squeezed by the address beside it */
 .bp-remote-chip { flex: none; max-width: 40%; }
+/* The connection dropped while a page is showing (remote preview design §7.6): a band under the toolbar in the colours
+   the other "link is down" notes use, over the page dimmed, so what was on it can still be read */
+.bp-remote-band { position: absolute; top: 0; left: 0; right: 0; z-index: 4; padding: 5px 12px; font-size: 12.5px;
+  color: var(--warn-ink); background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); }
+.bp-stage.remote-dropped .bp-view { opacity: .45; }
+.bp-remote-hint { font-size: 12px; }
 /* The stage holds the <webview> and, over it, the overlays. `overflow: hidden` clips a fixed-width
    viewport that is wider than the pane */
 /* user-select:none, because a fixed viewport width leaves bare stage either side of the page. A press

@@ -192,3 +192,23 @@ export function movedRemoteTab(tab: BrowserTab, local: number): BrowserTab {
   if (!r || r.local === null || r.local === local) return tab
   return { ...tab, url: isOwnOrigin(tab, tab.url) ? localUrlOf(tab.url, local, { ipv6: r.ipv6 }) : tab.url, remote: { ...r, local } }
 }
+
+/** Whose link to ask about now: the Runtime of each open tab whose forward just dropped, once per drop. Main's
+ *  restarts wait while the Runtime's link is down, and what the app knows of a link moves only when something asks
+ *  (main/remote/previewForwards.ts), so a drop is the moment to ask. `seen` is the forwards already known dropped;
+ *  `dropped` is that set as it is now. */
+export function newlyDropped(
+  tabs: readonly BrowserTab[],
+  forwards: Readonly<Record<string, { state: PreviewForwardState }>>,
+  seen: ReadonlySet<string>
+): { runtimes: string[]; dropped: Set<string> } {
+  const dropped = new Set<string>()
+  const runtimes = new Set<string>()
+  for (const tab of tabs) {
+    const r = tab.remote
+    if (!r || r.forwardId === null || forwards[r.forwardId]?.state.kind !== 'dropped') continue
+    dropped.add(r.forwardId)
+    if (!seen.has(r.forwardId)) runtimes.add(r.runtimeId)
+  }
+  return { runtimes: [...runtimes], dropped }
+}
