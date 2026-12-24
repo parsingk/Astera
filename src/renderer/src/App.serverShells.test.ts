@@ -69,7 +69,8 @@ describe('server terminal tabs in App', () => {
     expect(app).toContain('serverTerminalOff(')
   })
   it('hands out its tabs by the name each server has now (a server paired again under another name)', () => {
-    expect(hook).toContain('const named = shellTabsNamedNow(tabs, o.paired)')
+    // Final review 15: the same list back for as long as neither the tabs nor the paired list changed
+    expect(hook).toContain('const named = useMemo(() => shellTabsNamedNow(tabs, o.paired), [tabs, o.paired])')
     expect(hook).toContain('return { tabs: named, open, close, end, hostOf, waiting: heldServers }')
   })
 })

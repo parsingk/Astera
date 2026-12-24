@@ -2,7 +2,7 @@
 // project through `terminals-open`, closed through `terminals-close`, and brought back at launch from the servers that had
 // a live tab, through `terminals-list`. Nothing here runs on a timer: a restore or a close that could not reach its server
 // waits for that server's link to come back up (the link store, which a shell's own stream feeds too).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { SERVER_SHELLS_PER_PAIRING } from '../../../core/remote/serverShells'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 import { remoteCall } from '../lib/remoteSessions'
@@ -267,6 +267,6 @@ export function useServerShells(o: {
   }
 
   // What is handed out says each server's name as it is now; what is kept stays as it was opened
-  const named = shellTabsNamedNow(tabs, o.paired)
+  const named = useMemo(() => shellTabsNamedNow(tabs, o.paired), [tabs, o.paired])
   return { tabs: named, open, close, end, hostOf, waiting: heldServers }
 }
