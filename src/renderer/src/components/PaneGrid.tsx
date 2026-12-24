@@ -134,6 +134,7 @@ export function PaneGrid({
   acpSessions = [],
   acpStatus = {},
   onOpenAcp,
+  onOpenRemoteUrl,
   onAcpRow,
   onSignInAccount,
   agentTerminals = [],
@@ -163,6 +164,8 @@ export function PaneGrid({
   /** A session restarted from an ACP session's record, to open: on this computer's Host (null), through the folder the
    *  first one's calls go through, or on a Runtime. */
   onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
+  /** A web address in a paired Runtime's session, its terminal or its chat (remote preview design §7.2). */
+  onOpenRemoteUrl?: (session: RemoteSessionRef, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }) => void
   /** A session's row after a resume from its tab, on this computer's Host. */
   onAcpRow?: (row: AcpSessionRow) => void
   /** A DeepSeek or Hermes account's sign-in tab, for the registration id a chat of it runs */
@@ -499,12 +502,13 @@ export function PaneGrid({
                     readOnly={readOnly}
                     remote
                     onOpen={(row) => onOpenAcp?.(row, r.runtimeId, '')}
+                    onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)}
                   />
                 )
               ) : r.kind === 'chat' ? (
-                visible && <RemoteConversationPane session={r} readOnly={readOnly} />
+                visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} />
               ) : (
-                <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} />
+                <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} />
               )}
             </div>
           </div>

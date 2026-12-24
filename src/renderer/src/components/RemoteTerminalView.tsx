@@ -19,6 +19,7 @@ import { copyTextFor } from '../../../core/terminal/copy'
 import { goneOutcome, InputCoalescer, remoteCall, type RemoteSessionRef } from '../lib/remoteSessions'
 import { activationFocusHeld } from '../lib/focusHold'
 import { ServerShellBanner } from './ServerShellBanner'
+import { attachConsoleLinks } from '../terminalLinks'
 import { shellGoneByRestart, type ShellEnd } from '../lib/serverShellTabs'
 
 const RETRY_MS = 5_000
@@ -54,7 +55,8 @@ export function RemoteTerminalView({
   session,
   readOnly,
   active = false,
-  shell
+  shell,
+  onOpenUrl
 }: {
   session: RemoteSessionRef
   readOnly: boolean
@@ -62,6 +64,9 @@ export function RemoteTerminalView({
   /** A server shell rather than an agent session: it types and sizes through the terminals commands, drops what is typed
    *  while its link is down, and says how it ended with a way to open another. */
   shell?: ServerShellHooks
+  /** Where a web address printed here goes (remote preview design §7.2). Given, every web address is a link; a path
+   *  never is: it is the Runtime's (D8.2). Absent, nothing here is a link. */
+  onOpenUrl?: (url: string, ev: MouseEvent) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const { family } = useTerminalFont()
@@ -74,6 +79,8 @@ export function RemoteTerminalView({
   const [banner, setBanner] = useState<Banner>(() => bannerOfEnd(shell?.ended ?? null))
   const shellRef = useRef(shell)
   shellRef.current = shell
+  const onOpenUrlRef = useRef(onOpenUrl)
+  onOpenUrlRef.current = onOpenUrl
   /** Whether the tab says it is reconnecting: a server shell's keys are dropped meanwhile, never sent later. */
   const reconnectingRef = useRef(false)
   reconnectingRef.current = banner?.kind === 'reconnecting'
@@ -121,6 +128,8 @@ export function RemoteTerminalView({
     const blinkGuard = pinCursorBlinkOff(term)
     term.open(host)
     termRef.current = term
+    // Web addresses only, with no resolver: a path printed here names a file of the Runtime, and stays plain text
+    const unlink = onOpenUrlRef.current ? attachConsoleLinks(term, { onUrl: (url, ev) => onOpenUrlRef.current?.(url, ev) }) : null
     let disposed = false
 
     /** The pty's size on the Runtime (checkpoints and resize events) and whether this tab owns it: the size follows the
@@ -311,6 +320,7 @@ export function RemoteTerminalView({
       blinkGuard.dispose()
       termRef.current = null
       fitRef.current = null
+      unlink?.()
       term.dispose()
     }
     // A roll gives the tab a new pty: the view starts again from its checkpoint.

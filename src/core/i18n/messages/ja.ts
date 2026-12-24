@@ -2758,7 +2758,6 @@ export const ja: Catalog = {
   'serverRun.endedWithHost': 'サーバーの Astera が再起動したため、この実行は終了しました',
   'serverRun.byOther': '別のコンピューター',
   'serverRun.readOnly': '読み取り専用の接続です',
-  'serverRun.loopback': 'サーバー内のアドレスです',
   'serverRun.configGone': 'この構成はサーバーにもうありません',
   'serverRun.projectGone': 'このプロジェクトはサーバーにもうありません',
   'serverRun.cwdRefused': '作業フォルダーがプロジェクトの外を指しています',

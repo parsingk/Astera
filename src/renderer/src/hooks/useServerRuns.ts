@@ -50,6 +50,8 @@ export interface ServerRunsView {
   configsRevision: string | null | undefined
   /** A configuration run again from the Tests tab, whole or only its failures; followed as a ▶ is. */
   rerunTests(configId: string, failuresOnly: boolean): Promise<void>
+  /** The launches this window started (a ▶ or a rerun), by their ids. */
+  ownLaunches: ReadonlySet<string>
 }
 
 const codeOf = (body: unknown): string | undefined =>
@@ -80,6 +82,10 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
   const loop = useRef<ServerRunsLoop | null>(null)
   /** The launches this computer pressed and still follows. */
   const held = useRef<Array<{ launchId: string; focused?: string; failed?: true }>>([])
+  /** Every launch this window got back from a start or a rerun, for as long as the window lives: what tells a run
+   *  this window started from one another client did (remote preview design §7.7). A state, so what reads it runs
+   *  again when a launch's answer comes after its row. Never emptied: a launch id is not used again. */
+  const [own, setOwn] = useState<ReadonlySet<string>>(() => new Set())
   const tRef = useRef(t)
   tRef.current = t
 
@@ -176,6 +182,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
       if (r?.status === 200) {
         const { launchId, firstRunId } = r.body as { launchId: string; firstRunId: string }
         held.current.push({ launchId })
+        setOwn((prev) => new Set(prev).add(launchId))
         setSelected(firstRunId)
         loop.current?.now()
         return
@@ -195,6 +202,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
       if (r?.status === 200) {
         const { launchId, firstRunId, scope, why } = r.body as { launchId: string; firstRunId: string; scope: RerunScope; why?: RerunWhy }
         held.current.push({ launchId })
+        setOwn((prev) => new Set(prev).add(launchId))
         setSelected(firstRunId)
         loop.current?.now()
         // As on this computer: the toast says when it narrowed less than the failures
@@ -279,6 +287,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
     select: setSelected,
     testsSeq: answer?.testsSeq,
     configsRevision: answer?.configs?.revision,
-    rerunTests
+    rerunTests,
+    ownLaunches: own
   }
 }

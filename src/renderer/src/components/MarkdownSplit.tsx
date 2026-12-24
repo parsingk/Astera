@@ -52,6 +52,7 @@ export function MarkdownSplit({
   docPath,
   rootPath,
   onOpenFile,
+  onExternal,
   onSave,
   editor,
   editorView,
@@ -70,6 +71,8 @@ export function MarkdownSplit({
   /** 프로젝트 루트: `/` 로 시작하는 링크와 그림은 여기서 푼다(GitHub 와 같다). 빼면 문서 폴더에서 푼다 */
   rootPath?: string
   onOpenFile: (absPath: string) => void
+  /** 문서 밖으로 나가는 링크를 먼저 묻는다. 참이면 여기서 처리한 것 — 원격 파일 탭은 원격 자신의 주소를 원격 미리보기로 연다 */
+  onExternal?: (url: string) => boolean
   onSave: () => void
   /** 프리뷰의 그림을 어디서 읽는가. 빼면 이 컴퓨터의 파일(로컬 탭) — 서버 파일 탭은 그 Runtime 에서 읽는다 */
   images?: PreviewImages
@@ -365,6 +368,7 @@ export function MarkdownSplit({
               docPath={docPath}
               rootPath={rootPath}
               onOpenFile={onOpenFile}
+              onExternal={onExternal}
               onSave={onSave}
               scrollRef={previewElRef}
               images={images}

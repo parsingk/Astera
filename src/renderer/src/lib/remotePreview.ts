@@ -5,7 +5,8 @@ import type { PreviewFailure, PreviewForwardState } from '../../../core/types'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { isLoopbackUrl, normalizeUrl } from '../../../core/preview/url'
 import { remotePreviewPartition } from '../../../core/preview/guards'
-import { localUrlOf, remoteAddressOf, remoteUrlOf } from '../../../core/remote/previewForward'
+import { localUrlOf, remoteAddressOf, remoteUrlOf, type RemoteAddress } from '../../../core/remote/previewForward'
+import type { RemoteRoot } from './workspaceRoot'
 import type { SavedTabs } from '../../../core/panes/savedLayout'
 import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
 
@@ -211,4 +212,45 @@ export function newlyDropped(
     if (!seen.has(r.forwardId)) runtimes.add(r.runtimeId)
   }
   return { runtimes: [...runtimes], dropped }
+}
+
+/** Whose address a surface hands over (§7.2): the Runtime the text came from, and the remote project the click came
+ *  from when there is one, which the tab brings into view when it is activated. */
+export interface RemoteCtx {
+  runtimeId: string
+  runtimeName: string
+  root: RemoteRoot | null
+}
+
+export function remoteCtxOfRoot(root: RemoteRoot): RemoteCtx {
+  return { runtimeId: root.runtimeId, runtimeName: root.runtimeName, root }
+}
+
+/** What a remote tab hands on for an address its own page or field named: its Runtime and the project it was opened
+ *  from. */
+export function remoteCtxOfTab(r: RemoteTabPart): RemoteCtx {
+  return { runtimeId: r.runtimeId, runtimeName: r.runtimeName, root: r.root ? { kind: 'remote', runtimeId: r.runtimeId, runtimeName: r.runtimeName, ...r.root } : null }
+}
+
+/** What becomes of a loopback address on another port that a remote tab's page asked for (§7.5): a new window, or a
+ *  move of the whole tab that main refused. A page never opens a forward, so there are three ends:
+ *  - `own`: the page named its own remote port while this computer shows it on another number. It means itself, so
+ *    the address goes on in its local form, on the forward the tab already has;
+ *  - `open`: a new window to a port this Runtime has open here on the same number (main lets such a move through
+ *    itself, so a move never arrives here with one);
+ *  - `offer`: nobody opened that port. The person is told, and may open it. */
+export type OtherPortStep = { kind: 'own'; url: string } | { kind: 'open'; to: RemoteAddress } | { kind: 'offer'; port: number }
+
+export function otherPortStep(tabs: readonly BrowserTab[], tab: BrowserTab, url: string, how: 'window' | 'move'): OtherPortStep | null {
+  const r = tab.remote
+  const to = remoteAddressOf(url)
+  if (!r || !to) return null
+  if (r.local !== null && to.target === r.target && to.port === r.port) return { kind: 'own', url: localUrlOf(url, r.local, { ipv6: r.ipv6 }) }
+  if (how === 'window') {
+    const open = tabs.find(
+      (b) => b.remote?.runtimeId === r.runtimeId && b.remote.forwardId !== null && b.remote.target === to.target && b.remote.port === to.port && b.remote.local === to.port
+    )?.remote
+    if (open) return { kind: 'open', to: { target: open.target, port: open.port } }
+  }
+  return { kind: 'offer', port: to.port }
 }

@@ -2884,7 +2884,6 @@ export const ko = {
   'serverRun.endedWithHost': '원격 Astera 가 다시 시작되어 이 실행이 끝났습니다',
   'serverRun.byOther': '다른 컴퓨터',
   'serverRun.readOnly': '읽기 전용 연결입니다',
-  'serverRun.loopback': '원격 컴퓨터 안의 주소입니다',
   'serverRun.configGone': '원격에 이 구성이 더 이상 없습니다',
   'serverRun.projectGone': '원격에 이 프로젝트가 더 이상 없습니다',
   'serverRun.cwdRefused': '작업 폴더가 프로젝트 밖으로 이어집니다',

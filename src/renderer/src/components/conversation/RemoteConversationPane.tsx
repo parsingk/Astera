@@ -7,7 +7,7 @@
 // An ACP agent session (S5 Task 11) draws with this pane too, on this computer's Host or a Runtime's: AcpConversationPane
 // hands it the session's route (`call`), its own header, and whether the session takes a prompt or a stop now. Its
 // refusals are then worded by the app from their codes (lib/acpSessions.ts), never with the Host's English sentence.
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AssistantRuntimeProvider, useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import { Thread, type ThreadComponents } from "../assistant-ui/elements/thread.aui";
 import { SentFileOpenContext, ToolRow, ToolRowGroup } from "./ToolRow";
@@ -29,6 +29,7 @@ import { useComposerCompletion } from "./useComposerCompletion";
 import { linksForSend, relativeToRoot } from "./agentCompletion";
 import { agentAttachmentOf, attachmentsForSend, composerPathText, type AgentAttachment } from "@/lib/agentAttach";
 import type { SlashRow } from "../../../../core/commands/slashFilter";
+import { remoteHrefOf } from "@/lib/remotePreview";
 
 const MemoThread = memo(Thread);
 /** How often an open remote chat reads its conversation and facts. */
@@ -74,7 +75,8 @@ export function RemoteConversationPane({
   notices,
   completionRoute,
   live = false,
-  onFacts
+  onFacts,
+  onOpenRemoteUrl
 }: {
   session: RemoteSessionRef;
   readOnly: boolean;
@@ -101,6 +103,9 @@ export function RemoteConversationPane({
   live?: boolean;
   /** Each read's answer about the facts, for a header that shows them: it never says another state than the thread. */
   onFacts?: (reply: { status: number; body: unknown }) => void;
+  /** Where a link to the Runtime's own address goes (remote preview design §7.2): its remote preview. Given only for a
+   *  session on a paired Runtime; a session of this computer keeps the ordinary path, where the address is its own. */
+  onOpenRemoteUrl?: (url: string) => void;
 }): ReactNode {
   const { t, tm } = useI18n();
   const { runtimeId, sessionId, key } = session;
@@ -496,12 +501,27 @@ export function RemoteConversationPane({
     onNew
   });
 
+  // A link to the Runtime's own address, by a click or a middle click: taken here, in the capture phase, before the
+  // anchor or the window can open this computer's port of that number. Every other link is left alone.
+  const onRemoteAnchor = (e: ReactMouseEvent): void => {
+    if (!onOpenRemoteUrl) return;
+    if (e.type === "auxclick" && e.button !== 1) return;
+    const anchor = (e.target as Element | null)?.closest?.("a[href]");
+    const url = remoteHrefOf(anchor?.getAttribute("href"));
+    if (url === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onOpenRemoteUrl(url);
+  };
+
   return (
     // No file opening from a sent file's row: its path is the Runtime's (D8.2).
     <SentFileOpenContext.Provider value={null}>
       <div
         ref={rootRef}
         data-slot="remote-conversation-pane"
+        onClickCapture={onRemoteAnchor}
+        onAuxClickCapture={onRemoteAnchor}
         className="relative flex h-full min-h-0 flex-col"
         onDragOver={
           completionRoute === undefined

@@ -2775,7 +2775,6 @@ export const es: Catalog = {
   'serverRun.endedWithHost': 'Esta ejecución terminó al reiniciarse Astera en el servidor',
   'serverRun.byOther': 'Otro equipo',
   'serverRun.readOnly': 'Esta conexión es de solo lectura',
-  'serverRun.loopback': 'Esta dirección está dentro del servidor',
   'serverRun.configGone': 'Esta configuración ya no está en el servidor',
   'serverRun.projectGone': 'Este proyecto ya no está en el servidor',
   'serverRun.cwdRefused': 'La carpeta de trabajo lleva fuera del proyecto',

@@ -49,3 +49,17 @@ describe('RemoteTerminalView for a server shell', () => {
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'exit', code: e.code })")
   })
 })
+
+// Remote preview design §7.2: every web address in a remote terminal is a link; a path stays plain text (D8.2)
+describe('RemoteTerminalView links', () => {
+  it('makes web addresses links when it is told where they go, and never resolves a path', () => {
+    expect(src).toMatch(/const unlink = onOpenUrlRef\.current \? attachConsoleLinks\(term, \{ onUrl: \(url, ev\) => onOpenUrlRef\.current\?\.\(url, ev\) \}\) : null/)
+    const attach = src.slice(src.indexOf('attachConsoleLinks(term'), src.indexOf('attachConsoleLinks(term') + 200)
+    expect(attach).not.toContain('resolvePath')
+    expect(attach).not.toContain('onOpenFile')
+    expect(src).toContain('unlink?.()')
+  })
+  it('opens nothing from an OSC 8 hyperlink when it was told nothing', () => {
+    expect(src).toContain('linkHandler: { activate: () => {} }')
+  })
+})

@@ -47,7 +47,8 @@ export function AcpConversationPane({
   onRow,
   schedState = null,
   route,
-  onSignIn
+  onSignIn,
+  onOpenRemoteUrl
 }: {
   sessionId: string;
   call: AcpCall;
@@ -73,6 +74,8 @@ export function AcpConversationPane({
   /** A DeepSeek or Hermes account's sign-in tab, or a plugin's agent's that signs in from one, offered when the chat failed
    *  for a sign-in (the Host's `signInNeeded`). */
   onSignIn?: () => void;
+  /** Where a link to the Runtime's own address goes; used only for a session on a paired Runtime (`remote`). */
+  onOpenRemoteUrl?: (url: string) => void;
 }): ReactNode {
   const { t, tm } = useI18n();
   const callRef = useRef(call);
@@ -289,6 +292,7 @@ export function AcpConversationPane({
           completionRoute={remote || readOnly ? undefined : route}
           live={!remote}
           onFacts={onFacts}
+          onOpenRemoteUrl={remote ? onOpenRemoteUrl : undefined}
         />
       </div>
     </div>

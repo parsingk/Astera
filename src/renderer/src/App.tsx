@@ -32,7 +32,23 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
-import { connectedRemoteTab, gateNotice, movedRemoteTab, newlyDropped, refusalKey, refusedAs, restoredBrowserTab, sameRemoteTab, savedBrowserOf } from './lib/remotePreview'
+import {
+  connectedRemoteTab,
+  gateNotice,
+  isOwnOrigin,
+  movedRemoteTab,
+  newlyDropped,
+  otherPortStep,
+  refusalKey,
+  refusedAs,
+  remoteCtxOfRoot,
+  remoteCtxOfTab,
+  restoredBrowserTab,
+  runsToPreview,
+  sameRemoteTab,
+  savedBrowserOf,
+  type RemoteCtx
+} from './lib/remotePreview'
 import { useRemotePreviews } from './hooks/useRemotePreviews'
 import { localUrlOf, remoteAddressOf, type RemoteAddress } from '../../core/remote/previewForward'
 import { remotePreviewPartition } from '../../core/preview/guards'
@@ -5546,6 +5562,11 @@ export default function App(): React.JSX.Element {
             docPath={f.serverPath}
             rootPath={rootOfServerTab(f).path}
             onOpenFile={(abs) => openServerLink(f, abs)}
+            onExternal={(url) => {
+              if (!isLoopbackUrl(url)) return false
+              openRemoteUrl(remoteCtxOfRoot(rootOfServerTab(f)), url)
+              return true
+            }}
             onSave={() => void serverFlow.save(f.id)}
             editorView={serverMdViews[paneId] ?? null}
             images={serverImagesOf(f)}
@@ -5658,8 +5679,10 @@ export default function App(): React.JSX.Element {
     window.api.remote.preview.open({ runtimeId, target: to.target, port: to.port, tabId }).catch(() => ({ ok: false as const, code: 'FAILED' as const, message: '' }))
   /** The one entry every surface that shows a remote's own address calls (remote preview design §7.2, §7.3, §7.5): the
    *  gate's notice, the forward, then the tab by the reuse rule. */
-  const openRemoteAddress = async (a: { runtimeId: string; runtimeName: string; root: RemoteRoot | null; url: string; awaitRunId?: string }): Promise<void> => {
-    const to = remoteAddressOf(a.url)
+  const openRemoteAddress = async (a: RemoteCtx & { url: string; awaitRunId?: string; to?: RemoteAddress }): Promise<void> => {
+    // `to`: the forward the address is on, when it is not the one the address itself names: a page of a tab whose port
+    // moved here names its own port by this computer's number
+    const to = a.to ?? remoteAddressOf(a.url)
     if (!to) return
     // Said at once. A Runtime the list has not brought yet is not refused here: main is asked, and its answer is said
     const notice = gateNotice(pairedRuntimesRef.current.find((r) => r.runtimeId === a.runtimeId))
@@ -5698,6 +5721,19 @@ export default function App(): React.JSX.Element {
   }
   const openRemoteAddressRef = useRef(openRemoteAddress)
   openRemoteAddressRef.current = openRemoteAddress
+  /** The remote runs whose preview was opened, or refused, already: once per run. */
+  const previewOffered = useRef(new Set<string>())
+  useEffect(() => {
+    // A remote run this window started is running: its configuration's preview address, when it is the remote's own,
+    // opens as a remote preview with that run as the one the tab waits for (remote preview design §7.7). Once per run,
+    // so a Runtime that may not have a preview says so once
+    const root = serverRunRoot
+    if (!root) return
+    for (const p of runsToPreview({ rows: serverRuns.rows, ownLaunches: serverRuns.ownLaunches, configs: serverRunConfigs, offered: previewOffered.current })) {
+      previewOffered.current.add(p.runId)
+      void openRemoteAddressRef.current({ ...remoteCtxOfRoot(root), url: p.url, awaitRunId: p.runId })
+    }
+  }, [serverRuns.rows, serverRuns.ownLaunches, serverRunConfigs])
   /** A remote tab without a forward asks for one as itself (remote preview design §7.8): a restored tab once the
    *  person selects it, a refused one on Retry. Nothing of the tab is loaded before it has one. */
   const connectRemoteTab = async (tabId: string): Promise<void> => {
@@ -5799,20 +5835,36 @@ export default function App(): React.JSX.Element {
 
   /** The one link rule (core/preview/url.ts): a loopback address opens in a preview tab, anything else
    *  in the system browser, and Ctrl (Cmd on macOS) inverts; with no project open everything goes to the system
-   *  browser. Every xterm's URL link, the guest's popups and a port forward's Open land here. */
+   *  browser. Every xterm's URL link of this computer, a local preview's popups and a port forward's Open land here;
+   *  what a paired Runtime printed goes through openRemoteUrl first. */
   const openUrl = (url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
     const modifier = !!ev && (ev.ctrlKey || ev.metaKey)
     if (linkDestination(url, { modifier, hasProject: currentProjectRef.current !== null }) === 'preview') openBrowserTab(previewTargetOf(url))
     else void window.api.system.openExternal(url)
   }
-  /** A link in a server run's console (server runs design §5.6): an address on the server's loopback is the server's own,
-   *  not this computer's, so it opens nothing; any other opens as it does from a local console. */
-  const openServerRunUrl = (url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+  /** The link rule of every surface that shows what a paired Runtime printed (remote preview design §7.2): an address
+   *  on the remote's loopback is the remote's own, never this computer's port of that number, so it opens its remote
+   *  preview, whatever the modifier (the system browser could not reach it); any other goes the ordinary way. */
+  const openRemoteUrl = (ctx: RemoteCtx, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
     if (isLoopbackUrl(url)) {
-      toast.info(t('serverRun.loopback'))
+      void openRemoteAddress({ ...ctx, url })
       return
     }
     openUrl(url, ev)
+  }
+  /** A link in a remote run's console: the run's Runtime and project. */
+  const openServerRunUrl = (url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+    if (serverRunRoot) openRemoteUrl(remoteCtxOfRoot(serverRunRoot), url, ev)
+    else openUrl(url, ev)
+  }
+  /** A link in a paired Runtime's session, its terminal or its chat: the session's Runtime, and the registered project
+   *  that holds the session's folder when there is one. */
+  const openRemoteSessionUrl = (session: RemoteSessionRef, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }): void => {
+    const { runtimeId } = session
+    const name = runtimeName(runtimeId)
+    const p = session.cwd ? serverProjectOfCwd(session.cwd, serverProjects[runtimeId] ?? [], pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)?.platform) : null
+    const root: RemoteRoot | null = p ? { kind: 'remote', runtimeId, runtimeName: name, projectId: p.id, projectName: p.name, path: p.path } : null
+    openRemoteUrl({ runtimeId, runtimeName: name, root }, url, ev)
   }
   const serverRunSourceOf = (runId: string): RunConsoleSource => {
     const root = serverRunRoot!
@@ -5825,8 +5877,76 @@ export default function App(): React.JSX.Element {
     serverRunSources.current.set(runId, made)
     return made
   }
-  const openUrlRef = useRef(openUrl)
-  openUrlRef.current = openUrl
+  /** The tab a preview guest is in: main names the guest whose page asked. */
+  const tabOfGuest = (guestId: number): BrowserTab | undefined => {
+    const id = browserGuests.current.get(guestId)
+    return id === undefined ? undefined : browserTabsRef.current.find((b) => b.id === id)
+  }
+  const tabOfGuestRef = useRef(tabOfGuest)
+  tabOfGuestRef.current = tabOfGuest
+  /** Loads another address into a browser tab, in place. */
+  const moveBrowserTab = (tabId: string, url: string): void => {
+    setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? { ...b, url } : b)))
+    setBrowserNonce((prev) => ({ ...prev, [tabId]: (prev[tabId] ?? 0) + 1 }))
+  }
+  /** The offers to open a port that stand now, by tab and port: a page that keeps asking has one. */
+  const portOffers = useRef(new Map<string, number>())
+  /** A remote tab's page asked for a loopback address on another port: a new window, or a move of the whole tab that
+   *  main refused (remote preview design §7.5). The page never opens a forward: it is taken to one a person opened, or
+   *  the person is told and may open the port. */
+  const askOtherPort = (tab: BrowserTab, url: string, how: 'window' | 'move'): void => {
+    const remote = tab.remote
+    if (!remote) return
+    const step = otherPortStep(browserTabsRef.current, tab, url, how)
+    if (step === null) return
+    const ctx = remoteCtxOfTab(remote)
+    if (step.kind === 'own') {
+      if (how === 'window') void openRemoteAddress({ ...ctx, url, to: { target: remote.target, port: remote.port } })
+      else moveBrowserTab(tab.id, step.url)
+      return
+    }
+    if (step.kind === 'open') {
+      void openRemoteAddress({ ...ctx, url, to: step.to })
+      return
+    }
+    const key = `${tab.id}\n${step.port}`
+    const was = portOffers.current.get(key)
+    if (was !== undefined) dismiss(was)
+    const id = toast.info(t('preview.remote.notOpen', { port: step.port }), {
+      action: {
+        label: t('preview.remote.open'),
+        onClick: () => {
+          dismiss(id)
+          void openRemoteAddressRef.current({ ...ctx, url })
+        }
+      }
+    })
+    portOffers.current.set(key, id)
+  }
+  const askOtherPortRef = useRef(askOtherPort)
+  askOtherPortRef.current = askOtherPort
+  /** A preview page asked for a new window (the guest opens none itself). A local tab's goes by the ordinary link rule.
+   *  A remote tab's: an address on the tab's own port is another remote tab on the same forward, in the same
+   *  partition; any other loopback port is askOtherPort's; anything else goes the ordinary way. */
+  const openGuestUrl = (url: string, guestId: number): void => {
+    const tab = tabOfGuest(guestId)
+    const remote = tab?.remote
+    if (!tab || !remote) {
+      openUrl(url)
+      return
+    }
+    if (!isLoopbackUrl(url)) {
+      openUrl(url)
+      return
+    }
+    if (isOwnOrigin(tab, url)) {
+      void openRemoteAddress({ ...remoteCtxOfTab(remote), url, to: { target: remote.target, port: remote.port } })
+      return
+    }
+    askOtherPort(tab, url, 'window')
+  }
+  const openGuestUrlRef = useRef(openGuestUrl)
+  openGuestUrlRef.current = openGuestUrl
 
   /** What BrowserPane reports. Split across the two states so a page title update does not touch the
    *  loading map and vice versa. */
@@ -6040,6 +6160,9 @@ export default function App(): React.JSX.Element {
         forward={b.remote?.forwardId ? remotePreviews[b.remote.forwardId]?.state : undefined}
         onRetryForward={() => {
           if (b.remote?.forwardId) void window.api.remote.preview.retry({ forwardId: b.remote.forwardId })
+        }}
+        onOpenRemote={(url) => {
+          if (b.remote) void openRemoteAddress({ ...remoteCtxOfTab(b.remote), url })
         }}
         agentRunning={b.agentSessionId !== undefined && agentBusy[b.agentSessionId] === true}
         agentTabFocused={agentTabFocused}
@@ -6979,7 +7102,16 @@ export default function App(): React.JSX.Element {
   }, [])
 
   // A preview page asked for a window. Main denied it and sent the address; the link rule routes it.
-  useEffect(() => window.api.on('preview:popup', ({ url }) => openUrlRef.current(url)), [])
+  useEffect(() => window.api.on('preview:popup', ({ url, guestId }) => openGuestUrlRef.current(url, guestId)), [])
+  // A remote tab's page tried to move the whole tab to a loopback port that is not its Runtime's here: main refused
+  useEffect(
+    () =>
+      window.api.on('preview:otherPort', ({ url, guestId }) => {
+        const tab = tabOfGuestRef.current(guestId)
+        if (tab) askOtherPortRef.current(tab, url, 'move')
+      }),
+    []
+  )
 
   // The agent browser: main asks for a session's tab, asks it closed, and reports whether a script is
   // running in it — see CoreEvents' preview:agentTab / preview:agentTabClose / preview:agentBusy.
@@ -8817,6 +8949,7 @@ export default function App(): React.JSX.Element {
                 acpSessions={acpTabs}
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
+                onOpenRemoteUrl={openRemoteSessionUrl}
                 onAcpRow={takeAcpRow}
                 onSignInAccount={(id) => void signInAccount(id)}
                 agentTerminals={agentTabs}
@@ -9217,6 +9350,7 @@ export default function App(): React.JSX.Element {
                       session={serverShellSession(tab)}
                       readOnly={false}
                       active={runPanelOpen && bottomTabShown === tab.key}
+                      onOpenUrl={(url, ev) => openRemoteUrl({ runtimeId: tab.runtimeId, runtimeName: tab.serverName, root: knownRemoteRoot(tab.runtimeId, tab.projectId) }, url, ev)}
                       shell={{
                         ended: tab.ended,
                         onEnded: (end) => serverShells.end(tab.key, end),

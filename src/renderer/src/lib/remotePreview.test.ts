@@ -9,8 +9,11 @@ import {
   isOwnOrigin,
   movedRemoteTab,
   newlyDropped,
+  otherPortStep,
   refusalKey,
   refusedAs,
+  remoteCtxOfRoot,
+  remoteCtxOfTab,
   remoteChip,
   remoteChipTitle,
   remoteHrefOf,
@@ -332,3 +335,53 @@ describe('newlyDropped: whose link to ask about', () => {
     expect([...now.dropped].sort()).toEqual(['f1', 'f2'])
   })
 })
+
+describe('remoteCtxOfRoot / remoteCtxOfTab (§7.2: the Runtime is the surface’s own, and the project the click came from)', () => {
+  const root = { kind: 'remote' as const, runtimeId: 'rt_1', runtimeName: 'build-box', projectId: 'p1', projectName: 'shop', path: '/srv/shop' }
+  it('a project’s root names its Runtime and itself', () => {
+    expect(remoteCtxOfRoot(root)).toEqual({ runtimeId: 'rt_1', runtimeName: 'build-box', root })
+  })
+  it('a tab hands on the project it was opened from, as a root', () => {
+    expect(remoteCtxOfTab(part())).toEqual({ runtimeId: 'rt_1', runtimeName: 'build-box', root })
+  })
+  it('a tab opened from no project hands on none', () => {
+    expect(remoteCtxOfTab(part({ root: undefined }))).toEqual({ runtimeId: 'rt_1', runtimeName: 'build-box', root: null })
+  })
+})
+
+describe('otherPortStep (§7.5: another loopback port, asked for by the page)', () => {
+  const moved = tab({ id: 'browser:1', url: 'http://localhost:5174/', remote: part({ port: 5173, local: 5174 }) })
+  const same = tab({ id: 'browser:2', url: 'http://localhost:8080/', remote: part({ port: 8080, local: 8080, forwardId: 'f2' }) })
+  const other = tab({ id: 'browser:3', url: 'http://localhost:9000/', remote: part({ runtimeId: 'rt_2', port: 9000, local: 9000, forwardId: 'f3' }) })
+  const tabs = [moved, same, other]
+
+  it('is nothing for an address that is not a remote one, or a tab that is not remote', () => {
+    expect(otherPortStep(tabs, moved, 'https://example.com/', 'window')).toBeNull()
+    expect(otherPortStep(tabs, tab({ remote: undefined }), 'http://localhost:8080/', 'window')).toBeNull()
+  })
+  it('the page’s own remote port, here on another number, is the page itself: the local form of the address', () => {
+    expect(otherPortStep(tabs, moved, 'http://localhost:5173/admin?x=1', 'move')).toEqual({ kind: 'own', url: 'http://localhost:5174/admin?x=1' })
+    expect(otherPortStep(tabs, moved, 'http://127.0.0.1:5173/admin', 'window')).toEqual({ kind: 'own', url: 'http://127.0.0.1:5174/admin' })
+  })
+  it('another loopback address of the remote on that number is not the page itself', () => {
+    expect(otherPortStep(tabs, moved, 'http://127.0.0.2:5173/', 'move')).toEqual({ kind: 'offer', port: 5173 })
+  })
+  it('a new window goes to a port this Runtime has open on the same number', () => {
+    expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 8080 } })
+  })
+  it('a move main refused is never that case: it is offered', () => {
+    expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'move')).toEqual({ kind: 'offer', port: 8080 })
+  })
+  it('a port open only on another number, in another Runtime, or by a tab with no forward is offered', () => {
+    // The moved tab's local number means the remote's 5174 to a page, which nobody opened
+    expect(otherPortStep(tabs, same, 'http://localhost:5174/', 'window')).toEqual({ kind: 'offer', port: 5174 })
+    expect(otherPortStep(tabs, moved, 'http://localhost:9000/', 'window')).toEqual({ kind: 'offer', port: 9000 })
+    const held = tab({ id: 'browser:4', remote: part({ port: 7000, local: null, forwardId: null }) })
+    expect(otherPortStep([...tabs, held], moved, 'http://localhost:7000/', 'window')).toEqual({ kind: 'offer', port: 7000 })
+  })
+  it('a tab with no forward has no own port to mean', () => {
+    const held = tab({ id: 'browser:4', remote: part({ port: 7000, local: null, forwardId: null }) })
+    expect(otherPortStep(tabs, held, 'http://localhost:7000/', 'move')).toEqual({ kind: 'offer', port: 7000 })
+  })
+})
+

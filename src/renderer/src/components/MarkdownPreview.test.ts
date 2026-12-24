@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MarkdownPreview, sameAbsPath } from './MarkdownPreview'
+import { readFileSync } from 'node:fs'
+import nodePath from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // MarkdownPreview reaches useI18n() unconditionally (the toolbar-less preview itself has no i18n need
 // for most nodes, but LocalImage/RemoteImage do). There is no I18nProvider here — its own effect never
@@ -193,5 +196,23 @@ describe('task list CSS', () => {
     expect(rule('.md-preview li.md-task')).toContain('list-style: none')
     expect(rule('.md-preview li.md-task')).not.toContain('margin-left: -')
     expect(rule('.md-preview li.md-task > input')).toContain('margin: 0 .5em 0 -1.5em')
+  })
+})
+
+// Remote preview design §7.2: a remote file's Markdown preview hands a link that leaves the document to its owner
+// first; a remote's own address is not this computer's, so it must not go to the system browser
+describe('MarkdownPreview: a link out of a remote file', () => {
+  const dir = nodePath.dirname(fileURLToPath(import.meta.url))
+  const preview = readFileSync(nodePath.join(dir, 'MarkdownPreview.tsx'), 'utf8')
+  const split = readFileSync(nodePath.join(dir, 'MarkdownSplit.tsx'), 'utf8')
+  it('asks onExternal before the system browser, and stops when it took the link', () => {
+    const click = preview.slice(preview.indexOf('const clickLink = '), preview.indexOf("if (target.kind === 'file')"))
+    expect(click).toMatch(/if \(target\.kind === 'external'\) \{\s*if \(onExternal\?\.\(target\.url\)\) return\s*void window\.api\.system\.openExternal\(target\.url\)\s*return\s*\}/)
+    // Still after the default is prevented and the href is classified
+    expect(click.indexOf('e.preventDefault()')).toBeLessThan(click.indexOf('onExternal?.('))
+    expect(click.indexOf('classifyHref(href)')).toBeLessThan(click.indexOf('onExternal?.('))
+  })
+  it('the split passes it through', () => {
+    expect(split).toMatch(/<MarkdownPreview[^>]*?onExternal=\{onExternal\}/s)
   })
 })

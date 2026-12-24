@@ -133,7 +133,8 @@ describe('App and server file tabs', () => {
   // Real check (server runs): the explorer's server project too, not only the workspace root's, so its Run tab and
   // terminals come back with the link rather than waiting for a click in the explorer
   it('asks every server in view whose link is down every 10 s, the explorer\'s as well as the workspace root\'s', () => {
-    expect(app).toMatch(/const downInViewKey = downServers\(\[workspaceServerRoot\?\.runtimeId \?\? null, shellServerRoot\?\.runtimeId \?\? null\]\)\.join\(' '\)/)
+    // And the Runtimes of open remote preview tabs: their forwards start again once the link is known to be back
+    expect(app).toMatch(/const downInViewKey = downServers\(\[workspaceServerRoot\?\.runtimeId \?\? null, shellServerRoot\?\.runtimeId \?\? null, \.\.\.remoteTabRuntimes\]\)\.join\(' '\)/)
     expect(app).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(serverLinkOf\(id\)\.down\) void pingServer\(id\)\s*\}, 10_000\)[\s\S]{0,200}\}, \[downInViewKey\]\)/)
     expect(app).not.toMatch(/if \(!workspaceServerDown \|\| workspaceServerRoot === null\) return/)
   })

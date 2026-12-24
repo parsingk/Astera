@@ -6,7 +6,7 @@ import { MAX_ANNOTATIONS, type Annotation, type CaptureResult, type Intent, type
 import { clampPayload } from '../../../core/preview/pick/payload'
 import { formatAnnotations } from '../../../core/preview/pick/prompt'
 import { clampToView, scaleRect } from '../../../core/preview/pick/rect'
-import { displayHostOf, normalizeUrl } from '../../../core/preview/url'
+import { displayHostOf, isLoopbackUrl, normalizeUrl } from '../../../core/preview/url'
 import {
   VIEWPORTS,
   metricsFor,
@@ -132,6 +132,7 @@ export function BrowserPane({
   navigateNonce,
   forward,
   onRetryForward,
+  onOpenRemote,
   agentRunning,
   agentTabFocused,
   pointer,
@@ -155,6 +156,9 @@ export function BrowserPane({
   forward?: PreviewForwardState
   /** Retry on a forward that is blocked or failed: main is asked to start it again. */
   onRetryForward?: () => void
+  /** A remote tab's address field named a loopback address on another port: that is another address of the remote,
+   *  acted on by the person, so it opens as its own remote preview and this field goes back (§7.5). */
+  onOpenRemote?: (url: string) => void
   /** A script is running in this tab's session right now. Draws the in-use frame and banner, and
    *  arms Esc to stop it. App derives it from agentBusy, the same signal browserSlotDraw keys on. */
   agentRunning: boolean
@@ -516,6 +520,13 @@ export function BrowserPane({
     // into this bar. Without this line `file:///…` in the address bar loads a local file into the
     // guest — the very thing the attach check refuses an initial src for.
     if (!guestNavigationAllowed(target)) return
+    // A remote tab is never loaded with this computer's port of another number: will-navigate does not fire for a
+    // programmatic load, so main's rule for the tab cannot hold this path either
+    if (tab.remote && isLoopbackUrl(target) && !isOwnOrigin(tab, target)) {
+      onOpenRemote?.(target)
+      setAddress(tab.url)
+      return
+    }
     load(target)
   }
 

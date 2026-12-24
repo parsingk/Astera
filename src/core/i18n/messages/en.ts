@@ -2727,7 +2727,6 @@ export const en: Record<keyof typeof ko, string> = {
   'serverRun.endedWithHost': 'This run ended when Astera restarted on the server',
   'serverRun.byOther': 'Another computer',
   'serverRun.readOnly': 'This is a read-only connection',
-  'serverRun.loopback': 'This address is inside the server',
   'serverRun.configGone': 'This configuration is no longer on the server',
   'serverRun.projectGone': 'This project is no longer on the server',
   'serverRun.cwdRefused': 'The working folder leads out of the project',

@@ -52,19 +52,20 @@ describe('App: a server project\'s runs', () => {
     expect(prop).toMatch(/readOnly: serverRunReadOnly/)
   })
 
-  it('opens a server console\'s link with openServerFile, and says a loopback address is the server\'s', () => {
+  it('opens a server console\'s link with openServerFile, and a web address by the remote link rule', () => {
     // A run console's links, not the panel's: a local terminal beside it keeps opening this computer's files
     const prop = between('serverRun={', '\n                    }')
     expect(prop).toMatch(/onOpenFile: \(rel, at\) => openServerFile\(serverRunRoot, rel, at\.line !== undefined/)
     expect(prop).toMatch(/onOpenUrl: openServerRunUrl/)
-    const url = between('const openServerRunUrl = ', '\n  }\n')
-    expect(url).toMatch(/if \(isLoopbackUrl\(url\)\) \{\s*toast\.info\(t\('serverRun\.loopback'\)\)\s*return/)
-    expect(url).toMatch(/openUrl\(url, ev\)/)
+    // The server's own address opens its remote preview (remote preview design §7.2); App.remotePreview.test.ts pins the rule
+    expect(between('const openServerRunUrl = ', '\n  const serverRunSourceOf')).toContain('openRemoteUrl(remoteCtxOfRoot(serverRunRoot), url, ev)')
     expect(app).toMatch(/onOpenFile=\{openLinkedPath\}/)
     expect(app).toMatch(/onOpenUrl=\{openUrl\}/)
   })
 
-  it('opens no preview for a server run: only the local run:status handler reads previewUrl', () => {
+  // A server run's preview URL is opened by lib/remotePreview's runsToPreview, as a remote preview (remote preview design
+  // §7.7); the local handler still never opens one for a server run
+  it('only the local run:status handler reads previewUrl in App', () => {
     const reads = [...app.matchAll(/previewUrl/g)].map((m) => m.index!)
     const handler = app.indexOf("window.api.on('run:status'")
     expect(handler).toBeGreaterThan(-1)

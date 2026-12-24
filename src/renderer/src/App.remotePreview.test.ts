@@ -25,6 +25,7 @@ describe('App: opening a remote address', () => {
   const open = between('const openRemoteAddress = ', '\n  const openRemoteAddressRef')
 
   it('asks main in one place, which only the open and a tab’s own connect call', () => {
+    // (a page never does: see "another port" below)
     const callers = sources(here).filter((f) => readFileSync(f, 'utf8').includes('remote.preview.open('))
     expect(callers.map((f) => path.relative(here, f))).toEqual(['App.tsx'])
     expect(app.split('window.api.remote.preview.open(').length - 1).toBe(1)
@@ -34,7 +35,7 @@ describe('App: opening a remote address', () => {
     expect(between('const connectRemoteTab = ', '\n  const connectRemoteTabRef')).toContain('askRemoteForward(')
   })
   it('does nothing for an address that is not a remote one', () => {
-    expect(open).toMatch(/const to = remoteAddressOf\(a\.url\)\s*if \(!to\) return/)
+    expect(open).toMatch(/const to = a\.to \?\? remoteAddressOf\(a\.url\)\s*if \(!to\) return/)
   })
   it('says at once what the Runtime is missing, and asks main about a Runtime the list has not brought', () => {
     expect(open).toMatch(/const notice = gateNotice\(pairedRuntimesRef\.current\.find\(\(r\) => r\.runtimeId === a\.runtimeId\)\)\s*if \(notice\) \{\s*toast\.info\(t\(notice\)\)\s*return\s*\}/)
@@ -134,5 +135,111 @@ describe('App: what a remote tab is told (§7.4, §7.6)', () => {
     expect(drop).toContain('for (const id of now.runtimes) void pingServer(id)')
     expect(app).toMatch(/const remoteTabRuntimes = browserTabs\.flatMap\(\(b\) => \(b\.remote\?\.forwardId \? \[b\.remote\.runtimeId\] : \[\]\)\)/)
     expect(app).toMatch(/const downInViewKey = downServers\(\[workspaceServerRoot\?\.runtimeId \?\? null, shellServerRoot\?\.runtimeId \?\? null, \.\.\.remoteTabRuntimes\]\)\.join\(' '\)/)
+  })
+})
+
+describe('App: every place a remote’s own address is shown (§7.2)', () => {
+  const rule = between('const openRemoteUrl = ', '\n  }\n')
+
+  it('one rule: the remote’s own address opens its preview whatever the modifier, anything else goes the ordinary way', () => {
+    expect(rule).toMatch(/if \(isLoopbackUrl\(url\)\) \{\s*void openRemoteAddress\(\{ \.\.\.ctx, url \}\)\s*return\s*\}\s*openUrl\(url, ev\)/)
+    // Never this computer's port of that number: a loopback address is not handed to the local link rule
+    expect(rule.indexOf('openUrl(url, ev)')).toBeGreaterThan(rule.indexOf('return'))
+  })
+  it('the remote run console no longer says the address opens nothing', () => {
+    const run = between('const openServerRunUrl = ', '\n  const serverRunSourceOf')
+    expect(run).toContain('openRemoteUrl(remoteCtxOfRoot(serverRunRoot), url, ev)')
+    expect(app).not.toContain('serverRun.loopback')
+    for (const lang of ['ko', 'en', 'ja', 'es']) expect(read(`../../core/i18n/messages/${lang}.ts`), lang).not.toContain('serverRun.loopback')
+  })
+  it('a remote shell’s tab hands its links over with its Runtime and project', () => {
+    const shells = between('{serverShells.tabs.map((tab) =>', 'serverShells.hostOf(tab.key)')
+    expect(shells).toMatch(/onOpenUrl=\{\(url, ev\) => openRemoteUrl\(\{ runtimeId: tab\.runtimeId, runtimeName: tab\.serverName, root: knownRemoteRoot\(tab\.runtimeId, tab\.projectId\) \}, url, ev\)\}/)
+  })
+  it('a remote session’s tab, terminal or chat, hands them over with its Runtime and the project of its folder', () => {
+    const grid = read('components/PaneGrid.tsx')
+    expect(grid).toContain('<RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} />')
+    expect(grid).toContain('visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} />')
+    // A remote ACP session too: the same pane inside
+    const acp = between('<AcpConversationPane', '/>', grid)
+    expect(acp).toContain('remote')
+    expect(acp).toContain('onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)}')
+    // And never a local ACP session's pane
+    const local = grid.slice(grid.indexOf('onOpen={(row) => onOpenAcp?.(row, null, a.route)}') - 600, grid.indexOf('onOpen={(row) => onOpenAcp?.(row, null, a.route)}') + 200)
+    expect(local).not.toContain('onOpenRemoteUrl')
+    const session = between('const openRemoteSessionUrl = ', '\n  }\n')
+    expect(session).toContain('serverProjectOfCwd(')
+    expect(session).toContain('openRemoteUrl(')
+    expect(app).toContain('onOpenRemoteUrl={openRemoteSessionUrl}')
+  })
+  it('a remote file’s Markdown preview asks first, and only a remote file’s', () => {
+    const server = between('docPath={f.serverPath}', 'editor={')
+    expect(server).toMatch(/onExternal=\{\(url\) => \{\s*if \(!isLoopbackUrl\(url\)\) return false\s*openRemoteUrl\(remoteCtxOfRoot\(rootOfServerTab\(f\)\), url\)\s*return true\s*\}\}/)
+    expect(app.split('onExternal=').length - 1).toBe(1)
+  })
+})
+
+describe('App: a remote tab’s own asks (§7.5)', () => {
+  it('its address field hands a loopback address on another port to the remote rule', () => {
+    const draw = between('const renderBrowser = ', '\n  const sidebarViews')
+    expect(draw).toMatch(/onOpenRemote=\{\(url\) => \{\s*if \(b\.remote\) void openRemoteAddress\(\{ \.\.\.remoteCtxOfTab\(b\.remote\), url \}\)\s*\}\}/)
+    const pane = read('components/BrowserPane.tsx')
+    const typed = pane.slice(pane.indexOf('const navigateTo = '), pane.indexOf('const toggleDevtools'))
+    expect(typed).toMatch(/if \(tab\.remote && isLoopbackUrl\(target\) && !isOwnOrigin\(tab, target\)\) \{\s*onOpenRemote\?\.\(target\)\s*setAddress\(tab\.url\)\s*return\s*\}\s*load\(target\)/)
+  })
+  it('a page’s new window is traced to its tab by the guest main named', () => {
+    expect(app).toContain("window.api.on('preview:popup', ({ url, guestId }) => openGuestUrlRef.current(url, guestId))")
+    const popup = between('const openGuestUrl = ', '\n  const openGuestUrlRef')
+    expect(popup).toContain('const tab = tabOfGuest(guestId)')
+    // A local tab: the ordinary rule, as before
+    expect(popup).toMatch(/const remote = tab\?\.remote\s*if \(!tab \|\| !remote\) \{\s*openUrl\(url\)\s*return\s*\}/)
+    // Not a loopback address: the ordinary rule
+    expect(popup).toMatch(/if \(!isLoopbackUrl\(url\)\) \{\s*openUrl\(url\)\s*return\s*\}/)
+    // Its own port: another tab on the same forward, by the reuse rule
+    expect(popup).toMatch(/if \(isOwnOrigin\(tab, url\)\) \{\s*void openRemoteAddress\(\{ \.\.\.remoteCtxOfTab\(remote\), url, to: \{ target: remote\.target, port: remote\.port \} \}\)\s*return\s*\}/)
+    expect(popup).toContain("askOtherPort(tab, url, 'window')")
+  })
+  it('a move main refused is traced the same way, and offers the port', () => {
+    expect(app).toMatch(/window\.api\.on\('preview:otherPort', \(\{ url, guestId \}\) => \{\s*const tab = tabOfGuestRef\.current\(guestId\)\s*if \(tab\) askOtherPortRef\.current\(tab, url, 'move'\)\s*\}\)/)
+  })
+  it('another port: the one rule decides, and only the person’s own Open asks for a port nobody opened', () => {
+    const other = between('const askOtherPort = ', '\n  const askOtherPortRef')
+    expect(other).toMatch(/const step = otherPortStep\(browserTabsRef\.current, tab, url, how\)/)
+    // The page's own port under its remote number: a move stays in the tab, a new window is another tab on the same forward
+    expect(other).toMatch(/if \(step\.kind === 'own'\) \{\s*if \(how === 'window'\) void openRemoteAddress\(\{ \.\.\.ctx, url, to: \{ target: remote\.target, port: remote\.port \} \}\)\s*else moveBrowserTab\(tab\.id, step\.url\)\s*return\s*\}/)
+    expect(other).toMatch(/if \(step\.kind === 'open'\) \{\s*void openRemoteAddress\(\{ \.\.\.ctx, url, to: step\.to \}\)\s*return\s*\}/)
+    // Told, with the port's Open: pressing it is the person's own action, and closes the toast (one with an action stays)
+    expect(other).toMatch(/const id = toast\.info\(t\('preview\.remote\.notOpen', \{ port: step\.port \}\), \{/)
+    expect(other).toMatch(/label: t\('preview\.remote\.open'\),\s*onClick: \(\) => \{\s*dismiss\(id\)\s*void openRemoteAddressRef\.current\(\{ \.\.\.ctx, url \}\)\s*\}/)
+    // One offer stands per tab and port, however often the page asks
+    expect(other).toMatch(/const was = portOffers\.current\.get\(key\)\s*if \(was !== undefined\) dismiss\(was\)/)
+    expect(other).toContain('portOffers.current.set(key, id)')
+    // The two calls a page reaches name a forward a person already opened; the third is behind the person's Open
+    expect(other.split('openRemoteAddress(').length - 1).toBe(2)
+    expect(other.split('openRemoteAddressRef.current(').length - 1).toBe(1)
+    const move = between('const moveBrowserTab = ', '\n  }\n')
+    expect(move).toMatch(/setBrowserTabs\(\(prev\) => prev\.map\(\(b\) => \(b\.id === tabId \? \{ \.\.\.b, url \} : b\)\)\)/)
+    expect(move).toMatch(/setBrowserNonce\(\(prev\) => \(\{ \.\.\.prev, \[tabId\]: \(prev\[tabId\] \?\? 0\) \+ 1 \}\)\)/)
+  })
+  it('the forward a caller names is the one asked for', () => {
+    const open = between('const openRemoteAddress = ', '\n  const openRemoteAddressRef')
+    expect(open).toMatch(/const to = a\.to \?\? remoteAddressOf\(a\.url\)\s*if \(!to\) return/)
+  })
+})
+
+describe('App: a remote run’s preview URL (§7.7)', () => {
+  it('opens once per run this window started, with that run as the one the tab waits for', () => {
+    const auto = between('// A remote run this window started is running', '\n  }, [serverRuns.rows, serverRuns.ownLaunches, serverRunConfigs])')
+    expect(auto).toMatch(/runsToPreview\(\{ rows: serverRuns\.rows, ownLaunches: serverRuns\.ownLaunches, configs: serverRunConfigs, offered: previewOffered\.current \}\)/)
+    expect(auto).toMatch(/previewOffered\.current\.add\(p\.runId\)\s*void openRemoteAddressRef\.current\(\{ \.\.\.remoteCtxOfRoot\(root\), url: p\.url, awaitRunId: p\.runId \}\)/)
+  })
+  it('the hook remembers every launch this window got back, a rerun’s too, for as long as it lives', () => {
+    const hook = read('hooks/useServerRuns.ts')
+    // A state, not a ref: the effect that reads it runs again when a launch's answer comes after its row
+    expect(hook).toMatch(/const \[own, setOwn\] = useState<ReadonlySet<string>>\(\(\) => new Set\(\)\)/)
+    expect(hook.split('setOwn((prev) => new Set(prev).add(launchId))').length - 1).toBe(2)
+    expect(hook).toContain('ownLaunches: own')
+    // Not forgotten with the project in view: a launch id is never used again
+    expect(hook.split('setOwn(').length - 1).toBe(2)
   })
 })

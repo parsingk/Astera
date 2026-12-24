@@ -545,7 +545,7 @@ function renderHtmlAnchor(
 }
 
 export function MarkdownPreview({
-  text, docPath, rootPath, onOpenFile, onSave, scrollRef, images = LOCAL_IMAGES
+  text, docPath, rootPath, onOpenFile, onExternal, onSave, scrollRef, images = LOCAL_IMAGES
 }: {
   text: string
   /** This document's absolute path — the base a relative image or link resolves against. */
@@ -555,6 +555,9 @@ export function MarkdownPreview({
   rootPath?: string
   /** Fires when a relative link is clicked. Receives an absolute path. */
   onOpenFile: (absPath: string) => void
+  /** Asked first about a link that leaves the document; true when it took the link. A remote file's preview takes
+   *  the Runtime's own addresses, which are not this computer's (remote preview design §7.2). */
+  onExternal?: (url: string) => boolean
   /** Mod+S in preview-only mode. When the editor is display:none, its CM6 keymap cannot see the key. */
   onSave: () => void
   scrollRef: React.Ref<HTMLDivElement>
@@ -595,6 +598,7 @@ export function MarkdownPreview({
     const target = classifyHref(href)
     if (!target) return
     if (target.kind === 'external') {
+      if (onExternal?.(target.url)) return
       void window.api.system.openExternal(target.url)
       return
     }

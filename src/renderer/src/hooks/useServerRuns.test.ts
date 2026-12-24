@@ -50,7 +50,8 @@ describe('useServerRuns: tests', () => {
   it('reruns on the server, follows the launch, and says how far it narrowed or why it was refused', () => {
     const rerun = hook.slice(hook.indexOf('const rerunTests = useCallback('), hook.indexOf('const stop = useCallback('))
     expect(rerun).toMatch(/remoteCall\(runtimeId, 'tests-rerun', \{ root: projectId, config: configId, failures: failuresOnly, lang \}\)/)
-    expect(rerun).toMatch(/held\.current\.push\(\{ launchId \}\)\s*setSelected\(firstRunId\)\s*loop\.current\?\.now\(\)/)
+    // Remembered as this window's own too: a rerun's preview opens as a ▶'s does (remote preview design §7.7)
+    expect(rerun).toMatch(/held\.current\.push\(\{ launchId \}\)\s*setOwn\(\(prev\) => new Set\(prev\)\.add\(launchId\)\)\s*setSelected\(firstRunId\)\s*loop\.current\?\.now\(\)/)
     expect(rerun).toMatch(/const note = failuresOnly \? rerunNote\(scope, why\) : null\s*if \(note !== null\) toast\.info\(t\(note\)\)/)
     expect(rerun).toMatch(/serverRefusal\(r === null \? 'OFFLINE' : codeOf\(r\.body\), t\) \?\?\s*t\('tests\.rerunFailed', \{ error: errorOf\(r\?\.body\) \|\| String\(r\?\.status\) \}\)/)
   })
