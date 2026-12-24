@@ -58,6 +58,9 @@ docs/*
 # Not a note but an input: scripts/build-release-notes.cjs reads docs/release-notes/<tag>.md out of
 # the checkout the publish job makes at the tag, so a write-up that is not committed does not exist.
 !docs/release-notes/
+# Published deliberately: the public half of the key that signs the Linux Host package's SHA256SUMS
+# (release.yml's sign-linux). remote-runtime.md tells a person to import it before checking a download.
+!docs/keys/
 
 # The source brand sheet (a 1254x1254 mockup). Icons are cropped from it and only the outputs are
 # committed — see scripts/gen-icon.ps1.
