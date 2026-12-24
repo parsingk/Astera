@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi } from 'vitest'
-import { LAST_SCREEN_WITHIN_MS, PtyRegistry, SCROLLBACK_CHARS, DEAD_ENTRIES_KEPT, ENDED_SESSIONS_KEPT, ENDED_SESSION_CODES_KEPT, EXITED_RETAIN_MS, EXITED_RINGS_MAX, EXITED_RING_BYTES_MAX, EXITED_TERMINAL_BYTES, SUBMISSIONS_KEPT, type PtyReplay, type RegistryPty } from './registry'
+import { LAST_SCREEN_CHARS, LAST_SCREEN_WITHIN_MS, PtyRegistry, SCROLLBACK_CHARS, DEAD_ENTRIES_KEPT, ENDED_SESSIONS_KEPT, ENDED_SESSION_CODES_KEPT, EXITED_RETAIN_MS, EXITED_RINGS_MAX, EXITED_RING_BYTES_MAX, EXITED_TERMINAL_BYTES, SUBMISSIONS_KEPT, type PtyReplay, type RegistryPty } from './registry'
 import type { PtyMeta } from '../core/host/protocol'
 import { RING_EVENT_COST } from './ptyRing'
 
@@ -641,6 +641,11 @@ describe('the last screen of a session that ended badly', () => {
     p.exit(3)
     expect(logs.some((l) => l.includes('last screen'))).toBe(false)
     expect(logs.join('\n')).not.toContain('printed-by-the-program')
+  })
+  // The page a person reads about logs (docs/remote-runtime.md, Security) states these two bounds in numbers
+  it('is described in the docs with the bounds this file has', () => {
+    const doc = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/remote-runtime.md'), 'utf8')
+    expect(doc).toContain(`within ${LAST_SCREEN_WITHIN_MS / 1000} seconds of its start, the last ${LAST_SCREEN_CHARS} characters of its screen`)
   })
   it('passes the screen it logs through redactSecrets', () => {
     const p = fakePty()

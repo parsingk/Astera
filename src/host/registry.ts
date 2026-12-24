@@ -21,7 +21,7 @@ import type { SessionScreen } from '../core/orchestration/command'
 /** How much of a dead session's screen goes into the log. A couple of lines is what says which of
  *  "not found", "refused", "printed an error" happened; a whole scrollback in a log file is a
  *  different thing, and this log is not where a person reads a session. */
-const LAST_SCREEN_CHARS = 400
+export const LAST_SCREEN_CHARS = 400
 
 /** The tail of a session's buffer as one printable log line.
  *

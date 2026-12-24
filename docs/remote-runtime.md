@@ -832,7 +832,10 @@ renames and Unicode names included.
 - **Full control is the Runtime user's power.** A full-control controller starts agents and terminal sessions there and
   types into them, and those run any command the Runtime's user can, in any folder that user can reach. Pair with full
   control only a controller you would trust with that user account; the rest keep the read-only default.
-- Logs on both sides never carry tokens, pairing codes or terminal output.
+- Logs on both sides never carry tokens or pairing codes. Terminal output is not logged either, with one exception:
+  when a session ends with an error within 30 seconds of its start, the last 400 characters of its screen go into
+  that computer's Host log with secrets removed, so that a session that dies as it starts says why. A remote
+  terminal's screen and a remote run's output are never logged, not even then.
 - **What the report never carries.** A Runtime's report never carries secret values, tokens or keys; paths, command
   lines, an MCP server's command, arguments, folder or URL, environment values, Rule text or the Gateway's error text;
   or account labels and config folders beyond what `accounts list` gives. A probe's own words, which can name a path,

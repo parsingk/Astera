@@ -296,3 +296,17 @@ describe('docs/usage-guide.md: media on a remote computer', () => {
   })
   it('says a finished run lists what it made', () => expect(part).toMatch(/finished run lists the videos and images it made/))
 })
+
+// The Host does log a screen in one case (security audit SEC-8, src/host/registry.ts): a session that ends with an error
+// as it starts. So the page may not promise that no terminal output is ever logged, and it says what never is.
+describe('docs/remote-runtime.md: Security says what a log may hold of a terminal', () => {
+  const part = section(read('docs/remote-runtime.md'), '## Security')
+  it('does not promise that logs never carry terminal output', () => expect(part).not.toMatch(/never carry tokens, pairing codes or terminal output/))
+  it('still promises no tokens and no pairing codes', () => expect(part).toMatch(/Logs on both sides never carry tokens or pairing codes\./))
+  it('names the one exception: an error as a session starts, cut and with secrets removed', () => {
+    expect(part).toMatch(/ends with an error within \d+ seconds of its start, the last \d+ characters of its screen[^.]*Host log with secrets removed/)
+  })
+  it('says a remote terminal and a remote run are never logged', () => {
+    expect(part).toMatch(/remote\s+terminal's screen and a remote run's output are never logged/)
+  })
+})
