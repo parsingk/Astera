@@ -83,6 +83,10 @@ const installAt = async (m: PluginManager, version: string, more: Record<string,
   return r
 }
 
+/** How long a wait for the manager to settle may take. Its work is moves on disk, and under a loaded run of the whole
+ *  suite one of them took longer than vi.waitFor's default second, which read as the record never changing. */
+const SETTLE = { timeout: 20_000, interval: 25 }
+
 describe('backups', () => {
   it('an update backs up the data first', async () => {
     const { m } = setup()
@@ -159,7 +163,7 @@ describe('going back', () => {
   const passed = async (m: PluginManager, version: string): Promise<void> => {
     expect((await installAt(m, version)).status).toBe(200)
     m.runtimeChanged(ID, 'running')
-    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined())
+    await vi.waitFor(async () => expect((await recordOf())?.activation).toBeUndefined(), SETTLE)
   }
   const baseUrl = async (): Promise<unknown> => (await readSettings(profile, FOLDER_NAME)).baseUrl
   /** 1.0.0 with baseUrl a, then 1.1.0 with baseUrl b: the backup from 1.0.0 holds a. */
@@ -239,7 +243,7 @@ describe('going back', () => {
     expect((await installAt(m, '1.0.0', { data: 'restore' })).status).toBe(200)
     expect(await baseUrl()).toBe('https://a.example')
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.1.0'))
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.1.0'), SETTLE)
     expect((await recordOf())?.rolledBack).toMatchObject({ from: '1.0.0', to: '1.1.0' })
     expect(await baseUrl()).toBe('https://b.example')
   })
@@ -251,7 +255,7 @@ describe('going back', () => {
     expect((await installAt(m, '1.1.0')).status).toBe(200)
     await m.configure(ID, { baseUrl: 'https://b.example' }, undefined)
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'))
+    await vi.waitFor(async () => expect((await recordOf())?.version).toBe('1.0.0'), SETTLE)
     expect(await baseUrl()).toBe('https://b.example')
   })
 
@@ -290,7 +294,7 @@ describe('going back', () => {
     expect(await baseUrl()).toBe('https://a.example')
     failPrevious = true
     m.runtimeChanged(ID, 'failed', 'boom')
-    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined())
+    await vi.waitFor(async () => expect((await recordOf())?.checkFailed).toBeDefined(), SETTLE)
     expect((await recordOf())?.version).toBe('1.0.0')
     expect(await baseUrl()).toBe('https://a.example')
     expect(await readRestoreMarker(profile, FOLDER_NAME)).toBeNull()
