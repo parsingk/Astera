@@ -16,6 +16,7 @@ import {
   shellGoneByRestart,
   serversToRestore,
   shellRowsOf,
+  shellTabsNamedNow,
   type ServerShellTab
 } from './serverShellTabs'
 import type { ServerShellRow } from '../../../core/remote/serverShells'
@@ -151,6 +152,22 @@ describe('server shell tabs', () => {
 
 // Real check: a pairing removed on the server ended its shells, and the tab said the server's Astera had restarted. Only a
 // server that no longer has the shell's pty says that; a refused pairing or another server answering is said as it is
+describe('a server paired again under another name', () => {
+  it('its live terminals are called by the name it has now; an ended one keeps the name it ended under', () => {
+    const live = tab('s1')
+    const ended = tab('s2', { ended: { kind: 'exit', code: 0 } as ServerShellTab['ended'] })
+    const other = tab('s3', { runtimeId: 'r2', serverName: 'other-box' })
+    const tabs = [live, ended, other]
+    const next = shellTabsNamedNow(tabs, [{ runtimeId: 'r1', name: 'box two' }])
+    expect(next.map((t) => t.serverName)).toEqual(['box two', 'build-box', 'other-box'])
+    expect(next[1]).toBe(ended)
+    expect(next[2]).toBe(other)
+    // Nothing to rename: the same list back
+    expect(shellTabsNamedNow(tabs, [{ runtimeId: 'r1', name: 'build-box' }])).toBe(tabs)
+    expect(shellTabsNamedNow(tabs, [])).toBe(tabs)
+  })
+})
+
 describe('shellGoneByRestart', () => {
   it('is a restart only when the server no longer has the pty', () => {
     expect(shellGoneByRestart('RUNTIME_NOT_FOUND')).toBe(true)

@@ -26,7 +26,7 @@ import {
 import type { ServerLink } from './serverLinks'
 import { rebaseRel } from './serverOps'
 import type { ServerFailure, ServerSource } from './serverSource'
-import type { RemoteRoot } from './workspaceRoot'
+import { mappedOrSame, namedNow, type RemoteRoot } from './workspaceRoot'
 
 export type FlowState = { tabs: ServerFileTab[]; buffers: Record<string, ServerBuffer> }
 
@@ -71,8 +71,9 @@ export interface ServerFileFlow {
   /** The 10 s retry of the tabs still waiting, links down or not: a link that went down comes back only by an answer. */
   readWaiting(): void
   /** A paired list that was read (review M7, M8): a tab whose Runtime it lacks is gone, its text kept; one whose
-   *  Runtime is back is lifted and, unless its text is unsaved, read again; each permission lock follows the list. */
-  takePaired(list: ReadonlyArray<{ runtimeId: string; permission: Permission }>): void
+   *  Runtime is back is lifted and, unless its text is unsaved, read again; each permission lock follows the list. A
+   *  Runtime the list names otherwise than a tab does was paired again under that name: the tab takes it. */
+  takePaired(list: ReadonlyArray<{ runtimeId: string; permission: Permission; name?: string }>): void
   /** A rename in the explorer (server file operations design): the project's tabs at `from` or under it take their new
    *  path and id, in place, with their text, unsaved or not. The old id to the new, for the layout. */
   retarget(root: RemoteRoot, from: string, to: string): Map<string, string>
@@ -302,6 +303,9 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     takePaired: (list) => {
       // A lock redraws the editor from this text: what is typed goes in first (R2-1)
       deps.flush()
+      const names = list.flatMap((r) => (typeof r.name === 'string' ? [{ runtimeId: r.runtimeId, name: r.name }] : []))
+      const tabs = mappedOrSame(state.tabs, (t) => namedNow(t, names))
+      if (tabs !== state.tabs) set({ ...state, tabs })
       const permission = new Map(list.map((r) => [r.runtimeId, r.permission]))
       let next: Record<string, ServerBuffer> | null = null
       const regained: ServerFileTab[] = []

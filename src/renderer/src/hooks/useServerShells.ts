@@ -21,6 +21,7 @@ import {
   serversToRestore,
   shellRowsOf,
   type ServerShellTab,
+  shellTabsNamedNow,
   type ShellEnd
 } from '../lib/serverShellTabs'
 import { toast } from '../lib/toast'
@@ -265,5 +266,7 @@ export function useServerShells(o: {
     setTabs(next)
   }
 
-  return { tabs, open, close, end, hostOf, waiting: heldServers }
+  // What is handed out says each server's name as it is now; what is kept stays as it was opened
+  const named = shellTabsNamedNow(tabs, o.paired)
+  return { tabs: named, open, close, end, hostOf, waiting: heldServers }
 }

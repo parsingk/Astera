@@ -3,6 +3,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   heldRemoteAfter,
+  mappedOrSame,
+  namedNow,
   parseRemoteRoot,
   readHeldRemote,
   sameRoot,
@@ -68,6 +70,23 @@ describe('the workspace root', () => {
     expect(sameRoot({ kind: 'local', path: 'D:\\w' }, { kind: 'local', path: 'D:\\w' })).toBe(true)
     expect(sameRoot({ kind: 'local', path: '/srv/Repo' }, box)).toBe(false)
     expect(sameRoot(null, null)).toBe(false)
+  })
+  it('a root is called by the name its Runtime has now: paired again under another name it keeps its id', () => {
+    expect(namedNow(box, [{ runtimeId: 'rt_box', name: 'box two' }])).toEqual({ ...box, runtimeName: 'box two' })
+    // The same object back when nothing changed, so nothing is drawn or stored again
+    expect(namedNow(box, [{ runtimeId: 'rt_box', name: 'build-box' }])).toBe(box)
+    // A Runtime the list does not have keeps the name it was last known by (a gone tab still says whose it was)
+    expect(namedNow(box, [{ runtimeId: 'rt_other', name: 'x' }])).toBe(box)
+    // Anything that names its Runtime is named the same way: a file tab, a preview tab's remote part
+    const part = { runtimeId: 'rt_box', runtimeName: 'build-box', port: 5173 }
+    expect(namedNow(part, [{ runtimeId: 'rt_box', name: 'box two' }])).toEqual({ runtimeId: 'rt_box', runtimeName: 'box two', port: 5173 })
+  })
+  it('a list mapped to itself is the same list', () => {
+    const xs = [{ n: 1 }, { n: 2 }]
+    expect(mappedOrSame(xs, (x) => x)).toBe(xs)
+    const next = mappedOrSame(xs, (x) => (x.n === 2 ? { n: 3 } : x))
+    expect(next).toEqual([{ n: 1 }, { n: 3 }])
+    expect(next[0]).toBe(xs[0])
   })
   it('a held root whose Runtime is no longer paired is dropped', () => {
     expect(stillPaired(box, [{ runtimeId: 'rt_other' }])).toBeNull()

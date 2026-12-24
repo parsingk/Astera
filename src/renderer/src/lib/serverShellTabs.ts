@@ -77,6 +77,17 @@ export function restoreServerShellTabs(
   return { tabs: [...next, ...fresh], added: fresh.length }
 }
 
+/** The tabs by the name each server has now: a server paired again under another name keeps its id (real check 12-24).
+ *  An ended tab keeps the name it ended under, as does one whose server the list does not have. The same list back
+ *  when no name changed. */
+export function shellTabsNamedNow(tabs: ServerShellTab[], paired: ReadonlyArray<{ runtimeId: string; name: string }>): ServerShellTab[] {
+  const next = tabs.map((t) => {
+    const now = t.ended === null ? paired.find((p) => p.runtimeId === t.runtimeId)?.name : undefined
+    return now === undefined || now === t.serverName ? t : { ...t, serverName: now }
+  })
+  return next.every((t, i) => t === tabs[i]) ? tabs : next
+}
+
 export const endServerShellTab = (tabs: readonly ServerShellTab[], key: string, end: ShellEnd): ServerShellTab[] =>
   tabs.map((t) => (t.key === key ? { ...t, ended: end } : t))
 

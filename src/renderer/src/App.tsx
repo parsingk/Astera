@@ -127,6 +127,8 @@ import { startSerialPoll } from './lib/serialPoll'
 import { pollWhileVisible } from './lib/visiblePoll'
 import {
   heldRemoteAfter,
+  mappedOrSame,
+  namedNow,
   readHeldRemote,
   sameRoot,
   serverProjectOfCwd,
@@ -4584,16 +4586,29 @@ export default function App(): React.JSX.Element {
     noteServerList(list)
     // The server file tabs follow it: gone, back, and each permission's lock (review M7, M8)
     serverFlow.takePaired(list)
+    // A Runtime paired again under another name keeps its id: whatever names it says the name it has now (real check 12-24)
     setHeldRemote((h) => {
       const kept = stillPaired(h, list)
-      if (kept !== h) writeHeldRemote(kept)
-      return kept
+      const next = kept && namedNow(kept, list)
+      if (next !== h) writeHeldRemote(next)
+      return next
     })
     setExplorerPinRemote((p) => {
       const kept = stillPaired(p, list)
-      if (kept !== p) explorerPinStore.clear()
-      return kept
+      const next = kept && namedNow(kept, list)
+      if (next === null) {
+        if (p !== null) explorerPinStore.clear()
+      } else if (next !== p) explorerPinStore.write(next)
+      return next
     })
+    setServerDiffTabs((prev) => mappedOrSame(prev, (d) => {
+      const root = namedNow(d.root, list)
+      return root === d.root ? d : { ...d, root }
+    }))
+    setBrowserTabs((prev) => mappedOrSame(prev, (b) => {
+      const remote = b.remote && namedNow(b.remote, list)
+      return remote === b.remote ? b : { ...b, remote }
+    }))
   }
   // A diff tab counts too: its gone mark comes from this list, and with no other server root open it would never clear
   const anyServerRoot =

@@ -31,6 +31,20 @@ describe('App and the workspace root', () => {
     expect(onList).toContain('stillPaired(')
     expect(onList).toContain('noteServerList(')
   })
+  it('a Runtime paired again under another name is called by that name wherever its name is kept (real check 12-24)', () => {
+    const onList = between('const takeWorkspacePaired = ', '\n  }\n')
+    // The held root and the pin, each stored again under the new name
+    expect(onList).toMatch(/const kept = stillPaired\(h, list\)\s+const next = kept && namedNow\(kept, list\)\s+if \(next !== h\) writeHeldRemote\(next\)/)
+    expect(onList).toMatch(/const next = kept && namedNow\(kept, list\)\s+if \(next === null\) \{?\s*if \(p !== null\) explorerPinStore\.clear\(\)/)
+    expect(onList).toContain('else if (next !== p) explorerPinStore.write(next)')
+    // The diff tabs and the preview tabs, the same list back when no name changed
+    expect(onList).toContain('setServerDiffTabs((prev) => mappedOrSame(prev, (d) => {')
+    expect(onList).toContain('const root = namedNow(d.root, list)')
+    expect(onList).toContain('setBrowserTabs((prev) => mappedOrSame(prev, (b) => {')
+    expect(onList).toContain('const remote = b.remote && namedNow(b.remote, list)')
+    // The file tabs get the names with the list they already follow
+    expect(onList).toContain('serverFlow.takePaired(list)')
+  })
   it('pinning a local folder or following the tab clears a server pin too', () => {
     expect(between('const pinExplorer = ', '\n  }')).toContain('setExplorerPinRemote(null)')
     expect(between('const followExplorerTab = ', '\n  }')).toContain('setExplorerPinRemote(null)')

@@ -61,6 +61,20 @@ export function stillPaired(r: RemoteRoot | null, paired: ReadonlyArray<{ runtim
   return r !== null && paired.some((p) => p.runtimeId === r.runtimeId) ? r : null
 }
 
+/** Anything that names its Runtime, by the name that Runtime has now: a Runtime paired again under another name keeps
+ *  its id, and what was opened before would go on saying the old name (real check 12-24). One the list does not have
+ *  keeps the name it was last known by. The same object back when nothing changed. */
+export function namedNow<T extends { runtimeId: string; runtimeName: string }>(x: T, paired: ReadonlyArray<{ runtimeId: string; name: string }>): T {
+  const now = paired.find((p) => p.runtimeId === x.runtimeId)?.name
+  return now === undefined || now === x.runtimeName ? x : { ...x, runtimeName: now }
+}
+
+/** A list with each item mapped; the same list back when no item changed, so a state set to it draws nothing again. */
+export function mappedOrSame<T>(xs: T[], f: (x: T) => T): T[] {
+  const next = xs.map(f)
+  return next.every((x, i) => x === xs[i]) ? xs : next
+}
+
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== ''
 
 /** A stored server root, or null for anything else: the six fields, each a string, the ids and the path not empty. */

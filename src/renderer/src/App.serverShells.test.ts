@@ -68,4 +68,8 @@ describe('server terminal tabs in App', () => {
     expect(app).toContain('newTerminalMenu={')
     expect(app).toContain('serverTerminalOff(')
   })
+  it('hands out its tabs by the name each server has now (a server paired again under another name)', () => {
+    expect(hook).toContain('const named = shellTabsNamedNow(tabs, o.paired)')
+    expect(hook).toContain('return { tabs: named, open, close, end, hostOf, waiting: heldServers }')
+  })
 })

@@ -382,6 +382,21 @@ describe('server file flow', () => {
     expect(s.buf(id)).toMatchObject({ lock: null, content: 'again', revision: 'r2' })
   })
 
+  it("a Runtime paired again under another name: its tabs are called by that name, and a list with the same name changes nothing", async () => {
+    const s = setup()
+    const id = await opened(s)
+    const before = s.flow.getState().tabs
+    const was = before[0].runtimeName
+    s.flow.takePaired([{ runtimeId: 'rt', permission: 'full-control', name: was }])
+    expect(s.flow.getState().tabs).toBe(before)
+    s.flow.takePaired([{ runtimeId: 'rt', permission: 'full-control', name: 'box two' }])
+    expect(s.flow.getState().tabs.find((t) => t.id === id)?.runtimeName).toBe('box two')
+    // A list that names no one (an older caller) and a list without the Runtime leave the name
+    s.flow.takePaired(full)
+    s.flow.takePaired([])
+    expect(s.flow.getState().tabs.find((t) => t.id === id)?.runtimeName).toBe('box two')
+  })
+
   it('a dirty tab regained keeps its text and is not read over', async () => {
     const s = setup()
     const id = await opened(s)
