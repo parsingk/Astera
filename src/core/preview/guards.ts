@@ -127,6 +127,20 @@ export function remoteFrameAllowed(url: string, forwardLocals: readonly number[]
   return port === null || (forwardHost(url) && forwardLocals.includes(port))
 }
 
+/** An address that names a local port one of the Runtime's forwards had before it took another (its own was taken
+ *  while it was down): the same address on the number that forward has now, which is the page the tab's history
+ *  means by it. `nowAt` says that number, or null for a port no forward of the Runtime had. null also for an address
+ *  ssh never listened on, and for any other site. */
+export function remoteFrameMoved(url: string, nowAt: (port: number) => number | null): string | null {
+  if (!forwardHost(url)) return null
+  const port = loopbackPortOf(url)
+  const now = port === null ? null : nowAt(port)
+  if (now === null) return null
+  const u = new URL(url)
+  u.port = String(now)
+  return u.href
+}
+
 /** The agent's tab is held to this machine; the user's preview keeps the wider rule. A `click()` on
  *  an external link in the agent's tab is refused here, so the "dev server only" line holds for
  *  navigations the page starts, not only for `open()`. */

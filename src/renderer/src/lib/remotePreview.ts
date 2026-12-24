@@ -224,27 +224,6 @@ export function reloadsOnMove(tab: BrowserTab, local: number): boolean {
   return !!r && r.local !== null && r.local !== local && isOwnOrigin(tab, tab.url)
 }
 
-/** A main-frame load of a remote tab that main itself cancelled (A4, main/preview/remoteFrames.ts): a loopback
- *  address where none of the Runtime's forwards listens. -20 is Chromium's ERR_BLOCKED_BY_CLIENT. The tab goes on by
- *  `afterRefusedLoad` when that names a page, and shows the failure when it does not. */
-export function refusedByMain(tab: BrowserTab, errorCode: number, url: string): boolean {
-  return tab.remote !== undefined && errorCode === -20 && isLoopbackUrl(url)
-}
-
-/** Where a remote tab goes after main cancelled a load of its main frame: the same page on the forward the tab is on.
- *  That is the page the person meant when the address named a number the forward had before it moved (Back, or a load
- *  that failed there and is tried again). Loaded also when the tab was on that very page: a cancelled load leaves
- *  Chromium's own empty error document in its place. null when there is nothing to load: the address refused was the
- *  forward's own (it is not running, and loading it again would be refused again), or the number is of a forward the
- *  tab came from, which is not running either. */
-export function afterRefusedLoad(tab: BrowserTab, url: string): string | null {
-  const r = tab.remote
-  if (!r || r.local === null || !isLoopbackUrl(url)) return null
-  if ((r.held ?? []).some((h) => h.local === portOf(new URL(url)))) return null
-  const same = normalizeUrl(localUrlOf(url, r.local, { ipv6: r.ipv6 }))
-  return same === null || same === normalizeUrl(url) ? null : same
-}
-
 /** Where a tab goes whose page is on a loopback port main does not know as a forward of its Runtime (§7.5): the same
  *  page on its own forward, so the tab keeps its place. null before it has a forward. */
 export function strayHome(tab: BrowserTab): string | null {

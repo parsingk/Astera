@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
 import type { PreviewForwardState } from '../../../core/types'
 import {
-  afterRefusedLoad,
   connectedRemoteTab,
   failureTitleKey,
   forwardIdsOf,
@@ -17,7 +16,6 @@ import {
   ownStartOf,
   refusalNotice,
   refusedAs,
-  refusedByMain,
   reloadsOnMove,
   remoteCtxOfRoot,
   remoteCtxOfTab,
@@ -496,33 +494,7 @@ describe('otherPortStep (§7.5: another loopback port, asked for by the page)', 
 })
 
 
-describe('a load main cancelled (A4, final review 1 and 11)', () => {
-  const moved = tab({ url: 'http://localhost:40001/app', remote: part({ port: 5173, local: 40001 }) })
-  it('is known by its code, on a remote tab, for a loopback address', () => {
-    expect(refusedByMain(moved, -20, 'http://localhost:5173/app')).toBe(true)
-    expect(refusedByMain(moved, -102, 'http://localhost:5173/app')).toBe(false)
-    expect(refusedByMain(moved, -20, 'https://example.com/')).toBe(false)
-    expect(refusedByMain(tab({ remote: undefined }), -20, 'http://localhost:5173/app')).toBe(false)
-  })
-  it('goes to the same page on the forward the tab is on: Back to the number the forward had before it moved', () => {
-    expect(afterRefusedLoad(moved, 'http://localhost:5173/list?page=2#top')).toBe('http://localhost:40001/list?page=2#top')
-    // The forward's number on an address ssh does not listen on
-    expect(afterRefusedLoad(moved, 'http://127.0.0.2:40001/list')).toBe('http://127.0.0.1:40001/list')
-    // Also the page the tab was on: a cancelled load leaves Chromium's own empty error document in its place
-    expect(afterRefusedLoad(moved, 'http://localhost:5173/app')).toBe('http://localhost:40001/app')
-  })
-  it('loads nothing when it is the forward’s own address that was refused: the forward is not running, and loading it again would be refused again', () => {
-    expect(afterRefusedLoad(moved, 'http://localhost:40001/app')).toBeNull()
-    expect(afterRefusedLoad(moved, 'http://localhost:40001/other')).toBeNull()
-  })
-  it('loads nothing for the number of a forward the tab came from, which is not running either', () => {
-    const came = tab({ url: 'http://localhost:8080/', remote: part({ port: 8080, local: 8080, forwardId: 'f2', held: [{ forwardId: 'f5', target: 'localhost', port: 3000, local: 40001, ipv6: true }] }) })
-    expect(afterRefusedLoad(came, 'http://localhost:40001/a')).toBeNull()
-  })
-  it('loads nothing for a tab without a forward, or an address elsewhere', () => {
-    expect(afterRefusedLoad(tab({ remote: part({ local: null, forwardId: null }) }), 'http://localhost:5173/')).toBeNull()
-    expect(afterRefusedLoad(moved, 'https://example.com/')).toBeNull()
-  })
+describe('a remote tab on a loopback port main does not know as a forward (final review 11)', () => {
   it('a tab whose page is on a loopback port main does not know as a forward keeps its place: the same page on its own forward', () => {
     expect(strayHome(tab({ url: 'http://localhost:9000/a/b?x=1#h', remote: part({ port: 5173, local: 40001 }) }))).toBe('http://localhost:40001/a/b?x=1#h')
     expect(strayHome(tab({ remote: part({ local: null, forwardId: null }) }))).toBeNull()

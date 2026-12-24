@@ -279,6 +279,12 @@ describe('App: a remote tab’s own asks (§7.5)', () => {
     expect(popup).toMatch(/if \(isOwnOrigin\(tab, url\) && remote\.local !== null\) \{\s*void openOnStandingForward\(tab, url, \{ local: remote\.local, ipv6: remote\.ipv6, port: remote\.port \}\)\s*return\s*\}/)
     expect(popup).toContain("askOtherPort(tab, url, 'window')")
   })
+  // Final review 1, as measured on the real app: a load main refuses fires no event in the guest and leaves its page,
+  // and one of a number the forward no longer has is sent on by main itself. Nothing of it is the window's to do
+  it('a load main refused is not the window’s to handle', () => {
+    expect(app).not.toContain('preview:refusedLoad')
+    expect(app).not.toContain('afterRefusedLoad')
+  })
   it('a move main refused is traced the same way, and offers the port', () => {
     expect(app).toMatch(/window\.api\.on\('preview:otherPort', \(\{ url, guestId \}\) => \{\s*const tab = tabOfGuestRef\.current\(guestId\)\s*if \(tab\) askOtherPortRef\.current\(tab, url, 'move'\)\s*\}\)/)
   })

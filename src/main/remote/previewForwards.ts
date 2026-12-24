@@ -89,6 +89,8 @@ interface Entry {
   linkWait: boolean
   /** No local port could be had for it when it was opened: it was never started, and is forgotten. */
   noPort: boolean
+  /** The local ports it had before the one it has: a tab's history still names them. The last few. */
+  was: number[]
 }
 
 export function createPreviewForwards(deps: {
@@ -121,6 +123,9 @@ export function createPreviewForwards(deps: {
    *  will be started again. Not one that failed: nothing of the Runtime listens there until a person retries, and the
    *  number may be another program's by then. */
   frames(runtimeId: string): number[]
+  /** The local port a forward of this Runtime has now, for one it had before it took another; null for a number none
+   *  had, one that is a forward's own now, and a forward that failed. */
+  nowAt(runtimeId: string, port: number): number | null
   /** A tab's page is on another of this Runtime's forwards (§7.5): the tab is that forward's user too, so the forward
    *  does not end under the page. Only one of `ports`: this starts nothing, and a local port that is no forward of the
    *  Runtime is refused. */
@@ -186,6 +191,11 @@ export function createPreviewForwards(deps: {
     // Held before the caller has it: the system may hand the same free number to the next forward that asks
     e.asking = port
     return port
+  }
+  /** The entry is on another local port from now: the one it had is remembered, for the tab's history that names it. */
+  const moveTo = (e: Entry, local: number): void => {
+    if (e.local !== 0 && e.local !== local) e.was = [...e.was.filter((p) => p !== local), e.local].slice(-8)
+    e.local = local
   }
   /** `pick`, with null when this computer has no port to give: the system's own search failed. */
   const pickOrNone = (wanted: number | null, e: Entry): Promise<number | null> => pick(wanted, e).catch(() => null)
@@ -259,7 +269,7 @@ export function createPreviewForwards(deps: {
     const local = await pickOrNone(null, e)
     if (e.run !== run) return
     if (local === null) return fail(e, 'ssh-network')
-    e.local = local
+    moveTo(e, local)
     // The tab learns its new port here, before the page is ever loaded on the old one
     setState(e, e.everUp ? { kind: 'dropped' } : { kind: 'connecting' })
     void begin(e, ssh, false)
@@ -289,7 +299,7 @@ export function createPreviewForwards(deps: {
       // No port to start on: a drop like any other, tried again by the pacing
       if (local === null) return over(e, new RemoteError('RUNTIME_OFFLINE', 'no free local port', { reason: 'ssh-network' }))
       if (local !== e.local) {
-        e.local = local
+        moveTo(e, local)
         emit(e)
       }
     }
@@ -335,6 +345,8 @@ export function createPreviewForwards(deps: {
   /** The forwards a page of this Runtime may be on now: up, or being started again after having been up. */
   const pageable = (runtimeId: string): Entry[] =>
     [...byId.values()].filter((e) => e.runtimeId === runtimeId && (e.state.kind === 'up' || (e.state.kind === 'dropped' && e.everUp)))
+  /** The forwards of this Runtime that run, are being started or will be started again: not one that failed. */
+  const standing = (runtimeId: string): Entry[] => [...byId.values()].filter((e) => e.runtimeId === runtimeId && e.local !== 0 && e.state.kind !== 'failed')
   /** Whether a person's act should start it: failed, blocked, or waiting for its turn to restart. */
   const wantsStart = (e: Entry): boolean =>
     e.state.kind === 'failed' || (e.state.kind === 'up' && e.state.blocked) || (e.state.kind === 'dropped' && !e.starting)
@@ -382,7 +394,8 @@ export function createPreviewForwards(deps: {
         rebound: false,
         blocked: false,
         linkWait: false,
-        noPort: false
+        noPort: false,
+        was: []
       }
       entries.set(key, e)
       byId.set(e.id, e)
@@ -429,7 +442,11 @@ export function createPreviewForwards(deps: {
         })
     },
     ports: (runtimeId) => pageable(runtimeId).map((e) => ({ local: e.local, port: e.port })),
-    frames: (runtimeId) => [...byId.values()].filter((e) => e.runtimeId === runtimeId && e.local !== 0 && e.state.kind !== 'failed').map((e) => e.local),
+    frames: (runtimeId) => standing(runtimeId).map((e) => e.local),
+    nowAt: (runtimeId, port) => {
+      const all = standing(runtimeId)
+      return all.some((e) => e.local === port) ? null : (all.find((e) => e.was.includes(port))?.local ?? null)
+    },
     join: (a) => {
       const e = pageable(a.runtimeId).find((x) => x.local === a.local)
       if (!e) return { ok: false }

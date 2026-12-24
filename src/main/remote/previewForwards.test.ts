@@ -827,6 +827,44 @@ describe('what a remote guest may load (final review 1)', () => {
   })
 })
 
+describe('a forward that took another local port (final review 1, real check)', () => {
+  it('is still known by the number it had, for as long as it has not failed', async () => {
+    const h = harness()
+    const a = await up(h)
+    expect(h.reg.nowAt('rt_1', a.local)).toBeNull()
+    // Down, and its number taken here meanwhile: it comes back on another
+    h.listening.clear()
+    h.busy.add(a.local)
+    h.starts[0].fwd.end(sshErr('ssh-network'))
+    await advance(RESTART_FIRST_MS + 300)
+    const now = h.starts[1].f.local
+    expect(now).not.toBe(a.local)
+    expect(h.reg.nowAt('rt_1', a.local)).toBe(now)
+    // Not another Runtime's, not a number it never had
+    expect(h.reg.nowAt('rt_2', a.local)).toBeNull()
+    expect(h.reg.nowAt('rt_1', 3000)).toBeNull()
+    // Failed: nothing of the Runtime listens for it anywhere
+    h.starts[1].fwd.end(sshErr('ssh-auth'))
+    await advance(10)
+    expect(h.reg.nowAt('rt_1', a.local)).toBeNull()
+  })
+  it('a number another forward of the Runtime has now is that forward’s', async () => {
+    const h = harness()
+    const a = await up(h, 'tab-1', 5173)
+    h.listening.clear()
+    h.busy.add(a.local)
+    h.starts[0].fwd.end(sshErr('ssh-network'))
+    await advance(RESTART_FIRST_MS + 300)
+    // The old number is free again and a second forward takes it
+    h.busy.delete(a.local)
+    h.frees.push(a.local)
+    h.busy.add(8080)
+    const b = await up(h, 'tab-2', 8080)
+    expect(b.local).toBe(a.local)
+    expect(h.reg.nowAt('rt_1', a.local)).toBeNull()
+  })
+})
+
 describe('stopAll', () => {
   it('an open that was waiting at the gate makes no forward afterwards (final review 6)', async () => {
     const h = harness({ gateMs: 5 })

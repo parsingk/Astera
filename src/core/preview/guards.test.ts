@@ -12,6 +12,7 @@ import {
   permissionAllowed,
   loopbackPortOf,
   remoteFrameAllowed,
+  remoteFrameMoved,
   remoteMoveAllowed,
   remoteMovePorts,
   remotePreviewPartition,
@@ -200,6 +201,23 @@ describe('what a remote guest’s main frame may load at all (A4, final review 1
     expect(remoteFrameAllowed('http://127.0.0.2:40001/', [40001])).toBe(false)
     expect(remoteFrameAllowed('http://0.0.0.0:40001/', [40001])).toBe(false)
     expect(remoteFrameAllowed('https://localhost/', [40001])).toBe(false)
+  })
+})
+
+describe('an address on a number a forward no longer has (final review 1, real check)', () => {
+  // The forward took another local port (its own was taken while it was down): the tab's history still names the old one
+  const now = (port: number): number | null => (port === 5173 ? 40001 : null)
+  it('is the same address on the number that forward has now', () => {
+    expect(remoteFrameMoved('http://localhost:5173/list?page=2#top', now)).toBe('http://localhost:40001/list?page=2#top')
+    expect(remoteFrameMoved('http://127.0.0.1:5173/', now)).toBe('http://127.0.0.1:40001/')
+    expect(remoteFrameMoved('http://[::1]:5173/a', now)).toBe('http://[::1]:40001/a')
+  })
+  it('is nothing for a number no forward had, an address ssh never listened on, or any other site', () => {
+    expect(remoteFrameMoved('http://localhost:3000/', now)).toBeNull()
+    expect(remoteFrameMoved('http://127.0.0.2:5173/', now)).toBeNull()
+    expect(remoteFrameMoved('http://0.0.0.0:5173/', now)).toBeNull()
+    expect(remoteFrameMoved('https://example.com:5173/', now)).toBeNull()
+    expect(remoteFrameMoved('nonsense', now)).toBeNull()
   })
 })
 

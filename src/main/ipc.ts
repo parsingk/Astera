@@ -5528,7 +5528,11 @@ export function registerIpc(
       // Main's own rule on what the partition's guests load (A4), whoever starts the load: once per partition
       if (!framedPartitions.has(partition)) {
         framedPartitions.add(partition)
-        guardRemoteFrames(ses, () => previewForwards!.frames(runtimeId))
+        guardRemoteFrames(
+          ses,
+          () => previewForwards!.frames(runtimeId),
+          (port) => previewForwards!.nowAt(runtimeId, port)
+        )
       }
     }
     return answer

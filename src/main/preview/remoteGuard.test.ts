@@ -74,7 +74,7 @@ describe('the IPC of a remote preview', () => {
   it('holds the partition’s guests to the Runtime’s forwards, whoever starts the load, once per partition', () => {
     const open = ipc.slice(ipc.indexOf("ipcMain.handle('remote.preview.open'"), ipc.indexOf("ipcMain.handle('remote.preview.release'"))
     expect(open).toMatch(
-      /remoteGuests\.note\(ses, runtimeId\)[\s\S]*if \(!framedPartitions\.has\(partition\)\) \{\s*framedPartitions\.add\(partition\)\s*guardRemoteFrames\(ses, \(\) => previewForwards!\.frames\(runtimeId\)\)/
+      /remoteGuests\.note\(ses, runtimeId\)[\s\S]*if \(!framedPartitions\.has\(partition\)\) \{\s*framedPartitions\.add\(partition\)\s*guardRemoteFrames\(\s*ses,\s*\(\) => previewForwards!\.frames\(runtimeId\),\s*\(port\) => previewForwards!\.nowAt\(runtimeId, port\)\s*\)/
     )
     expect([...ipc.matchAll(/guardRemoteFrames\(/g)]).toHaveLength(1)
   })
