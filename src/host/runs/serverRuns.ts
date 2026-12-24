@@ -10,7 +10,6 @@
 // configurations from the Host profile's run-configs.json, the path guard the project's own (host/runs/configs.ts),
 // the environment the Host's with the login shell's PATH first (core/sessions/loginPath.ts).
 import { randomUUID } from 'node:crypto'
-import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { RunManager, type KillRunner } from '../../core/run/runManager'
 import type { RunStatus } from '../../core/run/config'
@@ -18,16 +17,15 @@ import { decideStart } from '../../core/run/instances'
 import { prepareLaunch } from '../../core/run/prepare'
 import { executeLaunch } from '../../core/run/execute'
 import { readStoredRunConfigs } from '../../core/run/runConfigsFile'
-import { consolePathCandidates } from '../../core/run/consolePath'
 import { hostWorkerBaseEnv } from '../../core/host/spawn'
 import { withLoginPath, type LoginPathCache } from '../../core/sessions/loginPath'
-import { readablePath } from '../../core/files/remoteFiles'
-import { isPathWithin } from '../../core/files/tree'
 import { hostPtyFactory } from '../spawner'
 import type { PtyRegistry } from '../registry'
 import { t as tIn, type Lang, type MessageKey } from '../../core/i18n'
 import { SERVER_RUNS_LIVE_MAX } from '../../core/remote/serverRuns'
+import type { RunOutputs } from '../../core/remote/outputs'
 import { serverPathGuard } from './configs'
+import { resolveProjectLink } from './projectLink'
 
 export { SERVER_RUNS_LIVE_MAX }
 /** The longest a watch waits for a change before it answers the same. */
@@ -53,6 +51,9 @@ export interface ServerRunRow {
   /** Started by another computer than the one asking. */
   byOther: boolean
   launchId: string
+  /** The videos and images the run wrote (remote render and outputs design §7.4): absent until the scan at its end is
+   *  done, and when it found none. */
+  outputs?: RunOutputs
 }
 
 /** One ▶: where its console should move once the pressed configuration starts, or why it did not. */
@@ -99,6 +100,10 @@ export interface ServerRuns {
   rootOf(runId: string): string | null
   /** The project's configurations changed: its waiting watches answer now. */
   changed(root: string): void
+  /** What a finished run made, found by the scan at its end and again as each file's facts come in: kept with the run
+   *  and gone with it, and the project's waiting watches answer. A run this service no longer holds is ignored (it was
+   *  dismissed, or ▶ took its seat, while the scan ran). */
+  setOutputs(runId: string, o: RunOutputs): void
   /** The Host is leaving and kills its runs next: a run that ends from here on is no run that finished, so onExited is
    *  told of none (its configuration's earlier result stays, as this computer's app keeps none for a run it lost). */
   closing(): void
@@ -140,6 +145,8 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
   /** Who started each run, under which ▶. Kept here rather than read off the pty's note: the registry lets an ended
    *  pty go before this service lets its run go. */
   const notes = new Map<string, { by: string; launchId: string }>()
+  /** What each finished run made (setOutputs); held only as long as the run is. */
+  const outputs = new Map<string, RunOutputs>()
   /** Each project's change count and its waiting watchers. A new service starts its counts at its own start time, so a
    *  cursor a computer kept from the Host before is never taken for one of this Host's. */
   const base = Date.now()
@@ -203,7 +210,8 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       ...(s.stopped ? { stopped: true as const } : {}),
       cwd: path.relative(root, cwd).split(path.sep).join('/'),
       byOther: note?.by !== caller,
-      launchId: note?.launchId ?? ''
+      launchId: note?.launchId ?? '',
+      ...(outputs.has(s.runId) ? { outputs: outputs.get(s.runId) } : {})
     }
   }
   const answerFor = (root: string, caller: string): ServerRunsAnswer => ({
@@ -283,6 +291,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
         notes.set(started.runId, { by: a.by, launchId: launch.launchId })
         for (const id of notes.keys()) if (runs.get(id) === null) notes.delete(id)
         for (const id of ended) if (runs.get(id) === null) ended.delete(id)
+        for (const id of outputs.keys()) if (runs.get(id) === null) outputs.delete(id)
         configOfRun.set(started.runId, stepId)
         if (stepId === a.configId) a.onRoot?.(started.runId)
         return started
@@ -319,6 +328,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       runs.dismiss(runId)
       notes.delete(runId)
       ended.delete(runId)
+      outputs.delete(runId)
       bump(s.projectPath)
       return true
     },
@@ -338,19 +348,7 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       const root = runs.get(runId)?.projectPath
       const cwd = runs.cwdOf(runId)
       if (!root || !cwd) return null
-      for (const candidate of consolePathCandidates(cwd, target)) {
-        if (!isPathWithin(root, candidate)) continue
-        const rel = path.relative(root, candidate).split(path.sep).join('/')
-        if (rel === '') continue
-        const real = await readablePath(root, rel, { credentials: false })
-        if (typeof real !== 'string') continue
-        const isFile = await fs.stat(real).then(
-          (st) => st.isFile(),
-          () => false
-        )
-        if (isFile) return { rel }
-      }
-      return null
+      return resolveProjectLink({ root, cwd, target })
     },
     watch: async (a) => {
       if (a.cursor === undefined || a.cursor !== countOf(a.root) || a.signal?.aborted) return answerFor(a.root, a.caller)
@@ -373,6 +371,12 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
     },
     rootOf: (runId) => runs.get(runId)?.projectPath ?? null,
     changed: (root) => bump(root),
+    setOutputs: (runId, o) => {
+      const s = runs.get(runId)
+      if (s === null) return
+      outputs.set(runId, o)
+      bump(s.projectPath)
+    },
     closing: () => {
       leaving = true
     }

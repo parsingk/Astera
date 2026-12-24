@@ -168,6 +168,16 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     }
   })
 
+  // Remote render and outputs design §7.5: a media file's facts and the file a printed path names are reads
+  it('lists media-probe and files-link as reads', () => {
+    for (const cmd of ['media-probe', 'files-link']) {
+      expect(CONTROLLER_READ_COMMANDS).toContain(cmd)
+      expect(CONTROLLER_CONTROL_COMMANDS).not.toContain(cmd)
+      expect(controllerRefusal(cmd, p('read-only'))).toBeNull()
+      expect(controllerRefusal(cmd, p('full-control'))).toBeNull()
+    }
+  })
+
   // Server tests design §5.10: the results are a read, a rerun needs full control
   it('lists tests-list as a read and tests-rerun as a control', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('tests-list')

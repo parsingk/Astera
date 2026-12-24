@@ -1,13 +1,20 @@
 // The `run-configs-*`, `consoles-*` and `tests-*` commands a paired computer sends (server runs design §5.3): a server
 // project's run configurations, read and saved; its runs, started, watched, stopped, typed into and sized; a run's recent
 // output and the file a console link names; its runs' test results, listed, and a configuration rerun whole or only its
-// failures (§5.10). Only a person controller gets any of them (an agent or an unsaid client is
+// failures (§5.10); and, for what a run made, a media file's facts and the file a path printed in a remote session names
+// (remote render and outputs design §7.5, §7.8). Only a person controller gets any of them (an agent or an unsaid client is
 // refused, reads too): what runs on the server is the person's to watch in their Run tab. The gate (controllerGate.ts)
 // has already kept a read-only pairing to the reads; this checks again, so the rule holds wherever it is called from.
 import type { ControllerPrincipal } from '../../core/host/orchProtocol'
 import type { OrchState } from '../../core/orchestration/state'
 import { findProjectByKey } from '../../core/orchestration/projects'
-import { isSamePath } from '../../core/files/tree'
+import path from 'node:path'
+import { isPathWithin, isSamePath } from '../../core/files/tree'
+import { readablePath } from '../../core/files/remoteFiles'
+import { mediaKindOf } from '../../core/files/media'
+import { SERVER_LINK_READS, SERVER_MEDIA_READS } from '../../core/remote/outputs'
+import type { MediaProbe } from '../media/probe'
+import { resolveProjectLink } from './projectLink'
 import { SESSION_INPUT_MAX } from '../../core/remote/sessions'
 import { CONSOLES_WATCH_MAX, SERVER_RUN_CONTROLS, SERVER_RUN_READS, SERVER_TESTS_CONTROLS, SERVER_TESTS_READS } from '../../core/remote/serverRuns'
 import { RepairNeeded } from '../../core/settings/repairNeeded'
@@ -27,7 +34,14 @@ import type { TestRunResult } from '../../core/tests/model'
 import type { RunConfig } from '../../core/run/config'
 
 /** The names this file answers, for a controller: the runs' and their test results'. */
-export const SERVER_RUN_COMMANDS: ReadonlySet<string> = new Set([...SERVER_RUN_READS, ...SERVER_RUN_CONTROLS, ...SERVER_TESTS_READS, ...SERVER_TESTS_CONTROLS])
+export const SERVER_RUN_COMMANDS: ReadonlySet<string> = new Set([
+  ...SERVER_RUN_READS,
+  ...SERVER_RUN_CONTROLS,
+  ...SERVER_TESTS_READS,
+  ...SERVER_TESTS_CONTROLS,
+  ...SERVER_MEDIA_READS,
+  ...SERVER_LINK_READS
+])
 /** The commands that change something: one answered 2xx is an effect, so a resend with its request id replays it. */
 export const SERVER_RUN_CONTROL_COMMANDS: ReadonlySet<string> = new Set([...SERVER_RUN_CONTROLS, ...SERVER_TESTS_CONTROLS])
 const CONTROL = SERVER_RUN_CONTROL_COMMANDS
@@ -68,6 +82,8 @@ export async function serverRunCommand(a: {
   runs: ServerRuns
   /** The runs' test results (server runs design §5.9). */
   tests: ServerTests
+  /** The remote's ffprobe, for `media-probe` (remote render and outputs design §7.6). */
+  probe: MediaProbe
   configsFile: string
   platform: NodeJS.Platform
   appAttached(): boolean
@@ -158,6 +174,30 @@ export async function serverRunCommand(a: {
         if (typeof args.config !== 'string' || args.config === '') return coded(400, 'INVALID_CONFIG', 'consoles-start needs a configuration: its id')
         const lang = isLang(args.lang) ? { lang: args.lang } : {}
         return { status: 200, body: await a.runs.start({ root: project.path, projectId: project.id, configId: args.config, by, ...lang }) }
+      }
+      case 'media-probe': {
+        // The extension first, before anything is read: ffprobe is run for a video or an image and nothing else
+        if (typeof args.path !== 'string' || mediaKindOf(args.path) === null) return coded(400, 'NOT_MEDIA', 'media-probe needs the path of a video or image')
+        const project = projectOf(args.root)
+        if ('status' in project) return project
+        const real = await readablePath(project.path, args.path, { credentials: false })
+        if (typeof real !== 'string') return coded(real.refused.status, real.refused.code, real.refused.message)
+        const facts = await a.probe.probe(real)
+        if (facts === 'no-ffprobe') return coded(404, 'NO_FFPROBE', 'this computer has no ffprobe on its PATH')
+        if (facts === 'failed') return coded(422, 'PROBE_FAILED', 'ffprobe could not read the file')
+        return { status: 200, body: facts }
+      }
+      case 'files-link': {
+        if (typeof args.target !== 'string' || args.target === '' || args.target.length > LINK_TARGET_MAX)
+          return coded(400, 'INVALID_TARGET', `files-link needs a target of at most ${LINK_TARGET_MAX} characters`)
+        const project = projectOf(args.root)
+        if ('status' in project) return project
+        // The folder the path was printed in: the project's root when none is said (a project's own terminal), else a
+        // folder of the project. One that is not (a session started elsewhere) names no file of this project
+        const cwd = args.cwd === undefined ? project.path : args.cwd
+        if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !isPathWithin(project.path, cwd)) return { status: 200, body: { rel: null } }
+        const found = await resolveProjectLink({ root: project.path, cwd, target: args.target })
+        return { status: 200, body: { rel: found?.rel ?? null } }
       }
       case 'tests-list': {
         const project = projectOf(args.root)

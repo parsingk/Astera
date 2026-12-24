@@ -92,6 +92,10 @@ import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverS
 import { SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY } from '../core/remote/serverRuns'
 import { createServerRuns } from './runs/serverRuns'
 import { createServerTests } from './runs/serverTests'
+import { createRunOutputs } from './runs/serverOutputs'
+import { createMediaProbe, findFfprobe } from './media/probe'
+import { readablePath } from '../core/files/remoteFiles'
+import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY } from '../core/remote/outputs'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
 import { sweepSnapshotCopies } from '../core/agentHistory/snapshot'
@@ -1208,7 +1212,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1408,13 +1412,32 @@ async function main(): Promise<void> {
     loginPath,
     log: (m) => log.write(`server runs: ${m}`),
     t: (key, params) => t(wiring ? wiring.checks.langNow() : 'en', key as MessageKey, params),
-    onExited: (s, cwd) =>
+    onExited: (s, cwd) => {
       void serverTests.recordExit(s, cwd).then(
         (kept) => {
           if (kept) serverRuns.changed(s.projectPath)
         },
         (e: unknown) => log.write(`server runs: test result of run ${s.runId} not kept: ${e instanceof Error ? e.message : String(e)}`)
       )
+      // What the run made (remote render and outputs design §7.4): never rejects, and tells the run's row itself
+      void runOutputs.recordExit(s, cwd)
+    }
+  })
+  // A media file's facts (design §7.6): the remote's own ffprobe, found on the PATH the person's login shell builds.
+  // Astera installs none; without one the rows keep their sizes and the window reads what its player reports
+  const mediaProbe = createMediaProbe({
+    find: () => findFfprobe({ loginPath, env: process.env, platform: process.platform }),
+    log: (m) => log.write(`media: ${m}`)
+  })
+  // A finished run's videos and images (design §7.4), each kept only if the project's read rules give it
+  const runOutputs = createRunOutputs({
+    realOf: async (root, rel) => {
+      const real = await readablePath(root, rel, { credentials: false })
+      return typeof real === 'string' ? real : null
+    },
+    probe: mediaProbe,
+    set: (runId, o) => serverRuns.setOutputs(runId, o),
+    log: (m) => log.write(`server runs: ${m}`)
   })
   const lspOpenSets = createLspOpenSets({
     sync: (open, interpreters) => lspManager.sync(open, interpreters),
@@ -1607,7 +1630,7 @@ async function main(): Promise<void> {
       }
     },
     // Server runs (server runs design §5.3): a paired computer's run configurations and runs
-    serverRuns: { runs: serverRuns, tests: serverTests, loginPath },
+    serverRuns: { runs: serverRuns, tests: serverTests, loginPath, probe: mediaProbe },
     agentProfiles,
     modelProfiles,
     // The same store and check the agent managers start a session on a profile with, for `sessions create`

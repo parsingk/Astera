@@ -67,6 +67,9 @@ export const CONTROLLER_READ_COMMANDS = [
   'consoles-link',
   // Server tests (design §5.10): a server project's test results
   'tests-list',
+  // Remote render and outputs (design §7.5): a media file's facts, and the file a path printed in a remote session names
+  'media-probe',
+  'files-link',
   // Phase 9a: a remote session's facts (remoteSessions.ts).
   'sessions-facts',
   'sessions-conversation',

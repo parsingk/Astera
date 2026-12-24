@@ -32,7 +32,8 @@ describe('the Host keeps the test results of its runs (design §5.9)', () => {
 
   it('names remote.tests in its hello and hands the store to the commands', () => {
     expect(index).toMatch(/capabilities: \[[^\]]*SERVER_TESTS_CAPABILITY/)
-    expect(index).toMatch(/serverRuns: \{ runs: serverRuns, tests: serverTests, loginPath \}/)
+    // with the remote's ffprobe beside them (remote render and outputs design §7.6)
+    expect(index).toMatch(/serverRuns: \{ runs: serverRuns, tests: serverTests, loginPath, probe: mediaProbe \}/)
   })
 })
 

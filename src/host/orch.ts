@@ -710,7 +710,7 @@ export function createHostOrch(a: {
   }
   /** Server runs (server runs design §5.3): what a paired computer's `run-configs-*` and `consoles-*` reach, the
    *  server's runs and the login shell PATH their helpers are found on. Absent: a controller's answer 501. */
-  serverRuns?: Pick<Parameters<typeof serverRunCommand>[0], 'runs' | 'tests' | 'loginPath'>
+  serverRuns?: Pick<Parameters<typeof serverRunCommand>[0], 'runs' | 'tests' | 'loginPath' | 'probe'>
   /** The agent profiles (Agent Profiles design §4): every `agent-profiles-*` command, for this machine's app and CLI,
    *  routed like the extensions. Absent: all of them answer 501. */
   agentProfiles?: Pick<HostAgentProfiles, 'command'>

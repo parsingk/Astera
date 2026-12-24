@@ -371,6 +371,23 @@ describe('remote sessions through the client', () => {
     await d.command('tests-rerun', { root: 'p1', config: 'user:a' })
     expect(f.calls.map((x) => x.cmd)).toEqual(['tests-list', 'tests-rerun'])
   })
+  // Remote render and outputs design §7.5 (review focus 5): each behind its own capability, so an older Host is asked
+  // for neither, and one that offers only one is asked for that one
+  it('asks a Runtime for media-probe and files-link only when its hello names each', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.files-chunk', 'remote.run', 'remote.tests'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of ['media-probe', 'files-link']) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.media-probe'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await d.command('media-probe', { root: 'p1', path: 'a.mp4' })
+    expect(await d.command('files-link', { root: 'p1', target: 'a' })).toMatchObject({ status: 501 })
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files-link'] })
+    const e = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await e.command('files-link', { root: 'p1', target: 'a' })
+    expect(f.calls.map((x) => x.cmd)).toEqual(['media-probe', 'files-link'])
+  })
   it('gives consoles-watch its wait plus 15 s, and reads no state after a run command', async () => {
     const f = fakeLink(async () => ({ status: 200, body: {} }))
     f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.run'] })

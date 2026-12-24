@@ -335,4 +335,53 @@ describe('createServerRuns', () => {
     expect(runs.output(firstRunId)).toEqual({ text: '', end: 0 })
     expect(runs.output('nope')).toBeNull()
   })
+
+  // Remote render and outputs design §7.4: a finished run's outputs ride on its row and live as long as it does
+  const outputs = { total: 1, cut: false, files: [{ rel: 'out/a.mp4', kind: 'video' as const, size: 9, mtimeMs: 1 }] }
+  it('a run row carries the outputs set for it, and a watcher waiting hears of them', async () => {
+    await store([dev])
+    const { firstRunId } = await press('user:dev')
+    ptyOf(firstRunId).exit(0)
+    await vi.waitFor(async () => expect((await answer()).runs[0].status).toBe('exited'))
+    const before = await answer()
+    expect(before.runs[0]).not.toHaveProperty('outputs')
+    let settled = false
+    const next = runs.watch({ root, caller: 'c1', cursor: before.cursor, wait: 25_000 }).then((a) => ((settled = true), a))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(settled).toBe(false)
+    runs.setOutputs(firstRunId, outputs)
+    const a = await next
+    expect(a.cursor).not.toBe(before.cursor)
+    expect(a.runs[0].outputs).toEqual(outputs)
+    expect((await answer('c2')).runs[0].outputs).toEqual(outputs)
+  })
+
+  it('outputs set for a run it does not hold are ignored, and wake nobody', async () => {
+    await store([dev])
+    const first = await answer()
+    expect(() => runs.setOutputs('nope', outputs)).not.toThrow()
+    expect((await answer()).cursor).toBe(first.cursor)
+  })
+
+  it('a dismissed run takes its outputs with it, and a rerun starts with none', async () => {
+    await store([dev])
+    const { firstRunId } = await press('user:dev')
+    ptyOf(firstRunId).exit(0)
+    await vi.waitFor(async () => expect((await answer()).runs[0].status).toBe('exited'))
+    runs.setOutputs(firstRunId, outputs)
+    // ▶ again: the new run takes the finished one's seat under a new id
+    const again = await press('user:dev')
+    expect(again.firstRunId).not.toBe(firstRunId)
+    const rows = (await answer()).runs
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).not.toHaveProperty('outputs')
+    // a late answer for the run that is gone changes nothing
+    runs.setOutputs(firstRunId, outputs)
+    expect((await answer()).runs[0]).not.toHaveProperty('outputs')
+    ptyOf(again.firstRunId).exit(0)
+    await vi.waitFor(async () => expect((await answer()).runs[0].status).toBe('exited'))
+    runs.setOutputs(again.firstRunId, outputs)
+    expect(runs.dismiss(again.firstRunId)).toBe(true)
+    expect((await answer()).runs).toEqual([])
+  })
 })

@@ -9,6 +9,7 @@ import { serverRunCommand } from './serverCommands'
 import { ServerRunRefused, type ServerRuns } from './serverRuns'
 import { configsRevision } from './configs'
 import type { ServerTests } from './serverTests'
+import type { MediaProbe } from '../media/probe'
 import type { RunConfig } from '../../core/run/config'
 import type { TestCase, TestRunResult } from '../../core/tests/model'
 
@@ -23,7 +24,7 @@ type Principal = { clientId: string; name: string; permission: 'full-control' | 
 const person: Principal = { clientId: 'c1', name: 'laptop', permission: 'full-control', kind: 'person' }
 const reader: Principal = { ...person, permission: 'read-only' }
 
-async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; results?: TestRunResult[] } = {}) {
+async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; results?: TestRunResult[]; probe?: MediaProbe['probe'] } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-srvcmd-'))
   dirs.push(dir)
   const root = path.join(dir, 'web')
@@ -43,7 +44,8 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; resu
     watch: vi.fn(async () => ({ cursor: 3, service: 's1', now: 5, runs: [], launches: [] })),
     rootOf: vi.fn((id: string) => roots.get(id) ?? null),
     changed: vi.fn(),
-    closing: vi.fn()
+    closing: vi.fn(),
+    setOutputs: vi.fn()
   } satisfies ServerRuns
   const tests = {
     recordExit: vi.fn(async () => false),
@@ -52,6 +54,7 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; resu
     forgetGone: vi.fn(async () => {}),
     seqOf: vi.fn(() => 7)
   } satisfies ServerTests
+  const probe = { probe: vi.fn<MediaProbe['probe']>(o.probe ?? (async () => ({ width: 2, height: 1 }))) } satisfies MediaProbe
   const run = (cmd: string, args: Record<string, unknown> = {}, principal: Principal = person, agent = false) =>
     serverRunCommand({
       cmd,
@@ -60,6 +63,7 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; resu
       state,
       runs,
       tests,
+      probe,
       configsFile,
       platform: 'linux',
       appAttached: () => o.appAttached ?? false,
@@ -70,10 +74,10 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; resu
         dotnetProjects: vi.fn(async () => [])
       }
     })
-  return { run, runs, tests, root, configsFile }
+  return { run, runs, tests, probe, root, configsFile, dir }
 }
 
-const READS = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link', 'tests-list']
+const READS = ['run-configs-get', 'run-configs-helpers', 'consoles-watch', 'consoles-output', 'consoles-link', 'tests-list', 'media-probe', 'files-link']
 const CONTROLS = ['run-configs-set', 'consoles-start', 'consoles-stop', 'consoles-dismiss', 'consoles-input', 'consoles-resize', 'tests-rerun']
 
 describe('serverRunCommand', () => {
@@ -113,6 +117,7 @@ describe('serverRunCommand', () => {
       state: { ...emptyState(), projects: [{ id: 'p1', path: h.root, name: 'web', addedAt: NOW }] },
       runs: h.runs,
       tests: h.tests,
+      probe: h.probe,
       configsFile: h.configsFile,
       platform: 'linux',
       appAttached: () => false,
@@ -325,5 +330,85 @@ describe('serverRunCommand', () => {
     expect(await h.run('consoles-dismiss', { id: 'run-1' })).toEqual({ status: 200, body: { ok: true } })
     h.runs.dismiss.mockReturnValueOnce(false)
     expect(await h.run('consoles-dismiss', { id: 'run-1' })).toMatchObject({ status: 409, body: { code: 'RUN_LIVE' } })
+  })
+
+  // Remote render and outputs design §7.5, §7.6: a media file's facts, for a person at a paired computer
+  describe('media-probe', () => {
+    const clip = async (h: Awaited<ReturnType<typeof rig>>, rel = 'out/clip.mp4'): Promise<void> => {
+      await fs.mkdir(path.dirname(path.join(h.root, rel)), { recursive: true })
+      await fs.writeFile(path.join(h.root, rel), 'x')
+    }
+    it('answers the facts of a project file, asked by its real path', async () => {
+      const h = await rig()
+      await clip(h)
+      expect(await h.run('media-probe', { root: 'p1', path: 'out/clip.mp4' })).toEqual({ status: 200, body: { width: 2, height: 1 } })
+      expect(h.probe.probe).toHaveBeenCalledTimes(1)
+      expect(await fs.realpath(h.probe.probe.mock.calls[0][0])).toBe(await fs.realpath(path.join(h.root, 'out', 'clip.mp4')))
+      expect(path.isAbsolute(h.probe.probe.mock.calls[0][0])).toBe(true)
+    })
+    it('answers a read-only pairing too', async () => {
+      const h = await rig()
+      await clip(h)
+      expect((await h.run('media-probe', { root: 'p1', path: 'out/clip.mp4' }, reader)).status).toBe(200)
+    })
+    it('refuses an extension outside the table before reading anything', async () => {
+      const h = await rig()
+      for (const p of ['package.json', 'a.svg', 'list.m3u8', '', 7])
+        expect(await h.run('media-probe', { root: 'p1', path: p }), String(p)).toMatchObject({ status: 400, body: { code: 'NOT_MEDIA' } })
+      expect(h.probe.probe).not.toHaveBeenCalled()
+    })
+    it('says when there is no ffprobe and when it could not read the file', async () => {
+      const none = await rig({ probe: async () => 'no-ffprobe' })
+      await clip(none)
+      expect(await none.run('media-probe', { root: 'p1', path: 'out/clip.mp4' })).toMatchObject({ status: 404, body: { code: 'NO_FFPROBE' } })
+      const failed = await rig({ probe: async () => 'failed' })
+      await clip(failed)
+      expect(await failed.run('media-probe', { root: 'p1', path: 'out/clip.mp4' })).toMatchObject({ status: 422, body: { code: 'PROBE_FAILED' } })
+    })
+    it('refuses a path outside the project, a missing file and an unknown project by the read rules', async () => {
+      const h = await rig()
+      await fs.writeFile(path.join(h.dir, 'outside.mp4'), 'x')
+      for (const p of ['../outside.mp4', path.join(h.dir, 'outside.mp4'), 'gone.mp4']) {
+        const r = await h.run('media-probe', { root: 'p1', path: p })
+        expect(r.status, p).toBeGreaterThanOrEqual(400)
+        expect(r.status, p).toBeLessThan(500)
+      }
+      expect(await h.run('media-probe', { root: 'nope', path: 'a.mp4' })).toMatchObject({ status: 404, body: { code: 'ROOT_NOT_FOUND' } })
+      expect(h.probe.probe).not.toHaveBeenCalled()
+    })
+  })
+
+  // Remote render and outputs design §7.8: the file a path printed in a remote session names
+  describe('files-link', () => {
+    const files = async (h: Awaited<ReturnType<typeof rig>>): Promise<void> => {
+      await fs.mkdir(path.join(h.root, 'out'), { recursive: true })
+      await fs.writeFile(path.join(h.root, 'out', 'clip.mp4'), 'x')
+      await fs.writeFile(path.join(h.dir, 'outside.txt'), 'x')
+    }
+    it('resolves from the given folder, and from the project root when none is given', async () => {
+      const h = await rig()
+      await files(h)
+      expect(await h.run('files-link', { root: 'p1', cwd: path.join(h.root, 'out'), target: 'clip.mp4' })).toEqual({ status: 200, body: { rel: 'out/clip.mp4' } })
+      expect(await h.run('files-link', { root: 'p1', target: 'out/clip.mp4' })).toEqual({ status: 200, body: { rel: 'out/clip.mp4' } })
+      expect(await h.run('files-link', { root: 'p1', cwd: h.root, target: 'package.json' }, reader)).toEqual({ status: 200, body: { rel: 'package.json' } })
+    })
+    it('answers null for a target it cannot name a file for', async () => {
+      const h = await rig()
+      await files(h)
+      for (const target of ['nope.txt', '../outside.txt', path.join(h.dir, 'outside.txt'), 'out'])
+        expect(await h.run('files-link', { root: 'p1', target }), target).toEqual({ status: 200, body: { rel: null } })
+    })
+    it('answers null for a folder outside the project, a relative one, and one that is no text', async () => {
+      const h = await rig()
+      await files(h)
+      for (const cwd of [h.dir, path.join(h.dir, 'elsewhere'), 'out', '', 7])
+        expect(await h.run('files-link', { root: 'p1', cwd, target: 'package.json' }), String(cwd)).toEqual({ status: 200, body: { rel: null } })
+    })
+    it('refuses an empty or overlong target, and an unknown project', async () => {
+      const h = await rig()
+      for (const target of ['', 'x'.repeat(4097), 7, undefined])
+        expect(await h.run('files-link', { root: 'p1', target }), String(target).slice(0, 8)).toMatchObject({ status: 400, body: { code: 'INVALID_TARGET' } })
+      expect(await h.run('files-link', { root: 'nope', target: 'a' })).toMatchObject({ status: 404 })
+    })
   })
 })
