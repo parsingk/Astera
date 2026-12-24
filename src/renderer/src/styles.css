@@ -4204,6 +4204,14 @@ kbd.shortcut-conflict { color: var(--fi-red); border-color: var(--fi-red); }
 .media-viewer-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #111; }
 .media-viewer-media { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
 .media-viewer-empty { color: var(--text-dim); font-size: 13px; }
+/* A remote file's bar (remote render and outputs design §7.2): its Runtime's chip before the name, then, at the right,
+   what is known of the file and the one button. The folder keeps the room between, so the facts never push the name out */
+.media-viewer-chip { flex: none; max-width: 30%; }
+.media-viewer-facts { flex: none; color: var(--text-dim); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+/* The Runtime's link is down: a band in the colours the other "link is down" notes use, and the stage dimmed. What was
+   on the stage stays, and what was buffered plays on */
+.media-viewer-band { flex: none; padding: 5px 12px; font-size: 12.5px; color: var(--warn-ink); background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); }
+.media-viewer-stage.dim > * { opacity: .45; }
 
 /* Kubernetes confirmation dialog (board 2): resource list, side-by-side diff, exact commands */
 .modal.kube-confirm { width: 980px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow: auto; }

@@ -194,17 +194,20 @@ export function lookStep(s: ReloadState, seq: number, look: MediaLook): { state:
   return look === 'unknown' ? { state: s, action: 'none' } : reloadStep(s, seq, look)
 }
 
-/** A remote viewer's link to its Runtime, and whether its element failed while that link was down. */
+/** A remote viewer's link to its Runtime, and whether the element now loaded has failed. */
 export interface OutageState {
   down: boolean
   errored: boolean
 }
 
-/** What the viewer does when its Runtime's link goes down or comes back, or its element fails (design §7.2). An
- *  element error is shown (`broken`) only while the link is up: one during an outage is the stream giving up, kept
- *  quietly, and the link coming back asks for one `retry` of the same file. */
-export function outageStep(s: OutageState, ev: 'down' | 'up' | 'error'): { state: OutageState; retry: boolean; broken: boolean } {
-  if (ev === 'error') return s.down ? { state: { down: true, errored: true }, retry: false, broken: false } : { state: s, retry: false, broken: true }
+/** What the viewer does when its Runtime's link goes down or comes back, its element fails, or a file is `loaded`
+ *  (design §7.2). An element error is shown (`broken`) only while the link is up: one during an outage is the stream
+ *  giving up, kept quietly. Either way it is remembered until the next load, and the link coming back after being down
+ *  asks for one `retry` of the same file: a tab that is not in front does not look at its file, so its stream can give
+ *  up, and its error be shown, before anything has said the link is down. */
+export function outageStep(s: OutageState, ev: 'down' | 'up' | 'error' | 'loaded'): { state: OutageState; retry: boolean; broken: boolean } {
+  if (ev === 'error') return { state: { down: s.down, errored: true }, retry: false, broken: !s.down }
+  if (ev === 'loaded') return { state: { down: s.down, errored: false }, retry: false, broken: false }
   if (ev === 'down') return { state: { down: true, errored: s.errored }, retry: false, broken: false }
-  return { state: { down: false, errored: false }, retry: s.errored, broken: false }
+  return s.down ? { state: { down: false, errored: false }, retry: s.errored, broken: false } : { state: s, retry: false, broken: false }
 }

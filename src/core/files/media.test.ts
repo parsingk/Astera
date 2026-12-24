@@ -260,7 +260,25 @@ describe('lookStep', () => {
 
 describe('outageStep', () => {
   const calm = { down: false, errored: false }
-  it('an element error with the link up is shown', () => expect(outageStep(calm, 'error')).toEqual({ state: calm, retry: false, broken: true }))
+  it('an element error with the link up is shown, and remembered', () =>
+    expect(outageStep(calm, 'error')).toEqual({ state: { down: false, errored: true }, retry: false, broken: true }))
+  // A tab that is not in front does not look, so its stream can give up before anything says the link is down: the
+  // error is shown, and the link coming back still loads the file again
+  it('an error shown before the link was known to be down is retried when the link is back', () => {
+    const shown = outageStep(calm, 'error')
+    const down = outageStep(shown.state, 'down')
+    expect(down).toEqual({ state: { down: true, errored: true }, retry: false, broken: false })
+    expect(outageStep(down.state, 'up')).toEqual({ state: calm, retry: true, broken: false })
+  })
+  it('a load forgets an error, so a sound element is not loaded again when the link comes back', () => {
+    const loaded = outageStep({ down: false, errored: true }, 'loaded')
+    expect(loaded).toEqual({ state: calm, retry: false, broken: false })
+    expect(outageStep(outageStep(loaded.state, 'down').state, 'up').retry).toBe(false)
+    // and it says nothing of the link
+    expect(outageStep({ down: true, errored: true }, 'loaded').state).toEqual({ down: true, errored: false })
+  })
+  it('the link said to be up when it was never down asks for nothing', () =>
+    expect(outageStep({ down: false, errored: true }, 'up')).toEqual({ state: { down: false, errored: true }, retry: false, broken: false }))
   it('an element error with the link down is kept and not shown', () =>
     expect(outageStep({ down: true, errored: false }, 'error')).toEqual({ state: { down: true, errored: true }, retry: false, broken: false }))
   it('the link going down is noted and shows nothing', () =>

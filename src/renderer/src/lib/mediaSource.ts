@@ -1,0 +1,96 @@
+// Where the media viewer gets a file from (remote render and outputs design §7.2). One viewer, two sources: a file of
+// this computer, as before, and a file of a paired Runtime's project. A source says what the bar calls the file, how to
+// look at it (its stat, the thing that tells a changed file from the same one) and the address the player loads it by.
+// The remote look has a third answer the local one never gives: the Runtime could not be asked, which is not the same
+// as the file being gone, and must not take what is on screen away.
+
+import { mediaUrl, remoteMediaUrl, type MediaLook, type MediaStat } from '../../../core/files/media'
+import { parentDir } from '../../../core/files/paths'
+import type { RemoteFileTarget } from '../../../core/panes/tabId'
+import type { MediaFacts } from '../../../core/remote/outputs'
+import { remoteCall } from './remoteSessions'
+import { noteServerAnswer } from './serverLinks'
+
+export interface MediaSource {
+  /** What tells one file from another: the viewer starts over when it changes. */
+  key: string
+  /** The file as the bar's tooltip names it: an absolute path here, a path from the project's root on a remote. */
+  path: string
+  /** The file's name; '' when the path has none. */
+  title: string
+  /** Its folder; '' for a remote file at its project's root. */
+  folder: string
+  /** One look at the file. Never rejects. */
+  stat(): Promise<MediaLook>
+  /** The address of the file at `version`. `retry`, past zero, makes the same version a new address (a remote file
+   *  whose player gave up during an outage); a local file has no use for it. */
+  url(version: string, retry: number): string
+}
+
+export function localMediaSource(path: string): MediaSource {
+  return {
+    key: path,
+    path,
+    title: path.split(/[\\/]/).pop() ?? '',
+    folder: parentDir(path),
+    stat: () =>
+      (window.api.media.stat(path) as Promise<MediaStat | null>).then(
+        (st) => st ?? null,
+        () => null
+      ),
+    url: (version) => mediaUrl(path, version)
+  }
+}
+
+type Answer = { status: number; body: unknown }
+/** The codes that mean the Runtime could not be reached or did not answer in time, and a bare 503/504 (the rule the
+ *  remote explorer reads its answers by, lib/serverSource.ts). */
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
+
+/** What a zero-length `files-chunk` says of the file: its stat; null when the Runtime answered that it is not there or
+ *  may not be read (or answered in no shape this app knows); 'unknown' when the Runtime could not be asked. A Host from
+ *  before the time was sent gives none: its identity and size still tell one file from another. */
+export function remoteLookOf(r: Answer | 'failed'): MediaLook {
+  if (r === 'failed') return 'unknown'
+  const b = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>) : {}
+  if (r.status === 200) {
+    if (typeof b.identity !== 'string' || typeof b.size !== 'number') return null
+    return { identity: b.identity, size: b.size, mtimeMs: typeof b.mtimeMs === 'number' ? b.mtimeMs : 0 }
+  }
+  const code = typeof b.code === 'string' ? b.code : ''
+  return OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504)) ? 'unknown' : null
+}
+
+export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<Answer> = remoteCall): MediaSource {
+  const slash = t.path.lastIndexOf('/')
+  return {
+    key: `${t.runtimeId}:${t.projectId}:${t.path}`,
+    path: t.path,
+    title: t.path.slice(slash + 1),
+    folder: slash < 0 ? '' : t.path.slice(0, slash),
+    stat: async () => {
+      const look = remoteLookOf(await call(t.runtimeId, 'files-chunk', { root: t.projectId, path: t.path, offset: 0, length: 0 }).catch(() => 'failed' as const))
+      // A look is an answer from the Runtime like any other: it says when the link drops, and when it is back
+      noteServerAnswer(t.runtimeId, look === 'unknown')
+      return look
+    },
+    url: (version, retry) => remoteMediaUrl(t, version, retry)
+  }
+}
+
+/** The facts a `media-probe` answer carries (remote render and outputs design §7.6), each only when it is of the kind
+ *  the bar writes; null when the Runtime has no ffprobe, could not read the file, or is from before the command. */
+export function probeFactsOf(r: Answer): MediaFacts | null {
+  if (r.status !== 200 || typeof r.body !== 'object' || r.body === null) return null
+  const b = r.body as Record<string, unknown>
+  const facts: MediaFacts = {}
+  for (const k of ['durationMs', 'width', 'height', 'fps'] as const) {
+    const v = b[k]
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && (k === 'durationMs' || v > 0)) facts[k] = v
+  }
+  for (const k of ['videoCodec', 'audioCodec'] as const) {
+    const v = b[k]
+    if (typeof v === 'string' && v !== '') facts[k] = v
+  }
+  return facts
+}

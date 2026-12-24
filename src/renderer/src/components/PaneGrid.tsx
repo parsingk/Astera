@@ -19,6 +19,7 @@ import { isSandboxPartition } from '../../../core/preview/guards'
 import { remoteChip, remoteChipTitle } from '../lib/remotePreview'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
+import { localMediaSource } from '../lib/mediaSource'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
 import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
 import { GitBlameTab, gitBlameTitle } from './git/GitBlameTab'
@@ -770,7 +771,7 @@ export function PaneGrid({
             }
             onMouseDown={() => onFocusPane(pane.id)}
           >
-            <MediaViewer path={path} active={visible} nonce={mediaNonces[tabId] ?? 0} />
+            <MediaViewer source={localMediaSource(path)} active={visible} nonce={mediaNonces[tabId] ?? 0} />
           </div>
         )
       })}
