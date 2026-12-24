@@ -814,9 +814,10 @@ renames and Unicode names included.
   controller that does not say it is a person (an MCP client, a CLI in an agent session, an older CLI) gets no
   credential file, such as `.env` or a private key. It has no command to run a shell on the Runtime. A Run's changed
   files and diffs come from git, by file ids the Runtime gave.
-- Two reads make the Runtime do a little work for a controller, a read-only one included. It may ask for the length,
+- Two reads make the Runtime do a little work for a person at a paired computer, a read-only pairing included. An
+  agent, or a client that does not say it is a person, is refused both. The person's computer may ask for the length,
   size and codec the Runtime's own `ffprobe` reads from a video or image of a registered project, under the same file
-  rules as a read. The file's extension decides how `ffprobe` reads it, and it is told to open local files only and to
+  rules as a read, and only for a regular file. The file's extension decides how `ffprobe` reads it, and it is told to open local files only and to
   follow no reference inside the file, so a file cannot make it open another file. A probe is stopped after five
   seconds, runs two at a time at most, and its answer is the few facts named above, never the program's own output.
   And it may ask which file of a registered project a printed path names: the answer is that file's path inside the

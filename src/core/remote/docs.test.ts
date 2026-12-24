@@ -280,6 +280,13 @@ describe('docs/remote-runtime.md: Security names the ffprobe read', () => {
     expect(part).toMatch(/two at a time/)
   })
   it('says a printed path is answered only with a file of the project', () => expect(part).toMatch(/which file of a registered project a printed path names[^.]*never (?:a file|one) outside it/))
+  // Final review Minor 4: who may ask is the gate's own rule (host/runs/serverCommands.ts): a person's controller, a
+  // read-only pairing included; an agent or a client that does not say it is a person is refused
+  it('says who may ask: a person at a paired computer, a read-only pairing included, and no agent', () => {
+    expect(part).toMatch(/Two reads make the Runtime do a little work for a person at a paired computer, a read-only pairing included/)
+    expect(part).toMatch(/An agent, or a client that does not say it is a person, is refused both/)
+    expect(part).not.toMatch(/work for a controller, a read-only one included/)
+  })
 })
 describe('docs/usage-guide.md: media on a remote computer', () => {
   const part = section(read('docs/usage-guide.md'), '### On a remote computer').replace(/\s+/g, ' ')
