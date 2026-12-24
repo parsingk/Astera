@@ -7,7 +7,7 @@ import { pickRunSelection, pickRunToShow } from '../../../core/run/selection'
 import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
 import { SERVER_RUNS_LIVE_MAX } from '../../../core/remote/serverRuns'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
-import type { OutputFile, RunOutputs } from '../../../core/remote/outputs'
+import { mediaFactsOf, type OutputFile, type RunOutputs } from '../../../core/remote/outputs'
 
 /** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
 export interface ServerRunRow {
@@ -145,9 +145,11 @@ export function endedWithHost(prev: ServerRunsAnswer | null, next: ServerRunsAns
 function outputFileOf(f: unknown): OutputFile | null {
   if (typeof f !== 'object' || f === null) return null
   const o = f as Record<string, unknown>
-  if (typeof o.rel !== 'string' || o.rel === '' || (o.kind !== 'video' && o.kind !== 'image') || typeof o.size !== 'number') return null
-  const facts = typeof o.facts === 'object' && o.facts !== null ? { facts: o.facts as OutputFile['facts'] } : {}
-  return { rel: o.rel, kind: o.kind, size: o.size, mtimeMs: typeof o.mtimeMs === 'number' ? o.mtimeMs : 0, ...facts }
+  if (typeof o.rel !== 'string' || o.rel === '' || (o.kind !== 'video' && o.kind !== 'image')) return null
+  if (typeof o.size !== 'number' || !Number.isFinite(o.size) || o.size < 0) return null
+  // Each fact by its kind, and no `facts` at all when none is left: the row then shows the file's size alone
+  const facts = mediaFactsOf(o.facts)
+  return { rel: o.rel, kind: o.kind, size: o.size, mtimeMs: typeof o.mtimeMs === 'number' ? o.mtimeMs : 0, ...(Object.keys(facts).length > 0 ? { facts } : {}) }
 }
 
 /** The strip under a run's console (remote render and outputs design §7.4): its outputs, and whether they may be

@@ -15,6 +15,24 @@ export interface MediaFacts {
   fps?: number
 }
 
+/** The facts in something another computer's Astera sent (a run's row, a `media-probe` answer), each kept only when it
+ *  is of the kind the wording writes: a length of zero or more, a size or a rate above zero, a codec that is a name.
+ *  Empty for anything else, so nothing downstream meets a codec that is not a string. */
+export function mediaFactsOf(v: unknown): MediaFacts {
+  const facts: MediaFacts = {}
+  if (typeof v !== 'object' || v === null) return facts
+  const b = v as Record<string, unknown>
+  for (const k of ['durationMs', 'width', 'height', 'fps'] as const) {
+    const n = b[k]
+    if (typeof n === 'number' && Number.isFinite(n) && n >= 0 && (k === 'durationMs' || n > 0)) facts[k] = n
+  }
+  for (const k of ['videoCodec', 'audioCodec'] as const) {
+    const s = b[k]
+    if (typeof s === 'string' && s !== '') facts[k] = s
+  }
+  return facts
+}
+
 /** One output: a video or image written while the run ran, by its path from the project's root (`/` between parts). */
 export interface OutputFile {
   rel: string

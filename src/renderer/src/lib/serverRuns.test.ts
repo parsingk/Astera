@@ -271,6 +271,15 @@ describe('outputsOfRun', () => {
       expect(outputsOfRun(row({ outputs: bad as never })), JSON.stringify(bad)).toBeNull()
     // facts that are not an object are left out, the file kept
     expect(outputsOfRun(row({ outputs: { total: 1, cut: false, files: [{ ...good, facts: 'x' }] } as never }))?.outputs.files).toEqual([{ rel: 'out/a.mp4', kind: 'video', size: 9, mtimeMs: 1 }])
+    // Final review Minor 2: a fact of the wrong kind is left out one by one, so the wording never meets a codec that
+    // is not a string (codecLabel lower-cases it) or a length that is not a number
+    const odd = { ...good, facts: { durationMs: '42', width: 1280, height: -1, videoCodec: null, audioCodec: 7, fps: Number.NaN, extra: 'x' } }
+    expect(outputsOfRun(row({ outputs: { total: 1, cut: false, files: [odd] } as never }))?.outputs.files).toEqual([{ rel: 'out/a.mp4', kind: 'video', size: 9, mtimeMs: 1, facts: { width: 1280 } }])
+    const none = { ...good, facts: { videoCodec: 7 } }
+    expect(outputsOfRun(row({ outputs: { total: 1, cut: false, files: [none] } as never }))?.outputs.files).toEqual([{ rel: 'out/a.mp4', kind: 'video', size: 9, mtimeMs: 1 }])
+    // a size that is not a finite number of bytes is not a file this app draws
+    for (const size of [Number.NaN, -1, Number.POSITIVE_INFINITY])
+      expect(outputsOfRun(row({ outputs: { total: 1, cut: false, files: [{ ...good, size }] } as never }))?.outputs.files, String(size)).toEqual([])
     // a count smaller than the rows it came with is raised to them
     expect(outputsOfRun(row({ outputs: { total: 0, cut: false, files: [good] } as never }))?.outputs.total).toBe(1)
   })

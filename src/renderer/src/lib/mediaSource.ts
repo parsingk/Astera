@@ -7,7 +7,7 @@
 import { mediaUrl, remoteMediaUrl, type MediaLook, type MediaStat } from '../../../core/files/media'
 import { parentDir } from '../../../core/files/paths'
 import type { RemoteFileTarget } from '../../../core/panes/tabId'
-import type { MediaFacts } from '../../../core/remote/outputs'
+import { mediaFactsOf, type MediaFacts } from '../../../core/remote/outputs'
 import { remoteCall } from './remoteSessions'
 import { noteServerAnswer } from './serverLinks'
 
@@ -82,15 +82,5 @@ export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string,
  *  the bar writes; null when the Runtime has no ffprobe, could not read the file, or is from before the command. */
 export function probeFactsOf(r: Answer): MediaFacts | null {
   if (r.status !== 200 || typeof r.body !== 'object' || r.body === null) return null
-  const b = r.body as Record<string, unknown>
-  const facts: MediaFacts = {}
-  for (const k of ['durationMs', 'width', 'height', 'fps'] as const) {
-    const v = b[k]
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && (k === 'durationMs' || v > 0)) facts[k] = v
-  }
-  for (const k of ['videoCodec', 'audioCodec'] as const) {
-    const v = b[k]
-    if (typeof v === 'string' && v !== '') facts[k] = v
-  }
-  return facts
+  return mediaFactsOf(r.body)
 }

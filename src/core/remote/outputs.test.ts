@@ -10,6 +10,7 @@ import {
   compareOutputs,
   durationText,
   factsLine,
+  mediaFactsOf,
   sizeText
 } from './outputs'
 
@@ -65,4 +66,25 @@ describe('the wording of a media file\'s facts', () => {
 
   it('an image line has no length and no codec', () =>
     expect(factsLine({ kind: 'image', size: 284 * 1024, facts: { durationMs: 40, width: 1920, height: 1080, videoCodec: 'png' } })).toBe('1920×1080 · 284 KB'))
+})
+
+// Final review Minor 2: facts come from another computer's Astera (a run's row, a media-probe answer), and each is kept
+// only when it is of the kind the wording writes
+describe('mediaFactsOf', () => {
+  it('keeps the facts of the kinds it knows', () => {
+    const facts = { durationMs: 42_000, width: 1920, height: 1080, videoCodec: 'h264', audioCodec: 'aac', fps: 30 }
+    expect(mediaFactsOf({ ...facts, extra: 1 })).toEqual(facts)
+    expect(mediaFactsOf({ durationMs: 0 })).toEqual({ durationMs: 0 })
+  })
+  it('leaves out each fact of another kind', () => {
+    expect(mediaFactsOf({ durationMs: '42', width: -1, height: 1080, videoCodec: 7, audioCodec: '', fps: Number.NaN })).toEqual({ height: 1080 })
+    expect(mediaFactsOf({ width: 0, height: 0, fps: 0, durationMs: -1, videoCodec: null })).toEqual({})
+    expect(mediaFactsOf({ durationMs: Number.POSITIVE_INFINITY })).toEqual({})
+  })
+  it('is empty for what is not an object', () => {
+    for (const v of [null, undefined, 'x', 7, true, []]) expect(mediaFactsOf(v), JSON.stringify(v)).toEqual({})
+  })
+  it('what it keeps is safe to word', () => {
+    expect(() => factsLine({ kind: 'video', size: 9, facts: mediaFactsOf({ videoCodec: 7, durationMs: 'x', width: 'w', height: 2 }) })).not.toThrow()
+  })
 })
