@@ -74,7 +74,8 @@ describe('App: opening a remote address', () => {
 describe('App: a remote tab’s forward', () => {
   it('is given back when the tab closes', () => {
     const close = between("if (ref.kind === 'browser') {", '\n    }')
-    expect(close).toMatch(/const closing = browserTabsRef\.current\.find\(\(x\) => x\.id === tabId\)\?\.remote\s*if \(closing\?\.forwardId\) void window\.api\.remote\.preview\.release\(\{ forwardId: closing\.forwardId, tabId \}\)/)
+    // Every forward it uses: the one its page is on and the ones it came from (lib/remotePreview forwardIdsOf)
+    expect(close).toMatch(/const closing = browserTabsRef\.current\.find\(\(x\) => x\.id === tabId\)\s*if \(closing\) for \(const forwardId of forwardIdsOf\(closing\)\) void window\.api\.remote\.preview\.release\(\{ forwardId, tabId \}\)/)
     expect(close).toContain('setRemoteRefusals(')
   })
   it('a held or refused tab asks for it as itself, and loads nothing before it has one', () => {
@@ -95,6 +96,35 @@ describe('App: a remote tab’s forward', () => {
     const moved = between('// A forward that came up on another local port', '\n  }, [remotePreviews])')
     expect(moved).toContain('movedRemoteTab(b, f.local)')
     expect(moved).toContain('setBrowserNonce(')
+  })
+  it('a forward a tab came from is known by the port it has now, without loading anything again', () => {
+    const held = between('// A forward a tab came from that listens on another port now', '\n  }, [remotePreviews])')
+    expect(held).toMatch(/if \(browserTabsRef\.current\.some\(\(b\) => heldRefreshed\(b, remotePreviews\) !== b\)\) setBrowserTabs\(\(prev\) => prev\.map\(\(b\) => heldRefreshed\(b, remotePreviews\)\)\)/)
+    expect(held).not.toContain('setBrowserNonce')
+  })
+})
+
+describe('App: a remote tab whose page is on another loopback port than its forward’s (§7.5, real check scene 13)', () => {
+  const settle = (): string => between('const settleStrayTab = ', '\n  const settleStrayTabRef')
+  it('is found by the one rule, and settled once per tab and port', () => {
+    expect(app).toMatch(/const strayTabs = browserTabs\.flatMap\(\(b\) => \{\s*const port = strayOf\(b\)\s*return port === null \? \[\] : \[`\$\{b\.id\}\\n\$\{port\}`\]\s*\}\)/)
+    expect(app).toMatch(/for \(const key of strayTabsKey\.split\('\\n\\n'\)\) \{\s*const \[tabId, port\] = key\.split\('\\n'\)\s*if \(tabId\) void settleStrayTabRef\.current\(tabId, Number\(port\)\)\s*\}/)
+    expect(settle()).toMatch(/if \(!r \|\| remoteJoining\.current\.has\(key\)\) return/)
+  })
+  it('main says whether that port is one of the Runtime’s forwards: the tab joins it and never opens one', () => {
+    const s = settle()
+    expect(s).toMatch(/window\.api\.remote\.preview\s*\.join\(\{ runtimeId: r\.runtimeId, local: port, tabId \}\)\s*\.catch\(\(\) => \(\{ ok: false as const \}\)\)/)
+    expect(s).toMatch(/if \(answer\.ok\) setBrowserTabs\(\(prev\) => prev\.map\(\(b\) => \(b\.id === tabId \? joinedRemoteTab\(b, answer\) : b\)\)\)/)
+    expect(s).not.toContain('askRemoteForward')
+    expect(s).not.toContain('preview.open')
+  })
+  it('a port that is not the Runtime’s is this computer’s own, which a remote tab never shows: the tab goes back to its own address', () => {
+    expect(settle()).toMatch(/else moveBrowserTab\(tabId, ownStartOf\(tab\.remote\)\)/)
+  })
+  it('a tab that closed or moved on meanwhile gives back a use it does not keep', () => {
+    expect(settle()).toMatch(
+      /if \(!tab\?\.remote \|\| strayOf\(tab\) !== port\) \{\s*if \(answer\.ok && !\(tab && forwardIdsOf\(tab\)\.includes\(answer\.forwardId\)\)\) void window\.api\.remote\.preview\.release\(\{ forwardId: answer\.forwardId, tabId \}\)\s*return\s*\}/
+    )
   })
 })
 
@@ -217,6 +247,8 @@ describe('App: a remote tab’s own asks (§7.5)', () => {
     // The page's own port under its remote number: a move stays in the tab, a new window is another tab on the same forward
     expect(other).toMatch(/if \(step\.kind === 'own'\) \{\s*if \(how === 'window'\) void openRemoteAddress\(\{ \.\.\.ctx, url, to: \{ target: remote\.target, port: remote\.port \} \}\)\s*else moveBrowserTab\(tab\.id, step\.url\)\s*return\s*\}/)
     expect(other).toMatch(/if \(step\.kind === 'open'\) \{\s*void openRemoteAddress\(\{ \.\.\.ctx, url, to: step\.to \}\)\s*return\s*\}/)
+    // A move to a port open here on another number stays in the tab, at the number it has here
+    expect(other).toMatch(/if \(step\.kind === 'there'\) \{\s*moveBrowserTab\(tab\.id, step\.url\)\s*return\s*\}/)
     // Told, with the port's Open: pressing it is the person's own action, and closes the toast (one with an action stays)
     expect(other).toMatch(/const id = toast\.info\(t\('preview\.remote\.notOpen', \{ port: step\.port \}\), \{/)
     expect(other).toMatch(/label: t\('preview\.remote\.open'\),\s*onClick: \(\) => \{\s*dismiss\(id\)\s*void openRemoteAddressRef\.current\(\{ \.\.\.ctx, url \}\)\s*\}/)

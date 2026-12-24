@@ -7,7 +7,7 @@ import { RemoteError } from '../../core/remote/client'
 import type { SshTarget } from '../../core/remote/link'
 import { forwardKey, forwardLineKind } from '../../core/remote/previewForward'
 import type { SshPortForward } from '../../core/remote/sshTransport'
-import type { PreviewFailure, PreviewForwardMessage, PreviewForwardState, PreviewOpenAnswer } from '../../core/types'
+import type { PreviewFailure, PreviewForwardMessage, PreviewForwardState, PreviewJoinAnswer, PreviewOpenAnswer } from '../../core/types'
 import type { PortProbe } from '../net/localPort'
 
 /** Whether a Runtime may have a preview opened on it now, and how it is reached. `offline` is what this app last heard
@@ -109,6 +109,10 @@ export function createPreviewForwards(deps: {
   /** The forwards a page of this Runtime may be on now, each as its local port and the remote port it is: those that
    *  are up or being started again. */
   ports(runtimeId: string): Array<{ local: number; port: number }>
+  /** A tab's page is on another of this Runtime's forwards (§7.5): the tab is that forward's user too, so the forward
+   *  does not end under the page. Only one of `ports`: this starts nothing, and a local port that is no forward of the
+   *  Runtime is refused. */
+  join(a: { runtimeId: string; local: number; user: string }): PreviewJoinAnswer
   stopAll(): void
   size(): number
 } {
@@ -295,6 +299,9 @@ export function createPreviewForwards(deps: {
     if (e.state.kind !== 'dropped') setState(e, { kind: 'connecting' })
     void begin(e, gate.ssh, true)
   }
+  /** The forwards a page of this Runtime may be on now: up, or being started again after having been up. */
+  const pageable = (runtimeId: string): Entry[] =>
+    [...byId.values()].filter((e) => e.runtimeId === runtimeId && (e.state.kind === 'up' || (e.state.kind === 'dropped' && e.everUp)))
   /** Whether a person's act should start it: failed, blocked, or waiting for its turn to restart. */
   const wantsStart = (e: Entry): boolean =>
     e.state.kind === 'failed' || (e.state.kind === 'up' && e.state.blocked) || (e.state.kind === 'dropped' && !e.starting)
@@ -374,10 +381,13 @@ export function createPreviewForwards(deps: {
           revive(e, gate)
         })
     },
-    ports: (runtimeId) =>
-      [...byId.values()]
-        .filter((e) => e.runtimeId === runtimeId && (e.state.kind === 'up' || (e.state.kind === 'dropped' && e.everUp)))
-        .map((e) => ({ local: e.local, port: e.port })),
+    ports: (runtimeId) => pageable(runtimeId).map((e) => ({ local: e.local, port: e.port })),
+    join: (a) => {
+      const e = pageable(a.runtimeId).find((x) => x.local === a.local)
+      if (!e) return { ok: false }
+      e.users.add(a.user)
+      return { ok: true, forwardId: e.id, target: e.target, port: e.port, local: e.local, ipv6: e.ipv6, state: e.state }
+    },
     stopAll: () => {
       for (const e of byId.values()) halt(e)
       entries.clear()

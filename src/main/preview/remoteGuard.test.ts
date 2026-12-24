@@ -42,10 +42,20 @@ describe('createRemoteGuests', () => {
 })
 
 describe('the IPC of a remote preview', () => {
-  it('is three calls and nothing else', () => {
+  it('is four calls and nothing else, and only one of them opens a forward', () => {
     const names = [...ipc.matchAll(/ipcMain\.handle\('(remote\.preview\.[A-Za-z]+)'/g)].map((m) => m[1]).sort()
-    expect(names).toEqual(['remote.preview.open', 'remote.preview.release', 'remote.preview.retry'])
-    expect(preload).toMatch(/preview: \{\s*open: invoke\('remote\.preview\.open'\),\s*release: invoke\('remote\.preview\.release'\),\s*retry: invoke\('remote\.preview\.retry'\)\s*\}/)
+    expect(names).toEqual(['remote.preview.join', 'remote.preview.open', 'remote.preview.release', 'remote.preview.retry'])
+    expect(preload).toMatch(
+      /preview: \{\s*open: invoke\('remote\.preview\.open'\),\s*release: invoke\('remote\.preview\.release'\),\s*join: invoke\('remote\.preview\.join'\),\s*retry: invoke\('remote\.preview\.retry'\)\s*\}/
+    )
+    expect([...ipc.matchAll(/previewForwards!\.open\(/g)]).toHaveLength(1)
+  })
+  it('a tab whose page is on another forward joins it through the registry, which starts nothing for it (§7.5)', () => {
+    const join = ipc.slice(ipc.indexOf("ipcMain.handle('remote.preview.join'"), ipc.indexOf("ipcMain.handle('remote.preview.retry'"))
+    expect(join).toContain("typeof o.runtimeId === 'string' && typeof o.local === 'number' && typeof o.tabId === 'string' && o.tabId !== ''")
+    expect(join).toContain('previewForwards!.join({ runtimeId: o.runtimeId, local: o.local, user: o.tabId })')
+    expect(join).toContain(': { ok: false }')
+    expect(join).not.toContain('.open(')
   })
   it('opens through the registry, whose gate is the Runtime’s own two checks', () => {
     expect(ipc).toMatch(/createPreviewForwards\(\{\s*gate: \(runtimeId\) => remoteRuntimes\.previewTarget\(runtimeId\),/)

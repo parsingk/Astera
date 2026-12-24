@@ -1038,6 +1038,13 @@ export type PreviewOpenAnswer =
   | { ok: true; forwardId: string; local: number; ipv6: boolean; state: PreviewForwardState }
   | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'BAD_TARGET'; message: string }
 
+/** The answer to `remote.preview.join`: the forward a tab's page turned out to be on, which the tab now uses too, with
+ *  what it leads to on the remote. `ok: false` when that local port is no forward of the Runtime: it is this
+ *  computer's own, and nothing was started. */
+export type PreviewJoinAnswer =
+  | { ok: true; forwardId: string; target: string; port: number; local: number; ipv6: boolean; state: PreviewForwardState }
+  | { ok: false }
+
 /** What Settings › Remote's connect card asks (remote workspace screens design §1.1): a pairing string, or an SSH
  *  destination with what the card has a control for. `newHostKey` re-confirms a changed SSH host key and nothing else. */
 export interface RemoteAddRequest {
@@ -2924,6 +2931,8 @@ export interface RemoteApi {
   preview: {
     open(a: { runtimeId: string; target: string; port: number; tabId: string }): Promise<PreviewOpenAnswer>
     release(a: { forwardId: string; tabId: string }): Promise<void>
+    /** The tab's page is on local port `local`: the tab becomes a user of this Runtime's forward there. Never starts one. */
+    join(a: { runtimeId: string; local: number; tabId: string }): Promise<PreviewJoinAnswer>
     /** A person's Retry on a forward that failed, is blocked, or waits to start again: it starts at once. */
     retry(a: { forwardId: string }): Promise<void>
   }

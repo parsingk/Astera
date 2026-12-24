@@ -114,7 +114,10 @@ describe('docs/remote-runtime.md', () => {
     ['who can reach it here', /Any program on this computer can reach it/],
     ["a page's own requests to other ports", /page's own requests to another port.{0,300}this computer's port of that number/],
     ['that a page never opens a port', /A page never opens a port/],
-    ['what the tab says when it cannot show the page', /nothing is answering on the remote's port.{0,400}`AllowTcpForwarding`/]
+    ["where a page's new window or move to an open port goes", /goes there only when you already opened that port of the same Runtime.{0,200}new window shows that port in a tab.{0,200}move stays in the tab/],
+    ['that a tab keeps the ports it has been on until it closes', /tab that moved to another port.{0,200}keeps the connection of the port it came from until it closes/],
+    ["that a remote tab never shows this computer's own port", /never shows a port of this computer.{0,200}goes back to its own address/],
+    ['what the tab says when it cannot show the page', /nothing is answering on the remote's port.{0,400}`AllowTcpForwarding` or `PermitOpen`/]
   ]
   for (const [what, re] of previewSays) it(`says ${what}, under ${preview.slice(3)}`, () => expect(flat(section(doc, preview))).toMatch(re))
   it("scopes the ssh options to the Runtime's own connection, and points at the preview's", () =>

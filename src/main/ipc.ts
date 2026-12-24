@@ -237,7 +237,7 @@ import { createOrchPush } from './orchPush'
 import { ensureProject } from '../core/orchestration/projects'
 import { resolveRunId } from '../core/orchestration/state'
 import { runRecordInputOf } from '../core/orchestration/runRecord'
-import type { CliInstallStatus, WorktreeInfo } from '../core/types'
+import type { CliInstallStatus, PreviewJoinAnswer, WorktreeInfo } from '../core/types'
 
 /** 이 프로젝트의 것인 id 전부 — Job 과 그 회차. **한 집합으로 묻는 이유**는 명령이 둘 중 무엇이든
  *  지목할 수 있기 때문이다: 사이드바의 Job 줄은 Job 의 id 를, 펼친 회차 줄은 회차의 id 를 보낸다. */
@@ -5477,8 +5477,8 @@ export function registerIpc(
     remoteRuntimes.close()
   })
   // **Remote preview** (remote preview design §7.3, §7.4): a web address on a Runtime's own loopback, shown in a preview
-  // tab over one `ssh -N -L` per port. These three calls from the app's own window are the only way a forward is
-  // opened: no CLI verb, MCP tool, Host command, plugin API or agent browser helper reaches the registry (A1), and the
+  // tab over one `ssh -N -L` per port. The first of these calls from the app's own window is the only way a forward is
+  // opened (the others let one go, put a tab on one that is up, and start one again): no CLI verb, MCP tool, Host command, plugin API or agent browser helper reaches the registry (A1), and the
   // registry asks the Runtime's gate (full control, reached over SSH) on every open and before every restart.
   const remoteGuests = remoteGuestsIn ?? createRemoteGuests()
   previewForwards = createPreviewForwards({
@@ -5528,6 +5528,14 @@ export function registerIpc(
   ipcMain.handle('remote.preview.release', (_e, a: unknown) => {
     const o = (a ?? {}) as { forwardId?: unknown; tabId?: unknown }
     if (typeof o.forwardId === 'string' && typeof o.tabId === 'string') previewForwards!.release(o.forwardId, o.tabId)
+  })
+  // A tab's page turned out to be on another of the Runtime's forwards (§7.5: a page's own move, or the person's way
+  // back to one): the tab is that forward's user too. The registry starts nothing for it
+  ipcMain.handle('remote.preview.join', (_e, a: unknown): PreviewJoinAnswer => {
+    const o = (a ?? {}) as { runtimeId?: unknown; local?: unknown; tabId?: unknown }
+    return typeof o.runtimeId === 'string' && typeof o.local === 'number' && typeof o.tabId === 'string' && o.tabId !== ''
+      ? previewForwards!.join({ runtimeId: o.runtimeId, local: o.local, user: o.tabId })
+      : { ok: false }
   })
   ipcMain.handle('remote.preview.retry', (_e, a: unknown) => {
     const o = (a ?? {}) as { forwardId?: unknown }

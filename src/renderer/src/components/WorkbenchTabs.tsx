@@ -39,6 +39,15 @@ export interface RecordTab {
   projectRoot: string
 }
 
+/** A forward a remote tab uses: what it leads to on the remote, and the port on this computer it listens on. */
+export interface TabForward {
+  forwardId: string
+  target: string
+  port: number
+  local: number
+  ipv6: boolean
+}
+
 /** What makes a preview tab a remote one (remote preview design §7.5): the Runtime whose loopback address it shows, and
  *  the ssh forward it shows it through. */
 export interface RemoteTabPart {
@@ -55,6 +64,10 @@ export interface RemoteTabPart {
   local: number | null
   /** Whether the forward listens on `[::1]` here too. */
   ipv6: boolean
+  /** The forwards its page was on before this one (a page's move to another open port stays in the tab): the tab uses
+   *  them until it closes, so the way back in its history leads to a forward and never to this computer's port. Never
+   *  saved. */
+  held?: TabForward[]
 }
 
 /** Preview tab. Renderer-only, like FileTab; `id` is `browser:<uuid>` (core/panes/tabId's browserTab). */

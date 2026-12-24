@@ -5,11 +5,15 @@ import type { PreviewForwardState } from '../../../core/types'
 import {
   connectedRemoteTab,
   failureTitleKey,
+  forwardIdsOf,
   gateNotice,
+  heldRefreshed,
   isOwnOrigin,
+  joinedRemoteTab,
   movedRemoteTab,
   newlyDropped,
   otherPortStep,
+  ownStartOf,
   refusalKey,
   refusedAs,
   remoteCtxOfRoot,
@@ -21,7 +25,8 @@ import {
   restoredBrowserTab,
   runsToPreview,
   sameRemoteTab,
-  savedBrowserOf
+  savedBrowserOf,
+  strayOf
 } from './remotePreview'
 
 const part = (o: Partial<RemoteTabPart> = {}): RemoteTabPart => ({
@@ -349,6 +354,66 @@ describe('remoteCtxOfRoot / remoteCtxOfTab (§7.2: the Runtime is the surface’
   })
 })
 
+describe('a tab whose page is on another forward (§7.5: a move stays in the tab)', () => {
+  const own = tab({ id: 'browser:1', url: 'http://localhost:40001/', remote: part({ port: 5173, local: 40001 }) })
+  const joined = { forwardId: 'f2', target: 'localhost', port: 8080, local: 8080, ipv6: false }
+
+  it('strayOf: the loopback port its page is on when that is not its forward’s, else null', () => {
+    expect(strayOf(own)).toBeNull()
+    expect(strayOf({ ...own, url: 'http://127.0.0.1:40001/a' })).toBeNull()
+    expect(strayOf({ ...own, url: 'http://localhost:8080/docs' })).toBe(8080)
+    expect(strayOf({ ...own, url: 'http://[::1]:8080/' })).toBe(8080)
+    expect(strayOf({ ...own, url: 'http://localhost/' })).toBe(80)
+    // A page elsewhere is where the tab went, a held tab has no forward to be off, and a local tab is no remote tab
+    expect(strayOf({ ...own, url: 'https://example.com/' })).toBeNull()
+    expect(strayOf(tab({ url: 'http://localhost:8080/', remote: part({ forwardId: null, local: null }) }))).toBeNull()
+    expect(strayOf(tab({ url: 'http://localhost:8080/', remote: undefined }))).toBeNull()
+  })
+  it('joinedRemoteTab: the tab is on that forward now, and keeps the one it came from', () => {
+    const at = { ...own, url: 'http://localhost:8080/docs' }
+    const t = joinedRemoteTab(at, joined)
+    expect(t.url).toBe('http://localhost:8080/docs')
+    expect(t.remote).toEqual({ ...part({ port: 8080, local: 8080, forwardId: 'f2', ipv6: false }), held: [{ forwardId: 'f1', target: 'localhost', port: 5173, local: 40001, ipv6: true }] })
+    // The chip and the saved form follow the page
+    expect(remoteChip(t.remote!).label).toBe('build-box')
+    expect(savedBrowserOf(t)).toEqual({ url: 'http://localhost:8080/docs', title: '', projectRoot: '', remote: { runtimeId: 'rt_1', runtimeName: 'build-box', target: 'localhost', port: 8080, projectId: 'p1', projectName: 'shop', path: '/srv/shop' } })
+  })
+  it('joinedRemoteTab: back on the forward it came from, the two change places and none is kept twice', () => {
+    const there = joinedRemoteTab({ ...own, url: 'http://localhost:8080/' }, joined)
+    const back = joinedRemoteTab({ ...there, url: 'http://localhost:40001/' }, { forwardId: 'f1', target: 'localhost', port: 5173, local: 40001, ipv6: true })
+    expect(back.remote).toEqual({ ...part({ port: 5173, local: 40001 }), held: [{ forwardId: 'f2', target: 'localhost', port: 8080, local: 8080, ipv6: false }] })
+    // The forward it is on already: the same tab
+    expect(joinedRemoteTab(back, { forwardId: 'f1', target: 'localhost', port: 5173, local: 40001, ipv6: true })).toBe(back)
+    expect(joinedRemoteTab(tab({ remote: undefined }), joined).remote).toBeUndefined()
+    const held = tab({ remote: part({ forwardId: null, local: null }) })
+    expect(joinedRemoteTab(held, joined)).toBe(held)
+  })
+  it('forwardIdsOf: every forward the tab uses, which it gives back when it closes', () => {
+    expect(forwardIdsOf(own)).toEqual(['f1'])
+    expect(forwardIdsOf(joinedRemoteTab({ ...own, url: 'http://localhost:8080/' }, joined))).toEqual(['f2', 'f1'])
+    expect(forwardIdsOf(tab({ remote: part({ forwardId: null, local: null }) }))).toEqual([])
+    expect(forwardIdsOf(tab({ remote: undefined }))).toEqual([])
+  })
+  it('heldRefreshed: a forward it came from that listens on another port now is known by the new one', () => {
+    const t = joinedRemoteTab({ ...own, url: 'http://localhost:8080/' }, joined)
+    expect(heldRefreshed(t, { f1: { local: 40001 }, f2: { local: 8080 } })).toBe(t)
+    expect(heldRefreshed(t, {})).toBe(t)
+    const moved = heldRefreshed(t, { f1: { local: 40009 } })
+    expect(moved.remote?.held).toEqual([{ forwardId: 'f1', target: 'localhost', port: 5173, local: 40009, ipv6: true }])
+    expect(moved.url).toBe(t.url)
+    expect(moved.remote?.local).toBe(8080)
+    expect(heldRefreshed(own, { f1: { local: 40009 } })).toBe(own)
+  })
+  it('ownStartOf: the start of the tab’s own forward as this computer shows it, where a tab found on a port that is not the Runtime’s goes back', () => {
+    expect(ownStartOf(own.remote!)).toBe('http://localhost:40001/')
+    expect(ownStartOf(part({ local: null, forwardId: null }))).toBe('http://localhost:5173/')
+  })
+  it('a restored tab keeps no forward it came from', () => {
+    const t = joinedRemoteTab({ ...own, url: 'http://localhost:8080/' }, joined)
+    expect(restoredBrowserTab('browser:9', savedBrowserOf(t)).remote).toEqual({ ...part({ port: 8080, local: null, forwardId: null, ipv6: false }) })
+  })
+})
+
 describe('otherPortStep (§7.5: another loopback port, asked for by the page)', () => {
   const moved = tab({ id: 'browser:1', url: 'http://localhost:5174/', remote: part({ port: 5173, local: 5174 }) })
   const same = tab({ id: 'browser:2', url: 'http://localhost:8080/', remote: part({ port: 8080, local: 8080, forwardId: 'f2' }) })
@@ -366,16 +431,30 @@ describe('otherPortStep (§7.5: another loopback port, asked for by the page)', 
   it('another loopback address of the remote on that number is not the page itself', () => {
     expect(otherPortStep(tabs, moved, 'http://127.0.0.2:5173/', 'move')).toEqual({ kind: 'offer', port: 5173 })
   })
-  it('a new window goes to a port this Runtime has open on the same number', () => {
+  it('a new window goes to a port this Runtime has open, on the same number or another', () => {
     expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 8080 } })
+    // The remote's 5173 is here on 5174: the page named the remote's number, and the port is open (real check, scene 13)
+    expect(otherPortStep(tabs, same, 'http://localhost:5173/docs', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 5173 } })
   })
-  it('a move main refused is never that case: it is offered', () => {
+  it('a move main refused goes on in the tab when the port is open here on another number: the address in its local form', () => {
+    expect(otherPortStep(tabs, same, 'http://localhost:5173/docs?x=1', 'move')).toEqual({ kind: 'there', url: 'http://localhost:5174/docs?x=1' })
+    expect(otherPortStep(tabs, same, 'http://[::1]:5173/', 'move')).toEqual({ kind: 'there', url: 'http://[::1]:5174/' })
+  })
+  it('a move main refused to a port open on its own number is offered: main lets a forward that is up through itself', () => {
     expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'move')).toEqual({ kind: 'offer', port: 8080 })
   })
-  it('a port open only on another number, in another Runtime, or by a tab with no forward is offered', () => {
+  it('a port a tab still uses from an earlier page counts as open', () => {
+    // browser:5 is on 8080 now and came from the remote's 3000, here on 40001
+    const came = tab({ id: 'browser:5', url: 'http://localhost:8080/', remote: part({ port: 8080, local: 8080, forwardId: 'f2', held: [{ forwardId: 'f5', target: 'localhost', port: 3000, local: 40001, ipv6: true }] }) })
+    expect(otherPortStep([came], came, 'http://localhost:3000/a', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 3000 } })
+    expect(otherPortStep([came], came, 'http://localhost:3000/a', 'move')).toEqual({ kind: 'there', url: 'http://localhost:40001/a' })
+  })
+  it('a number that is only this computer’s, another Runtime’s port, another target, or a tab with no forward is offered', () => {
     // The moved tab's local number means the remote's 5174 to a page, which nobody opened
     expect(otherPortStep(tabs, same, 'http://localhost:5174/', 'window')).toEqual({ kind: 'offer', port: 5174 })
+    expect(otherPortStep(tabs, same, 'http://localhost:5174/', 'move')).toEqual({ kind: 'offer', port: 5174 })
     expect(otherPortStep(tabs, moved, 'http://localhost:9000/', 'window')).toEqual({ kind: 'offer', port: 9000 })
+    expect(otherPortStep(tabs, same, 'http://127.0.0.2:5173/', 'window')).toEqual({ kind: 'offer', port: 5173 })
     const held = tab({ id: 'browser:4', remote: part({ port: 7000, local: null, forwardId: null }) })
     expect(otherPortStep([...tabs, held], moved, 'http://localhost:7000/', 'window')).toEqual({ kind: 'offer', port: 7000 })
   })

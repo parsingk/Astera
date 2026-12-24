@@ -717,6 +717,7 @@ const api = {
     preview: {
       open: invoke('remote.preview.open'),
       release: invoke('remote.preview.release'),
+      join: invoke('remote.preview.join'),
       retry: invoke('remote.preview.retry')
     },
     projects: invoke('remote.projects'),

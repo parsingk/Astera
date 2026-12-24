@@ -419,8 +419,8 @@ preview tab by forwarding the port over SSH.
   by itself once a run you started from this window is running. Ctrl or Cmd makes no difference for such an address;
   any other address opens as it does from this computer. The tab carries the Runtime's name beside its address field.
 - **One connection per port.** Each remote port is a separate ssh connection with one forward added, apart from the
-  Runtime's own connection, and it lasts as long as its tab: closing the last tab on that port ends it, and so does
-  quitting the app. There is no list of forwarded ports to manage.
+  Runtime's own connection, and it lasts as long as its tab: closing the last tab that uses that port ends it, and so
+  does quitting the app. There is no list of forwarded ports to manage.
 - **Your config's forwards.** That connection cannot clear forwards as the Runtime's own connection does: the option
   that clears them would clear its own. So the forwards your `~/.ssh/config` has for that host open with it
   (`LocalForward`, `RemoteForward`, `DynamicForward`), as they do when you run `ssh` there yourself. One of yours that
@@ -432,16 +432,20 @@ preview tab by forwarding the port over SSH.
   Any program on this computer can reach it while the tab is open, your own browser included (**Open in browser**).
   Another computer on your network cannot.
 - **Other ports.** A page never opens a port. When a page asks for a new window, or moves the whole tab, to another
-  port of `localhost`, it goes there only when you already opened that port of the same Runtime and it has the same
-  number here. Otherwise the app says the remote's port is not open here yet, and offers to open it. A page's own
-  requests to another port (a script, an API call, a socket) are not intercepted: they go to this computer's port of
-  that number, which is the remote's only while that port's own tab is open on the same number. When a page needs an
-  API on another port, open that port in its own tab first.
+  port of `localhost`, it goes there only when you already opened that port of the same Runtime, whatever number it
+  has here: a new window shows that port in a tab, and a move stays in the tab. Otherwise the app says the remote's
+  port is not open here yet, and offers to open it. A tab that moved to another port is a tab on that port from then
+  on, and it keeps the connection of the port it came from until it closes, so going back in it works. A remote tab
+  never shows a port of this computer under the Runtime's name: one that lands on such a port, by going back to an
+  address whose connection is gone, goes back to its own address. A page's own requests to another port (a script,
+  an API call, a socket) are not intercepted: they go to this computer's port of that number, which is the remote's
+  only while that port's own tab is open on the same number. When a page needs an API on another port, open that port
+  in its own tab first.
 - **When it cannot show the page.** The tab says which: connecting; waiting for the port while the run it belongs to
   starts; nothing is answering on the remote's port, with Retry; the connection dropped, said over the page it was
-  showing, and it comes back by itself; or the server blocks SSH tunnels (`AllowTcpForwarding` in its sshd settings),
-  with Retry once that is changed. Any other ssh failure is named as it is when pairing
-  ([When it fails](#when-it-fails)).
+  showing, and it comes back by itself; or the server blocks the tunnel to that port (`AllowTcpForwarding` or
+  `PermitOpen` in its sshd settings, or a `permitopen` on the key), with Retry once that is changed. Any other ssh
+  failure is named as it is when pairing ([When it fails](#when-it-fails)).
 - **What it keeps.** A page's cookies and storage are kept per Runtime, apart from this computer's previews and from
   other Runtimes, and are cleared when the Runtime is removed. A preview tab comes back with the window and connects
   again when you select it.

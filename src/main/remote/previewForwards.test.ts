@@ -640,6 +640,62 @@ describe('the ports a remote page may move to (§7.5)', () => {
   })
 })
 
+describe('a tab whose page moved to another of the Runtime’s forwards (§7.5)', () => {
+  it('becomes a user of the forward on that local port, so the forward outlives the tab it was opened for', async () => {
+    const h = harness()
+    h.busy.add(8080)
+    const a = await up(h, 'tab-1', 5173)
+    const b = await up(h, 'tab-2', 8080)
+    const j = h.reg.join({ runtimeId: 'rt_1', local: b.local, user: 'tab-1' })
+    expect(j).toEqual({ ok: true, forwardId: b.forwardId, target: 'localhost', port: 8080, local: 40001, ipv6: true, state: { kind: 'up', blocked: false } })
+    // The tab it was opened for closes: the tab that moved onto it still uses it
+    h.reg.release(b.forwardId, 'tab-2')
+    expect(h.starts[1].fwd.closed).toBe(false)
+    h.reg.release(b.forwardId, 'tab-1')
+    expect(h.starts[1].fwd.closed).toBe(true)
+    // Its own forward was never touched
+    expect(h.starts[0].fwd.closed).toBe(false)
+    h.reg.release(a.forwardId, 'tab-1')
+    expect(h.reg.size()).toBe(0)
+  })
+  it('never starts a forward, asks no gate, and says nothing: a port that is no forward of this Runtime is refused', async () => {
+    const h = harness()
+    await up(h, 'tab-1', 5173)
+    await up(h, 'tab-3', 9000, 'rt_2')
+    const asks = h.gateAsks.length
+    const said = h.emitted.length
+    // Nobody's forward, another Runtime's forward, and this Runtime's remote port under a number it is not on here
+    expect(h.reg.join({ runtimeId: 'rt_1', local: 7000, user: 'tab-1' })).toEqual({ ok: false })
+    expect(h.reg.join({ runtimeId: 'rt_1', local: 9000, user: 'tab-1' })).toEqual({ ok: false })
+    expect(h.reg.join({ runtimeId: 'rt_9', local: 5173, user: 'tab-1' })).toEqual({ ok: false })
+    await advance(60_000)
+    expect(h.starts).toHaveLength(2)
+    expect(h.gateAsks).toHaveLength(asks)
+    expect(h.emitted).toHaveLength(said)
+    // The refused tab is no user of the other Runtime's forward
+    const other = await h.open('tab-3', 9000, 'rt_2')
+    if (!other.ok) throw new Error('refused')
+    h.reg.release(other.forwardId, 'tab-3')
+    expect(h.starts[1].fwd.closed).toBe(true)
+  })
+  it('is one of the forwards a page may be on: reconnecting counts, one that was never up or has failed does not', async () => {
+    const h = harness()
+    const a = await up(h, 'tab-1', 5173)
+    h.starts[0].fwd.end(sshErr('ssh-network'))
+    await advance(10)
+    expect(h.reg.join({ runtimeId: 'rt_1', local: a.local, user: 'tab-2' })).toMatchObject({ ok: true, state: { kind: 'dropped' } })
+    h.setReady(false)
+    const c = await h.open('tab-3', 3000)
+    await advance(50)
+    if (!c.ok) throw new Error('refused')
+    expect(h.reg.join({ runtimeId: 'rt_1', local: c.local, user: 'tab-2' })).toEqual({ ok: false })
+    const d = await up(h, 'tab-4', 9000, 'rt_2')
+    h.starts[h.starts.length - 1].fwd.end(sshErr('ssh-auth'))
+    await advance(10)
+    expect(h.reg.join({ runtimeId: 'rt_2', local: d.local, user: 'tab-2' })).toEqual({ ok: false })
+  })
+})
+
 describe('stopAll', () => {
   it('ends every ssh, forgets every forward, cancels every restart, and says nothing', async () => {
     const h = harness()

@@ -8,7 +8,7 @@ import { remotePreviewPartition } from '../../../core/preview/guards'
 import { localUrlOf, remoteAddressOf, remoteUrlOf, type RemoteAddress } from '../../../core/remote/previewForward'
 import type { RemoteRoot } from './workspaceRoot'
 import type { SavedTabs } from '../../../core/panes/savedLayout'
-import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
+import type { BrowserTab, RemoteTabPart, TabForward } from '../components/WorkbenchTabs'
 
 /** §7.5 reuse: a remote tab of this Runtime and project (or both without one) on this address. The local rule
  *  (openBrowserTab) held to the remote, so a local tab and a remote tab on the character for character same address
@@ -135,6 +135,10 @@ export type SavedBrowser = SavedTabs['browsers'][string]
 /** The start of a remote tab's own port, as the remote has it. */
 const ownStart = (port: number): string => `http://localhost:${port}/`
 
+/** The start of a remote tab's own forward as this computer shows it: where a tab found on a loopback port that is
+ *  no forward of its Runtime goes back to (§7.5). */
+export const ownStartOf = (r: { port: number; local: number | null }): string => ownStart(r.local ?? r.port)
+
 /** A remote tab's address as the remote has it (§7.8): a page on the tab's own port with the remote port back in it, a
  *  page it left for as it is. A loopback address on any other port is another forward's page, or nothing of this
  *  tab's at all: the tab's own port stands in for it, so no record ever leads a remote tab to another port. */
@@ -194,6 +198,46 @@ export function movedRemoteTab(tab: BrowserTab, local: number): BrowserTab {
   return { ...tab, url: isOwnOrigin(tab, tab.url) ? localUrlOf(tab.url, local, { ipv6: r.ipv6 }) : tab.url, remote: { ...r, local } }
 }
 
+/** Every forward a tab uses: the one its page is on first, then the ones it came from. None before it has one. */
+function forwardsOf(tab: BrowserTab): TabForward[] {
+  const r = tab.remote
+  if (!r || r.forwardId === null || r.local === null) return []
+  return [{ forwardId: r.forwardId, target: r.target, port: r.port, local: r.local, ipv6: r.ipv6 }, ...(r.held ?? [])]
+}
+
+/** The forwards a tab gives back when it closes (§7.4): each ends with the last tab that uses it. */
+export const forwardIdsOf = (tab: BrowserTab): string[] => forwardsOf(tab).map((f) => f.forwardId)
+
+/** The loopback port a remote tab's page is on when that is not its forward's (§7.5), else null. The page moved to
+ *  another port this Runtime has open, or the person went back in the tab to an address of a forward that is gone; a
+ *  page elsewhere is simply where the tab went. Main says which it is (`remote.preview.join`). */
+export function strayOf(tab: BrowserTab): number | null {
+  const r = tab.remote
+  if (!r || r.forwardId === null || r.local === null || !isLoopbackUrl(tab.url)) return null
+  const port = portOf(new URL(tab.url))
+  return port === r.local ? null : port
+}
+
+/** A tab whose page is on another of its Runtime's forwards (§7.5: a move stays in the tab): the tab is on that
+ *  forward now, so its chip, its notices and what layout memory keeps all say the port the page is on. The forward it
+ *  came from is kept until the tab closes. The same tab back when it is on that forward already. */
+export function joinedRemoteTab(tab: BrowserTab, f: TabForward): BrowserTab {
+  const r = tab.remote
+  if (!r || r.forwardId === null || r.local === null || r.forwardId === f.forwardId) return tab
+  const was: TabForward = { forwardId: r.forwardId, target: r.target, port: r.port, local: r.local, ipv6: r.ipv6 }
+  const held = [...(r.held ?? []).filter((h) => h.forwardId !== f.forwardId), was]
+  return { ...tab, remote: { ...r, target: f.target, port: f.port, local: f.local, ipv6: f.ipv6, forwardId: f.forwardId, held } }
+}
+
+/** A tab whose earlier forwards listen where main last said (§7.4: one that restarted may have another port): a link
+ *  back to such a port is then turned into the number it has now. The same tab back when nothing moved. */
+export function heldRefreshed(tab: BrowserTab, forwards: Readonly<Record<string, { local: number }>>): BrowserTab {
+  const r = tab.remote
+  const now = (h: TabForward): number => forwards[h.forwardId]?.local ?? h.local
+  if (!r || !r.held || r.held.every((h) => now(h) === h.local)) return tab
+  return { ...tab, remote: { ...r, held: r.held.map((h) => (now(h) === h.local ? h : { ...h, local: now(h) })) } }
+}
+
 /** Whose link to ask about now: the Runtime of each open tab whose forward just dropped, once per drop. Main's
  *  restarts wait while the Runtime's link is down, and what the app knows of a link moves only when something asks
  *  (main/remote/previewForwards.ts), so a drop is the moment to ask. `seen` is the forwards already known dropped;
@@ -233,24 +277,29 @@ export function remoteCtxOfTab(r: RemoteTabPart): RemoteCtx {
 }
 
 /** What becomes of a loopback address on another port that a remote tab's page asked for (§7.5): a new window, or a
- *  move of the whole tab that main refused. A page never opens a forward, so there are three ends:
+ *  move of the whole tab that main refused. A page never opens a forward, so there are four ends:
  *  - `own`: the page named its own remote port while this computer shows it on another number. It means itself, so
  *    the address goes on in its local form, on the forward the tab already has;
- *  - `open`: a new window to a port this Runtime has open here on the same number (main lets such a move through
- *    itself, so a move never arrives here with one);
- *  - `offer`: nobody opened that port. The person is told, and may open it. */
-export type OtherPortStep = { kind: 'own'; url: string } | { kind: 'open'; to: RemoteAddress } | { kind: 'offer'; port: number }
+ *  - `open`: a new window to a port this Runtime has open here, whatever number this computer gave it: it opens by
+ *    the reuse rule, on that forward;
+ *  - `there`: a move to a port this Runtime has open here on another number than the remote's. Main refused it,
+ *    because that number is this computer's; the move goes on in the tab at the number the forward has here. (A move
+ *    to a forward on its own number main lets through itself; one that arrives here anyway is of a forward that is not
+ *    up, and is offered.)
+ *  - `offer`: nobody opened that port. The person is told, and may open it.
+ *  A port is open when a tab of the Runtime uses its forward: the one its page is on, or one it came from. */
+export type OtherPortStep = { kind: 'own'; url: string } | { kind: 'open'; to: RemoteAddress } | { kind: 'there'; url: string } | { kind: 'offer'; port: number }
 
 export function otherPortStep(tabs: readonly BrowserTab[], tab: BrowserTab, url: string, how: 'window' | 'move'): OtherPortStep | null {
   const r = tab.remote
   const to = remoteAddressOf(url)
   if (!r || !to) return null
   if (r.local !== null && to.target === r.target && to.port === r.port) return { kind: 'own', url: localUrlOf(url, r.local, { ipv6: r.ipv6 }) }
-  if (how === 'window') {
-    const open = tabs.find(
-      (b) => b.remote?.runtimeId === r.runtimeId && b.remote.forwardId !== null && b.remote.target === to.target && b.remote.port === to.port && b.remote.local === to.port
-    )?.remote
-    if (open) return { kind: 'open', to: { target: open.target, port: open.port } }
-  }
+  const open = tabs
+    .filter((b) => b.remote?.runtimeId === r.runtimeId)
+    .flatMap(forwardsOf)
+    .find((f) => f.target === to.target && f.port === to.port)
+  if (open && how === 'window') return { kind: 'open', to: { target: open.target, port: open.port } }
+  if (open && open.local !== to.port) return { kind: 'there', url: localUrlOf(url, open.local, { ipv6: open.ipv6 }) }
   return { kind: 'offer', port: to.port }
 }
