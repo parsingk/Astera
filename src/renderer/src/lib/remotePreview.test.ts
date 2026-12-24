@@ -1,0 +1,259 @@
+// The renderer's rules for a remote preview tab (remote preview design §7.3, §7.5, §7.6, §7.7).
+import { describe, expect, it } from 'vitest'
+import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
+import type { PreviewForwardState } from '../../../core/types'
+import {
+  failureTitleKey,
+  gateNotice,
+  isOwnOrigin,
+  refusalKey,
+  remoteChip,
+  remoteHrefOf,
+  remoteViewOf,
+  restoredBrowserTab,
+  runsToPreview,
+  sameRemoteTab,
+  savedBrowserOf
+} from './remotePreview'
+
+const part = (o: Partial<RemoteTabPart> = {}): RemoteTabPart => ({
+  runtimeId: 'rt_1',
+  runtimeName: 'build-box',
+  root: { projectId: 'p1', projectName: 'shop', path: '/srv/shop' },
+  target: 'localhost',
+  port: 5173,
+  forwardId: 'f1',
+  local: 5173,
+  ipv6: true,
+  ...o
+})
+const tab = (o: Partial<BrowserTab> = {}): BrowserTab => ({ id: 'browser:1', url: 'http://localhost:5173/', title: '', projectRoot: '', remote: part(), ...o })
+
+describe('sameRemoteTab (§7.5: the local rule, held to the remote)', () => {
+  const asked = { runtimeId: 'rt_1', projectId: 'p1', localUrl: 'http://localhost:5173' }
+  it('is a remote tab of the same Runtime and project on the same address, compared as addresses', () => {
+    expect(sameRemoteTab(tab(), asked)).toBe(true)
+    expect(sameRemoteTab(tab({ url: 'http://LOCALHOST:5173/' }), asked)).toBe(true)
+    expect(sameRemoteTab(tab({ url: 'http://localhost:5173/admin' }), asked)).toBe(false)
+  })
+  it('is not another Runtime’s tab, nor another project’s', () => {
+    expect(sameRemoteTab(tab({ remote: part({ runtimeId: 'rt_2' }) }), asked)).toBe(false)
+    expect(sameRemoteTab(tab({ remote: part({ root: { projectId: 'p2', projectName: 'api', path: '/srv/api' } }) }), asked)).toBe(false)
+    expect(sameRemoteTab(tab({ remote: part({ root: undefined }) }), asked)).toBe(false)
+  })
+  it('two without a project are the same, one with and one without are not', () => {
+    expect(sameRemoteTab(tab({ remote: part({ root: undefined }) }), { ...asked, projectId: null })).toBe(true)
+    expect(sameRemoteTab(tab(), { ...asked, projectId: null })).toBe(false)
+  })
+  it('is never a local tab or an agent’s, even on the character for character same address', () => {
+    expect(sameRemoteTab(tab({ remote: undefined, projectRoot: 'C:/w/shop' }), asked)).toBe(false)
+    expect(sameRemoteTab(tab({ agentSessionId: 's1' }), asked)).toBe(false)
+  })
+})
+
+describe('isOwnOrigin', () => {
+  it('is a loopback address on the tab’s own local port, whichever loopback name it uses', () => {
+    const t = tab({ remote: part({ port: 5173, local: 5174 }) })
+    expect(isOwnOrigin(t, 'http://localhost:5174/x')).toBe(true)
+    expect(isOwnOrigin(t, 'http://127.0.0.1:5174/')).toBe(true)
+    expect(isOwnOrigin(t, 'http://localhost:5173/')).toBe(false)
+    expect(isOwnOrigin(t, 'https://example.com:5174/')).toBe(false)
+    expect(isOwnOrigin(t, 'not a url')).toBe(false)
+  })
+  it('is nothing for a tab that has no forward yet, or is not remote', () => {
+    expect(isOwnOrigin(tab({ remote: part({ local: null, forwardId: null }) }), 'http://localhost:5173/')).toBe(false)
+    expect(isOwnOrigin(tab({ remote: undefined }), 'http://localhost:5173/')).toBe(false)
+  })
+  it('reads the scheme’s own port', () => {
+    expect(isOwnOrigin(tab({ remote: part({ port: 80, local: 80 }) }), 'http://localhost/')).toBe(true)
+  })
+})
+
+describe('remoteChip (§7.5)', () => {
+  it('is the Runtime’s name, with the remote port when the local one differs', () => {
+    expect(remoteChip(part())).toEqual({ label: 'build-box', moved: false })
+    expect(remoteChip(part({ local: 5174 }))).toEqual({ label: 'build-box :5173', moved: true })
+  })
+  it('a tab held without a forward has not moved', () => {
+    expect(remoteChip(part({ local: null, forwardId: null }))).toEqual({ label: 'build-box', moved: false })
+  })
+})
+
+describe('the gate, said at once (§7.3)', () => {
+  it('names what a paired Runtime is missing', () => {
+    expect(gateNotice({ permission: 'full-control', ssh: { destination: 'build-box' } })).toBeNull()
+    expect(gateNotice({ permission: 'read-only', ssh: { destination: 'build-box' } })).toBe('preview.remote.readOnly')
+    expect(gateNotice({ permission: 'full-control' })).toBe('preview.remote.sshOnly')
+    expect(gateNotice({ permission: 'full-control', ssh: null })).toBe('preview.remote.sshOnly')
+    // As main says it: the route first
+    expect(gateNotice({ permission: 'read-only' })).toBe('preview.remote.sshOnly')
+  })
+  // Review Focus 4: the list of Runtimes has not arrived yet
+  it('says nothing about a Runtime it does not know: main is asked', () => {
+    expect(gateNotice(undefined)).toBeNull()
+  })
+  it('words main’s refusal', () => {
+    expect(refusalKey('RUNTIME_READ_ONLY')).toBe('preview.remote.readOnly')
+    expect(refusalKey('RUNTIME_SSH_ONLY')).toBe('preview.remote.sshOnly')
+    expect(refusalKey('RUNTIME_NOT_FOUND')).toBe('preview.remote.gone')
+    expect(refusalKey('BAD_TARGET')).toBe('preview.remote.gone')
+  })
+})
+
+describe('failureTitleKey (§7.6)', () => {
+  it('is each reason’s existing title', () => {
+    expect(failureTitleKey('read-only')).toBe('preview.remote.readOnly')
+    expect(failureTitleKey('ssh-only')).toBe('preview.remote.sshOnly')
+    expect(failureTitleKey('gone')).toBe('preview.remote.gone')
+    expect(failureTitleKey('ssh-auth')).toBe('settings.remote.connect.fail.ssh-auth.title')
+    expect(failureTitleKey('ssh-missing')).toBe('settings.remote.connect.fail.ssh-missing.title')
+    expect(failureTitleKey('ssh-network')).toBe('settings.remote.connect.fail.ssh-network.title')
+    expect(failureTitleKey('ssh-host-key-unknown')).toBe('settings.remote.connect.hostKey.unknownTitle')
+    expect(failureTitleKey('ssh-host-key-changed')).toBe('settings.remote.connect.hostKey.changedTitle')
+  })
+})
+
+describe('remoteViewOf (§7.6)', () => {
+  const view = (state: PreviewForwardState | undefined, o: Partial<{ loadFailed: boolean; pageShown: boolean; pending: boolean; gaveUp: boolean }> = {}) =>
+    remoteViewOf({ state, loadFailed: false, pageShown: false, pending: false, gaveUp: false, ...o })
+  it('is connecting until the forward is up for the first time', () => {
+    expect(view(undefined)).toEqual({ kind: 'connecting' })
+    expect(view({ kind: 'connecting' })).toEqual({ kind: 'connecting' })
+  })
+  it('is nothing over a page that loaded', () => {
+    expect(view({ kind: 'up', blocked: false }, { pageShown: true })).toBeNull()
+    expect(view({ kind: 'up', blocked: false })).toBeNull()
+  })
+  it('waits for the port while the awaited run is alive, and says the port is empty otherwise', () => {
+    expect(view({ kind: 'up', blocked: false }, { loadFailed: true, pending: true })).toEqual({ kind: 'waiting' })
+    expect(view({ kind: 'up', blocked: false }, { loadFailed: true, pending: true, gaveUp: true })).toEqual({ kind: 'empty' })
+    expect(view({ kind: 'up', blocked: false }, { loadFailed: true })).toEqual({ kind: 'empty' })
+  })
+  it('says blocked whatever the page did', () => {
+    expect(view({ kind: 'up', blocked: true }, { loadFailed: true })).toEqual({ kind: 'blocked' })
+    expect(view({ kind: 'up', blocked: true }, { loadFailed: true, pending: true })).toEqual({ kind: 'blocked' })
+    expect(view({ kind: 'up', blocked: true })).toEqual({ kind: 'blocked' })
+  })
+  it('a drop is a band over a page that is showing, and the whole message when none is', () => {
+    expect(view({ kind: 'dropped' }, { pageShown: true })).toEqual({ kind: 'dropped', overPage: true })
+    expect(view({ kind: 'dropped' })).toEqual({ kind: 'dropped', overPage: false })
+    expect(view({ kind: 'dropped' }, { loadFailed: true, pageShown: false })).toEqual({ kind: 'dropped', overPage: false })
+  })
+  it('a failure has its reason’s title, and Retry unless the Runtime itself may not be previewed', () => {
+    expect(view({ kind: 'failed', reason: 'ssh-auth' })).toEqual({ kind: 'failed', titleKey: 'settings.remote.connect.fail.ssh-auth.title', retry: true })
+    expect(view({ kind: 'failed', reason: 'ssh-network' }, { pageShown: true })).toMatchObject({ kind: 'failed', retry: true })
+    for (const reason of ['read-only', 'ssh-only', 'gone'] as const) expect(view({ kind: 'failed', reason })).toMatchObject({ kind: 'failed', retry: false })
+  })
+})
+
+describe('remoteHrefOf', () => {
+  it('gives a remote address back, and null for anything else', () => {
+    expect(remoteHrefOf('http://localhost:5173/a')).toBe('http://localhost:5173/a')
+    expect(remoteHrefOf('http://0.0.0.0:8000')).toBe('http://0.0.0.0:8000')
+    for (const h of ['https://example.com/', 'mailto:a@b', '#frag', './docs/readme.md', 'localhost:3000', '', null, undefined]) expect(remoteHrefOf(h), String(h)).toBeNull()
+  })
+})
+
+describe('runsToPreview (§7.7)', () => {
+  const row = (o: Partial<{ runId: string; launchId: string; configId: string; status: string; byOther: boolean }> = {}) => ({
+    runId: 'r1',
+    launchId: 'l1',
+    configId: 'web',
+    status: 'running',
+    byOther: false,
+    ...o
+  })
+  const configs = [
+    { id: 'web', type: 'npm', previewUrl: 'http://localhost:5173/' },
+    { id: 'api', type: 'npm' },
+    { id: 'site', type: 'npm', previewUrl: 'https://staging.example.com/' },
+    { id: 'all', type: 'compound', previewUrl: 'http://localhost:9000/' }
+  ]
+  const ask = (rows: ReturnType<typeof row>[], o: { own?: string[]; offered?: string[] } = {}) =>
+    runsToPreview({ rows, ownLaunches: new Set(o.own ?? ['l1']), configs, offered: new Set(o.offered ?? []) })
+  it('opens the preview of a run this app started, once it runs', () => {
+    expect(ask([row()])).toEqual([{ runId: 'r1', url: 'http://localhost:5173/' }])
+  })
+  it('never for a run someone else started, or one this app did not start', () => {
+    expect(ask([row({ byOther: true })])).toEqual([])
+    expect(ask([row({ launchId: 'l9' })])).toEqual([])
+  })
+  it('once per run', () => {
+    expect(ask([row()], { offered: ['r1'] })).toEqual([])
+  })
+  it('not before it runs, nor after it ended', () => {
+    expect(ask([row({ status: 'exited' })])).toEqual([])
+    expect(ask([row({ status: 'stopping' })])).toEqual([])
+  })
+  it('nothing for a configuration with no preview URL, a compound one, or an address that is the same from every computer', () => {
+    expect(ask([row({ configId: 'api' })])).toEqual([])
+    expect(ask([row({ configId: 'all' })])).toEqual([])
+    expect(ask([row({ configId: 'site' })])).toEqual([])
+    expect(ask([row({ configId: 'gone' })])).toEqual([])
+  })
+})
+
+describe('what layout memory keeps of a browser tab (§7.8)', () => {
+  const kept = { runtimeId: 'rt_1', runtimeName: 'build-box', target: 'localhost', port: 5173 }
+  const project = { projectId: 'p1', projectName: 'shop', path: '/srv/shop' }
+  it('a local tab is kept as before, with no remote part', () => {
+    const saved = savedBrowserOf({ id: 'browser:1', url: 'http://localhost:3000/', title: 'shop', projectRoot: 'C:/w/shop' })
+    expect(saved).toEqual({ url: 'http://localhost:3000/', title: 'shop', projectRoot: 'C:/w/shop' })
+    expect(saved).not.toHaveProperty('remote')
+  })
+  it('a remote tab is kept by its Runtime, target, port and project, never by its forward', () => {
+    expect(savedBrowserOf(tab({ url: 'http://localhost:5173/admin', title: 'admin' }))).toEqual({
+      url: 'http://localhost:5173/admin',
+      title: 'admin',
+      projectRoot: '',
+      remote: { ...kept, ...project }
+    })
+    expect(savedBrowserOf(tab({ remote: part({ root: undefined }) })).remote).toEqual(kept)
+  })
+  it('its address is kept as the remote has it: the remote port, not the one this computer gave it', () => {
+    const moved = tab({ url: 'http://localhost:5174/admin?x=1#top', remote: part({ local: 5174 }) })
+    expect(savedBrowserOf(moved).url).toBe('http://localhost:5173/admin?x=1#top')
+  })
+  it('a page the tab left for is kept as it is', () => {
+    expect(savedBrowserOf(tab({ url: 'https://login.example.com/cb?code=1' })).url).toBe('https://login.example.com/cb?code=1')
+  })
+  // The tab moved to another of the Runtime's ports: that port's forward is another tab's, and may not be there next time
+  it('a place on another loopback port is kept as the tab’s own port instead', () => {
+    expect(savedBrowserOf(tab({ url: 'http://localhost:8080/api/docs' })).url).toBe('http://localhost:5173/')
+    expect(savedBrowserOf(tab({ url: 'http://localhost:8080/api/docs', remote: part({ local: 5174 }) })).url).toBe('http://localhost:5173/')
+  })
+  it('a held tab, which has no forward, is kept as it was read', () => {
+    const held = tab({ url: 'http://localhost:5173/admin', remote: part({ forwardId: null, local: null, ipv6: false }) })
+    expect(savedBrowserOf(held).url).toBe('http://localhost:5173/admin')
+  })
+
+  it('a restored local tab is the stored one', () => {
+    const back = restoredBrowserTab('browser:1', { url: 'http://localhost:3000/', title: 'shop', projectRoot: 'C:/w/shop' })
+    expect(back).toEqual({ id: 'browser:1', url: 'http://localhost:3000/', title: 'shop', projectRoot: 'C:/w/shop' })
+  })
+  it('a restored remote tab is held: it names its Runtime and port, and has no forward', () => {
+    const back = restoredBrowserTab('browser:1', { url: 'http://localhost:5173/admin', title: 'admin', projectRoot: '', remote: { ...kept, ...project } })
+    expect(back).toEqual({
+      id: 'browser:1',
+      url: 'http://localhost:5173/admin',
+      title: 'admin',
+      projectRoot: '',
+      remote: { runtimeId: 'rt_1', runtimeName: 'build-box', root: project, target: 'localhost', port: 5173, forwardId: null, local: null, ipv6: false }
+    })
+    expect(restoredBrowserTab('browser:1', { url: 'http://localhost:5173/', title: '', projectRoot: '', remote: kept }).remote).not.toHaveProperty('root')
+  })
+  it('a restored remote tab never belongs to a folder of this computer', () => {
+    expect(restoredBrowserTab('browser:1', { url: 'http://localhost:5173/', title: '', projectRoot: 'C:/w/shop', remote: kept }).projectRoot).toBe('')
+  })
+  // A record edited by hand, or written while the tab was on another port: never this computer's port under the chip
+  it('a restored remote tab whose address is a loopback one on another port starts at its own port', () => {
+    expect(restoredBrowserTab('browser:1', { url: 'http://localhost:22/', title: '', projectRoot: '', remote: kept }).url).toBe('http://localhost:5173/')
+    expect(restoredBrowserTab('browser:1', { url: 'https://login.example.com/', title: '', projectRoot: '', remote: kept }).url).toBe('https://login.example.com/')
+    expect(restoredBrowserTab('browser:1', { url: 'not a url', title: '', projectRoot: '', remote: kept }).url).toBe('http://localhost:5173/')
+  })
+  it('round-trips', () => {
+    const t = tab({ url: 'http://localhost:5174/admin', title: 'admin', remote: part({ local: 5174 }) })
+    const back = restoredBrowserTab(t.id, savedBrowserOf(t))
+    expect(savedBrowserOf(back)).toEqual(savedBrowserOf(t))
+  })
+})

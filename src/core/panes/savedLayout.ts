@@ -31,7 +31,9 @@ export type SavedPanels = {
 export type SavedTabs = {
   files: Record<string, { path: string; projectRoot: string }>
   records: Record<string, { recordId: string; title: string; projectRoot: string }>
-  browsers: Record<string, { url: string; title: string; projectRoot: string }>
+  /** A remote preview tab (remote preview design §7.8) has a `remote` part, and its `url` is the address as the remote
+   *  has it: no local port is remembered, since the next forward may listen on another. */
+  browsers: Record<string, { url: string; title: string; projectRoot: string; remote?: SavedRemotePreview }>
   /** A plugin panel's title and its plugin's name, drawn while its tab is held, and the project its panel was opened in
    *  (`''` for none). Optional on read: a record written before plugin panels has none. `hint`, `data` (JSON
    *  text) and `file` are a tab's a panel opened for one thing (`panels.open`): what is dimmed after its title, what its page
@@ -52,6 +54,18 @@ export type SavedTabs = {
    *  path, drawn while the Runtime cannot be reached; what it opens is its id (tabId.ts remoteFileTab). Optional: absent
    *  in a record written before, and when no such tab is open. */
   remoteFiles?: Record<string, { runtimeName: string; projectName: string; serverPath: string }>
+}
+
+/** What is kept of a remote preview tab beside its address: the Runtime, what the forward leads to there, and the
+ *  remote project it was opened from (all three of its fields or none). */
+export interface SavedRemotePreview {
+  runtimeId: string
+  runtimeName: string
+  target: string
+  port: number
+  projectId?: string
+  projectName?: string
+  path?: string
 }
 
 export type SavedLayout = {
@@ -179,11 +193,44 @@ function readMap<K extends string, O extends string = never>(
   return out
 }
 
+const text = (v: unknown): v is string => typeof v === 'string' && v !== ''
+
+/** A stored remote part, or null when it does not read as one. Only what the forward's own rule takes (main's
+ *  previewForwards.ts): a target on the remote's loopback, a port a listener can have. */
+function readRemotePreview(v: unknown): SavedRemotePreview | null {
+  if (!isObject(v)) return null
+  const { runtimeId, runtimeName, target, port, projectId, projectName, path } = v
+  if (!text(runtimeId) || typeof runtimeName !== 'string') return null
+  const loopback = target === 'localhost' || (typeof target === 'string' && /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target) && target.split('.').every((n) => Number(n) <= 255))
+  if (!loopback || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  const part = { runtimeId, runtimeName, target: target as string, port }
+  if (projectId === undefined && projectName === undefined && path === undefined) return part
+  return text(projectId) && typeof projectName === 'string' && text(path) ? { ...part, projectId, projectName, path } : null
+}
+
+/** The stored browser tabs. One whose remote part does not read is dropped, that tab alone: read as a local tab it
+ *  would open its address on this computer, another program's port under the remote page's title. */
+function readBrowsers(v: unknown): SavedTabs['browsers'] | null {
+  const read = readMap(v, ['url', 'title', 'projectRoot'] as const)
+  if (!read || !isObject(v)) return read
+  const out: SavedTabs['browsers'] = {}
+  for (const [id, entry] of Object.entries(read)) {
+    const stored = (v[id] as Record<string, unknown>).remote
+    if (stored === undefined) {
+      out[id] = entry
+      continue
+    }
+    const remote = readRemotePreview(stored)
+    if (remote) out[id] = { ...entry, remote }
+  }
+  return out
+}
+
 function readTabs(v: unknown): SavedTabs | null {
   if (!isObject(v)) return null
   const files = readMap(v.files, ['path', 'projectRoot'] as const)
   const records = readMap(v.records, ['recordId', 'title', 'projectRoot'] as const)
-  const browsers = readMap(v.browsers, ['url', 'title', 'projectRoot'] as const)
+  const browsers = readBrowsers(v.browsers)
   // Absent in a record written before plugin panels: read as none, so that record keeps its layout
   const plugins = v.plugins === undefined ? {} : readMap(v.plugins, ['title', 'pluginName', 'projectRoot'] as const, ['hint', 'data', 'file'] as const)
   // Absent in a record written before ACP agent sessions, or with none open

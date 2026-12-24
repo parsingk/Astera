@@ -193,6 +193,64 @@ describe('saved layout', () => {
     expect(readSaved(stored(leaf(['session:s1']), { tabs: { files: {}, records: {}, browsers: {} } }))!.tabs.remoteFiles).toBeUndefined()
   })
 
+  // Remote preview design §7.8: a remote preview tab is remembered by where it is on the remote, never by a local port
+  describe('a remote preview tab', () => {
+    const local = { url: 'http://localhost:3000/', title: 'shop', projectRoot: '/p' }
+    const part = { runtimeId: 'rt_box', runtimeName: 'build-box', target: 'localhost', port: 5173 }
+    const inProject = { ...part, projectId: 'p1', projectName: 'shop', path: '/srv/shop' }
+    const read = (browsers: Record<string, unknown>) => readSaved(stored(leaf(['session:s1', ...Object.keys(browsers)]), { tabs: { ...noTabs, browsers } }))
+
+    it('round-trips with its Runtime, target and port, and its project when it has one', () => {
+      const g = createGroup('session:s1')
+      const root = addTab(addTab(addTab(g, g.id, 'browser:a'), g.id, 'browser:b'), g.id, 'browser:c')
+      const browsers = {
+        'browser:a': { url: 'http://localhost:5173/admin', title: 'admin', projectRoot: '', remote: inProject },
+        'browser:b': { url: 'http://127.0.0.2:8080/', title: '', projectRoot: '', remote: { ...part, target: '127.0.0.2', port: 8080 } },
+        'browser:c': local
+      }
+      const saved = readSaved(JSON.stringify(toSaved(root, g.id, panels, { ...noTabs, browsers })))!
+      expect(saved.tabs.browsers).toEqual(browsers)
+    })
+    it('a tab without a remote part reads as before', () => {
+      expect(read({ 'browser:c': local })!.tabs.browsers).toEqual({ 'browser:c': local })
+      expect(read({ 'browser:c': local })!.tabs.browsers['browser:c']).not.toHaveProperty('remote')
+    })
+    it('drops the one tab whose remote part does not read, and still reads the layout', () => {
+      const bad: Array<[string, unknown]> = [
+        ['a port that is not a number', { ...part, port: '5173' }],
+        ['a port no listener can have', { ...part, port: 0 }],
+        ['a port past the last one', { ...part, port: 65536 }],
+        ['a port with a fraction', { ...part, port: 5173.5 }],
+        ['a target on another computer', { ...part, target: 'example.com' }],
+        ['a target that is every address', { ...part, target: '0.0.0.0' }],
+        ['a target that only looks like loopback', { ...part, target: '127.0.0.1.example.com' }],
+        ['no Runtime', { ...part, runtimeId: '' }],
+        ['a name that is not text', { ...part, runtimeName: 7 }],
+        ['half of a project', { ...part, projectId: 'p1' }],
+        ['a project without its path', { ...part, projectId: 'p1', projectName: 'shop' }],
+        ['a project id that is not text', { ...inProject, projectId: 3 }],
+        ['something that is no part at all', 'rt_box']
+      ]
+      for (const [why, remote] of bad) {
+        const saved = read({ 'browser:a': { ...local, remote }, 'browser:c': local })
+        expect(saved, why).not.toBeNull()
+        expect(saved!.tabs.browsers, why).toEqual({ 'browser:c': local })
+      }
+    })
+    // Never as a local tab: its address would then be opened on this computer, another program's port under its title
+    it('never reads a tab with a broken remote part as a local one', () => {
+      const saved = read({ 'browser:a': { ...local, remote: { ...part, port: 'x' } } })!
+      expect(saved.tabs.browsers['browser:a']).toBeUndefined()
+    })
+    it('keeps nothing else a record put in the part', () => {
+      const saved = read({ 'browser:a': { ...local, remote: { ...inProject, forwardId: 'f1', local: 5174, ipv6: true } } })!
+      expect(saved.tabs.browsers['browser:a'].remote).toEqual(inProject)
+    })
+    it('a browser entry that is not text where it must be still refuses the record, as before', () => {
+      expect(read({ 'browser:a': { url: 1, title: '', projectRoot: '' } })).toBeNull()
+    })
+  })
+
   // Phase 2 step 3: a plugin panel tab keeps its title, its plugin's name and its project beside its id
   it('keeps a plugin panel tab’s record, and reads a record an older app wrote without plugins', () => {
     const g = createGroup('session:s1')

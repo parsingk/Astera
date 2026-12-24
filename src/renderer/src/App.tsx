@@ -31,6 +31,7 @@ import type { ExplorerPicker, PickerRequest } from './components/ExplorerFolderP
 import { serverCaps, serverSections, servesFiles } from './lib/serverPicker'
 import { serverSource } from './lib/serverSource'
 import { isServerDirty, restoredServerTab, rootOfServerTab, type ServerFileTab } from './lib/serverFile'
+import { restoredBrowserTab, savedBrowserOf } from './lib/remotePreview'
 import { createServerLspLoop, serverFixStep, serverLspFiles, serverProblemRows, type ServerLspAnswer, type ServerLspLoop } from './lib/serverLsp'
 import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
@@ -1732,7 +1733,8 @@ export default function App(): React.JSX.Element {
             if (kind === 'browser' || kind === 'kube' || kind === 'plugin') held.push(id)
           }
           const records = kept.flatMap((id) => (saved.tabs.records[id] ? [{ id, ...saved.tabs.records[id] }] : []))
-          const browsers = kept.flatMap((id) => (saved.tabs.browsers[id] ? [{ id, ...saved.tabs.browsers[id] }] : []))
+          // A remote preview tab comes back held, with no forward (remote preview design §7.8)
+          const browsers = kept.flatMap((id) => (saved.tabs.browsers[id] ? [restoredBrowserTab(id, saved.tabs.browsers[id])] : []))
           if (records.length > 0) setRecordTabs((prev) => [...prev, ...records.filter((r) => !prev.some((x) => x.id === r.id))])
           if (browsers.length > 0) setBrowserTabs((prev) => [...prev, ...browsers.filter((b) => !prev.some((x) => x.id === b.id))])
           const plugins = kept.flatMap((id) => {
@@ -3949,7 +3951,7 @@ export default function App(): React.JSX.Element {
         browsers: Object.fromEntries(
           browserTabs
             .filter((b) => !b.agentSessionId)
-            .map((b) => [b.id, { url: b.url, title: b.title, projectRoot: b.projectRoot }])
+            .map((b) => [b.id, savedBrowserOf(b)])
         ),
         plugins: Object.fromEntries(pluginTabs.map((p) => [p.id, savedPluginTab(p)])),
         remoteFiles: Object.fromEntries(serverFileTabs.map((f) => [f.id, { runtimeName: f.runtimeName, projectName: f.projectName, serverPath: f.serverPath }])),

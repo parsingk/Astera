@@ -1,0 +1,157 @@
+// The renderer's rules for a remote preview tab (remote preview design §7.3, §7.5, §7.6, §7.7): a web address on a
+// remote computer's own loopback, shown in a preview tab through an ssh forward. Pure: App, the browser pane and the
+// surfaces that hand an address over all read these, so the tab says one thing wherever it was opened from.
+import type { PreviewFailure, PreviewForwardState } from '../../../core/types'
+import { isLoopbackUrl, normalizeUrl } from '../../../core/preview/url'
+import { remoteAddressOf, remoteUrlOf } from '../../../core/remote/previewForward'
+import type { SavedTabs } from '../../../core/panes/savedLayout'
+import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
+
+/** §7.5 reuse: a remote tab of this Runtime and project (or both without one) on this address. The local rule
+ *  (openBrowserTab) held to the remote, so a local tab and a remote tab on the character for character same address
+ *  are never one tab, and neither is another Runtime's. */
+export function sameRemoteTab(tab: BrowserTab, a: { runtimeId: string; projectId: string | null; localUrl: string }): boolean {
+  const r = tab.remote
+  if (!r || tab.agentSessionId !== undefined) return false
+  if (r.runtimeId !== a.runtimeId || (r.root?.projectId ?? null) !== a.projectId) return false
+  const want = normalizeUrl(a.localUrl)
+  return want !== null && normalizeUrl(tab.url) === want
+}
+
+const portOf = (u: URL): number => (u.port === '' ? (u.protocol === 'https:' ? 443 : 80) : Number(u.port))
+
+/** Whether an address is one of the tab's own: a loopback address, by whichever name, on its forward's local port.
+ *  Nothing is the tab's own before it has a forward. */
+export function isOwnOrigin(tab: BrowserTab, url: string): boolean {
+  const local = tab.remote?.local ?? null
+  if (local === null || !isLoopbackUrl(url)) return false
+  return portOf(new URL(url)) === local
+}
+
+/** The tab's chip (§7.5): the Runtime's name, and the remote port when this computer shows it on another one, so the
+ *  number in the address field is not taken for the remote's. A tab held without a forward has not moved. */
+export function remoteChip(r: RemoteTabPart): { label: string; moved: boolean } {
+  const moved = r.local !== null && r.local !== r.port
+  return { label: moved ? `${r.runtimeName} :${r.port}` : r.runtimeName, moved }
+}
+
+/** What a paired Runtime is missing for a preview (§7.3), said at once without asking main: the SSH route first, as
+ *  main says it. null when it may have one, and for a Runtime the list has not brought yet: main is asked, and its
+ *  refusal is worded by `refusalKey`. */
+export function gateNotice(r: { permission: string; ssh?: unknown } | undefined): 'preview.remote.readOnly' | 'preview.remote.sshOnly' | null {
+  if (r === undefined) return null
+  if (r.ssh === undefined || r.ssh === null) return 'preview.remote.sshOnly'
+  return r.permission === 'full-control' ? null : 'preview.remote.readOnly'
+}
+
+/** Main's refusal of `remote.preview.open`, worded. A target main would not take is a tab that cannot be: gone. */
+export function refusalKey(code: string): 'preview.remote.readOnly' | 'preview.remote.sshOnly' | 'preview.remote.gone' {
+  return code === 'RUNTIME_READ_ONLY' ? 'preview.remote.readOnly' : code === 'RUNTIME_SSH_ONLY' ? 'preview.remote.sshOnly' : 'preview.remote.gone'
+}
+
+const FAILURE_TITLES: Record<PreviewFailure, string> = {
+  'read-only': 'preview.remote.readOnly',
+  'ssh-only': 'preview.remote.sshOnly',
+  gone: 'preview.remote.gone',
+  'ssh-auth': 'settings.remote.connect.fail.ssh-auth.title',
+  'ssh-host-key-unknown': 'settings.remote.connect.hostKey.unknownTitle',
+  'ssh-host-key-changed': 'settings.remote.connect.hostKey.changedTitle',
+  'ssh-missing': 'settings.remote.connect.fail.ssh-missing.title',
+  'ssh-network': 'settings.remote.connect.fail.ssh-network.title'
+}
+
+/** A failed forward's title (§7.6, §9): the words the connect screen already has for the same reason. */
+export const failureTitleKey = (reason: PreviewFailure): string => FAILURE_TITLES[reason]
+
+/** The reasons Retry cannot change: the pairing itself may not have a preview. */
+const NOT_RETRIABLE: readonly PreviewFailure[] = ['read-only', 'ssh-only', 'gone']
+
+/** An anchor's href when it is a remote address, else null: what a remote chat hands to the remote preview. */
+export function remoteHrefOf(href: string | null | undefined): string | null {
+  return typeof href === 'string' && remoteAddressOf(href) !== null ? href : null
+}
+
+export type RemoteView =
+  | { kind: 'connecting' }
+  | { kind: 'waiting' }
+  | { kind: 'empty' }
+  | { kind: 'dropped'; overPage: boolean }
+  | { kind: 'blocked' }
+  | { kind: 'failed'; titleKey: string; retry: boolean }
+  | null
+
+/** What a remote tab says over or in place of its page (§7.6). `loadFailed`: the page's last load could not connect;
+ *  `pageShown`: a page that did load is on screen; `pending`: the run the tab waits for is alive; `gaveUp`: the tab
+ *  stopped waiting for it. */
+export function remoteViewOf(a: { state: PreviewForwardState | undefined; loadFailed: boolean; pageShown: boolean; pending: boolean; gaveUp: boolean }): RemoteView {
+  const s = a.state
+  if (s === undefined || s.kind === 'connecting') return { kind: 'connecting' }
+  if (s.kind === 'failed') return { kind: 'failed', titleKey: failureTitleKey(s.reason), retry: !NOT_RETRIABLE.includes(s.reason) }
+  if (s.kind === 'dropped') return { kind: 'dropped', overPage: a.pageShown }
+  if (s.blocked) return { kind: 'blocked' }
+  if (!a.loadFailed) return null
+  return a.pending && !a.gaveUp ? { kind: 'waiting' } : { kind: 'empty' }
+}
+
+/** Which of this app's runs get their preview opened now (§7.7): a run this window started, running, whose own
+ *  configuration has a preview URL on the remote's loopback, once. Never a run someone else started, and never an
+ *  address that is the same from every computer: that one is the run console's link to click. */
+export function runsToPreview(a: {
+  rows: ReadonlyArray<{ runId: string; launchId: string; configId: string; status: string; byOther: boolean }>
+  ownLaunches: ReadonlySet<string>
+  configs: ReadonlyArray<{ id: string; type?: string; previewUrl?: string }>
+  offered: ReadonlySet<string>
+}): Array<{ runId: string; url: string }> {
+  const out: Array<{ runId: string; url: string }> = []
+  for (const row of a.rows) {
+    if (row.byOther || row.status !== 'running' || a.offered.has(row.runId) || !a.ownLaunches.has(row.launchId)) continue
+    const config = a.configs.find((c) => c.id === row.configId)
+    if (!config || config.type === 'compound' || config.previewUrl === undefined) continue
+    if (remoteAddressOf(config.previewUrl) === null) continue
+    out.push({ runId: row.runId, url: config.previewUrl })
+  }
+  return out
+}
+
+export type SavedBrowser = SavedTabs['browsers'][string]
+
+/** The start of a remote tab's own port, as the remote has it. */
+const ownStart = (port: number): string => `http://localhost:${port}/`
+
+/** A remote tab's address as the remote has it (§7.8): a page on the tab's own port with the remote port back in it, a
+ *  page it left for as it is. A loopback address on any other port is another forward's page, or nothing of this
+ *  tab's at all: the tab's own port stands in for it, so no record ever leads a remote tab to another port. */
+function remoteFormOf(url: string, r: { port: number; local: number | null }): string {
+  if (!isLoopbackUrl(url)) return normalizeUrl(url) === null ? ownStart(r.port) : url
+  const own = r.local ?? r.port
+  return portOf(new URL(url)) === own ? remoteUrlOf(url, { port: r.port, local: own }) : ownStart(r.port)
+}
+
+/** What layout memory keeps of a browser tab. A remote tab is kept by its Runtime, what its forward leads to and its
+ *  remote project; the forward itself, and the port this computer gave it, are not kept: the next one may differ. */
+export function savedBrowserOf(tab: BrowserTab): SavedBrowser {
+  const r = tab.remote
+  if (!r) return { url: tab.url, title: tab.title, projectRoot: tab.projectRoot }
+  return {
+    url: remoteFormOf(tab.url, r),
+    title: tab.title,
+    projectRoot: '',
+    remote: { runtimeId: r.runtimeId, runtimeName: r.runtimeName, target: r.target, port: r.port, ...(r.root ? { ...r.root } : {}) }
+  }
+}
+
+/** A stored browser tab, back. A remote one comes back held (§7.8): it names its Runtime and port and has no forward,
+ *  so nothing is forwarded or loaded until the person selects it. */
+export function restoredBrowserTab(id: string, saved: SavedBrowser): BrowserTab {
+  const { remote, ...rest } = saved
+  if (!remote) return { id, ...rest }
+  const { projectId, projectName, path, ...to } = remote
+  const root = projectId !== undefined && projectName !== undefined && path !== undefined ? { projectId, projectName, path } : undefined
+  return {
+    id,
+    url: remoteFormOf(saved.url, { port: remote.port, local: null }),
+    title: saved.title,
+    projectRoot: '',
+    remote: { ...to, ...(root ? { root } : {}), forwardId: null, local: null, ipv6: false }
+  }
+}

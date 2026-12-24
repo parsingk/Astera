@@ -39,6 +39,24 @@ export interface RecordTab {
   projectRoot: string
 }
 
+/** What makes a preview tab a remote one (remote preview design §7.5): the Runtime whose loopback address it shows, and
+ *  the ssh forward it shows it through. */
+export interface RemoteTabPart {
+  runtimeId: string
+  runtimeName: string
+  /** The remote project the address was opened from, when it was opened from one. */
+  root?: { projectId: string; projectName: string; path: string }
+  /** What the forward leads to on the remote: `localhost` or a literal `127.x.y.z`, and the port there. */
+  target: string
+  port: number
+  /** null while a restored tab is held: nothing is forwarded yet. */
+  forwardId: string | null
+  /** The port on this computer the forward listens on; the tab's own addresses are the loopback ones on it. */
+  local: number | null
+  /** Whether the forward listens on `[::1]` here too. */
+  ipv6: boolean
+}
+
 /** Preview tab. Renderer-only, like FileTab; `id` is `browser:<uuid>` (core/panes/tabId's browserTab). */
 export interface BrowserTab {
   id: string
@@ -58,6 +76,9 @@ export interface BrowserTab {
   /** The partition this agent tab was opened in (main chooses it by the session's sandbox, core/preview/guards.ts). Absent: the
    *  person's preview partition. */
   partition?: string
+  /** Set when the tab shows a remote computer's address. Its `url` is then the address on this computer the forward
+   *  listens on; `projectRoot` is '' (it belongs to no folder here). Never together with `agentSessionId`. */
+  remote?: RemoteTabPart
 }
 
 /** A plugin's panel tab (Phase 2 step 3). Renderer-only, like BrowserTab; `id` is `plugin:<pluginId>:<panelId>`
