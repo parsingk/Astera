@@ -1,7 +1,8 @@
 // A terminal session on a paired Runtime (remote runtime design Phase 9b, N13, N17). Its output is the Runtime's pty
 // stream, carried by main under the tab's key (main/remote/remoteStreams.ts): a checkpoint resets the view, output
-// follows it. Input and resize are Host commands on that Runtime. Nothing here resolves a path, opens a link or reads a
-// local file (D8.2): the Runtime's paths are not this machine's.
+// follows it. Input and resize are Host commands on that Runtime. Nothing here resolves a path or reads a local file
+// (D8.2): the Runtime's paths are not this machine's. A path printed here is a link only when the Runtime itself says
+// it names a file of the session's project (remote render and outputs design §7.8).
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FORCED_SELECTION_OPTIONS } from '../../../core/terminal/forcedSelection'
@@ -56,7 +57,9 @@ export function RemoteTerminalView({
   readOnly,
   active = false,
   shell,
-  onOpenUrl
+  onOpenUrl,
+  resolvePath,
+  onOpenFile
 }: {
   session: RemoteSessionRef
   readOnly: boolean
@@ -64,9 +67,14 @@ export function RemoteTerminalView({
   /** A server shell rather than an agent session: it types and sizes through the terminals commands, drops what is typed
    *  while its link is down, and says how it ended with a way to open another. */
   shell?: ServerShellHooks
-  /** Where a web address printed here goes (remote preview design §7.2). Given, every web address is a link; a path
-   *  never is: it is the Runtime's (D8.2). Absent, nothing here is a link. */
+  /** Where a web address printed here goes (remote preview design §7.2). Given, every web address is a link. Absent,
+   *  nothing here is a link. */
   onOpenUrl?: (url: string, ev: MouseEvent) => void
+  /** A printed path, asked of the Runtime (remote render and outputs design §7.8): the file's path from its project's
+   *  root, or null when it names none. Without it a path stays plain text: it is the Runtime's (D8.2). */
+  resolvePath?: (target: string) => Promise<string | null>
+  /** Opens the file a resolved path names, at the line printed with it. A folder is never a link here. */
+  onOpenFile?: (rel: string, at: { line?: number; col?: number }) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const { family } = useTerminalFont()
@@ -81,6 +89,10 @@ export function RemoteTerminalView({
   shellRef.current = shell
   const onOpenUrlRef = useRef(onOpenUrl)
   onOpenUrlRef.current = onOpenUrl
+  const resolvePathRef = useRef(resolvePath)
+  resolvePathRef.current = resolvePath
+  const onOpenFileRef = useRef(onOpenFile)
+  onOpenFileRef.current = onOpenFile
   /** Whether the tab says it is reconnecting: a server shell's keys are dropped meanwhile, never sent later. */
   const reconnectingRef = useRef(false)
   reconnectingRef.current = banner?.kind === 'reconnecting'
@@ -128,8 +140,17 @@ export function RemoteTerminalView({
     const blinkGuard = pinCursorBlinkOff(term)
     term.open(host)
     termRef.current = term
-    // Web addresses only, with no resolver: a path printed here names a file of the Runtime, and stays plain text
-    const unlink = onOpenUrlRef.current ? attachConsoleLinks(term, { onUrl: (url, ev) => onOpenUrlRef.current?.(url, ev) }) : null
+    // Web addresses, and the paths the Runtime resolves into the session's project (design §7.8). The provider is
+    // attached once: what resolves and what opens are read when a path is asked about, so a resolver that arrives later
+    // (the Runtime's projects were not read yet) still makes the paths links. With none, every path is a miss and stays
+    // plain text
+    const unlink = onOpenUrlRef.current
+      ? attachConsoleLinks(term, {
+          onUrl: (url, ev) => onOpenUrlRef.current?.(url, ev),
+          resolvePath: (target) => resolvePathRef.current?.(target) ?? Promise.resolve(null),
+          onOpenFile: (rel, at) => onOpenFileRef.current?.(rel, at)
+        })
+      : null
     let disposed = false
 
     /** The pty's size on the Runtime (checkpoints and resize events) and whether this tab owns it: the size follows the

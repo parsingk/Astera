@@ -333,6 +333,7 @@ import { checkSavedTabs, keepSavedTab, restoredAcpTabs, restoredAgentTerminalTab
 import { mediaKindOf } from '../../core/files/media'
 import { SERVER_MEDIA_CAPABILITY } from '../../core/remote/outputs'
 import { rebaseRel } from './lib/serverOps'
+import { remoteLinkResolver } from './lib/remoteLinks'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
 import { errText } from './hooks/useFileOps'
@@ -710,6 +711,12 @@ const IN_SIDEBAR = { view: 'sidebar' } as const
 
 /** What the palette box opens with: `>` on actions, nothing on files, `%` on text in files (lib/quickOpen.ts paletteMode). */
 type PaletteStart = '>' | '' | '%'
+/** What a remote session's printed paths and sent files open by (remote render and outputs design §7.8). */
+interface RemoteSessionLinks {
+  resolvePath(target: string): Promise<string | null>
+  onOpenFile(rel: string, at: { line?: number; col?: number }): void
+  onOpenSentFile(file: string): void
+}
 
 export default function App(): React.JSX.Element {
   const { t, tm, lang, storedLang, systemLang, setLang } = useI18n()
@@ -2945,6 +2952,9 @@ export default function App(): React.JSX.Element {
     setLayout(placed.root)
     if (placed.paneId) setActivePaneId(placed.paneId)
   }
+  /** The latest openServerFile, for an opener that is kept across draws (remoteSessionLinks). */
+  const openServerFileRef = useRef(openServerFile)
+  openServerFileRef.current = openServerFile
   /** A server file editor's state into the cache while its tab is open, keyed by the tab id (retireEditorState's rule). */
   const retireServerEditorState = (id: string, state: EditorState, scroll: StateEffect<unknown> | null): void => {
     if (!serverFlow.getState().tabs.some((t) => t.id === id)) return
@@ -4424,6 +4434,15 @@ export default function App(): React.JSX.Element {
     // readServerProjects is an IPC call and a setter
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteSessionRuntime])
+  // A remote session's printed paths open as files of the project that holds its folder (remote render and outputs
+  // design §7.8), so every Runtime with such a session has its projects read once, not only the active tab's: a session
+  // in a pane beside the active one prints paths too
+  const remoteSessionRuntimes = [...new Set(remoteSessions.filter((r) => r.cwd).map((r) => r.runtimeId))].sort().join('\n')
+  useEffect(() => {
+    for (const id of remoteSessionRuntimes === '' ? [] : remoteSessionRuntimes.split('\n')) if (serverProjects[id] === undefined) void readServerProjects(id)
+    // readServerProjects is an IPC call and a setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteSessionRuntimes])
   // A remote media tab knows its project only by the ids in its tab id (a restored one has nothing else): its Runtime's
   // projects are read once, so the tab can bring the project into view
   const remoteMediaRuntime = activeTab?.kind === 'rmedia' ? (parseRemoteMediaTab(activeTab.id)?.runtimeId ?? null) : null
@@ -5989,6 +6008,31 @@ export default function App(): React.JSX.Element {
     const p = session.cwd ? serverProjectOfCwd(session.cwd, serverProjects[runtimeId] ?? [], pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)?.platform) : null
     const root: RemoteRoot | null = p ? { kind: 'remote', runtimeId, runtimeName: name, projectId: p.id, projectName: p.name, path: p.path } : null
     openRemoteUrl({ runtimeId, runtimeName: name, root }, url, ev)
+  }
+  /** What a remote session's printed paths and sent files open by (remote render and outputs design §7.8): the Runtime
+   *  resolves them against the registered project that holds the session's folder, and what it names opens as that
+   *  project's file. None for a session outside every project, and for a Runtime that resolves no links. */
+  const remoteLinksHeld = useRef(new Map<string, { sig: string; links: RemoteSessionLinks }>())
+  const remoteSessionLinks = (session: RemoteSessionRef): RemoteSessionLinks | null => {
+    const { runtimeId } = session
+    const runtime = pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)
+    const p = session.cwd ? serverProjectOfCwd(session.cwd, serverProjects[runtimeId] ?? [], runtime?.platform) : null
+    const resolvePath = remoteLinkResolver({ runtimeId, capabilities: runtime?.capabilities, projectId: p?.id ?? null, cwd: session.cwd })
+    if (!p || resolvePath === null) return null
+    const root: RemoteRoot = { kind: 'remote', runtimeId, runtimeName: runtimeName(runtimeId), projectId: p.id, projectName: p.name, path: p.path }
+    // The same object while nothing it is made of changed: a chat's rows read the opener from a context, and a new one
+    // every draw would draw every row again
+    const sig = JSON.stringify([root, session.cwd])
+    const held = remoteLinksHeld.current.get(session.key)
+    if (held?.sig === sig) return held.links
+    const links: RemoteSessionLinks = {
+      resolvePath,
+      onOpenFile: (rel, at) => openServerFileRef.current(root, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined),
+      onOpenSentFile: (file) =>
+        void resolvePath(file).then((rel) => (rel === null ? toast.error(tRef.current('media.error.cannotOpen')) : openServerFileRef.current(root, rel)))
+    }
+    remoteLinksHeld.current.set(session.key, { sig, links })
+    return links
   }
   const serverRunSourceOf = (runId: string): RunConsoleSource => {
     const root = serverRunRoot!
@@ -9189,6 +9233,7 @@ export default function App(): React.JSX.Element {
                 acpStatus={acpStatus}
                 onOpenAcp={openAcpRow}
                 onOpenRemoteUrl={openRemoteSessionUrl}
+                remoteSessionLinks={remoteSessionLinks}
                 onAcpRow={takeAcpRow}
                 onSignInAccount={(id) => void signInAccount(id)}
                 agentTerminals={agentTabs}
@@ -9600,6 +9645,12 @@ export default function App(): React.JSX.Element {
                         ended: tab.ended,
                         onEnded: (end) => serverShells.end(tab.key, end),
                         onReopen: () => void serverShells.open({ runtimeId: tab.runtimeId, serverName: tab.serverName, projectId: tab.projectId }, tab.key)
+                      }}
+                      // A path printed here is read from the project's root (remote render and outputs design §7.8)
+                      resolvePath={remoteLinkResolver({ runtimeId: tab.runtimeId, capabilities: pairedRuntimes.find((r) => r.runtimeId === tab.runtimeId)?.capabilities, projectId: tab.projectId, cwd: null }) ?? undefined}
+                      onOpenFile={(rel, at) => {
+                        const root = knownRemoteRoot(tab.runtimeId, tab.projectId)
+                        if (root) openServerFile(root, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined)
                       }}
                     />,
                     serverShells.hostOf(tab.key),

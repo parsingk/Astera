@@ -237,8 +237,8 @@ describe('App: every place a remote’s own address is shown (§7.2)', () => {
   })
   it('a remote session’s tab, terminal or chat, hands them over with its Runtime and the project of its folder', () => {
     const grid = read('components/PaneGrid.tsx')
-    expect(grid).toContain('<RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} />')
-    expect(grid).toContain('visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} />')
+    expect(grid).toContain('<RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} resolvePath={links?.resolvePath} onOpenFile={links?.onOpenFile} />')
+    expect(grid).toContain('visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} onOpenSentFile={links?.onOpenSentFile} />')
     // A remote ACP session too: the same pane inside
     const acp = between('<AcpConversationPane', '/>', grid)
     expect(acp).toContain('remote')

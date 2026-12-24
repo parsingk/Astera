@@ -138,6 +138,7 @@ export function PaneGrid({
   acpStatus = {},
   onOpenAcp,
   onOpenRemoteUrl,
+  remoteSessionLinks,
   onAcpRow,
   onSignInAccount,
   agentTerminals = [],
@@ -169,6 +170,14 @@ export function PaneGrid({
   onOpenAcp?: (row: AcpSessionRow, runtimeId: string | null, route: string) => void
   /** A web address in a paired Runtime's session, its terminal or its chat (remote preview design §7.2). */
   onOpenRemoteUrl?: (session: RemoteSessionRef, url: string, ev?: { ctrlKey: boolean; metaKey: boolean }) => void
+  /** What a remote session's printed paths and sent files open by (remote render and outputs design §7.8): a resolver
+   *  the Runtime answers and the openers of what it names; null for a session no registered project holds, and for a
+   *  Runtime that resolves no links. An ACP agent's pane is given none. */
+  remoteSessionLinks?: (session: RemoteSessionRef) => {
+    resolvePath(target: string): Promise<string | null>
+    onOpenFile(rel: string, at: { line?: number; col?: number }): void
+    onOpenSentFile(file: string): void
+  } | null
   /** A session's row after a resume from its tab, on this computer's Host. */
   onAcpRow?: (row: AcpSessionRow) => void
   /** A DeepSeek or Hermes account's sign-in tab, for the registration id a chat of it runs */
@@ -483,6 +492,7 @@ export function PaneGrid({
         const visible = pane != null && pane.activeTabId === sessionTab(r.key)
         const rect = pane ? rects.get(pane.id) : undefined
         const readOnly = remoteReadOnly(r.runtimeId)
+        const links = remoteSessionLinks?.(r) ?? null
         return (
           <div
             key={r.key}
@@ -515,9 +525,9 @@ export function PaneGrid({
                   />
                 )
               ) : r.kind === 'chat' ? (
-                visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} />
+                visible && <RemoteConversationPane session={r} readOnly={readOnly} onOpenRemoteUrl={(url) => onOpenRemoteUrl?.(r, url)} onOpenSentFile={links?.onOpenSentFile} />
               ) : (
-                <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} />
+                <RemoteTerminalView session={r} readOnly={readOnly} active={visible && pane != null && pane.id === activePaneId} onOpenUrl={(url, ev) => onOpenRemoteUrl?.(r, url, ev)} resolvePath={links?.resolvePath} onOpenFile={links?.onOpenFile} />
               )}
             </div>
           </div>

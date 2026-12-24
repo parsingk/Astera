@@ -76,7 +76,8 @@ export function RemoteConversationPane({
   completionRoute,
   live = false,
   onFacts,
-  onOpenRemoteUrl
+  onOpenRemoteUrl,
+  onOpenSentFile
 }: {
   session: RemoteSessionRef;
   readOnly: boolean;
@@ -106,6 +107,10 @@ export function RemoteConversationPane({
   /** Where a link to the Runtime's own address goes (remote preview design §7.2): its remote preview. Given only for a
    *  session on a paired Runtime; a session of this computer keeps the ordinary path, where the address is its own. */
   onOpenRemoteUrl?: (url: string) => void;
+  /** Opens a file the agent sent, by the path its row shows (remote render and outputs design §7.8): the path is the
+   *  Runtime's, so the opener asks the Runtime which file of the session's project it names. Given only for a chat a
+   *  registered project holds; without it a sent file's row cannot be pressed. */
+  onOpenSentFile?: (file: string) => void;
 }): ReactNode {
   const { t, tm } = useI18n();
   const { runtimeId, sessionId, key } = session;
@@ -515,8 +520,9 @@ export function RemoteConversationPane({
   };
 
   return (
-    // No file opening from a sent file's row: its path is the Runtime's (D8.2).
-    <SentFileOpenContext.Provider value={null}>
+    // A sent file's row opens only through an opener that resolves its path on the Runtime: the path is the Runtime's
+    // (D8.2), and with no opener the row cannot be pressed.
+    <SentFileOpenContext.Provider value={onOpenSentFile ?? null}>
       <div
         ref={rootRef}
         data-slot="remote-conversation-pane"

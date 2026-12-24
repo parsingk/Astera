@@ -50,16 +50,36 @@ describe('RemoteTerminalView for a server shell', () => {
   })
 })
 
-// Remote preview design §7.2: every web address in a remote terminal is a link; a path stays plain text (D8.2)
+// Remote preview design §7.2: every web address in a remote terminal is a link. A path is the Runtime's (D8.2): this
+// computer never resolves one itself, and since the remote render and outputs design (§7.8) the Runtime may
 describe('RemoteTerminalView links', () => {
-  it('makes web addresses links when it is told where they go, and never resolves a path', () => {
-    expect(src).toMatch(/const unlink = onOpenUrlRef\.current \? attachConsoleLinks\(term, \{ onUrl: \(url, ev\) => onOpenUrlRef\.current\?\.\(url, ev\) \}\) : null/)
-    const attach = src.slice(src.indexOf('attachConsoleLinks(term'), src.indexOf('attachConsoleLinks(term') + 200)
-    expect(attach).not.toContain('resolvePath')
-    expect(attach).not.toContain('onOpenFile')
+  it('makes web addresses links when it is told where they go, and never resolves a path on this computer', () => {
+    expect(src).toMatch(/const unlink = onOpenUrlRef\.current\s*\? attachConsoleLinks\(term, \{\s*onUrl: \(url, ev\) => onOpenUrlRef\.current\?\.\(url, ev\),/)
+    // no local path helper anywhere in the view: what resolves is the prop, which asks the Runtime
+    expect(src).not.toMatch(/window\.api\.files|resolveLink/)
     expect(src).toContain('unlink?.()')
   })
   it('opens nothing from an OSC 8 hyperlink when it was told nothing', () => {
     expect(src).toContain('linkHandler: { activate: () => {} }')
+  })
+})
+
+// Remote render and outputs design §7.8: a path printed here opens when the Runtime resolves it into the session's project
+describe('RemoteTerminalView, path links', () => {
+  it('gives the link provider a resolver and a file opener when it has them, and never a folder opener', () => {
+    expect(src).toMatch(/attachConsoleLinks\(term, \{[\s\S]{0,400}resolvePath: [\s\S]{0,200}onOpenFile: /)
+    expect(src).not.toMatch(/onOpenFolder/)
+  })
+  // The provider is attached once, when the terminal is made: what resolves and what opens are read when asked, so a
+  // project list that arrives later still makes the paths links
+  it('reads the resolver and the opener when a path is asked about, not when the terminal is made', () => {
+    expect(src).toMatch(/resolvePath: \(target\) => resolvePathRef\.current\?\.\(target\) \?\? Promise\.resolve\(null\)/)
+    expect(src).toMatch(/onOpenFile: \(rel, at\) => onOpenFileRef\.current\?\.\(rel, at\)/)
+    expect(src).toMatch(/resolvePathRef\.current = resolvePath/)
+    expect(src).toMatch(/onOpenFileRef\.current = onOpenFile/)
+  })
+  it('takes both as props', () => {
+    expect(src).toMatch(/resolvePath\?: \(target: string\) => Promise<string \| null>/)
+    expect(src).toMatch(/onOpenFile\?: \(rel: string, at: \{ line\?: number; col\?: number \}\) => void/)
   })
 })
