@@ -1,5 +1,6 @@
 // The system OpenSSH as a transport (managed SSH design §1, §3, §4): `ssh -G` for what the person's config resolves to,
-// `ssh -W` whose stdio carries the pinned TLS link, and a command run on the server for pairing. Every failure is a
+// `ssh -W` whose stdio carries the pinned TLS link, a command run on the server for pairing, and `ssh -N -L` that keeps
+// one port of the server on this computer's loopback for a preview tab (remote preview design §7.4). Every failure is a
 // RemoteError with its §5 reason; nothing here prints or passes a secret.
 import { spawn } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
@@ -8,7 +9,21 @@ import path from 'node:path'
 import { Duplex } from 'node:stream'
 import { RemoteError } from './client'
 import type { SshTarget } from './link'
-import { classifySsh, optionWord, parseKeyscan, parseSshG, remoteLine, SSH_REASON_CODE, sshOptions, sshProgram, type ScannedKey, type SshConfig, type SshReason } from './sshRoute'
+import { forwardArgs } from './previewForward'
+import {
+  classifySsh,
+  optionWord,
+  parseKeyscan,
+  parseSshG,
+  remoteLine,
+  SSH_REASON_CODE,
+  sshForwardOptions,
+  sshOptions,
+  sshProgram,
+  type ScannedKey,
+  type SshConfig,
+  type SshReason
+} from './sshRoute'
 
 /** How ssh is found and started; a seam for the tests. */
 export interface SshRunner {
@@ -93,11 +108,11 @@ export async function sshConfigOf(r: SshRunner, destination: string): Promise<Ss
   return parseSshG(ran.stdout)
 }
 
-/** The options for `t`, with the person's known_hosts files and Astera's own. */
-async function optionsFor(r: SshRunner, t: SshTarget): Promise<string[] | RemoteError> {
+/** The options for `t`, with the person's known_hosts files and Astera's own: the link's set, or the one `make` names. */
+async function optionsFor(r: SshRunner, t: SshTarget, make: typeof sshOptions = sshOptions): Promise<string[] | RemoteError> {
   const cfg = await sshConfigOf(r, t.destination)
   if (cfg instanceof RemoteError) return cfg
-  return sshOptions({ knownHostsFiles: [...cfg.knownHostsFiles, t.knownHostsFile], connectTimeoutS: SSH_CONNECT_TIMEOUT_S })
+  return make({ knownHostsFiles: [...cfg.knownHostsFiles, t.knownHostsFile], connectTimeoutS: SSH_CONNECT_TIMEOUT_S })
 }
 
 /** `-W` takes an IPv6 address in brackets. */
@@ -155,6 +170,102 @@ export async function openSshForward(
     close: () => {
       asked = true
       stream.destroy()
+      if (!gone) child.kill()
+    }
+  }
+}
+
+/** A port of the server kept on this computer's loopback by one ssh (remote preview design §7.4). */
+export interface SshPortForward {
+  /** Ends the child. */
+  close(): void
+  /** Why it ended: null for a clean end or one this side asked for, else the classified failure. Lines about one
+   *  channel or one listener are left out of what is classified: they say what happened to a connection of the page's
+   *  or to a forward, not why ssh ended. */
+  ended: Promise<RemoteError | null>
+  /** Every line of its stderr, whole, as it arrives; the lines that came before the call are handed over at once. One
+   *  listener. */
+  onLine(cb: (line: string) => void): void
+}
+
+/** A line about one channel or one listener rather than about the connection: read as the reason ssh ended, a refused
+ *  connection would say the server's Astera is off (`gateway-closed`) and a forbidden one that the server allows no
+ *  forwarding, when what ended ssh was the network. */
+const aboutOneForward = (line: string): boolean =>
+  /^channel \d+: |^bind \[|^bind: |cannot listen to port|Could not request local forwarding/.test(line)
+
+/**
+ * `ssh -N -L 127.0.0.1:<local>:<target>:<port> [-L [::1]:…] <destination>` (remote preview design §7.4): resolves once ssh
+ * started. Its options are sshForwardOptions: the link's own without the clearing of forwards, which would clear this
+ * one too. ssh says a failed listener or channel on stderr and keeps running, so the caller reads the lines.
+ */
+export async function openSshPortForward(
+  r: SshRunner,
+  t: SshTarget,
+  f: { local: number; ipv6: boolean; target: string; port: number }
+): Promise<SshPortForward> {
+  const opts = await optionsFor(r, t, sshForwardOptions)
+  if (opts instanceof RemoteError) throw opts
+  const program = r.program('ssh')
+  const child = r.spawn(program, [...opts, ...forwardArgs(f), t.destination], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: sshEnv() })
+  // What the end is classified from: the first lines and the last, as a forward that ran for a day has said a great deal
+  let head = ''
+  let tail = ''
+  let rest = ''
+  let listener: ((line: string) => void) | null = null
+  let early: string[] = []
+  const take = (line: string): void => {
+    if (listener) listener(line)
+    else if (early.length < 200) early.push(line)
+    if (aboutOneForward(line)) return
+    if (head.length < STDERR_CAP) head += line + '\n'
+    else tail = (tail + line + '\n').slice(-STDERR_CAP)
+  }
+  child.stderr?.setEncoding('latin1')
+  child.stderr?.on('data', (d: string) => {
+    const parts = (rest + d).split(/\r?\n/)
+    rest = parts.pop() ?? ''
+    for (const line of parts) take(line)
+    // A line with no end in sight is handed over as it is rather than kept growing
+    if (rest.length > STDERR_CAP) {
+      take(rest)
+      rest = ''
+    }
+  })
+  // -N prints nothing, but a pipe nobody reads fills
+  child.stdout?.resume()
+  child.stdout?.on('error', () => {})
+  child.stderr?.on('error', () => {})
+  let asked = false
+  let gone = false
+  const ended = new Promise<RemoteError | null>((resolve) => {
+    child.once('error', (e: NodeJS.ErrnoException) => {
+      gone = true
+      resolve(e.code === 'ENOENT' ? missing(program) : sshError('ssh-network', `ssh failed: ${e.message}`))
+    })
+    child.once('close', (code: number | null) => {
+      gone = true
+      if (rest !== '') take(rest)
+      rest = ''
+      if (asked || code === 0) return resolve(null)
+      const c = classifySsh({ exitCode: code ?? 255, stderr: head + tail, destination: t.destination })
+      resolve(c ? sshError(c.reason, c.message) : sshError('ssh-network', `the SSH connection to ${t.destination} ended`))
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', () => resolve())
+    child.once('error', () => void ended.then((e) => reject(e ?? missing(program))))
+  })
+  return {
+    ended,
+    onLine: (cb) => {
+      listener = cb
+      const kept = early
+      early = []
+      for (const line of kept) cb(line)
+    },
+    close: () => {
+      asked = true
       if (!gone) child.kill()
     }
   }

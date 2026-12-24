@@ -6,8 +6,8 @@ import tls from 'node:tls'
 import { generateKeyPairSync } from 'node:crypto'
 import { buildCertificate, certificatePem, spkiSha256 } from './cert'
 import { connectRuntime, RemoteError } from './client'
-import { openSshForward, runOverSsh, scanHostKeys, sshConfigOf, type SshRunner } from './sshTransport'
-import type { SshConfig } from './sshRoute'
+import { openSshForward, openSshPortForward, runOverSsh, scanHostKeys, sshConfigOf, SSH_CONNECT_TIMEOUT_S, type SshRunner } from './sshTransport'
+import { sshForwardOptions, type SshConfig } from './sshRoute'
 import { existsSync, promises as fsp } from 'node:fs'
 import path from 'node:path'
 import type { SshTarget } from './link'
@@ -179,6 +179,127 @@ describe('ssh -W (managed SSH design §4)', () => {
     const link2 = await connectRuntime({ host: '127.0.0.1', port: 47831, pin: identity.pin, ssh, sshRunner: h2.r })
     h2.children[1].finish(255, 'Timeout, server build-box not responding.\n')
     await expect(link2.closed).resolves.toBeDefined()
+  })
+})
+
+// Remote preview design §7.4: one ssh that keeps a port of the server on this computer's loopback for as long as it is asked to
+describe('ssh -N -L (remote preview design §7.4)', () => {
+  const port = { local: 5174, ipv6: true, target: 'localhost', port: 5173 }
+  const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  it('runs ssh with the forward options, no command, one listener per loopback family and the destination last', async () => {
+    const h = runner(() => {})
+    const f = await openSshPortForward(h.r, ssh, port)
+    expect(h.calls[0]).toEqual({ cmd: '/usr/bin/ssh', argv: ['-G', 'build-box'] })
+    expect(h.calls[1].argv).toEqual([
+      ...sshForwardOptions({ knownHostsFiles: ['/home/u/.ssh/known_hosts', '/p/runtimes/ssh_known_hosts'], connectTimeoutS: SSH_CONNECT_TIMEOUT_S }),
+      '-N',
+      '-L',
+      '127.0.0.1:5174:localhost:5173',
+      '-L',
+      '[::1]:5174:localhost:5173',
+      'build-box'
+    ])
+    expect(h.calls[1].argv.some((a) => a.startsWith('ClearAllForwardings'))).toBe(false)
+    expect(h.calls[1].argv).toContain('GatewayPorts=no')
+    f.close()
+  })
+  it('gives ssh no stdin to read', async () => {
+    const seen: unknown[] = []
+    const h = runner(() => {})
+    const spawn = h.r.spawn as unknown as (cmd: string, argv: string[], o: unknown) => unknown
+    h.r.spawn = ((cmd: string, argv: string[], o: unknown) => {
+      seen.push(o)
+      return spawn(cmd, argv, o)
+    }) as unknown as SshRunner['spawn']
+    ;(await openSshPortForward(h.r, ssh, port)).close()
+    expect(seen[1]).toMatchObject({ stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  })
+  // Review Focus 1: stderr arrives in pieces
+  it('hands over whole lines, however the chunks fall', async () => {
+    const h = runner((c) => {
+      c.stderr.write('bind [127.0.0.1]:51')
+      setTimeout(() => c.stderr.write('74: Address already in use\r\nchannel 3: open failed: connect failed: Connection refused\n'), 5)
+      setTimeout(() => c.stderr.write('channel 4: open failed: administratively prohibited: open failed\nhalf'), 10)
+    })
+    const f = await openSshPortForward(h.r, ssh, port)
+    const lines: string[] = []
+    f.onLine((l) => lines.push(l))
+    await tick(30)
+    expect(lines).toEqual([
+      'bind [127.0.0.1]:5174: Address already in use',
+      'channel 3: open failed: connect failed: Connection refused',
+      'channel 4: open failed: administratively prohibited: open failed'
+    ])
+    h.children[1].finish(255)
+    await f.ended
+    expect(lines[3]).toBe('half')
+  })
+  it('keeps the lines that came before anyone listened', async () => {
+    const h = runner((c) => c.stderr.write('bind [127.0.0.1]:5174: Address already in use\n'))
+    const f = await openSshPortForward(h.r, ssh, port)
+    await tick(10)
+    const lines: string[] = []
+    f.onLine((l) => lines.push(l))
+    expect(lines).toEqual(['bind [127.0.0.1]:5174: Address already in use'])
+    f.close()
+  })
+  it('an ssh that could not sign in ends with that reason', async () => {
+    const h = runner((c) => c.finish(255, 'u@build-box: Permission denied (publickey).\r\n'))
+    const f = await openSshPortForward(h.r, ssh, port)
+    await expect(f.ended).resolves.toMatchObject({ code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-auth' })
+  })
+  it('an unknown or changed host key ends with its own reason', async () => {
+    const h = runner((c) => c.finish(255, 'No ED25519 host key is known for build-box and you have requested strict checking.\r\nHost key verification failed.\r\n'))
+    await expect((await openSshPortForward(h.r, ssh, port)).ended).resolves.toMatchObject({ reason: 'ssh-host-key-unknown' })
+    const h2 = runner((c) => c.finish(255, '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n'))
+    await expect((await openSshPortForward(h2.r, ssh, port)).ended).resolves.toMatchObject({ reason: 'ssh-host-key-changed' })
+  })
+  // A refused or forbidden channel is about one connection of the page's, not about why ssh ended: read as the end's
+  // reason it would say the server's Astera is off, or that the server forbids forwarding
+  it('a connection that drops after channel and bind lines is a lost connection, not what those lines said', async () => {
+    const h = runner((c) => {
+      c.stderr.write('bind [127.0.0.1]:5432: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: 5432\nCould not request local forwarding.\n')
+      c.stderr.write('channel 3: open failed: connect failed: Connection refused\nchannel 4: open failed: administratively prohibited: open failed\n')
+      setTimeout(() => c.finish(255, 'Timeout, server build-box not responding.\r\n'), 5)
+    })
+    const e = await (await openSshPortForward(h.r, ssh, port)).ended
+    expect(e).toMatchObject({ code: 'RUNTIME_OFFLINE', reason: 'ssh-network' })
+    expect(e?.message).toContain('Timeout, server build-box not responding.')
+  })
+  it('an end with nothing said is a lost connection too', async () => {
+    const h = runner((c) => c.finish(255, 'channel 3: open failed: connect failed: Connection refused\n'))
+    await expect((await openSshPortForward(h.r, ssh, port)).ended).resolves.toMatchObject({ reason: 'ssh-network' })
+    const h2 = runner((c) => c.finish(null))
+    await expect((await openSshPortForward(h2.r, ssh, port)).ended).resolves.toMatchObject({ reason: 'ssh-network' })
+  })
+  it('keeps the head and the tail of a long stderr, so the reason is found at either end', async () => {
+    const noise = 'debug1: channel 9: free: direct-tcpip\n'.repeat(1200)
+    const h = runner((c) => {
+      c.stderr.write(noise)
+      c.finish(255, 'u@build-box: Permission denied (publickey).\n')
+    })
+    await expect((await openSshPortForward(h.r, ssh, port)).ended).resolves.toMatchObject({ reason: 'ssh-auth' })
+    const h2 = runner((c) => {
+      c.stderr.write('Host key verification failed.\n' + noise)
+      c.finish(255)
+    })
+    await expect((await openSshPortForward(h2.r, ssh, port)).ended).resolves.toMatchObject({ reason: 'ssh-host-key-unknown' })
+  })
+  it('close ends the child, and that end has no reason', async () => {
+    const h = runner(() => {})
+    const f = await openSshPortForward(h.r, ssh, port)
+    f.close()
+    await expect(f.ended).resolves.toBeNull()
+    expect(h.children[1].killed).toBe(true)
+    f.close()
+  })
+  it('a clean exit has no reason', async () => {
+    const h = runner((c) => c.finish(0))
+    await expect((await openSshPortForward(h.r, ssh, port)).ended).resolves.toBeNull()
+  })
+  it('no ssh on this computer is ssh-missing', async () => {
+    const h = runner(() => {}, { missing: true })
+    await expect(openSshPortForward(h.r, ssh, port)).rejects.toMatchObject({ code: 'RUNTIME_OFFLINE', reason: 'ssh-missing' })
   })
 })
 
