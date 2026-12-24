@@ -67,6 +67,10 @@ export function installPreviewGuards(
     prefs.webviewTag = false
     prefs.allowRunningInsecureContent = false
     prefs.experimentalFeatures = false
+    // A guest's background is see-through unless this says otherwise, and the stage behind it is the app's dark one: a
+    // page that names no background (a bare HTML page, an API's JSON) showed its black text on it. Off, the page gets
+    // the browser's own canvas, white or its colour scheme's
+    prefs.transparent = false
     if (!guestAttachAllowed(params)) e.preventDefault()
   })
   win.webContents.on('did-attach-webview', (_e, guest) => {

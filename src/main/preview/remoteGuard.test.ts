@@ -98,6 +98,17 @@ describe('the IPC of a remote preview', () => {
   })
 })
 
+describe('a preview guest’s page', () => {
+  // Real check of the remote preview (12-24): a guest's background is transparent unless the element says otherwise, so
+  // a page that names no background showed its black text on the app's dark stage
+  it('is drawn on the browser’s own canvas: a page that names no background is not see-through', () => {
+    const attach = guest.slice(guest.indexOf("win.webContents.on('will-attach-webview'"), guest.indexOf("win.webContents.on('did-attach-webview'"))
+    expect(attach).toContain('prefs.transparent = false')
+    // A plugin's panel keeps what its own rule gave it: it is drawn in the app's colours
+    expect(attach.indexOf("if (decision === 'plugin') return")).toBeLessThan(attach.indexOf('prefs.transparent = false'))
+  })
+})
+
 describe('the guard of a remote preview guest', () => {
   it('is handed what it asks from index.ts, which builds it before the window', () => {
     expect(index).toMatch(/const remoteGuests = createRemoteGuests\(\)/)
