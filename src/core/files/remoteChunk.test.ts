@@ -42,6 +42,21 @@ describe('readChunk', () => {
     expect(r.identity).toMatch(/^\d+:\d+$/)
   })
 
+  // Remote render and outputs design §7.5: the media viewer's look at a remote file is a zero-length piece, and it
+  // needs the time the local stat gives
+  it('answers the modification time with every piece, a zero-length one included', async () => {
+    const root = await mk()
+    await fs.writeFile(path.join(root, 'a.bin'), Buffer.from('0123456789'))
+    await fs.utimes(path.join(root, 'a.bin'), 1_700_000_000, 1_700_000_000)
+    const look = ok(await readChunk(root, 'a.bin', { offset: 0, length: 0 }, agent))
+    expect(look.mtimeMs).toBe(1_700_000_000_000)
+    expect(look.base64).toBe('')
+    expect(look.size).toBe(10)
+    const piece = ok(await readChunk(root, 'a.bin', { offset: 2, length: 4 }, agent))
+    expect(piece.mtimeMs).toBe(1_700_000_000_000)
+    expect(typeof piece.mtimeMs).toBe('number')
+  })
+
   it('answers an empty piece at the end of the file', async () => {
     const root = await mk()
     await fs.writeFile(path.join(root, 'f.bin'), 'abc')

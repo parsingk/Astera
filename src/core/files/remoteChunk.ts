@@ -9,7 +9,10 @@ import { answering, openChecked, readablePath, refuse, shown, type Refused } fro
 
 export const CHUNK_MAX_BYTES = 4 * 1024 * 1024
 
-export type ChunkAnswer = { identity: string; size: number; offset: number; base64: string; sha256: string }
+/** `mtimeMs` is the file's modification time (remote render and outputs design §7.5): the media viewer's look at a remote
+ *  file is a zero-length piece, and it tells a file written again by the time as the local stat does. A Host older than
+ *  this field answers none. */
+export type ChunkAnswer = { identity: string; size: number; mtimeMs: number; offset: number; base64: string; sha256: string }
 
 const whole = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0
 
@@ -42,7 +45,7 @@ async function readChunkOnDisk(
       got += bytesRead
     }
     const piece = buf.subarray(0, got)
-    return { identity, size, offset: a.offset, base64: piece.toString('base64'), sha256: createHash('sha256').update(piece).digest('hex') }
+    return { identity, size, mtimeMs: Number(st.mtimeMs), offset: a.offset, base64: piece.toString('base64'), sha256: createHash('sha256').update(piece).digest('hex') }
   } finally {
     await opened.handle.close()
   }
