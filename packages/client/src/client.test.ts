@@ -218,15 +218,22 @@ describe('createAsteraClient: the review fixes', () => {
     const c = await client(h)
     h.dropClients()
     await tick()
-    h.setHelloDelay(300)
-    const started = Date.now()
+    // The hello comes a full second late, and the clock starts at close(): on a loaded runner the 50 ms below once
+    // took long enough that a budget measured from the call (250 ms against a 300 ms hello) was missed, though the
+    // call had ended the moment the client closed
+    h.setHelloDelay(1000)
     const p = c.call('x-cmd')
     await tick(50)
+    const closedAt = Date.now()
     c.close()
     const e = await rejection(p)
     expect([e.code, e.message]).toEqual(['FAILED', 'the client was closed before the Host answered'])
-    expect(Date.now() - started).toBeLessThan(250)
-    await tick(450)
+    // It did not wait for the hello
+    expect(Date.now() - closedAt).toBeLessThan(500)
+    // And it was the reconnect that was closed: the call never reached the Host
+    expect(h.calls()).toEqual([])
+    // The hello lands on a closed client, which keeps no connection
+    await tick(1150)
     expect(h.openSockets()).toBe(0)
   })
 
