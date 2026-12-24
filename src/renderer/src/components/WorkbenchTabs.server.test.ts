@@ -44,4 +44,19 @@ describe('WorkbenchTabs server file tab', () => {
     const html = draw([{ tabId: 'rdiff:rt:p1:f1', kind: 'git', title: 'a.ts', side: 'work', path: 'src/a.ts', server: 'build-box' }])
     expect(html).toMatch(/<span class="tab-server"[^>]*>build-box<\/span>/)
   })
+
+  // Remote preview design §7.5: a remote preview tab names its Runtime the same way
+  it('a remote preview tab carries the Runtime chip, and its tooltip says whose address it is', () => {
+    const html = draw([
+      { tabId: 'browser:1', kind: 'browser', url: 'http://localhost:5174/', title: 'Shop', loading: false, agentRunning: false, server: 'build-box :5173', serverTitle: 'build-box 의 localhost:5173' }
+    ])
+    expect(html).toContain('<span class="tab-title">Shop</span>')
+    expect(html).toMatch(/<span class="tab-server"[^>]*>build-box :5173<\/span>/)
+    expect(html).toContain('title="build-box 의 localhost:5173\nhttp://localhost:5174/"')
+  })
+  it('a local preview tab has no chip, and its tooltip is its address', () => {
+    const html = draw([{ tabId: 'browser:1', kind: 'browser', url: 'http://localhost:5173/', title: 'Shop', loading: false, agentRunning: false }])
+    expect(html).not.toContain('tab-server')
+    expect(html).toContain('title="http://localhost:5173/"')
+  })
 })

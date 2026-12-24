@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest'
 import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
 import type { PreviewForwardState } from '../../../core/types'
 import {
+  connectedRemoteTab,
   failureTitleKey,
   gateNotice,
   isOwnOrigin,
+  movedRemoteTab,
   refusalKey,
+  refusedAs,
   remoteChip,
+  remoteChipTitle,
   remoteHrefOf,
   remoteViewOf,
   restoredBrowserTab,
@@ -255,5 +259,52 @@ describe('what layout memory keeps of a browser tab (§7.8)', () => {
     const t = tab({ url: 'http://localhost:5174/admin', title: 'admin', remote: part({ local: 5174 }) })
     const back = restoredBrowserTab(t.id, savedBrowserOf(t))
     expect(savedBrowserOf(back)).toEqual(savedBrowserOf(t))
+  })
+})
+
+describe('a tab and its forward', () => {
+  it('a tab that got its forward is on the address this computer shows it at', () => {
+    const held = tab({ url: 'http://localhost:5173/admin?x=1', remote: part({ forwardId: null, local: null, ipv6: false }) })
+    const got = connectedRemoteTab(held, { forwardId: 'f9', local: 5174, ipv6: true })
+    expect(got.url).toBe('http://localhost:5174/admin?x=1')
+    expect(got.remote).toMatchObject({ forwardId: 'f9', local: 5174, ipv6: true, port: 5173 })
+    expect(got.partition).toBe('persist:preview-remote-rt_1')
+  })
+  it('a tab that was on a page elsewhere stays there', () => {
+    const held = tab({ url: 'https://login.example.com/cb', remote: part({ forwardId: null, local: null }) })
+    expect(connectedRemoteTab(held, { forwardId: 'f9', local: 5174, ipv6: false }).url).toBe('https://login.example.com/cb')
+  })
+  it('a tab that is not remote is left as it is', () => {
+    const local = tab({ remote: undefined, projectRoot: 'C:/w' })
+    expect(connectedRemoteTab(local, { forwardId: 'f9', local: 5174, ipv6: false })).toBe(local)
+  })
+  it('a forward that moved takes its tab’s own pages to the new port, and leaves a page elsewhere alone', () => {
+    const t = tab({ url: 'http://localhost:5173/admin#top' })
+    const moved = movedRemoteTab(t, 5180)
+    expect(moved.url).toBe('http://localhost:5180/admin#top')
+    expect(moved.remote?.local).toBe(5180)
+    const away = movedRemoteTab(tab({ url: 'https://login.example.com/' }), 5180)
+    expect(away.url).toBe('https://login.example.com/')
+    expect(away.remote?.local).toBe(5180)
+  })
+  it('a forward on the port the tab already has changes nothing', () => {
+    const t = tab()
+    expect(movedRemoteTab(t, 5173)).toBe(t)
+    const local = tab({ remote: undefined })
+    expect(movedRemoteTab(local, 5180)).toBe(local)
+  })
+  it('main’s refusal is the failure the tab then shows', () => {
+    expect(refusedAs('RUNTIME_READ_ONLY')).toBe('read-only')
+    expect(refusedAs('RUNTIME_SSH_ONLY')).toBe('ssh-only')
+    expect(refusedAs('RUNTIME_NOT_FOUND')).toBe('gone')
+    expect(refusedAs('BAD_TARGET')).toBe('gone')
+    // The call itself failed: worth another try
+    expect(refusedAs('FAILED')).toBe('ssh-network')
+  })
+  it('the chip’s tooltip names the remote address, or says the port moved', () => {
+    const t = (key: string, p?: Record<string, unknown>): string => `${key}${JSON.stringify(p)}`
+    expect(remoteChipTitle(part(), t)).toBe('preview.remote.chip{"name":"build-box","address":"localhost:5173"}')
+    expect(remoteChipTitle(part({ local: 5174 }), t)).toBe('preview.remote.moved{"port":5173,"local":5174}')
+    expect(remoteChipTitle(part({ local: null, forwardId: null }), t)).toBe('preview.remote.chip{"name":"build-box","address":"localhost:5173"}')
   })
 })

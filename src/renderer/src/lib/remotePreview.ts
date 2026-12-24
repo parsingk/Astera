@@ -2,8 +2,10 @@
 // remote computer's own loopback, shown in a preview tab through an ssh forward. Pure: App, the browser pane and the
 // surfaces that hand an address over all read these, so the tab says one thing wherever it was opened from.
 import type { PreviewFailure, PreviewForwardState } from '../../../core/types'
+import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { isLoopbackUrl, normalizeUrl } from '../../../core/preview/url'
-import { remoteAddressOf, remoteUrlOf } from '../../../core/remote/previewForward'
+import { remotePreviewPartition } from '../../../core/preview/guards'
+import { localUrlOf, remoteAddressOf, remoteUrlOf } from '../../../core/remote/previewForward'
 import type { SavedTabs } from '../../../core/panes/savedLayout'
 import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
 
@@ -35,6 +37,14 @@ export function remoteChip(r: RemoteTabPart): { label: string; moved: boolean } 
   return { label: moved ? `${r.runtimeName} :${r.port}` : r.runtimeName, moved }
 }
 
+/** The chip's tooltip: the remote address the tab shows ("build-box 의 localhost:5173"), or, when this computer gave
+ *  it another port, that the port moved. */
+export function remoteChipTitle(r: RemoteTabPart, t: (key: MessageKey, p?: MessageParams) => string): string {
+  return r.local !== null && r.local !== r.port
+    ? t('preview.remote.moved', { port: r.port, local: r.local })
+    : t('preview.remote.chip', { name: r.runtimeName, address: `${r.target}:${r.port}` })
+}
+
 /** What a paired Runtime is missing for a preview (§7.3), said at once without asking main: the SSH route first, as
  *  main says it. null when it may have one, and for a Runtime the list has not brought yet: main is asked, and its
  *  refusal is worded by `refusalKey`. */
@@ -49,7 +59,13 @@ export function refusalKey(code: string): 'preview.remote.readOnly' | 'preview.r
   return code === 'RUNTIME_READ_ONLY' ? 'preview.remote.readOnly' : code === 'RUNTIME_SSH_ONLY' ? 'preview.remote.sshOnly' : 'preview.remote.gone'
 }
 
-const FAILURE_TITLES: Record<PreviewFailure, string> = {
+/** Main's refusal as the failure a tab without a forward then shows. A call that failed for no reason main gave is
+ *  worth another try, so it reads as the one failure that has Retry. */
+export function refusedAs(code: string): PreviewFailure {
+  return code === 'RUNTIME_READ_ONLY' ? 'read-only' : code === 'RUNTIME_SSH_ONLY' ? 'ssh-only' : code === 'RUNTIME_NOT_FOUND' || code === 'BAD_TARGET' ? 'gone' : 'ssh-network'
+}
+
+const FAILURE_TITLES: Record<PreviewFailure, MessageKey> = {
   'read-only': 'preview.remote.readOnly',
   'ssh-only': 'preview.remote.sshOnly',
   gone: 'preview.remote.gone',
@@ -61,7 +77,7 @@ const FAILURE_TITLES: Record<PreviewFailure, string> = {
 }
 
 /** A failed forward's title (§7.6, §9): the words the connect screen already has for the same reason. */
-export const failureTitleKey = (reason: PreviewFailure): string => FAILURE_TITLES[reason]
+export const failureTitleKey = (reason: PreviewFailure): MessageKey => FAILURE_TITLES[reason]
 
 /** The reasons Retry cannot change: the pairing itself may not have a preview. */
 const NOT_RETRIABLE: readonly PreviewFailure[] = ['read-only', 'ssh-only', 'gone']
@@ -77,7 +93,7 @@ export type RemoteView =
   | { kind: 'empty' }
   | { kind: 'dropped'; overPage: boolean }
   | { kind: 'blocked' }
-  | { kind: 'failed'; titleKey: string; retry: boolean }
+  | { kind: 'failed'; titleKey: MessageKey; retry: boolean }
   | null
 
 /** What a remote tab says over or in place of its page (§7.6). `loadFailed`: the page's last load could not connect;
@@ -154,4 +170,25 @@ export function restoredBrowserTab(id: string, saved: SavedBrowser): BrowserTab 
     projectRoot: '',
     remote: { ...to, ...(root ? { root } : {}), forwardId: null, local: null, ipv6: false }
   }
+}
+
+/** A held tab that got its forward (§7.8): on the address this computer shows its page at, in its Runtime's
+ *  partition. A page elsewhere, which it had left for, is where it stays. */
+export function connectedRemoteTab(tab: BrowserTab, f: { forwardId: string; local: number; ipv6: boolean }): BrowserTab {
+  const r = tab.remote
+  if (!r) return tab
+  return {
+    ...tab,
+    url: isLoopbackUrl(tab.url) ? localUrlOf(tab.url, f.local, { ipv6: f.ipv6 }) : tab.url,
+    partition: remotePreviewPartition(r.runtimeId),
+    remote: { ...r, forwardId: f.forwardId, local: f.local, ipv6: f.ipv6 }
+  }
+}
+
+/** A tab whose forward now listens on another local port (§7.4: the first one was taken): its own pages go with it,
+ *  a page elsewhere is left alone. The same tab back when nothing moved. */
+export function movedRemoteTab(tab: BrowserTab, local: number): BrowserTab {
+  const r = tab.remote
+  if (!r || r.local === null || r.local === local) return tab
+  return { ...tab, url: isOwnOrigin(tab, tab.url) ? localUrlOf(tab.url, local, { ipv6: r.ipv6 }) : tab.url, remote: { ...r, local } }
 }

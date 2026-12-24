@@ -3770,6 +3770,9 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
   background: var(--bg); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 0 8px; }
 .bp-address:focus { outline: none; border-color: var(--accent); }
 .bp-viewport { flex: none; }
+/* A remote preview tab's Runtime, at the left of its address (remote preview design §7.5): the chip a remote file
+   tab has, never squeezed by the address beside it */
+.bp-remote-chip { flex: none; max-width: 40%; }
 /* The stage holds the <webview> and, over it, the overlays. `overflow: hidden` clips a fixed-width
    viewport that is wider than the pane */
 /* user-select:none, because a fixed viewport width leaves bare stage either side of the page. A press

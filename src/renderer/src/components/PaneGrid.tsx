@@ -16,6 +16,7 @@ import {
 } from '../../../core/panes/tree'
 import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { isSandboxPartition } from '../../../core/preview/guards'
+import { remoteChip, remoteChipTitle } from '../lib/remotePreview'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
@@ -1107,7 +1108,8 @@ export function PaneGrid({
                 loading: browserLoading[tabId] === true || agentRunning,
                 agentRunning,
                 agentSessionId: b.agentSessionId,
-                agentSandboxed: isSandboxPartition(b.partition)
+                agentSandboxed: isSandboxPartition(b.partition),
+                ...(b.remote ? { server: remoteChip(b.remote).label, serverTitle: remoteChipTitle(b.remote, t) } : {})
               }
             }
             const sd = ref?.kind === 'rdiff' ? serverDiffOf.get(tabId) : undefined

@@ -175,6 +175,10 @@ export type WorkbenchTab =
       agentSessionId?: string
       /** The tab is in a sandboxed session's own partition: draws the shield beside the agent tag. */
       agentSandboxed?: boolean
+      /** A remote preview tab (remote preview design §7.5): the chip's label, its Runtime's name, and what the tab's
+       *  tooltip says above the address ("build-box 의 localhost:5173"). */
+      server?: string
+      serverTitle?: string
     }
   | {
       tabId: string
@@ -422,7 +426,9 @@ export function WorkbenchTabs({
               : tab.kind === 'file' || tab.kind === 'media'
               ? tab.path
               : tab.kind === 'browser'
-                ? tab.url
+                ? tab.server !== undefined
+                  ? `${tab.serverTitle ?? tab.server}\n${tab.url}`
+                  : tab.url
                 : tab.kind === 'kube'
                   ? `${tab.title}
 ${tab.context}`
@@ -565,6 +571,7 @@ ${tab.profileTooltip}`
           {tab.kind === 'app' && <span className="run-tag" title={t('workspace.tab.tag')}>{t('workspace.tab.tag')}</span>}
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'file' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
+          {tab.kind === 'browser' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.hint || tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}

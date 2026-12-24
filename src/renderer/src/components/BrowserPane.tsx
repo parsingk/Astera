@@ -24,6 +24,7 @@ import { AnnotationTray } from './AnnotationTray'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { Select } from './Select'
 import type { BrowserTab } from './WorkbenchTabs'
+import { RemotePreviewChip } from './RemotePreviewNotice'
 
 /** What the pane reports back to App. `loading` is chip state; `url`/`title` follow the page;
  *  `clearAwait` says the first load finished, so the tab stops waiting for its run's server. */
@@ -831,6 +832,7 @@ export function BrowserPane({
         >
           {loading ? '✕' : '↻'}
         </button>
+        {tab.remote && <RemotePreviewChip remote={tab.remote} />}
         <input
           className="bp-address"
           aria-label={t('preview.toolbar.address')}
