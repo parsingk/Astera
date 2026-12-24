@@ -7,7 +7,7 @@ import type { ObjectRef } from '../kube/cluster/types'
 import type { GitBlameTarget, GitDiffSide, GitDiffTarget } from '../git/panelTypes'
 import { contributionKey } from '../plugins/manifest'
 
-export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git' | 'rfile' | 'rdiff'
+export type TabKind = 'session' | 'file' | 'record' | 'browser' | 'app' | 'media' | 'kube' | 'plugin' | 'git' | 'rfile' | 'rdiff' | 'rmedia'
 export type TabRef = { kind: TabKind; id: string }
 
 export const sessionTab = (sessionId: string): string => `session:${sessionId}`
@@ -153,6 +153,14 @@ export function parseRemoteFileTab(rest: string): RemoteFileTarget | null {
   const p = remoteParts(rest)
   return p ? { runtimeId: p[0], projectId: p[1], path: p[2] } : null
 }
+/** A remote video's or image's viewer tab (remote render and outputs design §7.2): `rmedia:<runtimeId>:<projectId>:<path>`.
+ *  The id is the whole record, as a media tab's is: nothing is kept beside it. */
+export const remoteMediaTab = (t: RemoteFileTarget): string => `rmedia:${t.runtimeId}:${t.projectId}:${t.path}`
+/** The file a remote media tab's id (the part after `rmedia:`) names; null for anything remoteMediaTab did not make. */
+export function parseRemoteMediaTab(rest: string): RemoteFileTarget | null {
+  const p = remoteParts(rest)
+  return p ? { runtimeId: p[0], projectId: p[1], path: p[2] } : null
+}
 /** A server change's diff tab: `rdiff:<runtimeId>:<projectId>:<fileId>`, found again by a second open (place.ts). */
 export const remoteDiffTab = (t: RemoteDiffTarget): string => `rdiff:${t.runtimeId}:${t.projectId}:${t.fileId}`
 /** The diff a server diff tab's id (the part after `rdiff:`) names; null for anything remoteDiffTab did not make. */
@@ -183,7 +191,7 @@ export function parseTab(tabId: string): TabRef | null {
   const kind = tabId.slice(0, i)
   const id = tabId.slice(i + 1)
   if (id === '') return null
-  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git' || kind === 'rfile' || kind === 'rdiff'
+  return kind === 'session' || kind === 'file' || kind === 'record' || kind === 'browser' || kind === 'app' || kind === 'media' || kind === 'kube' || kind === 'plugin' || kind === 'git' || kind === 'rfile' || kind === 'rdiff' || kind === 'rmedia'
     ? { kind, id }
     : null
 }

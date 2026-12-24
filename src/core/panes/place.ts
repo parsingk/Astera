@@ -26,7 +26,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from './tree'
-import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseTab, pluginTab, remoteDiffTab, type RemoteDiffTarget } from './tabId'
+import { gitBlameTab, gitDiffTab, kubeTab, mediaTab, parseRemoteMediaTab, parseTab, pluginTab, remoteDiffTab, remoteMediaTab, type RemoteDiffTarget, type RemoteFileTarget } from './tabId'
 import { foldPathCase, runtimePlatform } from '../files/paths'
 import { isSubPath } from '../files/ops'
 import type { ObjectRef } from '../kube/cluster/types'
@@ -216,6 +216,34 @@ function placeOnce(root: PaneNode | null, id: string, opts: PlaceOptions): Place
   const act = root && groupOfTab(root, id) ? activateTab(root, id) : null
   if (act) return { root: act.root, paneId: act.paneId, splitFellBack: false }
   return placeTab(root, id, opts)
+}
+
+/** Opens the viewer tab of a remote video or image, or brings the one already showing that file forward, in whichever
+ *  pane it sits (remote render and outputs design §7.2). `reopened` names a tab that was already there, so the caller
+ *  can tell its viewer to look at the file again, as placeMediaTab does. */
+export function placeRemoteMediaTab(root: PaneNode | null, t: RemoteFileTarget, opts: PlaceOptions = {}): PlaceResult & { reopened: string | null } {
+  const id = remoteMediaTab(t)
+  const act = root && groupOfTab(root, id) ? activateTab(root, id) : null
+  if (act) return { root: act.root, paneId: act.paneId, splitFellBack: false, reopened: id }
+  return { ...placeTab(root, id, opts), reopened: null }
+}
+
+/** The ids of one remote project's media tabs at or under `rel`, in every pane: what a rename, move or delete in the
+ *  remote explorer touches. A remote path is compared as written, with `/` between its parts; `fold` ignores case, for
+ *  a Runtime whose file system does. */
+export function remoteMediaTabsUnder(root: PaneNode | null, at: { runtimeId: string; projectId: string; rel: string }, fold = false): string[] {
+  if (!root) return []
+  const key = (p: string): string => (fold ? p.toLowerCase() : p)
+  const base = key(at.rel)
+  return leaves(root)
+    .flatMap((l) => l.tabIds)
+    .filter((id) => {
+      const ref = parseTab(id)
+      const t = ref?.kind === 'rmedia' ? parseRemoteMediaTab(ref.id) : null
+      if (!t || t.runtimeId !== at.runtimeId || t.projectId !== at.projectId) return false
+      const p = key(t.path)
+      return p === base || p.startsWith(`${base}/`)
+    })
 }
 
 /** The paths of the media tabs at or under `path`, in every pane: what an explorer rename, move or delete of `path`

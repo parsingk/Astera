@@ -332,4 +332,11 @@ describe('asBottomTab', () => {
     expect(asBottomTab('kube')).toBe('kube')
     expect(asBottomTab('t1')).toBe('run')
   })
+
+  // Remote render and outputs design §7.2: a remote media tab's id is its whole record, so the tree alone keeps it
+  it('keeps a remote media tab in the saved record', () => {
+    const g = createGroup('rmedia:rt:p1:out/a.mp4')
+    const saved = readSaved(JSON.stringify(toSaved(g, g.id, panels, noTabs)))!
+    expect(saved.tree).toEqual({ kind: 'leaf', tabs: ['rmedia:rt:p1:out/a.mp4'], active: 'rmedia:rt:p1:out/a.mp4' })
+  })
 })

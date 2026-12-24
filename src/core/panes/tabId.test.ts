@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteDiffTab, parseRemoteDiffTab, remoteGitDiffKey, parseRemoteGitDiffKey } from './tabId'
+import { appTab, browserTab, recordTab, fileTab, parseTab, sessionTab, remoteSessionKey, parseRemoteSessionKey, isRemoteSessionKey, kubeTab, parseKubeTab, pluginTab, parsePluginTab, gitDiffTab, parseGitDiffTab, gitBlameTab, parseGitBlameTab, remoteFileTab, parseRemoteFileTab, remoteMediaTab, parseRemoteMediaTab, remoteDiffTab, parseRemoteDiffTab, remoteGitDiffKey, parseRemoteGitDiffKey } from './tabId'
 import type { GitDiffTarget } from '../git/panelTypes'
 
 describe('tabId', () => {
@@ -217,5 +217,15 @@ describe('remoteGitDiffKey', () => {
     expect(parseRemoteGitDiffKey('staged:')).toBeNull()
     const tab = remoteDiffTab({ runtimeId: 'rt', projectId: 'p1', fileId: remoteGitDiffKey('working', 'a:b.txt') })
     expect(parseRemoteDiffTab(tab.slice('rdiff:'.length))?.fileId).toBe('working:a:b.txt')
+  })
+
+  // Remote render and outputs design §7.2: a remote video or image tab, whose id is its whole record
+  it('a remote media tab id round-trips, colons and backslashes in the path included', () => {
+    const t = { runtimeId: 'rt', projectId: 'p1', path: 'out/a:b\\c.mp4' }
+    expect(remoteMediaTab(t)).toBe('rmedia:rt:p1:out/a:b\\c.mp4')
+    expect(parseTab(remoteMediaTab(t))).toEqual({ kind: 'rmedia', id: 'rt:p1:out/a:b\\c.mp4' })
+    expect(parseRemoteMediaTab('rt:p1:out/a:b\\c.mp4')).toEqual(t)
+    expect(parseRemoteMediaTab('rt:p1:')).toBeNull()
+    expect(parseRemoteMediaTab('rt')).toBeNull()
   })
 })
