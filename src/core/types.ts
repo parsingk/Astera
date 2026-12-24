@@ -1011,6 +1011,33 @@ export interface RemoteRuntimeInfo {
   ssh?: { destination: string }
 }
 
+/** Why a remote preview's forward stopped and will not start again by itself (remote preview design §7.6): the Runtime
+ *  is no longer one a preview may be opened on (paired read-only, not reached over SSH, or gone), or ssh failed for a
+ *  reason waiting does not cure. Every other ssh failure is a drop, which is retried. The ssh reasons are named here
+ *  rather than taken from sshRoute.ts's SshReason: this file is the renderer's too, and that one is Node's. */
+export type PreviewFailure = 'read-only' | 'ssh-only' | 'gone' | 'ssh-auth' | 'ssh-host-key-unknown' | 'ssh-host-key-changed' | 'ssh-missing' | 'ssh-network'
+
+/** A remote preview's forward, as its tabs see it (remote preview design §7.4): `connecting` before ssh listens for the
+ *  first time; `up` while it does, `blocked` once the server's sshd refused a connection through it; `dropped` while
+ *  it is being started again; `failed` when it will not be started again by itself. */
+export type PreviewForwardState =
+  | { kind: 'connecting' }
+  | { kind: 'up'; blocked: boolean }
+  | { kind: 'dropped' }
+  | { kind: 'failed'; reason: PreviewFailure }
+
+/** Pushed on `remote:preview` whenever a forward's state or its local port changes. */
+export interface PreviewForwardMessage {
+  forwardId: string
+  local: number
+  state: PreviewForwardState
+}
+
+/** The answer to `remote.preview.open`: the forward the tab now uses and the port to load, or why none was opened. */
+export type PreviewOpenAnswer =
+  | { ok: true; forwardId: string; local: number; ipv6: boolean; state: PreviewForwardState }
+  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'BAD_TARGET'; message: string }
+
 /** What Settings › Remote's connect card asks (remote workspace screens design §1.1): a pairing string, or an SSH
  *  destination with what the card has a control for. `newHostKey` re-confirms a changed SSH host key and nothing else. */
 export interface RemoteAddRequest {

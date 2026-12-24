@@ -1,0 +1,388 @@
+// The forwards behind remote preview tabs (remote preview design §7.3, §7.4): one ssh per Runtime, target and port, shared
+// by the tabs on it and ended with the last of them. Only a full-control Runtime reached over SSH gets one, asked on every
+// open and before every restart. A forward that drops is started again, paced per Runtime: every restart is a new SSH
+// connection, and a server's rate limit (ufw limit: six in thirty seconds) counts them beside the link's own reconnects.
+import { randomUUID } from 'node:crypto'
+import { RemoteError } from '../../core/remote/client'
+import type { SshTarget } from '../../core/remote/link'
+import { forwardKey, forwardLineKind } from '../../core/remote/previewForward'
+import type { SshPortForward } from '../../core/remote/sshTransport'
+import type { PreviewFailure, PreviewForwardMessage, PreviewForwardState, PreviewOpenAnswer } from '../../core/types'
+import type { PortProbe } from '../net/localPort'
+
+/** Whether a Runtime may have a preview opened on it now, and how it is reached. `offline` is what this app last heard
+ *  of its link: true when it is known to be down, null when nothing was asked of it yet. */
+export type PreviewGate =
+  | { ok: true; name: string; ssh: SshTarget; offline: boolean | null }
+  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY'; message: string }
+
+/** A dropped forward's first restart. */
+export const RESTART_FIRST_MS = 2_000
+/** How long after a Runtime's link is back its forwards start again: the link's own reconnect was a connection to the
+ *  same sshd a moment ago. */
+export const RESTART_AFTER_LINK_MS = 10_000
+/** How often a forward that waits for its Runtime's link asks whether it is back. */
+export const LINK_POLL_MS = 5_000
+/** The waits after the first restart: 10 s, then every 30 s. */
+export const RESTART_STEPS_MS = [10_000, 30_000] as const
+/** Two restarts of one Runtime's forwards are never started closer than this. */
+export const RESTART_GAP_MS = 10_000
+/** A forward that stayed up this long starts its restart sequence over on its next drop. */
+export const STEADY_MS = 60_000
+/** How often a starting forward is asked whether ssh listens yet, and for how long before it is given up as a drop. */
+export const READY_POLL_MS = 100
+export const READY_CAP_MS = 20_000
+/** How long a forward that waits behind another restart of its Runtime waits before it looks again. */
+const LINE_POLL_MS = 1_000
+/** How long a start waits for the ssh it replaces to be gone, so its port is free again. */
+const OLD_CHILD_MS = 1_000
+
+/** Reasons that waiting does not cure: shown with a Retry button instead of retried. */
+const NOT_RETRIED: ReadonlyArray<PreviewFailure> = ['ssh-auth', 'ssh-host-key-unknown', 'ssh-host-key-changed', 'ssh-missing']
+
+/** The reasons that are the gate's own refusal rather than ssh's. */
+const REFUSALS: ReadonlySet<string> = new Set(['read-only', 'ssh-only', 'gone'])
+
+const refusalOf = (code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY'): PreviewFailure =>
+  code === 'RUNTIME_READ_ONLY' ? 'read-only' : code === 'RUNTIME_SSH_ONLY' ? 'ssh-only' : 'gone'
+
+/** The remote's own loopback and nothing else (A2): `localhost`, or a literal 127.x.y.z. */
+const validTarget = (target: unknown): target is string =>
+  target === 'localhost' ||
+  (typeof target === 'string' && /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(target) && target.split('.').every((n) => Number(n) <= 255))
+const validPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535
+
+interface Entry {
+  id: string
+  key: string
+  runtimeId: string
+  target: string
+  port: number
+  /** The tabs on it. */
+  users: Set<string>
+  local: number
+  ipv6: boolean
+  /** Settles once `local` and `ipv6` are picked: an open that finds the entry waits for it before it answers. */
+  picked: Promise<void>
+  /** The route its ssh was last started on. */
+  ssh: SshTarget | null
+  state: PreviewForwardState
+  /** Identifies the current start or wait: a line, an end or a timer of one that was replaced is stale and ignored. */
+  run: object
+  child: SshPortForward | null
+  timer: ReturnType<typeof setTimeout> | null
+  /** An ssh is being started and has not been seen listening, ended or given up yet. */
+  starting: boolean
+  /** When it was last seen listening; null while it is not up. */
+  upSince: number | null
+  everUp: boolean
+  /** How many restarts its current run of drops has had. */
+  step: number
+  /** Its own listener could not bind and it moved once already. */
+  rebound: boolean
+  /** The server's sshd refused a connection through the current ssh. */
+  blocked: boolean
+  /** Its last look found the Runtime's link down. */
+  linkWait: boolean
+}
+
+export function createPreviewForwards(deps: {
+  /** Asked on every open and before every restart (RemoteRuntimes.previewTarget). */
+  gate(runtimeId: string): Promise<PreviewGate>
+  start(t: SshTarget, f: { local: number; ipv6: boolean; target: string; port: number }): Promise<SshPortForward>
+  /** Whether a local port is free on both loopback families (realLoopbackProbe). */
+  probe: PortProbe
+  anyFree(): Promise<number>
+  /** Whether this computer has an IPv6 loopback to listen on. */
+  ipv6(): Promise<boolean>
+  /** Whether something accepts on 127.0.0.1:<local> now: how a started ssh is known to listen. */
+  listening(local: number): Promise<boolean>
+  emit(m: PreviewForwardMessage): void
+  now(): number
+}): {
+  open(a: { runtimeId: string; target: string; port: number; user: string }): Promise<PreviewOpenAnswer>
+  release(forwardId: string, user: string): void
+  /** A person's Retry: a failed, blocked or waiting forward starts at once, outside the pacing. */
+  retry(forwardId: string): void
+  /** The Runtime was paired again, changed or removed: each of its forwards asks the gate again. */
+  runtimeChanged(runtimeId: string): void
+  /** The local ports a page of this Runtime may be on now: its forwards that are up or being started again. */
+  localPorts(runtimeId: string): number[]
+  stopAll(): void
+  size(): number
+} {
+  const entries = new Map<string, Entry>()
+  const byId = new Map<string, Entry>()
+  /** Each Runtime's line of restarts: when the last one started, and the one in progress. */
+  const lines = new Map<string, { last: number; busy: { entry: Entry; run: object } | null }>()
+  const lineOf = (runtimeId: string): { last: number; busy: { entry: Entry; run: object } | null } => {
+    let l = lines.get(runtimeId)
+    if (!l) lines.set(runtimeId, (l = { last: Number.NEGATIVE_INFINITY, busy: null }))
+    return l
+  }
+  const alive = (e: Entry): boolean => byId.get(e.id) === e
+
+  const emit = (e: Entry): void => deps.emit({ forwardId: e.id, local: e.local, state: e.state })
+  const setState = (e: Entry, state: PreviewForwardState): void => {
+    e.state = state
+    emit(e)
+  }
+
+  /** Ends whatever the entry is doing: its ssh, its timer, and anything in flight for its old run. Gives back the ssh
+   *  it closed, for a start that wants its port. */
+  const halt = (e: Entry): SshPortForward | null => {
+    e.run = {}
+    if (e.timer !== null) clearTimeout(e.timer)
+    e.timer = null
+    e.starting = false
+    const child = e.child
+    e.child = null
+    child?.close()
+    return child
+  }
+  const later = (e: Entry, ms: number, fn: () => void): void => {
+    e.timer = setTimeout(() => {
+      e.timer = null
+      fn()
+    }, ms)
+  }
+
+  /** A local port no other forward here has: the wanted one when it is free, else any free one. The registry's own
+   *  ports count as taken whatever the probe says, since an ssh that is still starting has not bound its port yet. */
+  const takenHere = (port: number, but: Entry): boolean => [...byId.values()].some((x) => x !== but && x.local === port)
+  const pick = async (wanted: number | null, e: Entry): Promise<number> => {
+    if (wanted !== null && !takenHere(wanted, e) && (await deps.probe(wanted))) return wanted
+    let port = 0
+    for (let i = 0; i < 20; i++) {
+      port = await deps.anyFree()
+      if (!takenHere(port, e)) break
+    }
+    return port
+  }
+
+  const fail = (e: Entry, reason: PreviewFailure): void => {
+    halt(e)
+    e.upSince = null
+    setState(e, { kind: 'failed', reason })
+  }
+
+  /** The forward is not up and will be started again, by the pacing of §7.4. */
+  const dropped = (e: Entry): void => {
+    halt(e)
+    const run = e.run
+    if (e.upSince !== null && deps.now() - e.upSince >= STEADY_MS) e.step = 0
+    e.upSince = null
+    if (e.state.kind !== 'dropped') setState(e, { kind: 'dropped' })
+    const wait = e.step === 0 ? RESTART_FIRST_MS : RESTART_STEPS_MS[Math.min(e.step - 1, RESTART_STEPS_MS.length - 1)]
+    e.step++
+    e.linkWait = false
+    later(e, wait, () => void attempt(e, run))
+  }
+
+  /** One paced restart: the gate again, never while the Runtime's link is known to be down, and in the Runtime's line. */
+  const attempt = async (e: Entry, run: object): Promise<void> => {
+    if (e.run !== run) return
+    const gate = await deps.gate(e.runtimeId)
+    if (e.run !== run) return
+    if (!gate.ok) return fail(e, refusalOf(gate.code))
+    if (gate.offline === true) {
+      e.linkWait = true
+      return later(e, LINK_POLL_MS, () => void attempt(e, run))
+    }
+    if (e.linkWait) {
+      e.linkWait = false
+      return later(e, RESTART_AFTER_LINK_MS, () => void attempt(e, run))
+    }
+    const line = lineOf(e.runtimeId)
+    const b = line.busy
+    const busy = b !== null && alive(b.entry) && b.entry.run === b.run && b.entry.starting
+    const since = deps.now() - line.last
+    if (busy) return later(e, LINE_POLL_MS, () => void attempt(e, run))
+    if (since < RESTART_GAP_MS) return later(e, RESTART_GAP_MS - since, () => void attempt(e, run))
+    line.last = deps.now()
+    const started = begin(e, gate.ssh, true)
+    line.busy = { entry: e, run: e.run }
+    void started
+  }
+
+  /** The ssh ended without being asked to. */
+  const over = (e: Entry, err: RemoteError | null): void => {
+    e.child = null
+    const reason = NOT_RETRIED.find((r) => r === err?.reason)
+    if (reason !== undefined) return fail(e, reason)
+    dropped(e)
+  }
+
+  /** Its own listener could not bind: once more on another port, and a failure when that one cannot either. */
+  const rebind = async (e: Entry): Promise<void> => {
+    if (e.rebound || e.ssh === null) return fail(e, 'ssh-network')
+    e.rebound = true
+    const ssh = e.ssh
+    const old = halt(e)
+    const run = e.run
+    if (old) await Promise.race([old.ended, new Promise((r) => setTimeout(r, OLD_CHILD_MS))])
+    const local = await pick(null, e)
+    if (e.run !== run) return
+    e.local = local
+    // The tab learns its new port here, before the page is ever loaded on the old one
+    setState(e, e.everUp ? { kind: 'dropped' } : { kind: 'connecting' })
+    void begin(e, ssh, false)
+  }
+
+  const said = (e: Entry, line: string): void => {
+    const kind = forwardLineKind(line, e.local)
+    if (kind === 'bind-failed') return void rebind(e)
+    if (kind !== 'prohibited' || e.blocked) return
+    e.blocked = true
+    if (e.state.kind === 'up') setState(e, { kind: 'up', blocked: true })
+  }
+
+  /** Starts an ssh for the entry now. `again` is a start after another ssh of this entry: its port is asked for again
+   *  (its own when still free), once the old ssh is gone. The entry's state is the caller's to set. */
+  const begin = async (e: Entry, ssh: SshTarget, again: boolean): Promise<void> => {
+    const old = halt(e)
+    const run = e.run
+    e.starting = true
+    e.ssh = ssh
+    e.blocked = false
+    if (again) {
+      if (old) await Promise.race([old.ended, new Promise((r) => setTimeout(r, OLD_CHILD_MS))])
+      if (e.run !== run) return
+      const local = await pick(e.local, e)
+      if (e.run !== run) return
+      if (local !== e.local) {
+        e.local = local
+        emit(e)
+      }
+    }
+    const startedAt = deps.now()
+    let child: SshPortForward
+    try {
+      child = await deps.start(ssh, { local: e.local, ipv6: e.ipv6, target: e.target, port: e.port })
+    } catch (err) {
+      if (e.run === run) over(e, err instanceof RemoteError ? err : new RemoteError('RUNTIME_OFFLINE', String(err), { reason: 'ssh-network' }))
+      return
+    }
+    if (e.run !== run) return void child.close()
+    e.child = child
+    child.onLine((line) => {
+      if (e.run === run) said(e, line)
+    })
+    void child.ended.then((err) => {
+      if (e.run === run) over(e, err)
+    })
+    const look = async (): Promise<void> => {
+      if (e.run !== run) return
+      const listening = await deps.listening(e.local)
+      if (e.run !== run) return
+      if (listening) {
+        e.starting = false
+        e.upSince = deps.now()
+        e.everUp = true
+        e.rebound = false
+        return setState(e, { kind: 'up', blocked: e.blocked })
+      }
+      if (deps.now() - startedAt >= READY_CAP_MS) return dropped(e)
+      later(e, READY_POLL_MS, () => void look())
+    }
+    void look()
+  }
+
+  /** A person's act on a forward that is not running well: the gate, then a start at once, outside the pacing. */
+  const revive = (e: Entry, gate: PreviewGate): void => {
+    if (!gate.ok) return fail(e, refusalOf(gate.code))
+    if (e.state.kind !== 'dropped') setState(e, { kind: 'connecting' })
+    void begin(e, gate.ssh, true)
+  }
+  /** Whether a person's act should start it: failed, blocked, or waiting for its turn to restart. */
+  const wantsStart = (e: Entry): boolean =>
+    e.state.kind === 'failed' || (e.state.kind === 'up' && e.state.blocked) || (e.state.kind === 'dropped' && !e.starting)
+
+  return {
+    open: async (a) => {
+      if (!validTarget(a.target) || !validPort(a.port))
+        return { ok: false, code: 'BAD_TARGET', message: 'a preview forwards to a port of the remote computer’s own loopback' }
+      const gate = await deps.gate(a.runtimeId)
+      if (!gate.ok) return gate
+      const key = forwardKey(a.runtimeId, { target: a.target, port: a.port })
+      const held = entries.get(key)
+      if (held) {
+        held.users.add(a.user)
+        await held.picked
+        // A person's click does not wait in line behind restarts
+        if (alive(held) && held.state.kind !== 'up' && wantsStart(held)) revive(held, gate)
+        return { ok: true, forwardId: held.id, local: held.local, ipv6: held.ipv6, state: held.state }
+      }
+      const e: Entry = {
+        id: randomUUID(),
+        key,
+        runtimeId: a.runtimeId,
+        target: a.target,
+        port: a.port,
+        users: new Set([a.user]),
+        local: 0,
+        ipv6: false,
+        picked: Promise.resolve(),
+        ssh: null,
+        state: { kind: 'connecting' },
+        run: {},
+        child: null,
+        timer: null,
+        starting: false,
+        upSince: null,
+        everUp: false,
+        step: 0,
+        rebound: false,
+        blocked: false,
+        linkWait: false
+      }
+      entries.set(key, e)
+      byId.set(e.id, e)
+      e.picked = (async () => {
+        e.ipv6 = await deps.ipv6()
+        e.local = await pick(a.port, e)
+      })()
+      await e.picked
+      if (alive(e)) void begin(e, gate.ssh, false)
+      return { ok: true, forwardId: e.id, local: e.local, ipv6: e.ipv6, state: e.state }
+    },
+    release: (forwardId, user) => {
+      const e = byId.get(forwardId)
+      if (!e || !e.users.delete(user) || e.users.size > 0) return
+      halt(e)
+      entries.delete(e.key)
+      byId.delete(e.id)
+    },
+    retry: (forwardId) => {
+      const e = byId.get(forwardId)
+      if (!e || !wantsStart(e)) return
+      const run = e.run
+      void deps.gate(e.runtimeId).then((gate) => {
+        if (alive(e) && e.run === run && wantsStart(e)) revive(e, gate)
+      })
+    },
+    runtimeChanged: (runtimeId) => {
+      for (const e of [...byId.values()].filter((x) => x.runtimeId === runtimeId))
+        void deps.gate(runtimeId).then((gate) => {
+          if (!alive(e)) return
+          if (!gate.ok) return fail(e, refusalOf(gate.code))
+          // It stopped for the gate's refusal and passes again (paired again with full control): nothing else starts it
+          const refused = e.state.kind === 'failed' && REFUSALS.has(e.state.reason)
+          // The same route: its ssh is as good as it was
+          if (!refused && e.ssh !== null && JSON.stringify(gate.ssh) === JSON.stringify(e.ssh)) return
+          revive(e, gate)
+        })
+    },
+    localPorts: (runtimeId) =>
+      [...byId.values()]
+        .filter((e) => e.runtimeId === runtimeId && (e.state.kind === 'up' || (e.state.kind === 'dropped' && e.everUp)))
+        .map((e) => e.local),
+    stopAll: () => {
+      for (const e of byId.values()) halt(e)
+      entries.clear()
+      byId.clear()
+      lines.clear()
+    },
+    size: () => byId.size
+  }
+}
