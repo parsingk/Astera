@@ -453,6 +453,55 @@ preview tab by forwarding the port over SSH.
   other Runtimes, and are cleared when the Runtime is removed. A preview tab comes back with the window and connects
   again when you select it.
 
+## Play a video or image on the remote
+
+A video or an image in a project on the Runtime's computer plays in a tab on this computer, and the app reads only
+the parts the player asks for, over the Runtime's link. The file stays where it is, a long video starts at once, and
+you can seek anywhere in it. Nothing of it is kept on this computer.
+
+- **Who may.** Every pairing: a read-only pairing, one made with a pairing string and one reached over SSH. Playing
+  only reads the file.
+- **Where it opens.** Wherever a file of a remote project opens: the remote explorer, quick open, a path in a remote
+  run console, a link in a Markdown preview, and the list under a finished run (below). A video or an image there opens
+  in the viewer instead of the editor.
+- **What plays.** What the app's own player plays: `mp4`, `mov`, `m4v` and `webm` video, and `png`, `jpg`, `webp`,
+  `gif`, `avif`, `bmp` and `ico` images. A video in a codec the player does not have (ProRes, for one) says it cannot be
+  opened. **Download** in the tab's bar saves the file to this computer, where another program can play it.
+- **The tab's bar.** The Runtime's name, the file's name and folder, then what is known of the file: its length, its
+  size in pixels, its codec and its size on disk.
+- **A file rendered again.** A tab that is open follows its file. When the file changes, the tab loads it again once it
+  has stopped changing, and a video goes on from where it was when the new one is long enough.
+- **A dropped link.** When the link drops, the tab says so in a line above the picture and the picture stays: what
+  the player already holds plays on. The tab comes back by itself with the link. A video that ran out meanwhile is
+  loaded again where it stopped.
+
+**What a run made.** When a run ends, the Run tab lists under its console the videos and images that were written
+while it ran, in the run's folder and the folders under it. Each row has the file's name, its folder and what is known
+of it, with **Open** and **Download**. A run that failed or was stopped says its files may be incomplete.
+
+- The list shows twenty files, videos first, and counts the rest.
+- A folder whose name starts with a dot is not searched, nor are `node_modules`, `venv` and `__pycache__`. The search
+  goes eight folders deep and stops after two seconds or twenty thousand entries, so a very large tree may not be
+  searched whole.
+- A link to a folder or a file is not followed, and a file the project's read rules keep from an agent is not listed.
+- Only a run started from the Run tab has the list. A command typed in a terminal, and what an agent session writes,
+  have none: open those files from the explorer or by the path they print.
+
+**Length, size and codec.** The remote reads them with `ffprobe` when it is on the `PATH` of the account Astera runs
+as. Astera does not install it. Without it a row in the list shows the file's size on disk only, and an open tab shows
+the length and the size in pixels the player itself reports, with no codec.
+
+**A path printed there.** A path printed in a remote terminal, a session's or the bottom panel's, is a link when it
+names a file inside a registered project: the project that holds the session's folder, or the bottom panel terminal's
+own project. A relative path is read from that folder (the project's root for the bottom panel's terminal). Pressing
+it opens the file in a tab, a video or an image in the viewer. A file an agent sent in a remote chat opens the same
+way from its row. A path inside the text of a chat stays plain text, as it does on this computer, and so does every
+path of a session that no registered project holds. A folder is never a link, and neither is a file the project's read
+rules keep from an agent, such as a credentials file.
+
+An older Astera on the remote still plays a video or an image when it can already send a file in pieces. The list
+under a run, what `ffprobe` reads and the links on printed paths appear once the remote is updated.
+
 ## Use it from the command line
 
 Put `--runtime <id|name>` before the command:
@@ -765,6 +814,13 @@ renames and Unicode names included.
   controller that does not say it is a person (an MCP client, a CLI in an agent session, an older CLI) gets no
   credential file, such as `.env` or a private key. It has no command to run a shell on the Runtime. A Run's changed
   files and diffs come from git, by file ids the Runtime gave.
+- Two reads make the Runtime do a little work for a controller, a read-only one included. It may ask for the length,
+  size and codec the Runtime's own `ffprobe` reads from a video or image of a registered project, under the same file
+  rules as a read. The file's extension decides how `ffprobe` reads it, and it is told to open local files only and to
+  follow no reference inside the file, so a file cannot make it open another file. A probe is stopped after five
+  seconds, runs two at a time at most, and its answer is the few facts named above, never the program's own output.
+  And it may ask which file of a registered project a printed path names: the answer is that file's path inside the
+  project or nothing, never one outside it, and never a credential file.
 - The credential-file rule is as strong as the person and agent distinction: a controller says what it is at sign-in,
   and every client on the controller's computer shares the pairing's token. It stops an MCP client or an agent that says
   what it is, not a hostile process holding the token. A sandboxed session's refusal is made on the controller's

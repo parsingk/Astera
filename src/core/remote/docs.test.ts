@@ -236,3 +236,56 @@ describe('docs/usage-guide.md: a project on a remote computer', () => {
   })
 })
 
+// Remote render and outputs design §10: a remote video or image plays in a tab, a finished run lists what it made, and a
+// path printed on the remote opens. The limits a person meets are named where they are told about the thing
+describe("docs/remote-runtime.md: videos, images and a run's outputs", () => {
+  const doc = read('docs/remote-runtime.md')
+  const part = section(doc, '## Play a video or image on the remote').replace(/\s+/g, ' ')
+  it('the section follows the preview section', () => {
+    expect(part).not.toBe('')
+    const at = doc.indexOf('\n## Play a video or image on the remote\n')
+    expect(at).toBeGreaterThan(doc.indexOf('\n## Preview a web address on the remote\n'))
+    expect(at).toBeLessThan(doc.indexOf('\n## Use it from the command line\n'))
+  })
+  it('says a remote video plays in a tab without being downloaded first', () => expect(part).toMatch(/plays in a tab[^.]*only the parts the player asks for/))
+  it('says every pairing may, a read-only one too', () => expect(part).toMatch(/read-only pairing[^.]*pairing string/))
+  it('says a finished run lists what it made', () => expect(part).toMatch(/When a run ends[^.]*videos and images[^.]*written while it ran/))
+  it('names the limits of that list', () => {
+    expect(part).toMatch(/twenty/)
+    expect(part).toMatch(/`node_modules`/)
+    expect(part).toMatch(/name starts with a dot/)
+    expect(part).toMatch(/started from the Run tab/)
+  })
+  it('says a run that did not finish may have left them half done', () => expect(part).toMatch(/failed or was stopped[^.]*may be incomplete/))
+  it('says what ffprobe adds and that Astera does not install it', () => {
+    expect(part).toMatch(/`ffprobe`/)
+    expect(part).toMatch(/does not install it/)
+  })
+  it('says a path in a remote terminal opens, and where it does not', () => {
+    expect(part).toMatch(/path printed in a remote terminal/)
+    expect(part).toMatch(/registered project/)
+    expect(part).toMatch(/stays plain text/)
+  })
+  it('says what a dropped link does to a playing video', () => expect(part).toMatch(/link drops[^.]*picture stays/))
+  it('says what an older Astera on the remote lacks', () => expect(part).toMatch(/older Astera on the remote/))
+  it('has no dash inside a sentence', () => expect(part).not.toMatch(/[—–]/))
+})
+// A read the Runtime does by running a program is said under Security, with what bounds it
+describe('docs/remote-runtime.md: Security names the ffprobe read', () => {
+  const part = section(read('docs/remote-runtime.md'), '## Security').replace(/\s+/g, ' ')
+  it('says a controller may have the Runtime run its own ffprobe on a project media file, and how that is bounded', () => {
+    expect(part).toMatch(/`ffprobe`[^.]*video or image[^.]*registered project/)
+    expect(part).toMatch(/cannot make it open another file/)
+    expect(part).toMatch(/five seconds/)
+    expect(part).toMatch(/two at a time/)
+  })
+  it('says a printed path is answered only with a file of the project', () => expect(part).toMatch(/which file of a registered project a printed path names[^.]*never (?:a file|one) outside it/))
+})
+describe('docs/usage-guide.md: media on a remote computer', () => {
+  const part = section(read('docs/usage-guide.md'), '### On a remote computer').replace(/\s+/g, ' ')
+  it('says a remote video or image opens in a tab and points at the rest', () => {
+    expect(part).toMatch(/video or image there opens in a tab/)
+    expect(part).toMatch(/remote-runtime\.md#play-a-video-or-image-on-the-remote/)
+  })
+  it('says a finished run lists what it made', () => expect(part).toMatch(/finished run lists the videos and images it made/))
+})

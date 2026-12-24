@@ -447,6 +447,10 @@ console, a remote terminal, a remote chat or a Markdown preview, and a configura
 the run. That needs a full-control pairing reached over SSH. The rest, and what a page on one port can reach on
 another, is in [Remote Runtime](remote-runtime.md#preview-a-web-address-on-the-remote).
 
+A video or image there opens in a tab and plays from the remote, without being downloaded first, and a finished run
+lists the videos and images it made under its console. Any pairing can do this. What is listed, and what `ffprobe` on
+the remote adds, is in [Remote Runtime](remote-runtime.md#play-a-video-or-image-on-the-remote).
+
 ### Test results
 
 Add **Test report** to a configuration that runs tests: the format (JUnit XML or Vitest JSON) and where the run writes
