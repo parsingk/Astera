@@ -2,10 +2,13 @@
 // for byte ranges as it does for a file of this computer; here each range is a pull stream that reads the next piece
 // from the file's Runtime with `files-chunk`, the command a download uses. Nothing of the file is kept: a piece is
 // decoded, checked against its SHA-256, handed to the player and forgotten, so a file of any size costs a piece or two
-// of memory (A1). This reader never opens a path of this computer (A2): all it has is the call main gives it.
+// of memory (A1). This reader never opens a path of this computer (A2): all it has is the call main gives it, and an
+// address that names this computer as its Runtime (`local`, which main's router would run on this computer's own
+// Host) is refused before that call is made.
 
 import { createHash } from 'node:crypto'
 import { mediaMime, remoteOfMediaUrl } from '../../core/files/media'
+import { isLocalRuntime } from '../remote/orchRouter'
 import { parseRange } from './protocol'
 
 /** One read of the file. Well under the transport's 512 KiB answer split, so a seek gets its first bytes after one
@@ -72,7 +75,8 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
   const handle = async (req: Request): Promise<Response> => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return status(405)
     const t = remoteOfMediaUrl(req.url)
-    if (t === null) return status(404)
+    // A2: `local` is this computer to the router, and a file of this computer is the local reader's, behind its allowlist
+    if (t === null || isLocalRuntime(t.runtimeId)) return status(404)
     // The extension is checked before anything is asked of the remote: this scheme reads videos and images only
     const mime = mediaMime(t.path)
     if (!mime) return status(403)

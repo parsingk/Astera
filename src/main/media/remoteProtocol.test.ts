@@ -144,6 +144,17 @@ describe('createRemoteMedia', () => {
     expect((await createRemoteMedia({ call }).handle(get(undefined, 'GET', mediaUrl('/a.mp4')))).status).toBe(404)
     expect(calls).toHaveLength(0)
   })
+  // A2, final review Important 1: the router runs a call for the Runtime `local` on this computer's own Host, so a
+  // remote address that names it would read a file of this computer past the local allowlist
+  it('a remote address that names this computer as its Runtime is never asked', async () => {
+    const { call, calls } = fakeRemote(data)
+    const media = createRemoteMedia({ call })
+    const to = remoteMediaUrl({ runtimeId: 'local', projectId: 'p1', path: 'out/a.mp4' }, 'v')
+    expect((await media.handle(get(undefined, 'GET', to))).status).toBe(404)
+    expect((await media.handle(get('bytes=0-9', 'GET', to))).status).toBe(404)
+    expect((await media.handle(get(undefined, 'HEAD', to))).status).toBe(404)
+    expect(calls).toHaveLength(0)
+  })
 
   it('a file the remote will not read is 404, and an unreachable Runtime 503', async () => {
     const refused = fakeRemote(data, { fail: () => ({ status: 404, body: { code: 'NOT_FOUND' } }) })

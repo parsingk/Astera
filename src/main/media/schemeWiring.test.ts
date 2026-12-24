@@ -16,8 +16,11 @@ describe('the media scheme', () => {
   it('keeps the allowlist on the local reader and gives the remote reader nothing of this computer', () => {
     expect(index).toMatch(/local: \(r\) => handleMediaRequest\(r, \{ allowed: \(p\) => mediaAllowlist\.has\(p\) \}\),\s+remote: remoteMediaHandler\(\)/)
   })
-  it('registers the remote call where the downloads take theirs', () => {
-    expect(ipc).toMatch(/registerRemoteMediaCall\(\(runtimeId, cmd, args\) => orchRouter\.command\('', cmd, args, runtimeId\)\)/)
+  it('registers the remote call where the downloads take theirs, and never for this computer as the Runtime', () => {
+    // Final review Important 1: the router would run a call for `local` on this computer's own Host
+    expect(ipc).toMatch(
+      /registerRemoteMediaCall\(\(runtimeId, cmd, args\) =>\s+isLocalRuntime\(runtimeId\) \? Promise\.resolve\(\{ status: 404, body: \{ code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' \} \}\) : orchRouter\.command\('', cmd, args, runtimeId\)\s+\)/
+    )
     expect(ipc.indexOf('registerRemoteMediaCall(')).toBeGreaterThan(ipc.indexOf('registerServerDownloads(serverDownloads)'))
   })
 })

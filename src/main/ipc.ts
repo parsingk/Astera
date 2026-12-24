@@ -191,7 +191,7 @@ import { guardRemoteFrames } from './preview/remoteFrames'
 import { anyFreeLoopbackPort, hasIpv6Loopback, isListening, realLoopbackProbe } from './net/localPort'
 import { defaultSshRunner, openSshPortForward } from '../core/remote/sshTransport'
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
-import { createOrchRouter } from './remote/orchRouter'
+import { createOrchRouter, isLocalRuntime } from './remote/orchRouter'
 import { createServerDownloads, registerServerDownloads } from './remote/serverDownloads'
 import { registerRemoteMediaCall } from './media/remoteProtocol'
 import type { Handoff } from '../core/handoff/types'
@@ -5969,8 +5969,11 @@ export function registerIpc(
   })
   registerServerDownloads(serverDownloads)
   // A remote video or image plays through the same call (remote render and outputs design §7.3): the media scheme's
-  // remote reader asks the file's Runtime for pieces with `files-chunk`.
-  registerRemoteMediaCall((runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId))
+  // remote reader asks the file's Runtime for pieces with `files-chunk`. Never this computer's own Host (A2): the
+  // router runs a call for `local` here, and this computer's files are the local reader's, behind its allowlist.
+  registerRemoteMediaCall((runtimeId, cmd, args) =>
+    isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)
+  )
   ipcMain.handle('serverFiles.download', (_e, a: unknown) => serverDownloads.download(a as Parameters<typeof serverDownloads.download>[0]))
   ipcMain.handle('serverFiles.cancel', (_e, id: unknown) => {
     if (typeof id === 'string') serverDownloads.cancel(id)
