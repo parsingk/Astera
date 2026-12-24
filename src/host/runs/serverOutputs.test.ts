@@ -27,11 +27,11 @@ const put = async (root: string, rel: string, bytes = 'x'): Promise<void> => {
   await fs.mkdir(path.dirname(full), { recursive: true })
   await fs.writeFile(full, bytes)
 }
-/** The read rules for a test: every file under the root may be read, unless `refuse` names it. */
+/** The read rules for a test: every folder and file under the root may be read, unless `refuse` names it. */
 const realOf =
   (root: string, refuse: string[] = []) =>
   async (rel: string): Promise<string | null> =>
-    refuse.includes(rel) ? null : path.join(root, ...rel.split('/'))
+    refuse.includes(rel) ? null : path.join(root, ...rel.split('/').filter((s) => s !== ''))
 const long = { entries: 20_000, depth: 8, ms: 60_000 }
 const scan = (root: string, o: Partial<Parameters<typeof scanOutputs>[0]> = {}): Promise<RunOutputs | null> =>
   scanOutputs({ root, cwd: root, since: Date.now() - 1000, realOf: realOf(root), limits: long, ...o })
@@ -95,22 +95,56 @@ describe('scanOutputs', () => {
     expect(await scan(root, { cwd: path.join(root, 'work') })).toBeNull()
   })
 
-  it('leaves out a file the read rules refuse, and does not count it', async () => {
+  it('leaves out a file the read rules close by its name, and does not count it', async () => {
     const root = await mk(['secret/a.mp4', 'b.mp4'])
-    const o = await scan(root, { realOf: realOf(root, ['secret/a.mp4']) })
+    const o = await scan(root, { closed: (real) => real === path.join(root, 'secret', 'a.mp4') })
     expect(o).toMatchObject({ total: 1, cut: false })
     expect(rels(o)).toEqual(['b.mp4'])
   })
 
-  it('a read rule that throws leaves that file out and no more', async () => {
+  it('a name rule that throws leaves that file out and no more', async () => {
     const root = await mk(['a.mp4', 'b.mp4'])
     const o = await scan(root, {
-      realOf: async (rel) => {
-        if (rel === 'a.mp4') throw new Error('x')
-        return path.join(root, rel)
+      closed: (real) => {
+        if (real.endsWith('a.mp4')) throw new Error('x')
+        return false
       }
     })
     expect(rels(o)).toEqual(['b.mp4'])
+  })
+
+  // Final review Important 2: the read rules list every folder above a file, so asking them of each file listed a
+  // folder of frames once per frame and the time cap ended the scan long before the entries cap
+  it('asks the read rules of the run\'s folder once, however many files it holds', async () => {
+    const root = await mk([...Array.from({ length: 40 }, (_, i) => `sub/frames/f${i}.png`), 'sub/out/a.mp4', 'sub/b.mp4'])
+    const asked: string[] = []
+    const real = realOf(root)
+    const o = await scan(root, {
+      cwd: path.join(root, 'sub'),
+      realOf: async (rel) => {
+        asked.push(rel)
+        return real(rel)
+      }
+    })
+    expect(asked).toEqual(['sub'])
+    expect(o).toMatchObject({ total: 42, cut: false })
+    expect(rels(o).slice(0, 2)).toEqual(['sub/b.mp4', 'sub/out/a.mp4'])
+  })
+  it('asks them of the project root as the empty path when the run started there', async () => {
+    const root = await mk(['a.mp4'])
+    const asked: string[] = []
+    await scan(root, { realOf: async (rel) => (asked.push(rel), root) })
+    expect(asked).toEqual([''])
+  })
+  it('finds nothing when the read rules refuse the run\'s folder', async () => {
+    const root = await mk(['sub/a.mp4'])
+    expect(await scan(root, { cwd: path.join(root, 'sub'), realOf: realOf(root, ['sub']) })).toBeNull()
+  })
+  it('gives the name rule each file\'s real path, built from the folder\'s', async () => {
+    const root = await mk(['sub/out/a.mp4'])
+    const seen: string[] = []
+    await scan(root, { cwd: path.join(root, 'sub'), realOf: async () => path.join('R', 'eal'), closed: (real) => (seen.push(real), false) })
+    expect(seen).toEqual([path.join('R', 'eal', 'out', 'a.mp4')])
   })
 
   // Review focus 4: a run that writes frames by the thousand
@@ -146,9 +180,9 @@ describe('scanOutputs', () => {
     const o = await scan(root, {
       limits: { entries: 20_000, depth: 8, ms: 2_000 },
       now: () => t,
-      realOf: async (rel) => {
+      closed: () => {
         t = 3_000
-        return path.join(root, rel)
+        return false
       }
     })
     expect(o).toMatchObject({ total: 1, cut: true })
@@ -178,15 +212,19 @@ describe('scanOutputs', () => {
 
   it('a folder that cannot be read further down is passed over', async () => {
     const root = await mk(['a.mp4', 'sub/b.mp4'])
-    const real = realOf(root)
     // sub disappears while the scan runs: after the top folder's file was seen
+    let gone: Promise<void> | null = null
     const o = await scan(root, {
-      realOf: async (rel) => {
-        await fs.rm(path.join(root, 'sub'), { recursive: true, force: true })
-        return real(rel)
-      }
+      closed: () => {
+        gone ??= fs.rm(path.join(root, 'sub'), { recursive: true, force: true })
+        return false
+      },
+      // the removal is over before the scan opens the next folder
+      now: () => Date.now()
     })
-    expect(rels(o)).toEqual(['a.mp4'])
+    await gone
+    expect(rels(o)).toContain('a.mp4')
+    expect(o?.cut).toBe(false)
   })
 })
 

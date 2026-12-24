@@ -7,6 +7,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { mediaKindOf } from '../../core/files/media'
+import { readablePath, realRootOf } from '../../core/files/remoteFiles'
+import { isCredentialFile } from '../../core/files/textMatch'
 import { OUTPUTS_SHOWN, compareOutputs, type OutputFile, type RunOutputs } from '../../core/remote/outputs'
 import type { MediaProbe } from '../media/probe'
 
@@ -21,14 +23,35 @@ export const OUTPUT_SINCE_SLACK_MS = 2_000
 type Limits = { entries: number; depth: number; ms: number }
 const skipped = (name: string): boolean => name.startsWith('.') || OUTPUT_SKIP_DIRS.includes(name)
 
+/** The project's read rules as a run's outputs meet them (an agent's reader: no credential file). `realOf` is the whole
+ *  rule for one path from the project's root, the root itself as the empty path: every segment listed as written, the
+ *  real path inside the project and out of `.git`. `closed` is the part of it a name alone decides. */
+export function projectReadRules(): { realOf(root: string, rel: string): Promise<string | null>; closed(real: string): boolean } {
+  return {
+    realOf: async (root, rel) => {
+      const real = rel === '' ? await realRootOf(root) : await readablePath(root, rel, { credentials: false })
+      return typeof real === 'string' ? real : null
+    },
+    closed: isCredentialFile
+  }
+}
+
 /** The media under `cwd` written since `since`, or null when there is none. Breadth first, so a cap cuts the deep
- *  folders rather than the ones a person looks in first. `realOf` is the project's read rules: a file they refuse is
- *  neither listed nor counted. Rejects only when `cwd` itself cannot be read. */
+ *  folders rather than the ones a person looks in first.
+ *
+ *  The project's read rules are asked once, of the run's folder (`realOf`, by its path from the root, the root as the
+ *  empty path): null there and nothing is listed. They are not asked again of each file, because they list every folder
+ *  above a path, and a folder of frames would be listed once per frame. Below the run's folder the scan itself keeps
+ *  what those rules keep: it takes names only as a folder lists them, follows no link, so a file's real path is the
+ *  folder's plus the names walked, and enters no folder whose name starts with a dot (`.git` among them). What is left
+ *  is the rule a name decides, `closed`, asked of each file's real path: a file it closes is neither listed nor counted.
+ *  Rejects only when `cwd` itself cannot be opened. */
 export async function scanOutputs(a: {
   root: string
   cwd: string
   since: number
   realOf(rel: string): Promise<string | null>
+  closed?(real: string): boolean
   limits?: Limits
   now?: () => number
 }): Promise<RunOutputs | null> {
@@ -37,6 +60,15 @@ export async function scanOutputs(a: {
   const fromRoot = path.relative(a.root, a.cwd)
   // A run started outside its project has no project files to list
   if (fromRoot.startsWith('..') || path.isAbsolute(fromRoot)) return null
+  const realCwd = await a.realOf(fromRoot.split(path.sep).join('/'))
+  if (realCwd === null) return null
+  const closed = (real: string): boolean => {
+    try {
+      return a.closed?.(real) === true
+    } catch {
+      return true // a rule that cannot say is a no for that file
+    }
+  }
   const started = now()
   const earliest = a.since - OUTPUT_SINCE_SLACK_MS
   const found: OutputFile[] = []
@@ -79,10 +111,8 @@ export async function scanOutputs(a: {
         if (kind === null) continue
         const st = await fs.lstat(full).catch(() => null)
         if (!st || !st.isFile() || st.mtimeMs < earliest) continue
-        const rel = path.relative(a.root, full).split(path.sep).join('/')
-        const real = await a.realOf(rel).catch(() => null)
-        if (real === null) continue
-        found.push({ rel, kind, size: st.size, mtimeMs: st.mtimeMs })
+        if (closed(path.join(realCwd, path.relative(a.cwd, full)))) continue
+        found.push({ rel: path.relative(a.root, full).split(path.sep).join('/'), kind, size: st.size, mtimeMs: st.mtimeMs })
       }
     } finally {
       await handle.close().catch(() => {})
@@ -100,8 +130,10 @@ const PROBE_BATCH = 2
  *  results) and never rejects. `set` puts the list on the run's row, once after the scan and again after each batch of
  *  facts, so a window watching the project sees the rows at once and the facts as they come. */
 export function createRunOutputs(d: {
-  /** The project's read rules: the real path of `rel` under `root`, or null when it may not be read. */
+  /** The project's read rules: the real path of `rel` under `root` (the root itself as the empty path), or null when
+   *  it may not be read; and the part of them a name alone decides (projectReadRules). */
   realOf(root: string, rel: string): Promise<string | null>
+  closed?(real: string): boolean
   probe: MediaProbe
   set(runId: string, o: RunOutputs): void
   log(m: string): void
@@ -112,7 +144,7 @@ export function createRunOutputs(d: {
     async recordExit(s, cwd) {
       try {
         const root = s.projectPath
-        const scanned = await scanOutputs({ root, cwd, since: s.startedAt, realOf: (rel) => d.realOf(root, rel), limits: d.limits, now: d.now })
+        const scanned = await scanOutputs({ root, cwd, since: s.startedAt, realOf: (rel) => d.realOf(root, rel), closed: d.closed, limits: d.limits, now: d.now })
         if (scanned === null) return
         d.set(s.runId, scanned)
         let files = scanned.files

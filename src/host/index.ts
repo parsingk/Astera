@@ -92,9 +92,8 @@ import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverS
 import { SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY } from '../core/remote/serverRuns'
 import { createServerRuns } from './runs/serverRuns'
 import { createServerTests } from './runs/serverTests'
-import { createRunOutputs } from './runs/serverOutputs'
+import { createRunOutputs, projectReadRules } from './runs/serverOutputs'
 import { createMediaProbe, findFfprobe } from './media/probe'
-import { readablePath } from '../core/files/remoteFiles'
 import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY } from '../core/remote/outputs'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
@@ -1431,10 +1430,7 @@ async function main(): Promise<void> {
   })
   // A finished run's videos and images (design §7.4), each kept only if the project's read rules give it
   const runOutputs = createRunOutputs({
-    realOf: async (root, rel) => {
-      const real = await readablePath(root, rel, { credentials: false })
-      return typeof real === 'string' ? real : null
-    },
+    ...projectReadRules(),
     probe: mediaProbe,
     set: (runId, o) => serverRuns.setOutputs(runId, o),
     log: (m) => log.write(`server runs: ${m}`)
