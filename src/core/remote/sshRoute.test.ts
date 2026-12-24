@@ -212,7 +212,17 @@ describe('sshForwardOptions (remote preview design §7.4)', () => {
     expect(fwd).not.toContain('ClearAllForwardings=yes')
     expect(fwd.some((x) => x.startsWith('ClearAllForwardings'))).toBe(false)
     expect(fwd).toContain('GatewayPorts=no')
-    expect(fwd.filter((x) => x !== 'GatewayPorts=no')).toEqual(link.filter((x) => x !== 'ClearAllForwardings=yes'))
+    const own = ['GatewayPorts=no', 'ExitOnForwardFailure=no', 'LogLevel=INFO']
+    expect(fwd.filter((x) => !own.includes(x))).toEqual(link.filter((x) => x !== 'ClearAllForwardings=yes'))
+  })
+  it('a forward of the person’s config that cannot bind does not end it, whatever their config says (final review 4)', () => {
+    // With `ExitOnForwardFailure yes` in the config and one of their forwards held by their own session, ssh would
+    // exit, and the preview would reconnect for ever
+    expect(pairs(sshForwardOptions(o))).toContain('ExitOnForwardFailure=no')
+  })
+  it('says a refused channel and a failed bind whatever log level their config sets (final review 8)', () => {
+    // Under `LogLevel QUIET` or `FATAL` the lines the registry reads would never arrive
+    expect(pairs(sshForwardOptions(o))).toContain('LogLevel=INFO')
   })
   it('keeps the flags: no terminal, no agent or X11 forwarding', () => {
     expect(sshForwardOptions(o).slice(0, 3)).toEqual(['-T', '-a', '-x'])

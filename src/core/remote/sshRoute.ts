@@ -127,7 +127,9 @@ export function sshOptions(o: { knownHostsFiles: string[]; connectTimeoutS: numb
 /** The options of a preview's connection (remote preview design §7.4): the link's own, except that forwards are not
  *  cleared, since that option also clears the one this connection is for, and that every listener stays on this
  *  computer's loopback. Made from sshOptions, so the two never drift; the link's own set is not touched. The forwards
- *  the person's config has for the host therefore open with it, as they do when the person runs ssh there. */
+ *  the person's config has for the host therefore open with it, as they do when the person runs ssh there; one of
+ *  theirs that cannot bind (their own session holds it) does not end this connection whatever their config says, and
+ *  what ssh says of a listener or a channel is said whatever log level their config sets, since the registry reads it. */
 export function sshForwardOptions(o: { knownHostsFiles: string[]; connectTimeoutS: number }): string[] {
   const base = sshOptions(o)
   const kept: string[] = []
@@ -135,7 +137,7 @@ export function sshForwardOptions(o: { knownHostsFiles: string[]; connectTimeout
     if (base[i] === '-o' && base[i + 1] === 'ClearAllForwardings=yes') i++
     else kept.push(base[i])
   }
-  return [...kept, '-o', 'GatewayPorts=no']
+  return [...kept, '-o', 'GatewayPorts=no', '-o', 'ExitOnForwardFailure=no', '-o', 'LogLevel=INFO']
 }
 
 /** One word for a POSIX shell: single-quoted, so nothing in it ($(…), `…`, ;, |, a space) is read as shell. */
