@@ -261,6 +261,8 @@ export function BrowserPane({
    *  waits for both the guest and the forward, whichever comes last. */
   const guestReady = useRef(false)
   const firstLoad = useRef(false)
+  /** Whether the blank page the guest was created on is out of its history (see `onStop`). */
+  const blankDropped = useRef(false)
   // Read by the serverPending effect below, which is keyed on that prop alone — putting the error
   // state in its dependency array instead would re-run it on every failed load
   const errorRef = useRef(error)
@@ -340,6 +342,14 @@ export function BrowserPane({
     }
     const onStop = (): void => {
       setLoading(false)
+      // The blank page the guest is created on (see the note on the element) stayed the first entry of its history, so
+      // Back was offered on the first page a tab showed and led to an empty pane under the tab's address: measured in
+      // the running app. It is dropped the first time the guest is on anything else. Electron cuts nothing while a
+      // navigation is pending, so whether it went is read back, and a cut that did not happen is tried at the next stop
+      if (!blankDropped.current && view.getURL() !== 'about:blank') {
+        view.clearHistory()
+        blankDropped.current = !view.canGoBack()
+      }
       setCanBack(view.canGoBack())
       setCanForward(view.canGoForward())
       onStateRef.current({ loading: false })
