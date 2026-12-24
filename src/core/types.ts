@@ -1036,7 +1036,7 @@ export interface PreviewForwardMessage {
 /** The answer to `remote.preview.open`: the forward the tab now uses and the port to load, or why none was opened. */
 export type PreviewOpenAnswer =
   | { ok: true; forwardId: string; local: number; ipv6: boolean; state: PreviewForwardState }
-  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'BAD_TARGET'; message: string }
+  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'BAD_TARGET' | 'STOPPED'; message: string }
 
 /** The answer to `remote.preview.join`: the forward a tab's page turned out to be on, which the tab now uses too, with
  *  what it leads to on the remote. `ok: false` when that local port is no forward of the Runtime: it is this
@@ -1175,8 +1175,9 @@ export interface CoreEvents {
   'run:launchFailed': { message: string; projectPath: string }
   /** A preview page tried to open a window (`target=_blank`, `window.open`). The guest is never
    *  allowed a window of its own (main/preview/guest.ts); the address comes here so the renderer's
-   *  link rule can decide — a loopback URL becomes another preview tab, anything else opens outside. */
-  'preview:popup': { url: string; guestId: number }
+   *  link rule can decide — a loopback URL becomes another preview tab, anything else opens outside.
+   *  `remote`: the guest is a remote preview's, which the renderer cannot tell once that guest's tab closed. */
+  'preview:popup': { url: string; guestId: number; remote: boolean }
   /** A remote preview tab's page tried to move the whole tab to a loopback port that is not one of its Runtime's own
    *  here (remote preview design §7.5). Main refused it: the renderer says so, and offers to open that port. */
   'preview:otherPort': { url: string; guestId: number }
@@ -2930,7 +2931,8 @@ export interface RemoteApi {
    *  until its last tab releases it. */
   preview: {
     open(a: { runtimeId: string; target: string; port: number; tabId: string }): Promise<PreviewOpenAnswer>
-    release(a: { forwardId: string; tabId: string }): Promise<void>
+    /** Gives a tab's use of one forward back; without `forwardId`, every use the tab has (it closed). */
+    release(a: { forwardId?: string; tabId: string }): Promise<void>
     /** The tab's page is on local port `local`: the tab becomes a user of this Runtime's forward there. Never starts one. */
     join(a: { runtimeId: string; local: number; tabId: string }): Promise<PreviewJoinAnswer>
     /** A person's Retry on a forward that failed, is blocked, or waits to start again: it starts at once. */

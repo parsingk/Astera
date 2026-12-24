@@ -5,11 +5,13 @@ import {
   agentPartitionFor,
   agentNavigationAllowed,
   certificateAllowed,
+  forwardHost,
   guestAttachAllowed,
   guestNavigationAllowed,
   isRemotePreviewPartition,
   permissionAllowed,
   loopbackPortOf,
+  remoteFrameAllowed,
   remoteMoveAllowed,
   remoteMovePorts,
   remotePreviewPartition,
@@ -168,6 +170,39 @@ describe('remoteMoveAllowed', () => {
 // §7.5: "if this Runtime has that port open on the same local number, it goes there". A forward this computer gave
 // another number is the remote's port only to the tab that is on it: to any other page that number names another port
 // of the remote, which nobody opened
+describe('the hosts a forward listens on (final review 1)', () => {
+  it('127.0.0.1 and [::1], by number or by a localhost name, and no other loopback address', () => {
+    for (const u of ['http://localhost:5173/', 'http://app.localhost:5173/x', 'http://127.0.0.1:5173/', 'http://[::1]:5173/', 'https://localhost/'])
+      expect(forwardHost(u), u).toBe(true)
+    // ssh listens on neither: a program of this computer may, and its page must not come up as the remote's
+    for (const u of ['http://127.0.0.2:5173/', 'http://127.9.9.9:5173/', 'http://0.0.0.0:5173/', 'http://[::]:5173/', 'http://[::ffff:127.0.0.1]:5173/'])
+      expect(forwardHost(u), u).toBe(false)
+    for (const u of ['https://example.com/', 'http://localhost.evil.com:5173/', 'ftp://localhost/', 'file:///C:/x', '']) expect(forwardHost(u), u).toBe(false)
+  })
+  it('a page may not move its tab to the forward’s number on another loopback address', () => {
+    expect(remoteMoveAllowed('http://127.0.0.2:5173/', [5173])).toBe(false)
+    expect(remoteMoveAllowed('http://0.0.0.0:5173/', [5173])).toBe(false)
+    expect(remoteMoveAllowed('http://app.localhost:5173/', [5173])).toBe(true)
+  })
+})
+
+describe('what a remote guest’s main frame may load at all (A4, final review 1)', () => {
+  // However the load was started: the page, the tab’s Back, a reload, the address field
+  it('any other site, and a loopback address only where one of the Runtime’s forwards listens', () => {
+    expect(remoteFrameAllowed('https://accounts.example.com/login', [])).toBe(true)
+    expect(remoteFrameAllowed('http://localhost:40001/', [40001, 40002])).toBe(true)
+    expect(remoteFrameAllowed('http://127.0.0.1:40002/x?y#z', [40001, 40002])).toBe(true)
+    expect(remoteFrameAllowed('http://[::1]:40001/', [40001])).toBe(true)
+  })
+  it('never a port of this computer: a number no forward has, or the forward’s number on an address ssh does not listen on', () => {
+    expect(remoteFrameAllowed('http://localhost:5173/', [40001])).toBe(false)
+    expect(remoteFrameAllowed('http://localhost:5173/', [])).toBe(false)
+    expect(remoteFrameAllowed('http://127.0.0.2:40001/', [40001])).toBe(false)
+    expect(remoteFrameAllowed('http://0.0.0.0:40001/', [40001])).toBe(false)
+    expect(remoteFrameAllowed('https://localhost/', [40001])).toBe(false)
+  })
+})
+
 describe('remoteMovePorts', () => {
   const forwards = [
     { local: 5173, port: 5173 },

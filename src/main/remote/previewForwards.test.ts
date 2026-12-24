@@ -45,8 +45,10 @@ const sshErr = (reason: string): RemoteError => new RemoteError(reason === 'ssh-
 const SSH: SshTarget = { destination: 'build-box', knownHostsFile: '/p/runtimes/ssh_known_hosts' }
 const OK: PreviewGate = { ok: true, name: 'build-box', ssh: SSH, offline: false }
 
-function harness(o: { ready?: boolean } = {}) {
+function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {}) {
   let ready = o.ready ?? true
+  const probeMs = o.probeMs ?? 0
+  const gateMs = o.gateMs ?? 0
   const starts: Array<{ t: SshTarget; f: { local: number; ipv6: boolean; target: string; port: number }; fwd: FakeForward; at: number }> = []
   const emitted: PreviewForwardMessage[] = []
   const gates: Record<string, PreviewGate> = {}
@@ -54,10 +56,13 @@ function harness(o: { ready?: boolean } = {}) {
   const busy = new Set<number>()
   const listening = new Set<number>()
   let free = 40000
+  /** What the system hands out as free next, when a test says: it may name the same number twice. */
+  const frees: number[] = []
   let startFails: RemoteError | null = null
   const reg = createPreviewForwards({
     gate: async (id) => {
       gateAsks.push(id)
+      if (gateMs > 0) await new Promise((r) => setTimeout(r, gateMs))
       return gates[id] ?? OK
     },
     start: async (t, f) => {
@@ -67,8 +72,11 @@ function harness(o: { ready?: boolean } = {}) {
       if (ready) listening.add(f.local)
       return fwd
     },
-    probe: async (p) => !busy.has(p),
-    anyFree: async () => ++free,
+    probe: async (p) => {
+      if (probeMs > 0) await new Promise((r) => setTimeout(r, probeMs))
+      return !busy.has(p)
+    },
+    anyFree: async () => frees.shift() ?? ++free,
     ipv6: async () => true,
     listening: async (p) => listening.has(p),
     emit: (m) => emitted.push(m),
@@ -83,6 +91,7 @@ function harness(o: { ready?: boolean } = {}) {
     gates,
     gateAsks,
     busy,
+    frees,
     listening,
     open,
     states,
@@ -696,7 +705,99 @@ describe('a tab whose page moved to another of the Runtime’s forwards (§7.5)'
   })
 })
 
+describe('two forwards asked for a moment apart (final review 5)', () => {
+  it('never get the same local port, though the probe of the first has not answered when the second asks', async () => {
+    const h = harness({ probeMs: 20 })
+    const a = h.open('t1', 5173, 'rt_1')
+    const b = h.open('t2', 5173, 'rt_2')
+    await advance(300)
+    const [ra, rb] = await Promise.all([a, b])
+    if (!ra.ok || !rb.ok) throw new Error('refused')
+    expect(ra.local).toBe(5173)
+    expect(rb.local).not.toBe(5173)
+    expect(h.starts.map((s) => s.f.local).sort()).toEqual([rb.local, 5173].sort())
+  })
+  it('nor the same number the system found free for both', async () => {
+    const h = harness()
+    h.busy.add(5173)
+    h.busy.add(3000)
+    h.frees.push(41000, 41000, 41001)
+    const a = h.open('t1', 5173)
+    const b = h.open('t2', 3000)
+    await advance(300)
+    const [ra, rb] = await Promise.all([a, b])
+    if (!ra.ok || !rb.ok) throw new Error('refused')
+    expect([ra.local, rb.local].sort()).toEqual([41000, 41001])
+  })
+})
+
+describe('every use of a tab given back at once (final review 12)', () => {
+  it('a closed tab leaves no forward it used: the one its page was on and the ones it came from', async () => {
+    const h = harness()
+    const a = await up(h, 'tab-1', 5173)
+    const b = await up(h, 'tab-2', 8080)
+    expect(h.reg.join({ runtimeId: 'rt_1', local: b.local, user: 'tab-1' }).ok).toBe(true)
+    h.reg.releaseUser('tab-1')
+    // 5173 was tab-1's alone and ends; 8080 is still tab-2's
+    expect(h.starts[0].fwd.closed).toBe(true)
+    expect(h.starts[1].fwd.closed).toBe(false)
+    expect(h.reg.size()).toBe(1)
+    h.reg.releaseUser('tab-2')
+    expect(h.reg.size()).toBe(0)
+    // A tab that uses nothing changes nothing
+    h.reg.releaseUser('tab-9')
+    expect(a.ok && b.ok).toBe(true)
+  })
+})
+
+describe('what a remote guest may load (final review 1)', () => {
+  it('the local ports of the Runtime’s forwards that run or will run again: not one that failed, not another Runtime’s', async () => {
+    const h = harness()
+    const a = await up(h, 'tab-1', 5173)
+    const b = await up(h, 'tab-2', 3000)
+    await up(h, 'tab-3', 4000, 'rt_2')
+    expect(h.reg.frames('rt_1').sort()).toEqual([a.local, b.local].sort())
+    // Dropped and waiting to start again: its tab is still on that address
+    h.listening.clear()
+    h.starts[0].fwd.end(sshErr('ssh-network'))
+    await advance(10)
+    expect(h.reg.frames('rt_1').sort()).toEqual([a.local, b.local].sort())
+    // Failed for good: nothing listens there for the Runtime until a person retries
+    h.starts[1].fwd.end(sshErr('ssh-auth'))
+    await advance(10)
+    expect(h.reg.frames('rt_1')).toEqual([a.local])
+    expect(h.reg.frames('rt_9')).toEqual([])
+  })
+  it('a forward still being started counts: its tab’s first load is not refused', async () => {
+    const h = harness({ ready: false })
+    const a = await h.open('tab-1')
+    if (!a.ok) throw new Error(a.code)
+    expect(h.reg.frames('rt_1')).toEqual([a.local])
+  })
+})
+
 describe('stopAll', () => {
+  it('an open that was waiting at the gate makes no forward afterwards (final review 6)', async () => {
+    const h = harness({ gateMs: 5 })
+    const p = h.open('tab-of-the-old-document')
+    h.reg.stopAll()
+    await advance(300)
+    const a = await p
+    expect(a.ok).toBe(false)
+    expect(h.reg.size()).toBe(0)
+    expect(h.starts).toHaveLength(0)
+  })
+  it('an open that was picking its port starts no ssh afterwards', async () => {
+    const h = harness({ probeMs: 20 })
+    const p = h.open('tab-of-the-old-document')
+    await advance(5)
+    h.reg.stopAll()
+    await advance(300)
+    const a = await p
+    expect(a.ok).toBe(false)
+    expect(h.reg.size()).toBe(0)
+    expect(h.starts).toHaveLength(0)
+  })
   it('ends every ssh, forgets every forward, cancels every restart, and says nothing', async () => {
     const h = harness()
     await up(h, 'tab-1', 5173)

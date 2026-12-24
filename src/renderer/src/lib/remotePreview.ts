@@ -4,8 +4,8 @@
 import type { PreviewFailure, PreviewForwardState } from '../../../core/types'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import { isLoopbackUrl, normalizeUrl } from '../../../core/preview/url'
-import { remotePreviewPartition } from '../../../core/preview/guards'
-import { localUrlOf, remoteAddressOf, remoteUrlOf, type RemoteAddress } from '../../../core/remote/previewForward'
+import { forwardHost, remotePreviewPartition } from '../../../core/preview/guards'
+import { localUrlOf, remoteAddressOf, remoteUrlOf } from '../../../core/remote/previewForward'
 import type { RemoteRoot } from './workspaceRoot'
 import type { SavedTabs } from '../../../core/panes/savedLayout'
 import type { BrowserTab, RemoteTabPart, TabForward } from '../components/WorkbenchTabs'
@@ -23,11 +23,12 @@ export function sameRemoteTab(tab: BrowserTab, a: { runtimeId: string; projectId
 
 const portOf = (u: URL): number => (u.port === '' ? (u.protocol === 'https:' ? 443 : 80) : Number(u.port))
 
-/** Whether an address is one of the tab's own: a loopback address, by whichever name, on its forward's local port.
- *  Nothing is the tab's own before it has a forward. */
+/** Whether an address is one of the tab's own: its forward's local port on an address ssh listens on (`127.0.0.1`
+ *  and `[::1]`, by number or by a `localhost` name). The same number on any other loopback address is another program
+ *  of this computer. Nothing is the tab's own before it has a forward. */
 export function isOwnOrigin(tab: BrowserTab, url: string): boolean {
   const local = tab.remote?.local ?? null
-  if (local === null || !isLoopbackUrl(url)) return false
+  if (local === null || !forwardHost(url)) return false
   return portOf(new URL(url)) === local
 }
 
@@ -55,9 +56,23 @@ export function gateNotice(r: { permission: string; ssh?: unknown } | undefined)
   return r.permission === 'full-control' ? null : 'preview.remote.readOnly'
 }
 
-/** Main's refusal of `remote.preview.open`, worded. A target main would not take is a tab that cannot be: gone. */
-export function refusalKey(code: string): 'preview.remote.readOnly' | 'preview.remote.sshOnly' | 'preview.remote.gone' {
-  return code === 'RUNTIME_READ_ONLY' ? 'preview.remote.readOnly' : code === 'RUNTIME_SSH_ONLY' ? 'preview.remote.sshOnly' : 'preview.remote.gone'
+/** What is said when an address a person asked for does not open (§7.3): main's refusal in the gate's words; an
+ *  address that names nothing a forward can lead to (a port no listener has, a sign-in in the address) as a page that
+ *  cannot be opened, named by its host alone; and a call that failed, for whatever reason, as the remote not being
+ *  reached, which is what a tab says of the same failure and offers Retry for. Only a Runtime the registry no longer
+ *  has is said to be gone. */
+export function refusalNotice(code: string, url: string): { key: MessageKey; params?: MessageParams } {
+  if (code === 'RUNTIME_READ_ONLY') return { key: 'preview.remote.readOnly' }
+  if (code === 'RUNTIME_SSH_ONLY') return { key: 'preview.remote.sshOnly' }
+  if (code === 'RUNTIME_NOT_FOUND') return { key: 'preview.remote.gone' }
+  if (code !== 'BAD_TARGET') return { key: failureTitleKey('ssh-network') }
+  let detail = url
+  try {
+    detail = new URL(url).host
+  } catch {
+    // Not an address at all: named as it was written
+  }
+  return { key: 'preview.error.failed', params: { detail } }
 }
 
 /** Main's refusal as the failure a tab without a forward then shows. A call that failed for no reason main gave is
@@ -83,9 +98,11 @@ export const failureTitleKey = (reason: PreviewFailure): MessageKey => FAILURE_T
 /** The reasons Retry cannot change: the pairing itself may not have a preview. */
 const NOT_RETRIABLE: readonly PreviewFailure[] = ['read-only', 'ssh-only', 'gone']
 
-/** An anchor's href when it is a remote address, else null: what a remote chat hands to the remote preview. */
+/** An anchor's href when it names the remote's own loopback, else null: what a remote chat hands to the remote
+ *  preview. Every such address, also one no forward can lead to (a sign-in in it, a port no listener has): left to the
+ *  anchor it would go to the system browser, which opens this computer's port of that number. */
 export function remoteHrefOf(href: string | null | undefined): string | null {
-  return typeof href === 'string' && remoteAddressOf(href) !== null ? href : null
+  return typeof href === 'string' && isLoopbackUrl(href) ? href : null
 }
 
 export type RemoteView =
@@ -105,8 +122,10 @@ export function remoteViewOf(a: { state: PreviewForwardState | undefined; loadFa
   if (s === undefined || s.kind === 'connecting') return { kind: 'connecting' }
   if (s.kind === 'failed') return { kind: 'failed', titleKey: failureTitleKey(s.reason), retry: !NOT_RETRIABLE.includes(s.reason) }
   if (s.kind === 'dropped') return { kind: 'dropped', overPage: a.pageShown }
-  if (s.blocked) return { kind: 'blocked' }
   if (!a.loadFailed) return null
+  // ssh says a refused channel without saying whose: a forward of the person's own config may be the one the remote
+  // refuses. So it is this tab's only when this tab's page could not load
+  if (s.blocked) return { kind: 'blocked' }
   return a.pending && !a.gaveUp ? { kind: 'waiting' } : { kind: 'empty' }
 }
 
@@ -198,6 +217,59 @@ export function movedRemoteTab(tab: BrowserTab, local: number): BrowserTab {
   return { ...tab, url: isOwnOrigin(tab, tab.url) ? localUrlOf(tab.url, local, { ipv6: r.ipv6 }) : tab.url, remote: { ...r, local } }
 }
 
+/** Whether a tab loads again when its forward takes another local port (§7.4): only when its page is on the forward.
+ *  A page elsewhere (a sign-in the tab went to) is where it stays, with whatever was typed into it. */
+export function reloadsOnMove(tab: BrowserTab, local: number): boolean {
+  const r = tab.remote
+  return !!r && r.local !== null && r.local !== local && isOwnOrigin(tab, tab.url)
+}
+
+/** A main-frame load of a remote tab that main itself cancelled (A4, main/preview/remoteFrames.ts): a loopback
+ *  address where none of the Runtime's forwards listens. -20 is Chromium's ERR_BLOCKED_BY_CLIENT. The tab goes on by
+ *  `afterRefusedLoad` when that names a page, and shows the failure when it does not. */
+export function refusedByMain(tab: BrowserTab, errorCode: number, url: string): boolean {
+  return tab.remote !== undefined && errorCode === -20 && isLoopbackUrl(url)
+}
+
+/** Where a remote tab goes after main cancelled a load of its main frame: the same page on the forward the tab is on.
+ *  That is the page the person meant when the address named a number the forward had before it moved (Back, or a load
+ *  that failed there and is tried again). Loaded also when the tab was on that very page: a cancelled load leaves
+ *  Chromium's own empty error document in its place. null when there is nothing to load: the address refused was the
+ *  forward's own (it is not running, and loading it again would be refused again), or the number is of a forward the
+ *  tab came from, which is not running either. */
+export function afterRefusedLoad(tab: BrowserTab, url: string): string | null {
+  const r = tab.remote
+  if (!r || r.local === null || !isLoopbackUrl(url)) return null
+  if ((r.held ?? []).some((h) => h.local === portOf(new URL(url)))) return null
+  const same = normalizeUrl(localUrlOf(url, r.local, { ipv6: r.ipv6 }))
+  return same === null || same === normalizeUrl(url) ? null : same
+}
+
+/** Where a tab goes whose page is on a loopback port main does not know as a forward of its Runtime (§7.5): the same
+ *  page on its own forward, so the tab keeps its place. null before it has a forward. */
+export function strayHome(tab: BrowserTab): string | null {
+  const r = tab.remote
+  return r && r.local !== null ? localUrlOf(tab.url, r.local, { ipv6: r.ipv6 }) : null
+}
+
+/** The refusals that still stand once the paired list was read again (§7.3): what the gate refused (read-only, no
+ *  SSH route, gone) is dropped when the list now shows the tab's Runtime with what a preview needs, so the tab asks
+ *  again by itself. A failure of ssh waits for Retry as before. The same object back when nothing is dropped. */
+export function standingRefusals<T extends Readonly<Record<string, PreviewFailure>>>(
+  refusals: T,
+  tabs: readonly BrowserTab[],
+  paired: ReadonlyArray<{ runtimeId: string; permission: string; ssh?: unknown }>
+): T | Record<string, PreviewFailure> {
+  const lifted = Object.keys(refusals).filter((id) => {
+    if (!NOT_RETRIABLE.includes(refusals[id])) return false
+    const runtimeId = tabs.find((b) => b.id === id)?.remote?.runtimeId
+    const r = runtimeId === undefined ? undefined : paired.find((x) => x.runtimeId === runtimeId)
+    return r !== undefined && gateNotice(r) === null
+  })
+  if (lifted.length === 0) return refusals
+  return Object.fromEntries(Object.entries(refusals).filter(([id]) => !lifted.includes(id)))
+}
+
 /** Every forward a tab uses: the one its page is on first, then the ones it came from. None before it has one. */
 function forwardsOf(tab: BrowserTab): TabForward[] {
   const r = tab.remote
@@ -281,14 +353,20 @@ export function remoteCtxOfTab(r: RemoteTabPart): RemoteCtx {
  *  - `own`: the page named its own remote port while this computer shows it on another number. It means itself, so
  *    the address goes on in its local form, on the forward the tab already has;
  *  - `open`: a new window to a port this Runtime has open here, whatever number this computer gave it: it opens by
- *    the reuse rule, on that forward;
+ *    the reuse rule, on that forward, named by the number it has here;
  *  - `there`: a move to a port this Runtime has open here on another number than the remote's. Main refused it,
  *    because that number is this computer's; the move goes on in the tab at the number the forward has here. (A move
  *    to a forward on its own number main lets through itself; one that arrives here anyway is of a forward that is not
  *    up, and is offered.)
+ *  `open` and `there` are what the window knows: main is asked whether that forward stands (`remote.preview.join`,
+ *  which starts nothing) before the page is taken there, and the port is offered when it does not.
  *  - `offer`: nobody opened that port. The person is told, and may open it.
  *  A port is open when a tab of the Runtime uses its forward: the one its page is on, or one it came from. */
-export type OtherPortStep = { kind: 'own'; url: string } | { kind: 'open'; to: RemoteAddress } | { kind: 'there'; url: string } | { kind: 'offer'; port: number }
+export type OtherPortStep =
+  | { kind: 'own'; url: string }
+  | { kind: 'open'; local: number; ipv6: boolean; port: number }
+  | { kind: 'there'; url: string; local: number; port: number }
+  | { kind: 'offer'; port: number }
 
 export function otherPortStep(tabs: readonly BrowserTab[], tab: BrowserTab, url: string, how: 'window' | 'move'): OtherPortStep | null {
   const r = tab.remote
@@ -299,7 +377,7 @@ export function otherPortStep(tabs: readonly BrowserTab[], tab: BrowserTab, url:
     .filter((b) => b.remote?.runtimeId === r.runtimeId)
     .flatMap(forwardsOf)
     .find((f) => f.target === to.target && f.port === to.port)
-  if (open && how === 'window') return { kind: 'open', to: { target: open.target, port: open.port } }
-  if (open && open.local !== to.port) return { kind: 'there', url: localUrlOf(url, open.local, { ipv6: open.ipv6 }) }
+  if (open && how === 'window') return { kind: 'open', local: open.local, ipv6: open.ipv6, port: open.port }
+  if (open && open.local !== to.port) return { kind: 'there', url: localUrlOf(url, open.local, { ipv6: open.ipv6 }), local: open.local, port: open.port }
   return { kind: 'offer', port: to.port }
 }

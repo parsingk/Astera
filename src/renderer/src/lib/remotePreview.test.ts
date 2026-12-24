@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrowserTab, RemoteTabPart } from '../components/WorkbenchTabs'
 import type { PreviewForwardState } from '../../../core/types'
 import {
+  afterRefusedLoad,
   connectedRemoteTab,
   failureTitleKey,
   forwardIdsOf,
@@ -14,8 +15,10 @@ import {
   newlyDropped,
   otherPortStep,
   ownStartOf,
-  refusalKey,
+  refusalNotice,
   refusedAs,
+  refusedByMain,
+  reloadsOnMove,
   remoteCtxOfRoot,
   remoteCtxOfTab,
   remoteChip,
@@ -26,6 +29,8 @@ import {
   runsToPreview,
   sameRemoteTab,
   savedBrowserOf,
+  standingRefusals,
+  strayHome,
   strayOf
 } from './remotePreview'
 
@@ -72,6 +77,12 @@ describe('isOwnOrigin', () => {
     expect(isOwnOrigin(t, 'http://localhost:5173/')).toBe(false)
     expect(isOwnOrigin(t, 'https://example.com:5174/')).toBe(false)
     expect(isOwnOrigin(t, 'not a url')).toBe(false)
+    // Final review 1: the forward listens on 127.0.0.1 and [::1] alone. Its number on another loopback address is
+    // another program of this computer
+    expect(isOwnOrigin(t, 'http://127.0.0.2:5174/')).toBe(false)
+    expect(isOwnOrigin(t, 'http://0.0.0.0:5174/')).toBe(false)
+    expect(isOwnOrigin(t, 'http://app.localhost:5174/')).toBe(true)
+    expect(isOwnOrigin(t, 'http://[::1]:5174/')).toBe(true)
   })
   it('is nothing for a tab that has no forward yet, or is not remote', () => {
     expect(isOwnOrigin(tab({ remote: part({ local: null, forwardId: null }) }), 'http://localhost:5173/')).toBe(false)
@@ -106,10 +117,19 @@ describe('the gate, said at once (§7.3)', () => {
     expect(gateNotice(undefined)).toBeNull()
   })
   it('words main’s refusal', () => {
-    expect(refusalKey('RUNTIME_READ_ONLY')).toBe('preview.remote.readOnly')
-    expect(refusalKey('RUNTIME_SSH_ONLY')).toBe('preview.remote.sshOnly')
-    expect(refusalKey('RUNTIME_NOT_FOUND')).toBe('preview.remote.gone')
-    expect(refusalKey('BAD_TARGET')).toBe('preview.remote.gone')
+    const u = 'http://localhost:5173/a'
+    expect(refusalNotice('RUNTIME_READ_ONLY', u)).toEqual({ key: 'preview.remote.readOnly' })
+    expect(refusalNotice('RUNTIME_SSH_ONLY', u)).toEqual({ key: 'preview.remote.sshOnly' })
+    expect(refusalNotice('RUNTIME_NOT_FOUND', u)).toEqual({ key: 'preview.remote.gone' })
+  })
+  // Final review 10: neither is a Runtime that is no longer paired
+  it('does not say the Runtime is gone for a call that failed, or for an address that cannot be opened', () => {
+    expect(refusalNotice('FAILED', 'http://localhost:5173/a')).toEqual({ key: 'settings.remote.connect.fail.ssh-network.title' })
+    expect(refusalNotice('STOPPED', 'http://localhost:5173/a')).toEqual({ key: 'settings.remote.connect.fail.ssh-network.title' })
+    // The address is named without what it may carry of a sign-in
+    expect(refusalNotice('BAD_TARGET', 'http://user:pw@localhost:3000/x')).toEqual({ key: 'preview.error.failed', params: { detail: 'localhost:3000' } })
+    expect(refusalNotice('BAD_TARGET', 'http://localhost:0/')).toEqual({ key: 'preview.error.failed', params: { detail: 'localhost:0' } })
+    expect(refusalNotice('BAD_TARGET', 'nonsense')).toEqual({ key: 'preview.error.failed', params: { detail: 'nonsense' } })
   })
 })
 
@@ -142,10 +162,15 @@ describe('remoteViewOf (§7.6)', () => {
     expect(view({ kind: 'up', blocked: false }, { loadFailed: true, pending: true, gaveUp: true })).toEqual({ kind: 'empty' })
     expect(view({ kind: 'up', blocked: false }, { loadFailed: true })).toEqual({ kind: 'empty' })
   })
-  it('says blocked whatever the page did', () => {
+  it('says blocked when the page could not load, whatever else it waits for', () => {
     expect(view({ kind: 'up', blocked: true }, { loadFailed: true })).toEqual({ kind: 'blocked' })
     expect(view({ kind: 'up', blocked: true }, { loadFailed: true, pending: true })).toEqual({ kind: 'blocked' })
-    expect(view({ kind: 'up', blocked: true })).toEqual({ kind: 'blocked' })
+  })
+  // Final review 18: ssh says a refused channel without saying whose. One of the forwards the person's own config
+  // has for the host may be the one the remote refuses, while this tab's page loads through its own
+  it('is nothing over a page that loaded, though ssh said a channel was refused', () => {
+    expect(view({ kind: 'up', blocked: true }, { pageShown: true })).toBeNull()
+    expect(view({ kind: 'up', blocked: true })).toBeNull()
   })
   it('a drop is a band over a page that is showing, and the whole message when none is', () => {
     expect(view({ kind: 'dropped' }, { pageShown: true })).toEqual({ kind: 'dropped', overPage: true })
@@ -164,6 +189,11 @@ describe('remoteHrefOf', () => {
     expect(remoteHrefOf('http://localhost:5173/a')).toBe('http://localhost:5173/a')
     expect(remoteHrefOf('http://0.0.0.0:8000')).toBe('http://0.0.0.0:8000')
     for (const h of ['https://example.com/', 'mailto:a@b', '#frag', './docs/readme.md', 'localhost:3000', '', null, undefined]) expect(remoteHrefOf(h), String(h)).toBeNull()
+  })
+  // Final review 3: left to the anchor, these went to the system browser, which opens this computer's port
+  it('keeps every loopback address for the remote preview, also one it cannot open', () => {
+    expect(remoteHrefOf('http://user:pw@localhost:3000/')).toBe('http://user:pw@localhost:3000/')
+    expect(remoteHrefOf('http://localhost:0/')).toBe('http://localhost:0/')
   })
 })
 
@@ -432,13 +462,14 @@ describe('otherPortStep (§7.5: another loopback port, asked for by the page)', 
     expect(otherPortStep(tabs, moved, 'http://127.0.0.2:5173/', 'move')).toEqual({ kind: 'offer', port: 5173 })
   })
   it('a new window goes to a port this Runtime has open, on the same number or another', () => {
-    expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 8080 } })
+    // Named by the number it has here: main is asked whether that forward stands, and opens none (final review 2)
+    expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'window')).toEqual({ kind: 'open', local: 8080, ipv6: true, port: 8080 })
     // The remote's 5173 is here on 5174: the page named the remote's number, and the port is open (real check, scene 13)
-    expect(otherPortStep(tabs, same, 'http://localhost:5173/docs', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 5173 } })
+    expect(otherPortStep(tabs, same, 'http://localhost:5173/docs', 'window')).toEqual({ kind: 'open', local: 5174, ipv6: true, port: 5173 })
   })
   it('a move main refused goes on in the tab when the port is open here on another number: the address in its local form', () => {
-    expect(otherPortStep(tabs, same, 'http://localhost:5173/docs?x=1', 'move')).toEqual({ kind: 'there', url: 'http://localhost:5174/docs?x=1' })
-    expect(otherPortStep(tabs, same, 'http://[::1]:5173/', 'move')).toEqual({ kind: 'there', url: 'http://[::1]:5174/' })
+    expect(otherPortStep(tabs, same, 'http://localhost:5173/docs?x=1', 'move')).toEqual({ kind: 'there', url: 'http://localhost:5174/docs?x=1', local: 5174, port: 5173 })
+    expect(otherPortStep(tabs, same, 'http://[::1]:5173/', 'move')).toEqual({ kind: 'there', url: 'http://[::1]:5174/', local: 5174, port: 5173 })
   })
   it('a move main refused to a port open on its own number is offered: main lets a forward that is up through itself', () => {
     expect(otherPortStep(tabs, moved, 'http://localhost:8080/docs', 'move')).toEqual({ kind: 'offer', port: 8080 })
@@ -446,8 +477,8 @@ describe('otherPortStep (§7.5: another loopback port, asked for by the page)', 
   it('a port a tab still uses from an earlier page counts as open', () => {
     // browser:5 is on 8080 now and came from the remote's 3000, here on 40001
     const came = tab({ id: 'browser:5', url: 'http://localhost:8080/', remote: part({ port: 8080, local: 8080, forwardId: 'f2', held: [{ forwardId: 'f5', target: 'localhost', port: 3000, local: 40001, ipv6: true }] }) })
-    expect(otherPortStep([came], came, 'http://localhost:3000/a', 'window')).toEqual({ kind: 'open', to: { target: 'localhost', port: 3000 } })
-    expect(otherPortStep([came], came, 'http://localhost:3000/a', 'move')).toEqual({ kind: 'there', url: 'http://localhost:40001/a' })
+    expect(otherPortStep([came], came, 'http://localhost:3000/a', 'window')).toEqual({ kind: 'open', local: 40001, ipv6: true, port: 3000 })
+    expect(otherPortStep([came], came, 'http://localhost:3000/a', 'move')).toEqual({ kind: 'there', url: 'http://localhost:40001/a', local: 40001, port: 3000 })
   })
   it('a number that is only this computer’s, another Runtime’s port, another target, or a tab with no forward is offered', () => {
     // The moved tab's local number means the remote's 5174 to a page, which nobody opened
@@ -464,3 +495,61 @@ describe('otherPortStep (§7.5: another loopback port, asked for by the page)', 
   })
 })
 
+
+describe('a load main cancelled (A4, final review 1 and 11)', () => {
+  const moved = tab({ url: 'http://localhost:40001/app', remote: part({ port: 5173, local: 40001 }) })
+  it('is known by its code, on a remote tab, for a loopback address', () => {
+    expect(refusedByMain(moved, -20, 'http://localhost:5173/app')).toBe(true)
+    expect(refusedByMain(moved, -102, 'http://localhost:5173/app')).toBe(false)
+    expect(refusedByMain(moved, -20, 'https://example.com/')).toBe(false)
+    expect(refusedByMain(tab({ remote: undefined }), -20, 'http://localhost:5173/app')).toBe(false)
+  })
+  it('goes to the same page on the forward the tab is on: Back to the number the forward had before it moved', () => {
+    expect(afterRefusedLoad(moved, 'http://localhost:5173/list?page=2#top')).toBe('http://localhost:40001/list?page=2#top')
+    // The forward's number on an address ssh does not listen on
+    expect(afterRefusedLoad(moved, 'http://127.0.0.2:40001/list')).toBe('http://127.0.0.1:40001/list')
+    // Also the page the tab was on: a cancelled load leaves Chromium's own empty error document in its place
+    expect(afterRefusedLoad(moved, 'http://localhost:5173/app')).toBe('http://localhost:40001/app')
+  })
+  it('loads nothing when it is the forward’s own address that was refused: the forward is not running, and loading it again would be refused again', () => {
+    expect(afterRefusedLoad(moved, 'http://localhost:40001/app')).toBeNull()
+    expect(afterRefusedLoad(moved, 'http://localhost:40001/other')).toBeNull()
+  })
+  it('loads nothing for the number of a forward the tab came from, which is not running either', () => {
+    const came = tab({ url: 'http://localhost:8080/', remote: part({ port: 8080, local: 8080, forwardId: 'f2', held: [{ forwardId: 'f5', target: 'localhost', port: 3000, local: 40001, ipv6: true }] }) })
+    expect(afterRefusedLoad(came, 'http://localhost:40001/a')).toBeNull()
+  })
+  it('loads nothing for a tab without a forward, or an address elsewhere', () => {
+    expect(afterRefusedLoad(tab({ remote: part({ local: null, forwardId: null }) }), 'http://localhost:5173/')).toBeNull()
+    expect(afterRefusedLoad(moved, 'https://example.com/')).toBeNull()
+  })
+  it('a tab whose page is on a loopback port main does not know as a forward keeps its place: the same page on its own forward', () => {
+    expect(strayHome(tab({ url: 'http://localhost:9000/a/b?x=1#h', remote: part({ port: 5173, local: 40001 }) }))).toBe('http://localhost:40001/a/b?x=1#h')
+    expect(strayHome(tab({ remote: part({ local: null, forwardId: null }) }))).toBeNull()
+  })
+})
+
+describe('a forward that moved (final review 9)', () => {
+  it('loads again only the tab whose page is on it: a page elsewhere is left as it is', () => {
+    expect(reloadsOnMove(tab({ url: 'http://localhost:5173/a', remote: part({ local: 5173 }) }), 40001)).toBe(true)
+    expect(reloadsOnMove(tab({ url: 'https://accounts.example.com/login', remote: part({ local: 5173 }) }), 40001)).toBe(false)
+    // Not a move at all
+    expect(reloadsOnMove(tab({ url: 'http://localhost:5173/a', remote: part({ local: 5173 }) }), 5173)).toBe(false)
+    expect(reloadsOnMove(tab({ remote: part({ local: null, forwardId: null }) }), 40001)).toBe(false)
+  })
+})
+
+describe('refusals once the paired list was read again (final review 17)', () => {
+  const tabs = [tab({ id: 'b1' }), tab({ id: 'b2', remote: part({ runtimeId: 'rt_2' }) }), tab({ id: 'b3' })]
+  const full = { runtimeId: 'rt_1', permission: 'full-control', ssh: { destination: 'box' } }
+  it('drops what the gate refused when the Runtime now has what a preview needs, so the tab asks again', () => {
+    const was = { b1: 'read-only', b2: 'ssh-only', b3: 'gone' } as const
+    expect(standingRefusals(was, tabs, [full])).toEqual({ b2: 'ssh-only' })
+  })
+  it('keeps the same object when nothing changed: a Runtime still read-only, one the list does not have, a failure of ssh', () => {
+    const was = { b1: 'read-only', b2: 'gone', b3: 'ssh-auth' } as const
+    expect(standingRefusals(was, tabs, [{ ...full, permission: 'read-only' }])).toBe(was)
+    const ssh = { b1: 'ssh-network' } as const
+    expect(standingRefusals(ssh, tabs, [full])).toBe(ssh)
+  })
+})

@@ -61,6 +61,9 @@ interface Entry {
   /** The tabs on it. */
   users: Set<string>
   local: number
+  /** The local port it is asking for or last got: held from before the probe is asked, so no other forward is handed
+   *  the same number while this one waits for its answer. */
+  asking: number | null
   ipv6: boolean
   /** Settles once `local` and `ipv6` are picked: an open that finds the entry waits for it before it answers. */
   picked: Promise<void>
@@ -102,6 +105,9 @@ export function createPreviewForwards(deps: {
 }): {
   open(a: { runtimeId: string; target: string; port: number; user: string }): Promise<PreviewOpenAnswer>
   release(forwardId: string, user: string): void
+  /** A tab closed: every forward it used is given back at once, the one its page was on and the ones it came from,
+   *  whatever the window still knew of them. */
+  releaseUser(user: string): void
   /** A person's Retry: a failed, blocked or waiting forward starts at once, outside the pacing. */
   retry(forwardId: string): void
   /** The Runtime was paired again, changed or removed: each of its forwards asks the gate again. */
@@ -109,6 +115,10 @@ export function createPreviewForwards(deps: {
   /** The forwards a page of this Runtime may be on now, each as its local port and the remote port it is: those that
    *  are up or being started again. */
   ports(runtimeId: string): Array<{ local: number; port: number }>
+  /** The local ports a guest of this Runtime may load at all (A4): every forward of it that runs, is being started or
+   *  will be started again. Not one that failed: nothing of the Runtime listens there until a person retries, and the
+   *  number may be another program's by then. */
+  frames(runtimeId: string): number[]
   /** A tab's page is on another of this Runtime's forwards (§7.5): the tab is that forward's user too, so the forward
    *  does not end under the page. Only one of `ports`: this starts nothing, and a local port that is no forward of the
    *  Runtime is refused. */
@@ -126,6 +136,9 @@ export function createPreviewForwards(deps: {
     return l
   }
   const alive = (e: Entry): boolean => byId.get(e.id) === e
+  /** Counts stopAll: an open that was waiting when everything stopped belongs to a window that is gone. */
+  let stops = 0
+  const STOPPED = { ok: false, code: 'STOPPED', message: 'the window that asked was closed or loaded again' } as const
 
   const emit = (e: Entry): void => deps.emit({ forwardId: e.id, local: e.local, state: e.state })
   const setState = (e: Entry, state: PreviewForwardState): void => {
@@ -154,15 +167,27 @@ export function createPreviewForwards(deps: {
 
   /** A local port no other forward here has: the wanted one when it is free, else any free one. The registry's own
    *  ports count as taken whatever the probe says, since an ssh that is still starting has not bound its port yet. */
-  const takenHere = (port: number, but: Entry): boolean => [...byId.values()].some((x) => x !== but && x.local === port)
+  const takenHere = (port: number, but: Entry): boolean => [...byId.values()].some((x) => x !== but && (x.local === port || x.asking === port))
   const pick = async (wanted: number | null, e: Entry): Promise<number> => {
-    if (wanted !== null && !takenHere(wanted, e) && (await deps.probe(wanted))) return wanted
+    if (wanted !== null && !takenHere(wanted, e)) {
+      // Held before the probe is asked: two forwards asked for a moment apart never both find the number free
+      e.asking = wanted
+      if (await deps.probe(wanted)) return wanted
+    }
+    e.asking = null
     let port = 0
     for (let i = 0; i < 20; i++) {
       port = await deps.anyFree()
       if (!takenHere(port, e)) break
     }
+    // Held before the caller has it: the system may hand the same free number to the next forward that asks
+    e.asking = port
     return port
+  }
+  const forget = (e: Entry): void => {
+    halt(e)
+    entries.delete(e.key)
+    byId.delete(e.id)
   }
 
   const fail = (e: Entry, reason: PreviewFailure): void => {
@@ -310,15 +335,20 @@ export function createPreviewForwards(deps: {
     open: async (a) => {
       if (!validTarget(a.target) || !validPort(a.port))
         return { ok: false, code: 'BAD_TARGET', message: 'a preview forwards to a port of the remote computer’s own loopback' }
+      const at = stops
       const gate = await deps.gate(a.runtimeId)
+      // Everything was stopped while the gate was asked: the window that asked is gone, and a forward made now would
+      // be nobody's
+      if (stops !== at) return STOPPED
       if (!gate.ok) return gate
       const key = forwardKey(a.runtimeId, { target: a.target, port: a.port })
       const held = entries.get(key)
       if (held) {
         held.users.add(a.user)
         await held.picked
+        if (!alive(held)) return STOPPED
         // A person's click does not wait in line behind restarts
-        if (alive(held) && held.state.kind !== 'up' && wantsStart(held)) revive(held, gate)
+        if (held.state.kind !== 'up' && wantsStart(held)) revive(held, gate)
         return { ok: true, forwardId: held.id, local: held.local, ipv6: held.ipv6, state: held.state }
       }
       const e: Entry = {
@@ -329,6 +359,7 @@ export function createPreviewForwards(deps: {
         port: a.port,
         users: new Set([a.user]),
         local: 0,
+        asking: null,
         ipv6: false,
         picked: Promise.resolve(),
         ssh: null,
@@ -351,15 +382,18 @@ export function createPreviewForwards(deps: {
         e.local = await pick(a.port, e)
       })()
       await e.picked
-      if (alive(e)) void begin(e, gate.ssh, false)
+      // Stopped, or its only tab closed, while its port was picked
+      if (!alive(e)) return STOPPED
+      void begin(e, gate.ssh, false)
       return { ok: true, forwardId: e.id, local: e.local, ipv6: e.ipv6, state: e.state }
     },
     release: (forwardId, user) => {
       const e = byId.get(forwardId)
       if (!e || !e.users.delete(user) || e.users.size > 0) return
-      halt(e)
-      entries.delete(e.key)
-      byId.delete(e.id)
+      forget(e)
+    },
+    releaseUser: (user) => {
+      for (const e of [...byId.values()]) if (e.users.delete(user) && e.users.size === 0) forget(e)
     },
     retry: (forwardId) => {
       const e = byId.get(forwardId)
@@ -382,6 +416,7 @@ export function createPreviewForwards(deps: {
         })
     },
     ports: (runtimeId) => pageable(runtimeId).map((e) => ({ local: e.local, port: e.port })),
+    frames: (runtimeId) => [...byId.values()].filter((e) => e.runtimeId === runtimeId && e.local !== 0 && e.state.kind !== 'failed').map((e) => e.local),
     join: (a) => {
       const e = pageable(a.runtimeId).find((x) => x.local === a.local)
       if (!e) return { ok: false }
@@ -389,6 +424,7 @@ export function createPreviewForwards(deps: {
       return { ok: true, forwardId: e.id, target: e.target, port: e.port, local: e.local, ipv6: e.ipv6, state: e.state }
     },
     stopAll: () => {
+      stops++
       for (const e of byId.values()) halt(e)
       entries.clear()
       byId.clear()

@@ -96,7 +96,7 @@ export function installPreviewGuards(
     // shape as ipc.ts's `send`, guarded the same way. It says which guest asked: a remote preview tab's
     // new window belongs to that tab's Runtime, and only the renderer knows which tab holds the guest.
     guest.setWindowOpenHandler(({ url }) => {
-      if (!win.isDestroyed()) win.webContents.send('preview:popup', { url, guestId: guest.id })
+      if (!win.isDestroyed()) win.webContents.send('preview:popup', { url, guestId: guest.id, remote: remote?.runtimeOf(guest) != null })
       return { action: 'deny' }
     })
     // Both events, because Electron splits one navigation in two. `will-navigate` is the address the

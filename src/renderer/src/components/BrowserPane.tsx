@@ -25,7 +25,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu'
 import { Select } from './Select'
 import type { BrowserTab } from './WorkbenchTabs'
 import { RemotePreviewChip, RemotePreviewNotice } from './RemotePreviewNotice'
-import { isOwnOrigin, remoteViewOf } from '../lib/remotePreview'
+import { afterRefusedLoad, isOwnOrigin, refusedByMain, remoteViewOf } from '../lib/remotePreview'
 import type { PreviewForwardState } from '../../../core/types'
 
 /** What the pane reports back to App. `loading` is chip state; `url`/`title` follow the page;
@@ -381,6 +381,16 @@ export function BrowserPane({
     const onFail = (e: Electron.DidFailLoadEvent): void => {
       if (!e.isMainFrame) return
       const at = e.validatedURL || urlRef.current
+      // Main cancelled it: a loopback address where none of the tab's Runtime's forwards listens (A4). Reached by Back
+      // to the number the forward had before it moved, or by trying a load that failed there again: the page meant is
+      // the same one on the forward as it is now. Anything else it refused is shown as the failure it is
+      if (refusedByMain(tabRef.current, e.errorCode, at)) {
+        const to = forwardUpRef.current ? afterRefusedLoad(tabRef.current, at) : null
+        if (to !== null) {
+          load(to)
+          return
+        }
+      }
       // A remote tab's own origin is a forward's local listener, which always accepts: a port nobody listens on
       // there arrives as an empty or reset response, not a refusal, so every failure but an aborted load means
       // "the port is not answering" (remote preview design §7.6)

@@ -65,9 +65,25 @@ describe('the IPC of a remote preview', () => {
   it('prepares the Runtime’s partition, and says whose it is, before the tab that uses it exists', () => {
     const open = ipc.slice(ipc.indexOf("ipcMain.handle('remote.preview.open'"), ipc.indexOf("ipcMain.handle('remote.preview.release'"))
     expect(open).toContain('previewForwards!.open(')
-    expect(open).toMatch(/if \(answer\.ok\) \{\s*preparePartition\(partition\)\s*remoteGuests\.note\(session\.fromPartition\(partition\), runtimeId\)/)
+    expect(open).toMatch(/if \(answer\.ok\) \{\s*preparePartition\(partition\)\s*const ses = session\.fromPartition\(partition\)\s*remoteGuests\.note\(ses, runtimeId\)/)
     // A partition is not made for an id the gate did not pass
     expect(open.indexOf('previewForwards!.open(')).toBeLessThan(open.indexOf('preparePartition(partition)'))
+  })
+  // Final review 1 (A4): a load the window starts (Back, Forward, a reload, an address it hands the guest) fires no
+  // will-navigate, so main asks the request itself, in the same place the partition becomes the Runtime's
+  it('holds the partition’s guests to the Runtime’s forwards, whoever starts the load, once per partition', () => {
+    const open = ipc.slice(ipc.indexOf("ipcMain.handle('remote.preview.open'"), ipc.indexOf("ipcMain.handle('remote.preview.release'"))
+    expect(open).toMatch(
+      /remoteGuests\.note\(ses, runtimeId\)[\s\S]*if \(!framedPartitions\.has\(partition\)\) \{\s*framedPartitions\.add\(partition\)\s*guardRemoteFrames\(ses, \(\) => previewForwards!\.frames\(runtimeId\)\)/
+    )
+    expect([...ipc.matchAll(/guardRemoteFrames\(/g)]).toHaveLength(1)
+  })
+  // Final review 12: the window may not know every use a tab has when it closes
+  it('a closed tab gives back every use it has in one call', () => {
+    const release = ipc.slice(ipc.indexOf("ipcMain.handle('remote.preview.release'"), ipc.indexOf("ipcMain.handle('remote.preview.join'"))
+    expect(release).toContain("if (typeof o.tabId !== 'string' || o.tabId === '') return")
+    expect(release).toContain("if (typeof o.forwardId === 'string') previewForwards!.release(o.forwardId, o.tabId)")
+    expect(release).toContain('else if (o.forwardId === undefined) previewForwards!.releaseUser(o.tabId)')
   })
   it('ends every forward where the Kubernetes forwards end theirs: a new document, a renderer that is gone, the quit', () => {
     expect(ipc).toContain('onNewDocument.push(() => previewForwards!.stopAll())')
@@ -115,7 +131,8 @@ describe('the guard of a remote preview guest', () => {
     expect(index).toMatch(/installPreviewGuards\(win, \(id\) => agentGuests\.isAgentGuest\(id\), panelGuests, pageKeys, remoteGuests\)/)
   })
   it('a new window says which guest asked', () => {
-    expect(guest).toContain("win.webContents.send('preview:popup', { url, guestId: guest.id })")
+    // Final review 13: and whether the guest is a remote preview's, which the renderer cannot tell once its tab closed
+    expect(guest).toContain("win.webContents.send('preview:popup', { url, guestId: guest.id, remote: remote?.runtimeOf(guest) != null })")
   })
   it('holds a remote guest’s move of the whole tab to the remote rule, and reports the one it refused', () => {
     const hold = guest.slice(guest.indexOf('const holdToRule'), guest.indexOf("guest.on('will-navigate'"))

@@ -107,7 +107,24 @@ export function remoteMovePorts(forwards: ReadonlyArray<{ local: number; port: n
 export function remoteMoveAllowed(url: string, localPorts: readonly number[]): boolean {
   if (!guestNavigationAllowed(url)) return false
   const port = loopbackPortOf(url)
-  return port === null || localPorts.includes(port)
+  return port === null || (forwardHost(url) && localPorts.includes(port))
+}
+
+/** Whether an address is on a host a preview's ssh listens on (remote preview design §7.4): `127.0.0.1` and `[::1]`,
+ *  by number or by a `localhost` name. Every other loopback address (`127.0.0.2`, `0.0.0.0`) is this computer's own
+ *  whatever its port: a forward's number there is another program's. */
+export function forwardHost(url: string): boolean {
+  if (!isLoopbackUrl(url)) return false
+  const host = new URL(url).hostname
+  return host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]'
+}
+
+/** What a remote preview guest's main frame may load at all, however the load was started: the page, the tab's Back
+ *  and Forward, a reload, the address field (remote preview design A4: never silently this computer's port). Any
+ *  other site, and a loopback address only where one of its Runtime's forwards listens (`forwardLocals`). */
+export function remoteFrameAllowed(url: string, forwardLocals: readonly number[]): boolean {
+  const port = loopbackPortOf(url)
+  return port === null || (forwardHost(url) && forwardLocals.includes(port))
 }
 
 /** The agent's tab is held to this machine; the user's preview keeps the wider rule. A `click()` on

@@ -116,8 +116,15 @@ describe('docs/remote-runtime.md', () => {
     ['that a page never opens a port', /A page never opens a port/],
     ["where a page's new window or move to an open port goes", /goes there only when you already opened that port of the same Runtime.{0,200}new window shows that port in a tab.{0,200}move stays in the tab/],
     ['that a tab keeps the ports it has been on until it closes', /tab that moved to another port.{0,200}keeps the connection of the port it came from until it closes/],
-    ["that a remote tab never shows this computer's own port", /never shows a port of this computer.{0,200}goes back to its own address/],
-    ['what the tab says when it cannot show the page', /nothing is answering on the remote's port.{0,400}`AllowTcpForwarding` or `PermitOpen`/]
+    // Final review 1: the app's own rule, whoever starts the load, and where Back then lands
+    ["that a remote tab never loads this computer's own port, whoever starts the load", /never loads a port of this computer under the Runtime's name, whoever starts the load.{0,200}unless one of that Runtime's connections listens there/],
+    ['where going back to a number the connection no longer has lands', /Going back to an address from before the connection took another number.{0,100}same page on the number it has now/],
+    // Final review 4, 8: two settings of the person's config that the preview's connection does not take
+    ["that a failed forward of the config does not end the connection", /fails to bind does not count against the preview.{0,100}does not end its connection, whatever `ExitOnForwardFailure` says/],
+    ["that the config's log level is not the preview's", /`LogLevel` there is not used either/],
+    ['what the tab says when it cannot show the page', /nothing is answering on the remote's port.{0,400}`AllowTcpForwarding` or `PermitOpen`/],
+    // Final review 18: ssh does not say whose channel the remote refused
+    ['that a blocked tunnel is said only when the page could not load', /said when the page could not load/]
   ]
   for (const [what, re] of previewSays) it(`says ${what}, under ${preview.slice(3)}`, () => expect(flat(section(doc, preview))).toMatch(re))
   it("scopes the ssh options to the Runtime's own connection, and points at the preview's", () =>

@@ -42,15 +42,17 @@ import {
   movedRemoteTab,
   newlyDropped,
   otherPortStep,
-  ownStartOf,
-  refusalKey,
+  refusalNotice,
   refusedAs,
+  reloadsOnMove,
   remoteCtxOfRoot,
   remoteCtxOfTab,
   restoredBrowserTab,
   runsToPreview,
   sameRemoteTab,
   savedBrowserOf,
+  standingRefusals,
+  strayHome,
   strayOf,
   type RemoteCtx
 } from './lib/remotePreview'
@@ -3298,10 +3300,13 @@ export default function App(): React.JSX.Element {
     if (ref.kind === 'browser') {
       // A page, not a process: dropping the tab is the whole close. The webview unmounts with its slot.
       // A remote tab gives its forwards back, the one its page is on and the ones it came from: a forward ends with its
-      // last tab (remote preview design §7.4)
-      const closing = browserTabsRef.current.find((x) => x.id === tabId)
-      if (closing) for (const forwardId of forwardIdsOf(closing)) void window.api.remote.preview.release({ forwardId, tabId })
+      // last tab (remote preview design §7.4). Main gives back every use it has under the tab's id, in one call: the
+      // window may not have heard of each of them yet
+      if (browserTabsRef.current.find((x) => x.id === tabId)?.remote) void window.api.remote.preview.release({ tabId })
       setRemoteRefusals(({ [tabId]: _r, ...rest }) => rest)
+      const offer = portOffers.current.get(tabId)
+      if (offer !== undefined) dismiss(offer)
+      portOffers.current.delete(tabId)
       for (const [guest, tab] of browserGuests.current) if (tab === tabId) browserGuests.current.delete(guest)
       setBrowserTabs((prev) => prev.filter((x) => x.id !== tabId))
       setBrowserLoading(({ [tabId]: _l, ...rest }) => rest)
@@ -4609,10 +4614,20 @@ export default function App(): React.JSX.Element {
       const remote = b.remote && namedNow(b.remote, list)
       return remote === b.remote ? b : { ...b, remote }
     }))
+    // A preview tab the gate refused asks again by itself once its Runtime has what a preview needs: paired again with
+    // full control, or over SSH
+    setRemoteRefusals((m) => standingRefusals(m, browserTabsRef.current, list))
   }
-  // A diff tab counts too: its gone mark comes from this list, and with no other server root open it would never clear
+  // A diff tab counts too: its gone mark comes from this list, and with no other server root open it would never clear.
+  // So do a remote preview tab and a remote terminal: each says its Runtime's name, which only this list brings
   const anyServerRoot =
-    heldRemote !== null || explorerPinRemote !== null || activeWorkspaceRoot?.kind === 'remote' || serverFileTabs.length > 0 || serverDiffTabs.length > 0
+    heldRemote !== null ||
+    explorerPinRemote !== null ||
+    activeWorkspaceRoot?.kind === 'remote' ||
+    serverFileTabs.length > 0 ||
+    serverDiffTabs.length > 0 ||
+    browserTabs.some((b) => b.remote !== undefined) ||
+    serverShells.tabs.length > 0
   useEffect(() => {
     if (!anyServerRoot) return
     // Every 10 s while a server root is in use and the window is shown: a Runtime pushes nothing to this app
@@ -5692,20 +5707,27 @@ export default function App(): React.JSX.Element {
 
   /** Remote tabs whose ask for a forward main refused (remote preview design §7.6): what each says until Retry. */
   const [remoteRefusals, setRemoteRefusals] = useState<Record<string, PreviewFailure>>({})
-  /** Remote tabs whose ask is in flight, and addresses being opened: a second selection or click opens nothing more. */
-  const remoteConnecting = useRef(new Set<string>())
+  /** Remote tabs whose ask is in flight, each with that ask, and addresses being opened: a second selection or click
+   *  opens nothing more, and waits for the same answer. */
+  const remoteConnecting = useRef(new Map<string, Promise<void>>())
   const remoteOpening = useRef(new Set<string>())
   /** Asks main for the forward of a remote address, as `tabId`'s: the one place this window asks (remote preview
    *  design §7.3). A call that itself failed is a refusal with no code of main's. */
   const askRemoteForward = (runtimeId: string, to: RemoteAddress, tabId: string): Promise<PreviewOpenAnswer | { ok: false; code: 'FAILED'; message: string }> =>
     window.api.remote.preview.open({ runtimeId, target: to.target, port: to.port, tabId }).catch(() => ({ ok: false as const, code: 'FAILED' as const, message: '' }))
   /** The one entry every surface that shows a remote's own address calls (remote preview design §7.2, §7.3, §7.5): the
-   *  gate's notice, the forward, then the tab by the reuse rule. */
-  const openRemoteAddress = async (a: RemoteCtx & { url: string; awaitRunId?: string; to?: RemoteAddress }): Promise<void> => {
-    // `to`: the forward the address is on, when it is not the one the address itself names: a page of a tab whose port
-    // moved here names its own port by this computer's number
-    const to = a.to ?? remoteAddressOf(a.url)
-    if (!to) return
+   *  gate's notice, the forward, then the tab by the reuse rule. A person's act alone reaches it (a link pressed, the
+   *  tab's address field, the Open of an offer, a run this window started): what a page asks for is taken to a forward
+   *  that stands, or offered (openOnStandingForward). */
+  const openRemoteAddress = async (a: RemoteCtx & { url: string; awaitRunId?: string }): Promise<void> => {
+    const to = remoteAddressOf(a.url)
+    if (!to) {
+      // The remote's loopback, but nothing a forward can lead to (a port no listener has, a sign-in in the address):
+      // said, and never left to this computer, where the same address is another program's
+      const said = refusalNotice('BAD_TARGET', a.url)
+      toast.info(t(said.key, said.params))
+      return
+    }
     // Said at once. A Runtime the list has not brought yet is not refused here: main is asked, and its answer is said
     const notice = gateNotice(pairedRuntimesRef.current.find((r) => r.runtimeId === a.runtimeId))
     if (notice) {
@@ -5719,15 +5741,17 @@ export default function App(): React.JSX.Element {
     const answer = await askRemoteForward(a.runtimeId, to, id)
     remoteOpening.current.delete(opening)
     if (!answer.ok) {
-      toast.info(t(refusalKey(answer.code)))
+      const said = refusalNotice(answer.code, a.url)
+      toast.info(t(said.key, said.params))
       return
     }
     const localUrl = localUrlOf(a.url, answer.local, { ipv6: answer.ipv6 })
     const existing = browserTabsRef.current.find((b) => sameRemoteTab(b, { runtimeId: a.runtimeId, projectId: a.root?.projectId ?? null, localUrl }))
     if (existing) {
       // The tab that is there uses the forward as itself, so the use asked for under the new id is given back. One that
-      // has no forward yet (restored, or refused before) asks for its own first, and the forward stays up between the two
-      if (existing.remote?.forwardId === null) void connectRemoteTabRef.current(existing.id)
+      // has no forward yet (restored, or refused before) has its own first: given back before that, the forward would
+      // be without a user for a moment, end, and start over
+      if (existing.remote?.forwardId === null) await connectRemoteTabRef.current(existing.id)
       void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId: id })
       setBrowserTabs((prev) => prev.map((b) => (b.id === existing.id ? { ...b, url: localUrl, awaitRunId: a.awaitRunId } : b)))
       setBrowserNonce((prev) => ({ ...prev, [existing.id]: (prev[existing.id] ?? 0) + 1 }))
@@ -5758,24 +5782,28 @@ export default function App(): React.JSX.Element {
   }, [serverRuns.rows, serverRuns.ownLaunches, serverRunConfigs])
   /** A remote tab without a forward asks for one as itself (remote preview design §7.8): a restored tab once the
    *  person selects it, a refused one on Retry. Nothing of the tab is loaded before it has one. */
-  const connectRemoteTab = async (tabId: string): Promise<void> => {
+  const connectRemoteTab = (tabId: string): Promise<void> => {
+    const going = remoteConnecting.current.get(tabId)
+    if (going) return going
     const r = browserTabsRef.current.find((b) => b.id === tabId)?.remote
-    if (!r || r.forwardId !== null) return
-    if (remoteConnecting.current.has(tabId)) return
-    remoteConnecting.current.add(tabId)
-    setRemoteRefusals(({ [tabId]: _was, ...rest }) => rest)
-    const answer = await askRemoteForward(r.runtimeId, { target: r.target, port: r.port }, tabId)
-    remoteConnecting.current.delete(tabId)
-    // Closed while main was asked: the use it was given is given back
-    if (!browserTabsRef.current.some((b) => b.id === tabId)) {
-      if (answer.ok) void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId })
-      return
-    }
-    if (!answer.ok) {
-      setRemoteRefusals((m) => ({ ...m, [tabId]: refusedAs(answer.code) }))
-      return
-    }
-    setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? connectedRemoteTab(b, answer) : b)))
+    if (!r || r.forwardId !== null) return Promise.resolve()
+    const ask = (async (): Promise<void> => {
+      setRemoteRefusals(({ [tabId]: _was, ...rest }) => rest)
+      const answer = await askRemoteForward(r.runtimeId, { target: r.target, port: r.port }, tabId)
+      remoteConnecting.current.delete(tabId)
+      // Closed while main was asked: the use it was given is given back
+      if (!browserTabsRef.current.some((b) => b.id === tabId)) {
+        if (answer.ok) void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId })
+        return
+      }
+      if (!answer.ok) {
+        setRemoteRefusals((m) => ({ ...m, [tabId]: refusedAs(answer.code) }))
+        return
+      }
+      setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? connectedRemoteTab(b, answer) : b)))
+    })()
+    remoteConnecting.current.set(tabId, ask)
+    return ask
   }
   const connectRemoteTabRef = useRef(connectRemoteTab)
   connectRemoteTabRef.current = connectRemoteTab
@@ -5796,13 +5824,18 @@ export default function App(): React.JSX.Element {
     })
     if (moved.length === 0) return
     const ids = new Set(moved.map((b) => b.id))
+    // Only a tab whose page is on the forward loads again: a page elsewhere is left as it is
+    const reload = moved.filter((b) => {
+      const f = b.remote?.forwardId ? remotePreviews[b.remote.forwardId] : undefined
+      return f !== undefined && reloadsOnMove(b, f.local)
+    })
     setBrowserTabs((prev) =>
       prev.map((b) => {
         const f = b.remote?.forwardId ? remotePreviews[b.remote.forwardId] : undefined
         return f !== undefined && ids.has(b.id) ? movedRemoteTab(b, f.local) : b
       })
     )
-    setBrowserNonce((prev) => ({ ...prev, ...Object.fromEntries([...ids].map((id) => [id, (prev[id] ?? 0) + 1])) }))
+    if (reload.length > 0) setBrowserNonce((prev) => ({ ...prev, ...Object.fromEntries(reload.map((b) => [b.id, (prev[b.id] ?? 0) + 1])) }))
   }, [remotePreviews])
   useEffect(() => {
     // A forward a tab came from that listens on another port now: the tab knows it by the new one, so a page's link
@@ -5927,8 +5960,9 @@ export default function App(): React.JSX.Element {
   /** A remote tab's page is on another loopback port than its forward's: a page's own move to a port the Runtime has
    *  open, which stays in the tab, or the person's way back in the tab's history. Main says whether that port is one of
    *  the Runtime's forwards. It is: the tab is on that forward now and uses it, so the forward does not end under the
-   *  page when the tab it was opened for closes. It is not: the port is this computer's own, which a remote tab never
-   *  shows under its Runtime's name, and the tab goes back to its own address. Nothing here opens a forward. */
+   *  page when the tab it was opened for closes. It is not: main's own rule lets no port of this computer load in the
+   *  tab (main/preview/remoteFrames.ts), so this is a forward that is not up yet, and the tab goes to the same page on
+   *  its own forward, keeping its place. Nothing here opens a forward. */
   const settleStrayTab = async (tabId: string, port: number): Promise<void> => {
     const key = `${tabId}\n${port}`
     const r = browserTabsRef.current.find((b) => b.id === tabId)?.remote
@@ -5945,7 +5979,10 @@ export default function App(): React.JSX.Element {
       return
     }
     if (answer.ok) setBrowserTabs((prev) => prev.map((b) => (b.id === tabId ? joinedRemoteTab(b, answer) : b)))
-    else moveBrowserTab(tabId, ownStartOf(tab.remote))
+    else {
+      const home = strayHome(tab)
+      if (home !== null) moveBrowserTab(tabId, home)
+    }
   }
   const settleStrayTabRef = useRef(settleStrayTab)
   settleStrayTabRef.current = settleStrayTab
@@ -5955,34 +5992,16 @@ export default function App(): React.JSX.Element {
       if (tabId) void settleStrayTabRef.current(tabId, Number(port))
     }
   }, [strayTabsKey])
-  /** The offers to open a port that stand now, by tab and port: a page that keeps asking has one. */
+  /** The offer to open a port that stands now, by tab: a page that keeps asking, for one port or for many, has one. */
   const portOffers = useRef(new Map<string, number>())
-  /** A remote tab's page asked for a loopback address on another port: a new window, or a move of the whole tab that
-   *  main refused (remote preview design §7.5). The page never opens a forward: it is taken to one a person opened,
-   *  whatever number this computer gave it, or the person is told and may open the port. */
-  const askOtherPort = (tab: BrowserTab, url: string, how: 'window' | 'move'): void => {
-    const remote = tab.remote
-    if (!remote) return
-    const step = otherPortStep(browserTabsRef.current, tab, url, how)
-    if (step === null) return
-    const ctx = remoteCtxOfTab(remote)
-    if (step.kind === 'own') {
-      if (how === 'window') void openRemoteAddress({ ...ctx, url, to: { target: remote.target, port: remote.port } })
-      else moveBrowserTab(tab.id, step.url)
-      return
-    }
-    if (step.kind === 'open') {
-      void openRemoteAddress({ ...ctx, url, to: step.to })
-      return
-    }
-    if (step.kind === 'there') {
-      moveBrowserTab(tab.id, step.url)
-      return
-    }
-    const key = `${tab.id}\n${step.port}`
-    const was = portOffers.current.get(key)
+  /** Tells the person a page asked for a port of the remote that is not open, with its Open (remote preview design
+   *  §7.5): pressing it is the person's own act, the only way from a page's ask to a forward. */
+  const offerPort = (tab: BrowserTab, port: number, url: string): void => {
+    if (!tab.remote) return
+    const ctx = remoteCtxOfTab(tab.remote)
+    const was = portOffers.current.get(tab.id)
     if (was !== undefined) dismiss(was)
-    const id = toast.info(t('preview.remote.notOpen', { port: step.port }), {
+    const id = toast.info(t('preview.remote.notOpen', { port }), {
       action: {
         label: t('preview.remote.open'),
         onClick: () => {
@@ -5991,17 +6010,103 @@ export default function App(): React.JSX.Element {
         }
       }
     })
-    portOffers.current.set(key, id)
+    portOffers.current.set(tab.id, id)
+  }
+  /** A page's new window to an address on a forward the window knows as open: another remote tab on that forward, by
+   *  the reuse rule (remote preview design §7.5). The page opens no forward (N4): main is asked only whether the
+   *  forward stands (`join`, which starts nothing), and when it does not the person is told and may open the port. */
+  const openOnStandingForward = async (tab: BrowserTab, url: string, f: { local: number; ipv6: boolean; port: number }): Promise<void> => {
+    if (!tab.remote) return
+    const ctx = remoteCtxOfTab(tab.remote)
+    const localUrl = localUrlOf(url, f.local, { ipv6: f.ipv6 })
+    const existing = browserTabsRef.current.find((b) => sameRemoteTab(b, { runtimeId: ctx.runtimeId, projectId: ctx.root?.projectId ?? null, localUrl }))
+    if (existing && existing.remote?.forwardId !== null) {
+      moveBrowserTab(existing.id, localUrl)
+      selectWorkbenchTab(existing.id)
+      return
+    }
+    // A tab on that address that has no forward yet (restored, or refused before) gets this one, as itself
+    const id = existing?.id ?? browserTab(crypto.randomUUID())
+    const answer = await window.api.remote.preview
+      .join({ runtimeId: ctx.runtimeId, local: f.local, tabId: id })
+      .catch(() => ({ ok: false as const }))
+    if (!answer.ok) {
+      offerPort(tab, f.port, url)
+      return
+    }
+    if (existing) {
+      // Closed while main was asked: the use it was given is given back
+      if (!browserTabsRef.current.some((b) => b.id === id)) {
+        void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId: id })
+        return
+      }
+      setRemoteRefusals(({ [id]: _was, ...rest }) => rest)
+      setBrowserTabs((prev) => prev.map((b) => (b.id === id && b.remote?.forwardId === null ? connectedRemoteTab(b, answer) : b)))
+      selectWorkbenchTab(id)
+      return
+    }
+    const root = ctx.root ? { projectId: ctx.root.projectId, projectName: ctx.root.projectName, path: ctx.root.path } : undefined
+    const remote = { runtimeId: ctx.runtimeId, runtimeName: ctx.runtimeName, ...(root ? { root } : {}), target: answer.target, port: answer.port, forwardId: answer.forwardId, local: answer.local, ipv6: answer.ipv6 }
+    setBrowserTabs((prev) => [...prev, { id, url: localUrlOf(url, answer.local, { ipv6: answer.ipv6 }), title: '', projectRoot: '', partition: remotePreviewPartition(ctx.runtimeId), remote }])
+    const placed = placeTab(layoutRef.current, id, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+  }
+  /** A page's move of its whole tab to a port the window knows as open under another number than the remote's: it
+   *  goes on in the tab, at the number the forward has here, once main said that forward stands. The tab uses it from
+   *  then, as it would once its page is there (settleStrayTab). */
+  const moveToStandingForward = async (tab: BrowserTab, url: string, step: { url: string; local: number; port: number }): Promise<void> => {
+    const remote = tab.remote
+    if (!remote) return
+    const answer = await window.api.remote.preview
+      .join({ runtimeId: remote.runtimeId, local: step.local, tabId: tab.id })
+      .catch(() => ({ ok: false as const }))
+    if (!answer.ok) {
+      offerPort(tab, step.port, url)
+      return
+    }
+    // Closed while main was asked: the use it was given is given back
+    if (!browserTabsRef.current.some((b) => b.id === tab.id)) {
+      void window.api.remote.preview.release({ forwardId: answer.forwardId, tabId: tab.id })
+      return
+    }
+    moveBrowserTab(tab.id, step.url)
+  }
+  /** A remote tab's page asked for a loopback address on another port: a new window, or a move of the whole tab that
+   *  main refused (remote preview design §7.5). The page never opens a forward: it is taken to one a person opened,
+   *  whatever number this computer gave it, or the person is told and may open the port. */
+  const askOtherPort = (tab: BrowserTab, url: string, how: 'window' | 'move'): void => {
+    const remote = tab.remote
+    if (!remote) return
+    const step = otherPortStep(browserTabsRef.current, tab, url, how)
+    if (step === null) return
+    if (step.kind === 'own') {
+      if (how === 'window' && remote.local !== null) void openOnStandingForward(tab, url, { local: remote.local, ipv6: remote.ipv6, port: remote.port })
+      else moveBrowserTab(tab.id, step.url)
+      return
+    }
+    if (step.kind === 'open') {
+      void openOnStandingForward(tab, url, step)
+      return
+    }
+    if (step.kind === 'there') {
+      void moveToStandingForward(tab, url, step)
+      return
+    }
+    offerPort(tab, step.port, url)
   }
   const askOtherPortRef = useRef(askOtherPort)
   askOtherPortRef.current = askOtherPort
   /** A preview page asked for a new window (the guest opens none itself). A local tab's goes by the ordinary link rule.
    *  A remote tab's: an address on the tab's own port is another remote tab on the same forward, in the same
    *  partition; any other loopback port is askOtherPort's; anything else goes the ordinary way. */
-  const openGuestUrl = (url: string, guestId: number): void => {
+  const openGuestUrl = (url: string, guestId: number, remoteGuest: boolean): void => {
     const tab = tabOfGuest(guestId)
     const remote = tab?.remote
     if (!tab || !remote) {
+      // A remote preview's guest whose tab is gone (it was just closed): its loopback address is the remote's, with no
+      // tab left to say whose. Dropped, never opened as this computer's port of that number
+      if (remoteGuest && isLoopbackUrl(url)) return
       openUrl(url)
       return
     }
@@ -6009,8 +6114,8 @@ export default function App(): React.JSX.Element {
       openUrl(url)
       return
     }
-    if (isOwnOrigin(tab, url)) {
-      void openRemoteAddress({ ...remoteCtxOfTab(remote), url, to: { target: remote.target, port: remote.port } })
+    if (isOwnOrigin(tab, url) && remote.local !== null) {
+      void openOnStandingForward(tab, url, { local: remote.local, ipv6: remote.ipv6, port: remote.port })
       return
     }
     askOtherPort(tab, url, 'window')
@@ -7172,7 +7277,7 @@ export default function App(): React.JSX.Element {
   }, [])
 
   // A preview page asked for a window. Main denied it and sent the address; the link rule routes it.
-  useEffect(() => window.api.on('preview:popup', ({ url, guestId }) => openGuestUrlRef.current(url, guestId)), [])
+  useEffect(() => window.api.on('preview:popup', ({ url, guestId, remote }) => openGuestUrlRef.current(url, guestId, remote)), [])
   // A remote tab's page tried to move the whole tab to a loopback port that is not its Runtime's here: main refused
   useEffect(
     () =>

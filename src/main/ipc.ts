@@ -187,6 +187,7 @@ import { createRecoveryOwner } from './host/recoveryOwner'
 import { createRemoteRuntimes } from './remote/runtimes'
 import { createPreviewForwards } from './remote/previewForwards'
 import { createRemoteGuests, type RemoteGuests } from './preview/remoteGuests'
+import { guardRemoteFrames } from './preview/remoteFrames'
 import { anyFreeLoopbackPort, hasIpv6Loopback, isListening, realLoopbackProbe } from './net/localPort'
 import { defaultSshRunner, openSshPortForward } from '../core/remote/sshTransport'
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
@@ -5499,6 +5500,7 @@ export function registerIpc(
   win.webContents.on('render-process-gone', () => previewForwards!.stopAll())
   /** A Runtime that is no longer paired leaves nothing of its previews behind: the storage of its partition (§7.9),
    *  when it ever had one. Asked of the registry file, so a removal by `astera runtimes remove` is cleared too. */
+  const framedPartitions = new Set<string>()
   const forgetRemotePreview = async (runtimeId: string): Promise<void> => {
     const gate = await remoteRuntimes.previewTarget(runtimeId).catch(() => null)
     if (!gate || gate.ok || gate.code !== 'RUNTIME_NOT_FOUND') return
@@ -5521,13 +5523,22 @@ export function registerIpc(
     const partition = remotePreviewPartition(runtimeId)
     if (answer.ok) {
       preparePartition(partition)
-      remoteGuests.note(session.fromPartition(partition), runtimeId)
+      const ses = session.fromPartition(partition)
+      remoteGuests.note(ses, runtimeId)
+      // Main's own rule on what the partition's guests load (A4), whoever starts the load: once per partition
+      if (!framedPartitions.has(partition)) {
+        framedPartitions.add(partition)
+        guardRemoteFrames(ses, () => previewForwards!.frames(runtimeId))
+      }
     }
     return answer
   })
   ipcMain.handle('remote.preview.release', (_e, a: unknown) => {
     const o = (a ?? {}) as { forwardId?: unknown; tabId?: unknown }
-    if (typeof o.forwardId === 'string' && typeof o.tabId === 'string') previewForwards!.release(o.forwardId, o.tabId)
+    if (typeof o.tabId !== 'string' || o.tabId === '') return
+    if (typeof o.forwardId === 'string') previewForwards!.release(o.forwardId, o.tabId)
+    // A closed tab: every use it has, the ones the window had not heard of yet too
+    else if (o.forwardId === undefined) previewForwards!.releaseUser(o.tabId)
   })
   // A tab's page turned out to be on another of the Runtime's forwards (§7.5: a page's own move, or the person's way
   // back to one): the tab is that forward's user too. The registry starts nothing for it

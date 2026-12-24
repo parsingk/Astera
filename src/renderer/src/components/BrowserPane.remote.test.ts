@@ -55,3 +55,20 @@ describe('BrowserPane: what a remote tab says', () => {
     expect(finish.indexOf('if (failedThisLoad.current) return')).toBeLessThan(finish.indexOf('setShown(true)'))
   })
 })
+
+// Final review 1 (A4): main cancels a main-frame load of a loopback address where none of the Runtime's forwards
+// listens (main/preview/remoteFrames.ts). Reached by the tab's Back to the number its forward had before it moved, and
+// by the retry of a load that failed there
+describe('BrowserPane: a load main cancelled', () => {
+  const fail = (): string => between('const onFail = (e: Electron.DidFailLoadEvent): void => {', 'const onGone')
+  it('goes on to the same page on the forward the tab is on, when that forward is up', () => {
+    expect(fail()).toMatch(
+      /if \(refusedByMain\(tabRef\.current, e\.errorCode, at\)\) \{\s*const to = forwardUpRef\.current \? afterRefusedLoad\(tabRef\.current, at\) : null\s*if \(to !== null\) \{\s*load\(to\)\s*return\s*\}\s*\}/
+    )
+  })
+  it('is looked at before the failure is classified, so the page it goes on to is not covered by an error', () => {
+    const f = fail()
+    expect(f.indexOf('refusedByMain(')).toBeGreaterThan(-1)
+    expect(f.indexOf('refusedByMain(')).toBeLessThan(f.indexOf('loadErrorKind('))
+  })
+})
