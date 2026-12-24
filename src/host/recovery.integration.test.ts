@@ -347,12 +347,18 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     const s = second.state()
     expect(s.dispatches.find((d) => d.id === again.dispatchId)?.retryOf).toBe(lostSpawn.dispatchId)
     const runId = s.tasks.find((t) => t.id === taskId)!.runId!
-    const rows = journalRows(p.profileDir, runId).filter((r) => r.dispatchId === lostSpawn.dispatchId && r.type.startsWith('RECOVERY_'))
-    expect(rows.map((r) => r.type)).toEqual(expect.arrayContaining(['RECOVERY_DETECTED', 'RECOVERY_STRATEGY_SELECTED', 'RECOVERY_COMPLETED']))
-    for (const r of rows) expect(r.actor).toEqual({ surface: 'host' })
-    expect(recoveryActionsIn(path.join(p.profileDir, 'orch', 'continuity.sqlite'), runId)).toEqual([
-      expect.objectContaining({ dispatchId: lostSpawn.dispatchId, status: 'completed' })
-    ])
+    // How the recovery ended is journalled after the resume itself returns, and settle() cannot see the
+    // journal: on a busy disk the quiet it waits for comes first. So the journal is waited on, not read once.
+    await until(() => {
+      const rows = journalRows(p.profileDir, runId).filter((r) => r.dispatchId === lostSpawn.dispatchId && r.type.startsWith('RECOVERY_'))
+      expect(rows.map((r) => r.type)).toEqual(expect.arrayContaining(['RECOVERY_DETECTED', 'RECOVERY_STRATEGY_SELECTED', 'RECOVERY_COMPLETED']))
+      for (const r of rows) expect(r.actor).toEqual({ surface: 'host' })
+    })
+    await until(() =>
+      expect(recoveryActionsIn(path.join(p.profileDir, 'orch', 'continuity.sqlite'), runId)).toEqual([
+        expect.objectContaining({ dispatchId: lostSpawn.dispatchId, status: 'completed' })
+      ])
+    )
   })
 
   // Final review C1: with a ready Task waiting, the scheduler must not take the lost worker's slot first.
@@ -378,7 +384,12 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     expect(second.spawns()).toHaveLength(0)
     // The reconciler's own review, not the journal-off Gate: its decision is journalled, as the Host.
     const runId = second.state().tasks.find((t) => t.id === taskId)!.runId!
-    const review = journalRows(p.profileDir, runId).find((r) => r.type === 'RECOVERY_REQUIRES_REVIEW')
+    // Journalled after the review's Gate is open (see the first test): waited on, not read once.
+    const review = await until(() => {
+      const row = journalRows(p.profileDir, runId).find((r) => r.type === 'RECOVERY_REQUIRES_REVIEW')
+      expect(row).toBeDefined()
+      return row
+    })
     expect(review?.actor).toEqual({ surface: 'host' })
   })
 
