@@ -4,12 +4,14 @@
 import { app, session, type BrowserWindow } from 'electron'
 import type { PanelGuests } from '../plugins/panelGuests'
 import type { PageKeys } from '../pageKeys'
+import type { RemoteGuests } from './remoteGuests'
 import {
   PREVIEW_PARTITION,
   agentNavigationAllowed,
   certificateAllowed,
   guestAttachAllowed,
-  permissionAllowed
+  permissionAllowed,
+  remoteMoveAllowed
 } from '../../core/preview/guards'
 
 /** The permission rule for one partition's session. A sandboxed session's partition (core/preview/guards.ts)
@@ -29,7 +31,10 @@ export function installPreviewGuards(
   win: BrowserWindow,
   isAgentGuest: (webContentsId: number) => boolean,
   plugins?: PanelGuests,
-  keys?: Pick<PageKeys, 'watch'>
+  keys?: Pick<PageKeys, 'watch'>,
+  /** Remote preview tabs (remote preview design §7.5): which Runtime a guest's pages come from, and the local ports
+   *  that are that Runtime's own. */
+  remote?: Pick<RemoteGuests, 'runtimeOf' | 'localPorts'>
 ): void {
   // The renderer's <webview> tag can carry any attribute; whatever it says, the guest gets these
   // preferences and no preload. A src outside http(s)/blank, or a foreign partition, never attaches.
@@ -74,9 +79,10 @@ export function installPreviewGuards(
       callback('')
     })
     // No windows of its own. The address goes to the renderer, whose link rule routes it — the same
-    // shape as ipc.ts's `send`, guarded the same way.
+    // shape as ipc.ts's `send`, guarded the same way. It says which guest asked: a remote preview tab's
+    // new window belongs to that tab's Runtime, and only the renderer knows which tab holds the guest.
     guest.setWindowOpenHandler(({ url }) => {
-      if (!win.isDestroyed()) win.webContents.send('preview:popup', { url })
+      if (!win.isDestroyed()) win.webContents.send('preview:popup', { url, guestId: guest.id })
       return { action: 'deny' }
     })
     // Both events, because Electron splits one navigation in two. `will-navigate` is the address the
@@ -89,8 +95,21 @@ export function installPreviewGuards(
     // and for the same reason: when the deprecated arguments go, `url` here is `undefined`. This path
     // fails closed rather than open (an empty address is not this machine, so the navigation is
     // refused), but a preview tab that refuses every link is still broken.
-    const holdToRule = (e: Electron.Event<{ url?: string }>, url?: string): void => {
-      if (!agentNavigationAllowed(e.url ?? url ?? '', isAgentGuest(guest.id))) e.preventDefault()
+    //
+    // A remote preview tab's guest has one more rule (remote preview design §7.5). Its page may leave for
+    // another site and come back, but a loopback address is this computer's unless its port is one of the
+    // Runtime's own forwards: a move of the whole tab there would show a program of this computer under
+    // the Runtime's name, and a page must never be what opens a forward. Such a move is refused and the
+    // renderer is told, so the person can open that port themselves. A frame inside the page is left
+    // alone, as the page's own requests are.
+    const holdToRule = (e: Electron.Event<{ url?: string; isMainFrame?: boolean }>, url?: string): void => {
+      const to = e.url ?? url ?? ''
+      if (!agentNavigationAllowed(to, isAgentGuest(guest.id))) return e.preventDefault()
+      const runtimeId = remote?.runtimeOf(guest) ?? null
+      if (!remote || runtimeId === null || e.isMainFrame === false) return
+      if (remoteMoveAllowed(to, remote.localPorts(runtimeId))) return
+      e.preventDefault()
+      if (!win.isDestroyed()) win.webContents.send('preview:otherPort', { url: to, guestId: guest.id })
     }
     guest.on('will-navigate', (e, url) => holdToRule(e, url))
     guest.on('will-redirect', (e, url) => holdToRule(e, url))

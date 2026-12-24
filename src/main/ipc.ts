@@ -185,6 +185,10 @@ import { executeRecovery } from '../core/recovery/execute'
 import { readGitFacts } from '../core/recovery/git'
 import { createRecoveryOwner } from './host/recoveryOwner'
 import { createRemoteRuntimes } from './remote/runtimes'
+import { createPreviewForwards } from './remote/previewForwards'
+import { createRemoteGuests, type RemoteGuests } from './preview/remoteGuests'
+import { anyFreeLoopbackPort, hasIpv6Loopback, isListening, realLoopbackProbe } from './net/localPort'
+import { defaultSshRunner, openSshPortForward } from '../core/remote/sshTransport'
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
 import { createOrchRouter } from './remote/orchRouter'
 import { createServerDownloads, registerServerDownloads } from './remote/serverDownloads'
@@ -286,7 +290,7 @@ import { AgentBufferStore, attachBuffers, installNetworkCapture } from './agentB
 import type { GuestDriver } from './agentBrowser/helpers'
 import { AgentBrowserRuns, devServersFor } from './agentBrowser/runs'
 import { previewShotsDir } from './preview/shots'
-import { PREVIEW_PARTITION } from '../core/preview/guards'
+import { PREVIEW_PARTITION, remotePreviewPartition } from '../core/preview/guards'
 import { guardPartition } from './preview/guest'
 import { buildResumeNote, buildResumePacket, buildTabResumeText } from '../core/orchestration/exec/resumePacket'
 import { continueBriefOf, continueSpawn } from './continueBrief'
@@ -1013,7 +1017,10 @@ export function registerIpc(
   hostWiring?: HostWiring,
   /** Plugin panel guests (ADR-008), built in index.ts beside agentGuests: its attach guard asks them. A missing one is
    *  built, as agentGuests is. */
-  panelGuestsIn?: PanelGuests
+  panelGuestsIn?: PanelGuests,
+  /** Remote preview guests (remote preview design §7.5), built in index.ts beside agentGuests: its navigation guard
+   *  asks them. A missing one is built, as agentGuests is. */
+  remoteGuestsIn?: RemoteGuests
 ): void {
   const agentGuests = agentGuestsIn ?? new AgentGuestRegistry<WebContents>((id) => webContents.fromId(id))
   // 재생 데이터는 렌더러가 귀를 열 때까지 게이트가 붙잡는다. `webContents.send` 는 들을 사람이
@@ -1154,6 +1161,8 @@ export function registerIpc(
   // reload.
   // Phase 9b: remote session tab streams, made below with the Runtime clients; declared here for the reload observer.
   let remoteStreams: RemoteStreams | null = null
+  /** The forwards of remote preview tabs, made beside remoteRuntimes below: its client-change callback names them. */
+  let previewForwards: ReturnType<typeof createPreviewForwards> | null = null
   /** What the old document held that nobody will let go of (second pass M2-4: a reload never unsubscribed its GitHub and
    *  usage panels, and both polls ran on for the app's life). */
   const onNewDocument: Array<() => void> = []
@@ -5455,12 +5464,74 @@ export function registerIpc(
     profileDir: app.getPath('userData'),
     version: app.getVersion(),
     lang: () => core.lang,
-    onClientChange: (runtimeId) => void remoteStreams?.rebind(runtimeId)
+    onClientChange: (runtimeId) => {
+      void remoteStreams?.rebind(runtimeId)
+      // A preview's forward rides the pairing's SSH route and its permission: it asks again (remote preview design §7.4)
+      previewForwards?.runtimeChanged(runtimeId)
+      void forgetRemotePreview(runtimeId)
+    }
   })
   remoteStreams = createRemoteStreams({ clientOf: (runtimeId) => remoteRuntimes.client(runtimeId), send })
   app.once('will-quit', () => {
     remoteStreams?.close()
     remoteRuntimes.close()
+  })
+  // **Remote preview** (remote preview design §7.3, §7.4): a web address on a Runtime's own loopback, shown in a preview
+  // tab over one `ssh -N -L` per port. These three calls from the app's own window are the only way a forward is
+  // opened: no CLI verb, MCP tool, Host command, plugin API or agent browser helper reaches the registry (A1), and the
+  // registry asks the Runtime's gate (full control, reached over SSH) on every open and before every restart.
+  const remoteGuests = remoteGuestsIn ?? createRemoteGuests()
+  previewForwards = createPreviewForwards({
+    gate: (runtimeId) => remoteRuntimes.previewTarget(runtimeId),
+    start: (t, f) => openSshPortForward(defaultSshRunner, t, f),
+    probe: realLoopbackProbe,
+    anyFree: anyFreeLoopbackPort,
+    ipv6: hasIpv6Loopback,
+    listening: isListening,
+    emit: (m) => send('remote:preview', m),
+    now: Date.now
+  })
+  remoteGuests.portsFrom((runtimeId) => previewForwards!.localPorts(runtimeId))
+  // An ssh child dies with the document that asked for it, with a renderer that is gone, and with the app: the
+  // Kubernetes forwards' three
+  onNewDocument.push(() => previewForwards!.stopAll())
+  app.once('will-quit', () => previewForwards!.stopAll())
+  win.webContents.on('render-process-gone', () => previewForwards!.stopAll())
+  /** A Runtime that is no longer paired leaves nothing of its previews behind: the storage of its partition (§7.9),
+   *  when it ever had one. Asked of the registry file, so a removal by `astera runtimes remove` is cleared too. */
+  const forgetRemotePreview = async (runtimeId: string): Promise<void> => {
+    const gate = await remoteRuntimes.previewTarget(runtimeId).catch(() => null)
+    if (!gate || gate.ok || gate.code !== 'RUNTIME_NOT_FOUND') return
+    const partition = remotePreviewPartition(runtimeId)
+    const kept = path.join(app.getPath('userData'), 'Partitions', partition.slice('persist:'.length))
+    if (!preparedPartitions.has(partition) && !existsSync(kept)) return
+    await session
+      .fromPartition(partition)
+      .clearStorageData()
+      .catch(() => {})
+  }
+  ipcMain.handle('remote.preview.open', async (_e, a: unknown) => {
+    const o = (a ?? {}) as { runtimeId?: unknown; target?: unknown; port?: unknown; tabId?: unknown }
+    const { runtimeId, target, port, tabId } = o
+    if (typeof runtimeId !== 'string' || typeof target !== 'string' || typeof port !== 'number' || typeof tabId !== 'string' || tabId === '')
+      return { ok: false, code: 'BAD_TARGET', message: 'a preview names a Runtime, a loopback target, a port and its tab' }
+    const answer = await previewForwards!.open({ runtimeId, target, port, user: tabId })
+    // The tab's <webview> lives in the Runtime's own partition, which is guarded and known as that Runtime's before the
+    // renderer has an answer to make the tab from. Not before the gate passed: no partition for an id that is no Runtime
+    const partition = remotePreviewPartition(runtimeId)
+    if (answer.ok) {
+      preparePartition(partition)
+      remoteGuests.note(session.fromPartition(partition), runtimeId)
+    }
+    return answer
+  })
+  ipcMain.handle('remote.preview.release', (_e, a: unknown) => {
+    const o = (a ?? {}) as { forwardId?: unknown; tabId?: unknown }
+    if (typeof o.forwardId === 'string' && typeof o.tabId === 'string') previewForwards!.release(o.forwardId, o.tabId)
+  })
+  ipcMain.handle('remote.preview.retry', (_e, a: unknown) => {
+    const o = (a ?? {}) as { forwardId?: unknown }
+    if (typeof o.forwardId === 'string') previewForwards!.retry(o.forwardId)
   })
   ipcMain.handle('remoteSessions.attach', (_e, runtimeId: unknown, sessionId: unknown, ptyId: unknown) =>
     typeof runtimeId === 'string' && typeof sessionId === 'string' && typeof ptyId === 'string' && ptyId !== ''

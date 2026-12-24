@@ -43,6 +43,7 @@ import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
 import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
 import { createPanelGuests } from './plugins/panelGuests'
+import { createRemoteGuests } from './preview/remoteGuests'
 import { panelFontsDir } from './plugins/panelFonts'
 import { pageKeys } from './pageKeys'
 import { AUDIT_APP_FILE, createPluginAudit } from '../core/plugins/pluginAudit'
@@ -282,6 +283,9 @@ const pluginAudit = createPluginAudit({
   onError: (m) => pluginPanelsLog(`plugins audit: ${m}`)
 })
 
+/** Remote preview guests (remote preview design §7.5), built here for the same reason as agentGuests: createWindow's
+ *  navigation guard asks which Runtime a guest belongs to; ipc.ts fills it. */
+const remoteGuests = createRemoteGuests()
 /** Plugin panel guests (ADR-008), built here for the same reason as agentGuests: createWindow's attach guard asks it, and
  *  registerIpc gives it the Host's plugin list and answers its bridge. */
 const panelGuests = createPanelGuests({
@@ -407,7 +411,7 @@ function createWindow(startingText: string | null = null, theme?: Theme): Browse
   // BrowserPane reports through preview.registerAgentGuest — so the agent's tab, and only it, is held
   // to the loopback rule.
   // A page in any of the window's <webview>s gives the app its keys (main/pageKeys.ts)
-  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys)
+  installPreviewGuards(win, (id) => agentGuests.isAgentGuest(id), panelGuests, pageKeys, remoteGuests)
   // Hosts the preview's DevTools in a window this app creates, so it carries the app icon and a
   // title naming the page — Electron's own DevTools window carries neither.
   registerPreviewDevTools(APP_ICON)
@@ -1425,7 +1429,8 @@ app.whenReady().then(async () => {
         hostSurvivesUpdateRef = survivesUpdate
       }
     },
-    panelGuests
+    panelGuests,
+    remoteGuests
   )
   // No tray on Linux. With close quitting for real there is nothing to hide, so the menu's
   // Open/Quit would only repeat what the window and its close button already do — while tying the

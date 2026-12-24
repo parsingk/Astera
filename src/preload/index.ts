@@ -67,6 +67,8 @@ const EVENT_CHANNELS = [
   'run:focus',
   'run:launchFailed',
   'preview:popup',
+  'preview:otherPort',
+  'remote:preview',
   'preview:agentTab',
   'preview:agentTabClose',
   'preview:agentBusy',
@@ -712,6 +714,11 @@ const api = {
     remove: invoke('remote.remove'),
     ping: invoke('remote.ping'),
     startServer: invoke('remote.startServer'),
+    preview: {
+      open: invoke('remote.preview.open'),
+      release: invoke('remote.preview.release'),
+      retry: invoke('remote.preview.retry')
+    },
     projects: invoke('remote.projects'),
     detail: invoke('remote.detail'),
     readReports: invoke('remote.readReports'),

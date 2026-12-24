@@ -584,3 +584,54 @@ describe('createRemoteRuntimes: turning a server Astera on', () => {
     expect(await r.start('rt_none')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
   })
 })
+
+// Remote preview design §7.3: a preview's forward is opened only for a Runtime paired with full control and reached over
+// SSH, the two checks "켜기" makes
+describe('createRemoteRuntimes: who may have a preview opened', () => {
+  const sshPairing = async (permission: 'full-control' | 'read-only') =>
+    (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission, createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } },
+      'tok-s'
+    )
+  it('an unknown Runtime is not found', async () => {
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open })
+    expect(await r.previewTarget('rt_none')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
+  })
+  it('refuses a pairing without SSH and a read-only one, each by its own code', async () => {
+    await sshPairing('read-only')
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open })
+    expect(await r.previewTarget('rt_a')).toMatchObject({ ok: false, code: 'RUNTIME_SSH_ONLY' })
+    expect(await r.previewTarget('rt_s')).toMatchObject({ ok: false, code: 'RUNTIME_READ_ONLY' })
+  })
+  it('gives a full-control SSH Runtime its name and route, opening no link to ask', async () => {
+    await sshPairing('full-control')
+    const o = opener()
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: o.open })
+    expect(await r.previewTarget('rt_s')).toEqual({
+      ok: true,
+      name: 'build-box',
+      ssh: { destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') },
+      // Nothing was asked of it yet: not known to be down
+      offline: null
+    })
+    expect(o.opened).toEqual([])
+  })
+  it('says what this app last heard of its link', async () => {
+    await sshPairing('full-control')
+    let down = false
+    const open = (): RemoteLink => ({
+      hello: () => HELLO,
+      call: async () => (down ? new RemoteError('RUNTIME_OFFLINE', 'unreachable') : { status: 200, body: [] }),
+      subscribe: () => () => {},
+      close: () => {}
+    })
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open })
+    const c = await r.client('rt_s')
+    if ('code' in c) throw new Error(c.message)
+    await c.ping()
+    expect(await r.previewTarget('rt_s')).toMatchObject({ ok: true, offline: false })
+    down = true
+    await c.ping()
+    expect(await r.previewTarget('rt_s')).toMatchObject({ ok: true, offline: true })
+  })
+})

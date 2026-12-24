@@ -4,7 +4,8 @@
 // closes the old, as MCP's kept links do.
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../../core/remote/link'
+import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget, type SshTarget } from '../../core/remote/link'
+import type { PreviewGate } from './previewForwards'
 import { factsNoter, registryStamp, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeRegistry } from '../../core/runtimes/registry'
 import type { HelloFrame } from '../../core/remote/frames'
 import os from 'node:os'
@@ -60,6 +61,9 @@ export interface RemoteRuntimes {
   start(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
   /** Edits which of this computer's extensions the person expects there (§6.1), as `astera runtimes expect` does. */
   expect(runtimeId: string, add: string[], remove: string[]): Promise<{ ok: true; expected: string[] } | { ok: false; code: string; message: string }>
+  /** Whether a preview's forward may be opened on a Runtime, and how it is reached (remote preview design §7.3): only a
+   *  full-control pairing over SSH, the two checks `start` makes. Opens no link. */
+  previewTarget(runtimeId: string): Promise<PreviewGate>
   close(): void
 }
 
@@ -221,6 +225,20 @@ export function createRemoteRuntimes(a: {
     return p
   }
 
+  /** What acts on a server over its SSH route needs of a pairing: it is there, it has that route, and it is full
+   *  control. "켜기" and a preview's forward both ask this, so the two cannot come to differ. */
+  const sshGate = async (
+    runtimeId: string
+  ): Promise<{ ok: true; name: string; ssh: SshTarget } | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY'; message: string }> => {
+    const r = await reg()
+    const found = (await r.list()).find((p) => p.runtimeId === runtimeId)
+    if (!found) return { ok: false, code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
+    const ssh = targetOf(found, '', a.profileDir).ssh
+    if (!ssh) return { ok: false, code: 'RUNTIME_SSH_ONLY', message: `${found.name} is not reached over SSH` }
+    if (found.permission !== 'full-control') return { ok: false, code: 'RUNTIME_READ_ONLY', message: `${found.name} is paired read-only` }
+    return { ok: true, name: found.name, ssh }
+  }
+
   return {
     list: async () => {
       const r = await reg()
@@ -324,16 +342,17 @@ export function createRemoteRuntimes(a: {
       return { ok: true }
     },
     start: async (runtimeId) => {
-      const r = await reg()
-      const found = (await r.list()).find((p) => p.runtimeId === runtimeId)
-      if (!found) return { ok: false, code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
-      const ssh = targetOf(found, '', a.profileDir).ssh
-      if (!ssh) return { ok: false, code: 'RUNTIME_SSH_ONLY', message: `${found.name} is not reached over SSH; run astera runtime start there` }
-      if (found.permission !== 'full-control') return { ok: false, code: 'RUNTIME_READ_ONLY', message: `${found.name} is paired read-only; run astera runtime start there` }
-      const started = await startRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, ssh, { timeoutMs: START_TIMEOUT_MS })
+      const gate = await sshGate(runtimeId)
+      if (!gate.ok) return gate.code === 'RUNTIME_NOT_FOUND' ? gate : { ...gate, message: `${gate.message}; run astera runtime start there` }
+      const started = await startRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, gate.ssh, { timeoutMs: START_TIMEOUT_MS })
       if (!started.ok) return started
       const c = await client(runtimeId)
       return 'code' in c ? { ok: false, code: c.code, message: c.message } : { ok: true, ping: await c.ping() }
+    },
+    previewTarget: async (runtimeId) => {
+      const gate = await sshGate(runtimeId)
+      // What this app last heard of its link, never asked for here: a preview's restarts wait for a link that is down
+      return gate.ok ? { ...gate, offline: clients.get(runtimeId)?.client.status().offline ?? null } : gate
     },
     client,
     close: () => {

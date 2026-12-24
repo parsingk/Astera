@@ -1169,7 +1169,12 @@ export interface CoreEvents {
   /** A preview page tried to open a window (`target=_blank`, `window.open`). The guest is never
    *  allowed a window of its own (main/preview/guest.ts); the address comes here so the renderer's
    *  link rule can decide — a loopback URL becomes another preview tab, anything else opens outside. */
-  'preview:popup': { url: string }
+  'preview:popup': { url: string; guestId: number }
+  /** A remote preview tab's page tried to move the whole tab to a loopback port that is not one of its Runtime's own
+   *  here (remote preview design §7.5). Main refused it: the renderer says so, and offers to open that port. */
+  'preview:otherPort': { url: string; guestId: number }
+  /** A remote preview's forward changed state or local port (remote preview design §7.4). */
+  'remote:preview': PreviewForwardMessage
   /** Main asks the renderer to give a session its agent browser tab — sent on the session's first
    *  `open(url)`, with that URL as the tab's first address. A no-op when the tab already exists. */
   'preview:agentTab': { sessionId: string; cwd: string; url: string; partition: string }
@@ -2913,6 +2918,15 @@ export interface RemoteApi {
   /** Turns a paired server's Astera on over its SSH route, then asks it again (R3 gap 2). Refused, running nothing, for
    *  a pairing without SSH (`RUNTIME_SSH_ONLY`) or without full control (`RUNTIME_READ_ONLY`). */
   startServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
+  /** A web address on a Runtime's own loopback, shown through one ssh forward per port (remote preview design §7.3,
+   *  §7.4). Only a full-control Runtime reached over SSH gets one. `tabId` is the tab that uses the forward: it lasts
+   *  until its last tab releases it. */
+  preview: {
+    open(a: { runtimeId: string; target: string; port: number; tabId: string }): Promise<PreviewOpenAnswer>
+    release(a: { forwardId: string; tabId: string }): Promise<void>
+    /** A person's Retry on a forward that failed, is blocked, or waits to start again: it starts at once. */
+    retry(a: { forwardId: string }): Promise<void>
+  }
   /** The Runtime's projects, then `{ id: 'unregistered' }` for Jobs in folders that are no project. null when the
    *  Runtime cannot be asked now (never an empty list for an unreachable one). */
   projects(runtimeId: string): Promise<Array<{ id: string; name: string | null; path: string | null }> | null>
