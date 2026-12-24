@@ -308,3 +308,18 @@ describe('git diff tabs after a restart', () => {
     expect(keep(tab)).toBe(false)
   })
 })
+
+// Remote render and outputs design §7.2: a remote media tab's id is its whole record, so the paired list decides
+describe('keepSavedTab, remote media', () => {
+  it('keeps a remote media tab of a paired Runtime and drops one of a Runtime no longer paired', () => {
+    const keep = keepSavedTab(null, new Set(), new Set(), new Set(['rt']))
+    expect(keep('rmedia:rt:p1:out/a.mp4')).toBe(true)
+    expect(keep('rmedia:gone:p1:out/a.mp4')).toBe(false)
+    expect(keep('rmedia:rt:p1:')).toBe(false)
+    expect(keepSavedTab(null, new Set(), new Set())('rmedia:rt:p1:out/a.mp4')).toBe(false)
+  })
+  it('is not asked of main: its Runtime may be down at start', async () => {
+    // no window.api at all: a call would throw
+    expect([...(await checkSavedTabs(layout(['rmedia:rt:p1:out/a.mp4'])))]).toEqual([])
+  })
+})

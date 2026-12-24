@@ -14,11 +14,12 @@ import {
   type PaneNode,
   type Rect
 } from '../../../core/panes/tree'
-import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseGitBlameTab, parseGitDiffTab, parseKubeTab, parseRemoteMediaTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { isSandboxPartition } from '../../../core/preview/guards'
 import { remoteChip, remoteChipTitle } from '../lib/remotePreview'
 import { mediaKindOf } from '../../../core/files/media'
 import { MediaViewer } from './MediaViewer'
+import { RemoteMediaViewer } from './RemoteMediaViewer'
 import { localMediaSource } from '../lib/mediaSource'
 import { KubeObjectTab, type KubeTabHost } from './kube/cluster/KubeObjectTab'
 import { GitDiffTab, gitDiffTitle } from './git/GitDiffTab'
@@ -110,6 +111,7 @@ export function PaneGrid({
   onOpenPath,
   onOpenFolder,
   mediaNonces,
+  remoteMedia,
   onSelectTab,
   onCloseTab,
   onNewInGroup,
@@ -238,6 +240,9 @@ export function PaneGrid({
   /** Media tab id -> how many times a link to that already-open file was clicked again. A change
    *  tells its viewer to look at the file again (MediaViewer). */
   mediaNonces: Record<string, number>
+  /** What a remote media tab needs of its Runtime (remote render and outputs design §7.2): its name, for the chip, and
+   *  whether it can be asked for a file's facts (`remote.media-probe`). */
+  remoteMedia?: { runtimeName(runtimeId: string): string; canProbe(runtimeId: string): boolean }
   /** A tab was clicked — of any kind. App activates it in the tree, which also moves the focus there */
   onSelectTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
@@ -313,6 +318,8 @@ export function PaneGrid({
   const paneOfBrowser = new Map<string, PaneLeaf>()
   // Media tab id → its pane. The tree is the only list of media tabs (the id is the whole record)
   const paneOfMedia = new Map<string, PaneLeaf>()
+  // Remote media tab id → its pane. The same: the id names the Runtime, the project and the file
+  const paneOfRemoteMedia = new Map<string, PaneLeaf>()
   // Kube tab id → its pane. Same as media: the id names the cluster object, so the tree is the only list
   const paneOfKube = new Map<string, PaneLeaf>()
   // Plugin panel tab id → its pane. Its record (title, project) is pluginTabOf's
@@ -326,6 +333,7 @@ export function PaneGrid({
       if (ref?.kind === 'session') paneOfSession.set(ref.id, l)
       else if (ref?.kind === 'browser') paneOfBrowser.set(tabId, l)
       else if (ref?.kind === 'media') paneOfMedia.set(tabId, l)
+      else if (ref?.kind === 'rmedia') paneOfRemoteMedia.set(tabId, l)
       else if (ref?.kind === 'kube') paneOfKube.set(tabId, l)
       else if (ref?.kind === 'plugin') paneOfPlugin.set(tabId, l)
       else if (ref?.kind === 'git') paneOfGit.set(tabId, l)
@@ -775,6 +783,41 @@ export function PaneGrid({
           </div>
         )
       })}
+      {/* Remote media slots (remote render and outputs design §7.2) — the media slots' rule: one per open tab for the
+          tab's whole life, display:none unless it is its pane's active tab, in tab-id order so a drag to another pane
+          does not move its node and stop the video. The tab id is the whole record (tabId's remoteMediaTab). */}
+      {[...paneOfRemoteMedia.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([tabId, pane]) => {
+        const rect = rects.get(pane.id)
+        const visible = rect != null && pane.activeTabId === tabId
+        const target = parseRemoteMediaTab(tabId.slice('rmedia:'.length))
+        if (!target) return null
+        return (
+          <div
+            key={tabId}
+            className="terminal-slot"
+            style={
+              visible
+                ? {
+                    display: 'flex',
+                    left: `${rect.x}%`,
+                    width: `${rect.w}%`,
+                    top: `calc(${rect.y}% + var(--pane-tabbar-h))`,
+                    height: `calc(${rect.h}% - var(--pane-tabbar-h))`
+                  }
+                : { display: 'none' }
+            }
+            onMouseDown={() => onFocusPane(pane.id)}
+          >
+            <RemoteMediaViewer
+              target={target}
+              runtimeName={remoteMedia?.runtimeName(target.runtimeId) ?? target.runtimeId}
+              canProbe={remoteMedia?.canProbe(target.runtimeId) === true}
+              active={visible}
+              nonce={mediaNonces[tabId] ?? 0}
+            />
+          </div>
+        )
+      })}
       {/* Cluster object slots (kube cluster view spec 4.6) — the media slots' rule: one per open kube tab for the tab's
           whole life, display:none unless it is its pane's active tab, in tab-id order so a drag to another pane does
           not move its node. The tab keeps what it read and its view across a switch; it watches the cluster only while
@@ -1072,6 +1115,12 @@ export function PaneGrid({
             if (ref?.kind === 'media') {
               const title = ref.id.split(/[\\/]/).pop() || t('media.tab.untitled')
               return { tabId, kind: 'media', path: ref.id, title, video: mediaKindOf(ref.id) === 'video' }
+            }
+            if (ref?.kind === 'rmedia') {
+              const m = parseRemoteMediaTab(ref.id)
+              if (!m) return null
+              const title = m.path.split('/').pop() || t('media.tab.untitled')
+              return { tabId, kind: 'media', path: m.path, title, video: mediaKindOf(m.path) === 'video', server: remoteMedia?.runtimeName(m.runtimeId) ?? m.runtimeId }
             }
             if (ref?.kind === 'kube') {
               const obj = parseKubeTab(ref.id)

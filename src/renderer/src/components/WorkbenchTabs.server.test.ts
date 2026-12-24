@@ -45,6 +45,20 @@ describe('WorkbenchTabs server file tab', () => {
     expect(html).toMatch(/<span class="tab-server"[^>]*>build-box<\/span>/)
   })
 
+  // Remote render and outputs design §7.2: a remote video's or image's tab names its Runtime the same way
+  it('a remote media tab shows its Runtime chip beside the film glyph', () => {
+    const html = draw([{ kind: 'media', tabId: 'rmedia:rt:p1:out/a.mp4', path: 'out/a.mp4', title: 'a.mp4', video: true, server: 'build-box' }])
+    expect(html).toContain('<span class="tab-title">a.mp4</span>')
+    expect(html).toMatch(/<span class="tab-server"[^>]*>build-box<\/span>/)
+    expect(html).toContain('title="build-box\nout/a.mp4"')
+    expect(html).toContain('tab-glyph')
+  })
+  it('a media tab of this computer has no chip, and its tooltip is its path alone', () => {
+    const html = draw([{ kind: 'media', tabId: 'media:/clips/a.mp4', path: '/clips/a.mp4', title: 'a.mp4', video: true }])
+    expect(html).not.toContain('tab-server')
+    expect(html).toContain('title="/clips/a.mp4"')
+  })
+
   // Remote preview design §7.5: a remote preview tab names its Runtime the same way
   it('a remote preview tab carries the Runtime chip, and its tooltip says whose address it is', () => {
     const html = draw([

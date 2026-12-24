@@ -211,6 +211,11 @@ export type WorkbenchTab =
       path: string
       title: string
       video: boolean
+      /** A remote video or image (remote render and outputs design §7.2): its Runtime's name, drawn as a chip; `path`
+       *  is then the file's path from its project's root. */
+      server?: string
+      /** What the tooltip says above the path, when it is more than the Runtime's name. */
+      serverTitle?: string
     }
   | {
       tabId: string
@@ -436,6 +441,8 @@ export function WorkbenchTabs({
           title={
             tab.kind === 'file' && tab.server !== undefined
               ? `${tab.server}\n${tab.path}`
+              : tab.kind === 'media' && tab.server !== undefined
+              ? `${tab.serverTitle ?? tab.server}\n${tab.path}`
               : tab.kind === 'file' || tab.kind === 'media'
               ? tab.path
               : tab.kind === 'browser'
@@ -585,6 +592,7 @@ ${tab.profileTooltip}`
           {tab.kind === 'file' && tab.hint && <span className="tab-hint">{tab.hint}</span>}
           {tab.kind === 'file' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'browser' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
+          {tab.kind === 'media' && tab.server !== undefined && <span className="tab-server">{tab.server}</span>}
           {tab.kind === 'kube' && <span className="tab-hint">{displayContextName(tab.context).short}</span>}
           {tab.kind === 'plugin' && <span className="tab-hint">{tab.hint || tab.pluginName}</span>}
           {tab.kind === 'git' && <span className="tab-hint">{tab.side}</span>}

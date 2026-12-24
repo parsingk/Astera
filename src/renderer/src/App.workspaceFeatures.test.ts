@@ -40,7 +40,7 @@ describe('layout memory off (Phase 1 gate)', () => {
   it('restores nothing and deletes the saved layout while it is off', () => {
     expect(app).toMatch(/\.then\(\(\) => featuresAsked\)\s*\.then\(async \(features\) => \{\s*if \(!features\.layoutMemory\) clearLayout\(\)\s*const saved = features\.layoutMemory \? savedAtStart : null/)
     // Final review M1: turned off while the restore waited, nothing comes back
-    expect(app).toMatch(/\.then\(\(\{ saved: savedThen, checked, all \}\) => \{\s*if \(!restoreLive\) return\s*layoutRestoredRef\.current = true\s*(?:\/\/[^\n]*\n\s*)*const saved = workspaceFeaturesRef\.current\?\.layoutMemory === false \? null : savedThen/)
+    expect(app).toMatch(/\.then\(\(\{ saved: savedThen, checked, paired, all \}\) => \{\s*if \(!restoreLive\) return\s*layoutRestoredRef\.current = true\s*(?:\/\/[^\n]*\n\s*)*const saved = workspaceFeaturesRef\.current\?\.layoutMemory === false \? null : savedThen/)
     // Final review M2: a record left in storage while it is off does not keep the panels it opened at first paint
     expect(app).toMatch(/if \(savedAtStart && !saved\) \{\s*applyPanels\(presetPanels\('default'\)\)\s*setKubeHeld\(false\)\s*\}/)
   })

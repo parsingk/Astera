@@ -9,7 +9,7 @@
 // agent terminal session's (S5b Task 9) the same way, through the same list, ended or not (it is resumed from its tab).
 
 import { savedLeaves, type SavedLayout, type SavedTabs } from '../../../core/panes/savedLayout'
-import { parseKubeTab, parsePluginTab, parseTab, sessionTab } from '../../../core/panes/tabId'
+import { parseKubeTab, parsePluginTab, parseRemoteMediaTab, parseTab, sessionTab } from '../../../core/panes/tabId'
 import { panelInfo, pluginRowsOf, type PluginRow } from '../../../core/plugins/pluginRows'
 import { isAcpSessionId } from '../../../core/acpSessions/ids'
 import { isAgentTerminalId, TERMINAL_PRESETS } from '../../../core/agentTerminals/ids'
@@ -97,8 +97,14 @@ export async function checkSavedTabs(saved: SavedLayout | null): Promise<Set<str
   return new Set((await Promise.all(asks)).filter((id): id is string => id !== null))
 }
 
-/** Whether a saved tab comes back, given what main answered (`checked`) and the sessions still running. */
-export function keepSavedTab(saved: SavedLayout | null, checked: ReadonlySet<string>, liveSessions: ReadonlySet<string>): (tabId: string) => boolean {
+/** Whether a saved tab comes back, given what main answered (`checked`), the sessions still running, and the ids of
+ *  the paired Runtimes (`paired`; without it no remote media tab comes back). */
+export function keepSavedTab(
+  saved: SavedLayout | null,
+  checked: ReadonlySet<string>,
+  liveSessions: ReadonlySet<string>,
+  paired?: ReadonlySet<string>
+): (tabId: string) => boolean {
   return (tabId) => {
     const ref = parseTab(tabId)
     switch (ref?.kind) {
@@ -118,6 +124,12 @@ export function keepSavedTab(saved: SavedLayout | null, checked: ReadonlySet<str
       // A server file: not asked about here, since its Runtime may be down at start; the tab says it opens once connected
       case 'rfile':
         return saved?.tabs.remoteFiles?.[tabId] !== undefined
+      // A remote video or image (remote render and outputs design §7.2): its id is its whole record, so it comes back
+      // while its Runtime is still paired. Not asked about either: the viewer's own first look says what it shows
+      case 'rmedia': {
+        const target = parseRemoteMediaTab(ref.id)
+        return target !== null && paired?.has(target.runtimeId) === true
+      }
       default:
         return false
     }

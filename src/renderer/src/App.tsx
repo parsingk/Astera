@@ -251,7 +251,7 @@ import {
   type PaneLeaf,
   type PaneNode
 } from '../../core/panes/tree'
-import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteGitDiffKey, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
+import { browserTab, fileTab, isRemoteSessionKey, kubeTab, mediaTab, parseKubeTab, parsePluginTab, parseRemoteDiffTab, parseRemoteFileTab, parseRemoteMediaTab, parseRemoteSessionKey, parseTab, pluginTab, recordTab, remoteDiffTab, remoteGitDiffKey, remoteMediaTab, remoteSessionKey, sessionTab } from '../../core/panes/tabId'
 import { isAcpSessionId } from '../../core/acpSessions/ids'
 import { isAgentTerminalId } from '../../core/agentTerminals/ids'
 import { HOST_FEATURE_ACP_SESSIONS } from '../../core/host/protocol'
@@ -324,13 +324,15 @@ import {
 import { AgentBadge } from './components/ProviderBadge'
 import { useAgentAccounts } from './hooks/useAgentAccounts'
 import { useRemoteSessionWatch } from './hooks/useRemoteSessionWatch'
-import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeRemoteDiffTab, placeTab } from '../../core/panes/place'
+import { mediaTabsUnder, placeGitBlameTab, placeGitDiffTab, placeKubeTab, placeMediaTab, placePluginTab, placeRemoteDiffTab, placeRemoteMediaTab, placeTab, remoteMediaTabsUnder } from '../../core/panes/place'
 import { asBottomTab, mergeTabs, restoreTree, toSaved, type SavedPanels } from '../../core/panes/savedLayout'
 import { applySaved, presetPanels, presetTree, withPreset, withoutPreset, type PresetId, type SavedPreset } from '../../core/panes/presets'
 import { clearLayout, readLayout, readSavedPresets, writeLayout, writeSavedPresets } from './lib/layoutStore'
 import { LayoutPresetsDialog } from './components/LayoutPresetsDialog'
 import { checkSavedTabs, keepSavedTab, restoredAcpTabs, restoredAgentTerminalTabs, savedAcpTabs, savedAgentTerminalTabs } from './lib/restoreLayout'
 import { mediaKindOf } from '../../core/files/media'
+import { SERVER_MEDIA_CAPABILITY } from '../../core/remote/outputs'
+import { rebaseRel } from './lib/serverOps'
 import { openPath } from './lib/openPath'
 import { folderLinkAction, type FolderReveal } from './lib/folderLink'
 import { errText } from './hooks/useFileOps'
@@ -1487,7 +1489,7 @@ export default function App(): React.JSX.Element {
   // 탭 트리에서 파생시킨다 — activeFileId 와 같은 이유다: 따로 상태를 두면 다른 페인의 탭을
   // 누르는 순간 트리와 갈라진다
   closableTabIdRef.current =
-    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
+    activeTab?.kind === 'file' || activeTab?.kind === 'rfile' || activeTab?.kind === 'rdiff' || activeTab?.kind === 'record' || activeTab?.kind === 'browser' || activeTab?.kind === 'app' || activeTab?.kind === 'media' || activeTab?.kind === 'rmedia' || activeTab?.kind === 'kube' || activeTab?.kind === 'plugin' || activeTab?.kind === 'git'
       ? activeTabId
       : null
   /** The close function itself. `closeWorkbenchTab` is recreated every render and its body reads
@@ -1717,16 +1719,18 @@ export default function App(): React.JSX.Element {
       .then(async (features) => {
         if (!features.layoutMemory) clearLayout()
         const saved = features.layoutMemory ? savedAtStart : null
-        return { saved, checked: await checkSavedTabs(saved) }
+        // The paired list is asked here too: a remote media tab comes back by it (remote render and outputs design
+        // §7.2), and the read at start may not have answered yet. A local file read, nothing remote
+        return { saved, checked: await checkSavedTabs(saved), paired: await window.api.remote.list().catch(() => null) }
       })
-      .then(({ saved, checked }) =>
+      .then(({ saved, checked, paired }) =>
         window.api.sessions
           .list()
           // No list: the rest of the layout still comes back, and the sessions arrive as session:created
           .catch((): SessionInfo[] => [])
-          .then((all) => ({ saved, checked, all }))
+          .then((all) => ({ saved, checked, paired, all }))
       )
-      .then(({ saved: savedThen, checked, all }) => {
+      .then(({ saved: savedThen, checked, paired, all }) => {
         if (!restoreLive) return
         layoutRestoredRef.current = true
         const saved = workspaceFeaturesRef.current?.layoutMemory === false ? null : savedThen
@@ -1744,7 +1748,7 @@ export default function App(): React.JSX.Element {
         const arrived = sessionsRef.current.filter((s) => !listed.has(s.id))
         setSessions([...list, ...arrived])
         for (const s of list) if (s.status === 'running') { seedSchedState(s.id); seedRollState(s.id) }
-        const keep = keepSavedTab(saved, checked, new Set([...listed, ...arrived.map((s) => s.id)]))
+        const keep = keepSavedTab(saved, checked, new Set([...listed, ...arrived.map((s) => s.id)]), new Set((paired ?? pairedRuntimesRef.current).map((r) => r.runtimeId)))
         const restored = restoreTree(saved?.tree ?? null, saved?.active ?? -1, keep)
         let root: PaneNode | null = restored?.root ?? null
         let paneId: string | null = restored?.activePaneId ?? null
@@ -2903,11 +2907,28 @@ export default function App(): React.JSX.Element {
     dropTabFromTree(id)
   }
 
+  /** Opens a remote project's video or image in the media viewer, or focuses the tab already showing it
+   *  (placeRemoteMediaTab; remote render and outputs design §7.2). The tab id is the whole record. A second open is how
+   *  the person asks for the new version, as openMedia's is: the viewer looks at the file again on the bump. */
+  const openServerMedia = (root: RemoteRoot, rel: string): void => {
+    const target = { runtimeId: root.runtimeId, projectId: root.projectId, path: rel }
+    const placed = placeRemoteMediaTab(layoutRef.current, target, { activePaneId: activePaneIdRef.current })
+    setLayout(placed.root)
+    if (placed.paneId) setActivePaneId(placed.paneId)
+    const reopened = placed.reopened
+    if (reopened) setMediaNonces((prev) => ({ ...prev, [reopened]: (prev[reopened] ?? 0) + 1 }))
+  }
   /** Opens a server project's file in a tab, or brings its open tab forward (remote workspace screens design §2.5). */
   const openServerFile = (root: RemoteRoot, rel: string, at?: { line: number; col?: number }, o: { outside?: boolean } = {}): void => {
     // A link out of the project opens nothing (review M9): the server refuses to read through it anyway
     if (o.outside) {
       toast.info(t('workspace.server.outsideLink'))
+      return
+    }
+    // A video or an image plays in the media viewer, from every place a remote file opens (remote render and outputs
+    // design §7.2): the editor would only say it cannot show it
+    if (mediaKindOf(rel) !== null) {
+      openServerMedia(root, rel)
       return
     }
     const { tab, existed } = serverFlow.open(root, rel, o)
@@ -2947,6 +2968,26 @@ export default function App(): React.JSX.Element {
   /** A rename in the server explorer, by the person or an undo (server file operations design): the project's tabs at
    *  and under it take their new ids in place, their text, unsaved or not, and their markdown mode kept. */
   const handleServerRenamed = (root: RemoteRoot, from: string, to: string): void => {
+    // A media tab at or under the path follows too, keeping its place and its reload nonce (handlePathRenamed's rule)
+    const media = new Map<string, string>()
+    for (const oldId of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel: from })) {
+      const target = parseRemoteMediaTab(oldId.slice('rmedia:'.length))
+      const rel = target ? rebaseRel(target.path, from, to) : null
+      if (target && rel !== null) media.set(oldId, remoteMediaTab({ ...target, path: rel }))
+    }
+    if (media.size > 0) {
+      setLayout((cur) => {
+        if (!cur) return cur
+        let next = cur
+        for (const [oldId, newId] of media) if (groupOfTab(next, oldId)) next = replaceTabId(next, oldId, newId)
+        return next
+      })
+      setMediaNonces((prev) => {
+        const next: typeof prev = {}
+        for (const [k, v] of Object.entries(prev)) next[media.get(k) ?? k] = v
+        return next
+      })
+    }
     const moved = serverFlow.retarget(root, from, to)
     if (moved.size === 0) return
     // The editor is drawn again from the buffer under its new id: what was kept for the old one goes
@@ -2969,6 +3010,11 @@ export default function App(): React.JSX.Element {
   /** A delete in the server explorer: each tab at or under it closes in turn, asking first for unsaved text (a tab kept
    *  shows the file gone at its next read). */
   const handleServerDeleted = async (root: RemoteRoot, rel: string): Promise<void> => {
+    // A media tab of a deleted file goes at once: it has nothing unsaved to ask about (handlePathDeleted's rule)
+    for (const id of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel })) {
+      dropTabFromTree(id)
+      setMediaNonces(({ [id]: _n, ...rest }) => rest)
+    }
     for (const id of serverFlow.tabsUnder(root, rel)) await closeServerFileTab(id)
   }
   /** The Runtime's platform, from the paired list: how its paths are compared. */
@@ -3314,9 +3360,9 @@ export default function App(): React.JSX.Element {
       dropTabFromTree(tabId)
       return
     }
-    if (ref.kind === 'media') {
-      // The tab id is the whole record (tabId's mediaTab): dropping it, and its reload nonce, is the
-      // whole close; the viewer's slot unmounts with it
+    if (ref.kind === 'media' || ref.kind === 'rmedia') {
+      // The tab id is the whole record (tabId's mediaTab, and remoteMediaTab for a remote file): dropping it, and its
+      // reload nonce, is the whole close; the viewer's slot unmounts with it
       setMediaNonces(({ [tabId]: _n, ...rest }) => rest)
       dropTabFromTree(tabId)
       return
@@ -4337,6 +4383,11 @@ export default function App(): React.JSX.Element {
       const t = activeTab.kind === 'rfile' ? parseRemoteFileTab(activeTab.id) : parseRemoteDiffTab(activeTab.id)
       return t ? knownRemoteRoot(t.runtimeId, t.projectId) : null
     }
+    // A remote video's or image's tab brings its project into view too (remote render and outputs design §7.2)
+    if (activeTab?.kind === 'rmedia') {
+      const m = parseRemoteMediaTab(activeTab.id)
+      return m ? knownRemoteRoot(m.runtimeId, m.projectId) : null
+    }
     // A remote preview tab opened from a remote project brings that project into view (remote preview design §7.2)
     if (activeTab?.kind === 'browser') {
       const remote = browserTabs.find((b) => b.id === activeTab.id)?.remote
@@ -4373,6 +4424,14 @@ export default function App(): React.JSX.Element {
     // readServerProjects is an IPC call and a setter
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteSessionRuntime])
+  // A remote media tab knows its project only by the ids in its tab id (a restored one has nothing else): its Runtime's
+  // projects are read once, so the tab can bring the project into view
+  const remoteMediaRuntime = activeTab?.kind === 'rmedia' ? (parseRemoteMediaTab(activeTab.id)?.runtimeId ?? null) : null
+  useEffect(() => {
+    if (remoteMediaRuntime !== null && serverProjects[remoteMediaRuntime] === undefined) void readServerProjects(remoteMediaRuntime)
+    // readServerProjects is an IPC call and a setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteMediaRuntime])
   const workspaceRoot = workspaceRootOf(activeWorkspaceRoot, heldRemote, stickyRoot)
   /** What the explorer shows: its pin, local or a server project, else the workspace root. */
   const explorerWorkspaceRoot: WorkspaceRoot | null =
@@ -4712,6 +4771,11 @@ export default function App(): React.JSX.Element {
     dropServerImages(root)
     // The question above can stay open a while: what follows reads the state as it is now, not as the click saw it
     for (const d of serverDiffTabsRef.current) if (sameRoot(d.root, root)) dropTabFromTree(d.id)
+    // Its media tabs go too (remote render and outputs design §7.2): one left would bring the project back into view
+    for (const id of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel: '' })) {
+      dropTabFromTree(id)
+      setMediaNonces(({ [id]: _n, ...rest }) => rest)
+    }
     setServerDiffTabs((prev) => prev.filter((d) => !sameRoot(d.root, root)))
     setExplorerOpen(false)
     dropExplorerCheck()
@@ -9195,6 +9259,7 @@ export default function App(): React.JSX.Element {
                 onOpenPath={openLinkedPath}
                 onOpenFolder={openLinkedFolder}
                 mediaNonces={mediaNonces}
+                remoteMedia={{ runtimeName, canProbe: (id) => pairedRuntimes.find((r) => r.runtimeId === id)?.capabilities?.includes(SERVER_MEDIA_CAPABILITY) === true }}
               />
               {/* When the layout is empty (not one group in the tree) there is no group tab bar, so there
                   is no '+' anywhere on screen — this placeholder becomes the sole entry point in its

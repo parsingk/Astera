@@ -229,8 +229,9 @@ export function placeRemoteMediaTab(root: PaneNode | null, t: RemoteFileTarget, 
 }
 
 /** The ids of one remote project's media tabs at or under `rel`, in every pane: what a rename, move or delete in the
- *  remote explorer touches. A remote path is compared as written, with `/` between its parts; `fold` ignores case, for
- *  a Runtime whose file system does. */
+ *  remote explorer touches. An empty `rel` is the project's root, which holds every one of them: what closing the
+ *  project closes. A remote path is compared as written, with `/` between its parts; `fold` ignores case, for a
+ *  Runtime whose file system does. */
 export function remoteMediaTabsUnder(root: PaneNode | null, at: { runtimeId: string; projectId: string; rel: string }, fold = false): string[] {
   if (!root) return []
   const key = (p: string): string => (fold ? p.toLowerCase() : p)
@@ -242,7 +243,7 @@ export function remoteMediaTabsUnder(root: PaneNode | null, at: { runtimeId: str
       const t = ref?.kind === 'rmedia' ? parseRemoteMediaTab(ref.id) : null
       if (!t || t.runtimeId !== at.runtimeId || t.projectId !== at.projectId) return false
       const p = key(t.path)
-      return p === base || p.startsWith(`${base}/`)
+      return base === '' || p === base || p.startsWith(`${base}/`)
     })
 }
 
