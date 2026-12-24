@@ -24,10 +24,14 @@ const MEDIA: Record<string, { kind: MediaKind; mime: string }> = {
   ico: { kind: 'image', mime: 'image/x-icon' }
 }
 
+/** Every extension of the table: what the viewer opens. The remote's ffprobe names a reader for each of these and for
+ *  no other (host/media/probe.ts). */
+export const MEDIA_EXTENSIONS: readonly string[] = Object.keys(MEDIA)
+
 /** The extension of the last path segment, lowercase. '' for a name with no dot or a dot file
  *  (`.mp4` alone is a hidden file's name, not an mp4). Both separators count: a Windows path reaches
  *  this in the renderer, where there is no node:path to ask. */
-function extOf(p: string): string {
+export function mediaExtOf(p: string): string {
   const name = p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1)
   const dot = name.lastIndexOf('.')
   return dot <= 0 ? '' : name.slice(dot + 1).toLowerCase()
@@ -35,12 +39,12 @@ function extOf(p: string): string {
 
 /** 'video' or 'image' for a path the viewer handles, null for everything else. */
 export function mediaKindOf(p: string): MediaKind | null {
-  return own(MEDIA, extOf(p))?.kind ?? null
+  return own(MEDIA, mediaExtOf(p))?.kind ?? null
 }
 
 /** The MIME type the protocol answers with, undefined for a path that is not media. */
 export function mediaMime(p: string): string | undefined {
-  return own(MEDIA, extOf(p))?.mime
+  return own(MEDIA, mediaExtOf(p))?.mime
 }
 
 export const MEDIA_SCHEME = 'astera-media'
