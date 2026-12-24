@@ -16,11 +16,42 @@ export const PREVIEW_PARTITION = 'persist:preview'
  *  one in-memory session per sandboxed session that opens a page. */
 export const SANDBOX_PARTITION_PREFIX = 'agent-sandbox-'
 
+/** One id as part of a partition's name: percent-encoded, with `%` itself carried through, so two ids never meet and
+ *  the name stays in the characters the guards accept. */
+const encodeId = (id: string): string => encodeURIComponent(id).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))
+
 /** The partition an agent browser tab for `sessionId` lives in. The id is percent-encoded, with `%` itself
  *  carried through, so two ids never meet and the name stays one the guard recognises. */
 export function agentPartitionFor(sessionId: string, sandboxed: boolean): string {
   if (!sandboxed) return PREVIEW_PARTITION
-  return SANDBOX_PARTITION_PREFIX + encodeURIComponent(sessionId).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))
+  return SANDBOX_PARTITION_PREFIX + encodeId(sessionId)
+}
+
+/** A remote preview tab's partition (remote preview design §7.9): one per Runtime and never the preview's own. A page
+ *  shown through a forward has the very origin of a local dev server on that port (`http://localhost:5173`), so in
+ *  `persist:preview` the two would share cookies, storage and service workers. Persistent, so a sign-in on the remote
+ *  dev server survives a restart as one on a local dev server does. */
+export const REMOTE_PREVIEW_PARTITION_PREFIX = 'persist:preview-remote-'
+
+export const remotePreviewPartition = (runtimeId: string): string => REMOTE_PREVIEW_PARTITION_PREFIX + encodeId(runtimeId)
+
+/** Is this a Runtime's remote preview partition: the prefix, then a non-empty encoded id. */
+export function isRemotePreviewPartition(partition: string | undefined): boolean {
+  return (
+    typeof partition === 'string' &&
+    partition.startsWith(REMOTE_PREVIEW_PARTITION_PREFIX) &&
+    /^[A-Za-z0-9._~%-]+$/.test(partition.slice(REMOTE_PREVIEW_PARTITION_PREFIX.length))
+  )
+}
+
+/** The Runtime a remote preview partition belongs to, or null for any other partition. */
+export function runtimeOfPartition(partition: string): string | null {
+  if (!isRemotePreviewPartition(partition)) return null
+  try {
+    return decodeURIComponent(partition.slice(REMOTE_PREVIEW_PARTITION_PREFIX.length))
+  } catch {
+    return null
+  }
 }
 
 /** Is this a sandboxed session's partition: the prefix, then a non-empty encoded id. */
@@ -32,11 +63,11 @@ export function isSandboxPartition(partition: string | undefined): boolean {
   )
 }
 
-/** May this <webview> attach? Its partition must be the preview's or a sandboxed session's own, and its initial src must be a web
+/** May this <webview> attach? Its partition must be the preview's, a sandboxed session's own or a Runtime's remote preview one, and its initial src must be a web
  *  page or blank — a `file:` or `javascript:` src written into the tag is the one way a page could
  *  reach past the guest, so it is refused before the guest exists. */
 export function guestAttachAllowed(p: { src?: string; partition?: string }): boolean {
-  if (p.partition !== PREVIEW_PARTITION && !isSandboxPartition(p.partition)) return false
+  if (p.partition !== PREVIEW_PARTITION && !isSandboxPartition(p.partition) && !isRemotePreviewPartition(p.partition)) return false
   const src = p.src ?? ''
   if (src === '' || src === 'about:blank') return true
   return guestNavigationAllowed(src)
@@ -50,6 +81,17 @@ export function guestNavigationAllowed(url: string): boolean {
   } catch {
     return false
   }
+}
+
+/** May a remote preview tab's page move the whole tab to `url` (remote preview design §7.5)? Any other site, as in every
+ *  preview tab (a sign-in round trip). A loopback address only on one of `localPorts`, the ports that are this
+ *  Runtime's own here: the tab's own, and a port of the Runtime open on its own number. Any other loopback port is this
+ *  computer's, which a remote page's move must never land on, and a page never opens a forward. */
+export function remoteMoveAllowed(url: string, localPorts: readonly number[]): boolean {
+  if (!guestNavigationAllowed(url)) return false
+  if (!isLoopbackUrl(url)) return true
+  const u = new URL(url)
+  return localPorts.includes(u.port === '' ? (u.protocol === 'https:' ? 443 : 80) : Number(u.port))
 }
 
 /** The agent's tab is held to this machine; the user's preview keeps the wider rule. A `click()` on

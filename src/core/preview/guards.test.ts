@@ -1,12 +1,17 @@
 import { describe, it, expect } from 'vitest'
 import {
   PREVIEW_PARTITION,
+  REMOTE_PREVIEW_PARTITION_PREFIX,
   agentPartitionFor,
   agentNavigationAllowed,
   certificateAllowed,
   guestAttachAllowed,
   guestNavigationAllowed,
-  permissionAllowed
+  isRemotePreviewPartition,
+  permissionAllowed,
+  remoteMoveAllowed,
+  remotePreviewPartition,
+  runtimeOfPartition
 } from './guards'
 
 describe('guestAttachAllowed', () => {
@@ -104,5 +109,56 @@ describe('agentNavigationAllowed', () => {
     for (const u of ['http://127.0.0.1:3000/', 'http://[::1]:5173/', 'HTTP://LOCALHOST:5173/', 'http://app.localhost/']) {
       expect(agentNavigationAllowed(u, true), u).toBe(true)
     }
+  })
+})
+
+// Remote preview design §7.9: a forwarded page has the very origin of a local dev server on that port, so it lives in a
+// partition of its Runtime's own
+describe('the remote preview partitions', () => {
+  it('is persistent, one per Runtime, and never the preview’s own', () => {
+    expect(REMOTE_PREVIEW_PARTITION_PREFIX).toBe('persist:preview-remote-')
+    expect(remotePreviewPartition('rt_1')).toBe('persist:preview-remote-rt_1')
+    expect(remotePreviewPartition('rt_1')).not.toBe(remotePreviewPartition('rt_2'))
+    expect(remotePreviewPartition('rt_1')).not.toBe(PREVIEW_PARTITION)
+  })
+  it('gives the Runtime back, whatever its id holds', () => {
+    for (const id of ['rt_1', 'a b', 'a/b', '100%', "it's(1)*!", '한글', 'a%2Fb'])
+      expect(runtimeOfPartition(remotePreviewPartition(id)), id).toBe(id)
+    expect(remotePreviewPartition('a/b')).not.toBe(remotePreviewPartition('a%2Fb'))
+  })
+  it('knows its own family only', () => {
+    expect(isRemotePreviewPartition(remotePreviewPartition("it's(1)*! a/b"))).toBe(true)
+    for (const p of [undefined, '', PREVIEW_PARTITION, 'persist:preview-remote-', 'persist:preview-remote-a b', 'persist:preview-remote-a/b', 'preview-remote-a', agentPartitionFor('s', true)])
+      expect(isRemotePreviewPartition(p), String(p)).toBe(false)
+    expect(runtimeOfPartition(PREVIEW_PARTITION)).toBeNull()
+    expect(runtimeOfPartition('persist:preview-remote-')).toBeNull()
+    expect(runtimeOfPartition('persist:preview-remote-%E0%A4%A')).toBeNull()
+  })
+  it('may attach, with a web or blank src', () => {
+    const p = remotePreviewPartition('rt_1')
+    expect(guestAttachAllowed({ src: 'about:blank', partition: p })).toBe(true)
+    expect(guestAttachAllowed({ src: 'http://localhost:5173/', partition: p })).toBe(true)
+    expect(guestAttachAllowed({ src: 'file:///C:/x', partition: p })).toBe(false)
+    expect(guestAttachAllowed({ partition: 'persist:preview-remote-' })).toBe(false)
+  })
+})
+
+// Remote preview design §7.5: a page never causes a forward, and its move never lands on this computer's own port
+describe('remoteMoveAllowed', () => {
+  it('lets a remote page leave for another site and come back', () => {
+    expect(remoteMoveAllowed('https://accounts.example.com/login', [])).toBe(true)
+    expect(remoteMoveAllowed('http://localhost:5173/callback', [5173])).toBe(true)
+  })
+  it('lets it move to another loopback port only when this Runtime has that port open here', () => {
+    expect(remoteMoveAllowed('http://localhost:4000/', [5173, 4000])).toBe(true)
+    expect(remoteMoveAllowed('http://127.0.0.1:4000/', [5173, 4000])).toBe(true)
+    expect(remoteMoveAllowed('http://localhost:4000/', [5173])).toBe(false)
+    expect(remoteMoveAllowed('http://127.0.0.1:5173/', [])).toBe(false)
+    expect(remoteMoveAllowed('http://[::1]:80/', [5173])).toBe(false)
+    expect(remoteMoveAllowed('http://localhost/', [80])).toBe(true)
+  })
+  it('refuses what no guest may open', () => {
+    expect(remoteMoveAllowed('file:///C:/x', [5173])).toBe(false)
+    expect(remoteMoveAllowed('', [5173])).toBe(false)
   })
 })

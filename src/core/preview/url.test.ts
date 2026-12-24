@@ -37,7 +37,11 @@ describe('isLoopbackUrl', () => {
     'http://127.5.5.5',
     'http://[::1]:8080/x',
     'http://0.0.0.0:5173',
-    'http://[::]:3000'
+    'http://[::]:3000',
+    // An IPv4 loopback written as an IPv6 address: the renderer's own copy of this rule knew it, and there is one rule now
+    'http://[::ffff:127.0.0.1]:80',
+    'http://[::ffff:7f00:1]:80',
+    'http://127.0.0.2:9'
   ])('%s is this machine', (u) => expect(isLoopbackUrl(u)).toBe(true))
 
   it.each([
@@ -47,6 +51,11 @@ describe('isLoopbackUrl', () => {
     'ftp://localhost',
     'http://localhost.example.com',
     'http://127.0.0.1.evil.com',
+    'http://0.0.0.1:8000/',
+    'http://localhostx:1/',
+    'http://[::2]:80',
+    'http://[::ffff:10.0.0.1]:80',
+    'not a url',
     'garbage',
     ''
   ])('%s is not', (u) => expect(isLoopbackUrl(u)).toBe(false))

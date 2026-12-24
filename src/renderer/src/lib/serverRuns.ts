@@ -167,27 +167,6 @@ export function serverApplyResult(r: ServerConfigsSave, saved: RunConfig[]): Sav
   return { ok: false, errors: [] }
 }
 
-/** An address on the machine itself: a server run's is the server's own, not this computer's. */
-export function isLoopbackUrl(url: string): boolean {
-  let host: string
-  try {
-    host = new URL(url).hostname
-  } catch {
-    return false
-  }
-  // Loopback, a name under localhost (RFC 6761), and every interface (0.0.0.0, [::]), which a server prints for the
-  // address it listens on: each reaches this computer, not the server, when opened here
-  return (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '[::1]' ||
-    host === '[::]' ||
-    host === '0.0.0.0' ||
-    /^127(\.\d{1,3}){3}$/.test(host) ||
-    /^\[::ffff:(7f[0-9a-f]{2}:[0-9a-f]{1,4}|127(\.\d{1,3}){3})\]$/.test(host)
-  )
-}
-
 /** The toolbar's configuration for a server project, as the local toolbar picks its own (core/run/selection.ts): the one
  *  picked if it is still there, else the running one, else the first. The running one is remembered as a list read
  *  remembers what it picks locally; the first, picked for want of any, is not, as the runs arrive after the

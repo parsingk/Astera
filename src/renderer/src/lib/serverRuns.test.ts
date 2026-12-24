@@ -1,7 +1,7 @@
 // A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting request per server project in
 // view, its rows read as the local Run tab reads runs, and the launches this computer pressed followed once.
 import { describe, it, expect } from 'vitest'
-import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, isLoopbackUrl, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
+import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
 import { WATCH_BACKOFF_MS } from './serverWatch'
 import type { RunConfig } from '../../../core/types'
 
@@ -224,24 +224,6 @@ describe('serverRunShown', () => {
     expect(serverRunShown(runs(['a', 'exited'], ['b', 'running']), null, 'gone')).toBe('b')
     expect(serverRunShown(runs(['a', 'exited']), null, null)).toBe('a')
     expect(serverRunShown([], null, 'gone')).toBeNull()
-  })
-})
-
-describe('isLoopbackUrl', () => {
-  it('reads localhost, 127.0.0.1 and [::1] addresses as loopback, any port and path', () => {
-    for (const u of ['http://localhost:5173/', 'http://127.0.0.1:8080/api?x=1', 'https://[::1]:3000', 'http://localhost', 'http://127.0.0.2:9'])
-      expect(isLoopbackUrl(u), u).toBe(true)
-    for (const u of ['http://example.com:5173/', 'http://10.0.0.5:3000', 'not a url', 'http://localhost.example.com/'])
-      expect(isLoopbackUrl(u), u).toBe(false)
-  })
-
-  // Final review (server runs), Minor 7: servers print the address they listen on, often every interface or a name under
-  // localhost, and each of those opened in this computer's browser reached this computer instead of the server
-  it("reads every-interface and *.localhost addresses as the server's own too", () => {
-    for (const u of ['http://0.0.0.0:8000/', 'http://[::]:8000', 'http://app.localhost:3000/', 'http://[::ffff:127.0.0.1]:80', 'http://LOCALHOST:1/'])
-      expect(isLoopbackUrl(u), u).toBe(true)
-    for (const u of ['http://0.0.0.1:8000/', 'http://localhostx:1/', 'http://[::2]:80'])
-      expect(isLoopbackUrl(u), u).toBe(false)
   })
 })
 

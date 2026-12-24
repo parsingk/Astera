@@ -8,6 +8,7 @@ import {
   quoteSh,
   remoteLine,
   SSH_REASON_CODE,
+  sshForwardOptions,
   sshOptions,
   sshProgram
 } from './sshRoute'
@@ -197,5 +198,27 @@ describe('sshProgram (managed SSH design, constraints)', () => {
     expect(sshProgram('win32', { SystemRoot: 'C:\\Windows' }, () => false, 'ssh')).toBe('ssh')
     expect(sshProgram('linux', {}, () => true, 'ssh')).toBe('ssh')
     expect(sshProgram('darwin', {}, () => true, 'ssh-keyscan')).toBe('ssh-keyscan')
+  })
+})
+
+// Remote preview design §7.4: a preview's connection carries one forward, so it cannot clear them; the link's own set
+// is not touched (A5)
+describe('sshForwardOptions (remote preview design §7.4)', () => {
+  const o = { knownHostsFiles: ['/home/u/.ssh/known_hosts', '/p/runtimes/ssh_known_hosts'], connectTimeoutS: 10 }
+  const pairs = (argv: string[]): string[] => argv.flatMap((a, i) => (a === '-o' ? [argv[i + 1]] : []))
+  it('is the link’s set without the clearing of forwards, plus loopback-only listeners', () => {
+    const link = pairs(sshOptions(o))
+    const fwd = pairs(sshForwardOptions(o))
+    expect(fwd).not.toContain('ClearAllForwardings=yes')
+    expect(fwd.some((x) => x.startsWith('ClearAllForwardings'))).toBe(false)
+    expect(fwd).toContain('GatewayPorts=no')
+    expect(fwd.filter((x) => x !== 'GatewayPorts=no')).toEqual(link.filter((x) => x !== 'ClearAllForwardings=yes'))
+  })
+  it('keeps the flags: no terminal, no agent or X11 forwarding', () => {
+    expect(sshForwardOptions(o).slice(0, 3)).toEqual(['-T', '-a', '-x'])
+  })
+  it('leaves the link’s own set as it was', () => {
+    expect(pairs(sshOptions(o))).toContain('ClearAllForwardings=yes')
+    expect(pairs(sshOptions(o))).not.toContain('GatewayPorts=no')
   })
 })

@@ -124,6 +124,20 @@ export function sshOptions(o: { knownHostsFiles: string[]; connectTimeoutS: numb
   return ['-T', '-a', '-x', ...set.flatMap((s) => ['-o', s])]
 }
 
+/** The options of a preview's connection (remote preview design §7.4): the link's own, except that forwards are not
+ *  cleared, since that option also clears the one this connection is for, and that every listener stays on this
+ *  computer's loopback. Made from sshOptions, so the two never drift; the link's own set is not touched. The forwards
+ *  the person's config has for the host therefore open with it, as they do when the person runs ssh there. */
+export function sshForwardOptions(o: { knownHostsFiles: string[]; connectTimeoutS: number }): string[] {
+  const base = sshOptions(o)
+  const kept: string[] = []
+  for (let i = 0; i < base.length; i++) {
+    if (base[i] === '-o' && base[i + 1] === 'ClearAllForwardings=yes') i++
+    else kept.push(base[i])
+  }
+  return [...kept, '-o', 'GatewayPorts=no']
+}
+
 /** One word for a POSIX shell: single-quoted, so nothing in it ($(…), `…`, ;, |, a space) is read as shell. */
 export const quoteSh = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
 
