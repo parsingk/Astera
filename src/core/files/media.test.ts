@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest'
-import { mediaKindOf, mediaMime, mediaUrl, mediaVersion, pathOfMediaUrl, reloadStep, resumeAt, type ReloadState } from './media'
+import {
+  lookStep,
+  mediaHostOf,
+  mediaKindOf,
+  mediaMime,
+  mediaUrl,
+  mediaVersion,
+  outageStep,
+  pathOfMediaUrl,
+  reloadStep,
+  remoteMediaUrl,
+  remoteOfMediaUrl,
+  resumeAt,
+  type ReloadState
+} from './media'
 
 describe('mediaKindOf', () => {
   it('names the video extensions the viewer plays', () => {
@@ -163,4 +177,96 @@ describe('reloadStep', () => {
     // and a reply with the same sequence number is not applied twice
     expect(reloadStep(s1, 2, st(3, 30)).state).toBe(s1)
   })
+})
+
+// Remote render and outputs design §7.2, §7.3: a remote file's address, and the two rules its viewer adds
+describe('remote media address', () => {
+  const t = { runtimeId: 'rt-1', projectId: 'p7', path: 'out/런치 #1 100%?.mp4' }
+  it('round-trips a path with /, %, #, ?, spaces and non-ASCII', () => {
+    expect(remoteOfMediaUrl(remoteMediaUrl(t, 'a:b-3-9'))).toEqual(t)
+    expect(remoteOfMediaUrl(remoteMediaUrl(t, 'v', 2))).toEqual(t)
+    expect(remoteOfMediaUrl(remoteMediaUrl(t))).toEqual(t)
+  })
+  it('carries the version and, past zero, the retry number', () => {
+    expect(new URL(remoteMediaUrl(t, '8:9-1-2')).searchParams.get('v')).toBe('8:9-1-2')
+    expect(new URL(remoteMediaUrl(t, 'v')).searchParams.has('r')).toBe(false)
+    expect(new URL(remoteMediaUrl(t, 'v', 0)).searchParams.has('r')).toBe(false)
+    expect(new URL(remoteMediaUrl(t, 'v', 3)).searchParams.get('r')).toBe('3')
+  })
+  it('needs exactly three non-empty segments on the remote host', () => {
+    for (const bad of [
+      'astera-media://remote/a/b',
+      'astera-media://remote/a/b/c/d',
+      'astera-media://remote/a//c',
+      'astera-media://file/a/b/c',
+      'http://remote/a/b/c',
+      'astera-media://remote/a/b/%E0%A4%A',
+      'nonsense'
+    ])
+      expect(remoteOfMediaUrl(bad), bad).toBeNull()
+  })
+  it('a local address is not a remote one, and the other way round', () => {
+    expect(remoteOfMediaUrl(mediaUrl('C:\\clips\\a.mp4', 1))).toBeNull()
+    expect(pathOfMediaUrl(remoteMediaUrl(t))).toBeNull()
+  })
+  it('names the host of an address', () => {
+    expect(mediaHostOf(mediaUrl('/a.mp4'))).toBe('file')
+    expect(mediaHostOf(remoteMediaUrl(t))).toBe('remote')
+    expect(mediaHostOf('astera-media://else/x')).toBeNull()
+    expect(mediaHostOf('http://remote/a/b/c')).toBeNull()
+    expect(mediaHostOf('nonsense')).toBeNull()
+  })
+})
+
+describe('a stat with an identity', () => {
+  it('is a different version when only the identity changed', () => {
+    expect(mediaVersion({ identity: '8:1', mtimeMs: 5, size: 9 })).not.toBe(mediaVersion({ identity: '8:2', mtimeMs: 5, size: 9 }))
+    expect(mediaVersion({ identity: '8:1', mtimeMs: 5.9, size: 9 })).toBe('8:1-5-9')
+    expect(mediaVersion({ mtimeMs: 5.9, size: 9 })).toBe('5-9')
+  })
+  it('reloadStep treats another identity as a change', () => {
+    const a = { identity: '8:1', mtimeMs: 5, size: 9 }
+    let s = reloadStep({ loaded: undefined, pending: undefined, lastSeq: 0 }, 1, a).state
+    expect(reloadStep(s, 2, { ...a }).action).toBe('none')
+    const b = { ...a, identity: '8:2' }
+    s = reloadStep(s, 3, b).state
+    expect(reloadStep(s, 4, b).action).toBe('reload')
+  })
+})
+
+describe('lookStep', () => {
+  const loaded: ReloadState = { loaded: { mtimeMs: 1, size: 2 }, pending: undefined, lastSeq: 4 }
+  it('a look that could not be made changes nothing, however often', () => {
+    expect(lookStep(loaded, 5, 'unknown')).toEqual({ state: loaded, action: 'none' })
+    expect(lookStep(loaded, 6, 'unknown')).toEqual({ state: loaded, action: 'none' })
+  })
+  it('a look that could not be made does not end a change waiting for its second look', () => {
+    const waiting = reloadStep(loaded, 5, { mtimeMs: 9, size: 9 }).state
+    expect(lookStep(waiting, 6, 'unknown').state).toBe(waiting)
+    expect(lookStep(waiting, 7, { mtimeMs: 9, size: 9 }).action).toBe('reload')
+  })
+  it('is reloadStep for a stat or a missing file', () => {
+    expect(lookStep(loaded, 5, null)).toEqual(reloadStep(loaded, 5, null))
+    expect(lookStep(loaded, 5, { mtimeMs: 1, size: 2 })).toEqual(reloadStep(loaded, 5, { mtimeMs: 1, size: 2 }))
+  })
+  // Review focus 1: a file rendered again while it plays ends its stream; the changed stat, seen twice, loads the new one
+  it('a changed stat seen twice after a stream error reloads', () => {
+    const next = { identity: '8:2', mtimeMs: 7, size: 30 }
+    const first = lookStep({ loaded: { identity: '8:1', mtimeMs: 1, size: 2 }, pending: undefined, lastSeq: 4 }, 5, next)
+    expect(first.action).toBe('none')
+    expect(lookStep(first.state, 6, next).action).toBe('reload')
+  })
+})
+
+describe('outageStep', () => {
+  const calm = { down: false, errored: false }
+  it('an element error with the link up is shown', () => expect(outageStep(calm, 'error')).toEqual({ state: calm, retry: false, broken: true }))
+  it('an element error with the link down is kept and not shown', () =>
+    expect(outageStep({ down: true, errored: false }, 'error')).toEqual({ state: { down: true, errored: true }, retry: false, broken: false }))
+  it('the link going down is noted and shows nothing', () =>
+    expect(outageStep(calm, 'down')).toEqual({ state: { down: true, errored: false }, retry: false, broken: false }))
+  it('the link back after an error asks for one retry', () =>
+    expect(outageStep({ down: true, errored: true }, 'up')).toEqual({ state: calm, retry: true, broken: false }))
+  it('the link back with a sound element asks for none', () =>
+    expect(outageStep({ down: true, errored: false }, 'up')).toEqual({ state: calm, retry: false, broken: false }))
 })

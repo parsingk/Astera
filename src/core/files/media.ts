@@ -61,16 +61,21 @@ export function mediaUrl(p: string, version?: number | string): string {
 export interface MediaStat {
   mtimeMs: number
   size: number
+  /** A remote file's device and file number (`files-chunk`): another file written over the name is a change even when
+   *  the time and the size are the same. Absent for a file of this computer. */
+  identity?: string
 }
 
 /** The URL version for a stat: mtime and size together, so a regenerated file that keeps one of the
- *  two (a coarse clock, an encoder that writes the same length) still gets a new URL. */
+ *  two (a coarse clock, an encoder that writes the same length) still gets a new URL. A remote file's
+ *  identity goes in front. */
 export function mediaVersion(st: MediaStat): string {
-  return `${Math.trunc(st.mtimeMs)}-${st.size}`
+  const v = `${Math.trunc(st.mtimeMs)}-${st.size}`
+  return st.identity === undefined ? v : `${st.identity}-${v}`
 }
 
 const sameStat = (a: MediaStat | null, b: MediaStat | null): boolean =>
-  a === null || b === null ? a === b : a.mtimeMs === b.mtimeMs && a.size === b.size
+  a === null || b === null ? a === b : a.mtimeMs === b.mtimeMs && a.size === b.size && a.identity === b.identity
 
 /** The viewer's reload bookkeeping. `loaded`: what is on screen (undefined before the first answer,
  *  null when the file was found missing). `pending`: a new stat seen once and waiting for a second
@@ -129,4 +134,73 @@ export function pathOfMediaUrl(url: string): string | null {
   } catch {
     return null
   }
+}
+
+/** A file of a remote project: the Runtime that holds it, the project there, and the path from the project's root. The
+ *  three fields of a remote file tab's target (core/panes/tabId.ts RemoteFileTarget). */
+export type RemoteMediaTarget = { runtimeId: string; projectId: string; path: string }
+
+const REMOTE_PREFIX = `${MEDIA_SCHEME}://remote/`
+
+/** The URL the viewer loads a remote file from (remote render and outputs design §7.2): the Runtime, the project and
+ *  the path, each one encoded segment, so the path's own separators never meet Chromium's URL normalisation. `version`
+ *  makes a changed file a new URL; `retry`, past zero, makes the same version one too, for an element that gave up
+ *  while its Runtime could not be reached. Main reads the query for neither. */
+export function remoteMediaUrl(t: RemoteMediaTarget, version?: string, retry?: number): string {
+  const base = `${REMOTE_PREFIX}${encodeURIComponent(t.runtimeId)}/${encodeURIComponent(t.projectId)}/${encodeURIComponent(t.path)}`
+  if (version === undefined) return base
+  const v = `?v=${encodeURIComponent(version)}`
+  return retry !== undefined && retry > 0 ? `${base}${v}&r=${Math.trunc(retry)}` : `${base}${v}`
+}
+
+/** Which of the scheme's two hosts an address names: `file` for this computer's (mediaUrl), `remote` for a paired
+ *  Runtime's (remoteMediaUrl); null for anything else. The handler picks its reader by this and nothing else. */
+export function mediaHostOf(url: string): 'file' | 'remote' | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol !== `${MEDIA_SCHEME}:`) return null
+  return u.hostname === 'file' || u.hostname === 'remote' ? u.hostname : null
+}
+
+/** The remote file a media URL names, or null when it is not a remote one of ours: exactly three segments after the
+ *  host, none empty. Never throws. */
+export function remoteOfMediaUrl(url: string): RemoteMediaTarget | null {
+  if (mediaHostOf(url) !== 'remote') return null
+  const segs = new URL(url).pathname.replace(/^\//, '').split('/')
+  if (segs.length !== 3 || segs.some((x) => x === '')) return null
+  try {
+    const [runtimeId, projectId, path] = segs.map((x) => decodeURIComponent(x))
+    return runtimeId === '' || projectId === '' || path === '' ? null : { runtimeId, projectId, path }
+  } catch {
+    return null
+  }
+}
+
+/** What one look at a file found: its stat, null when it is not there (or may not be read), or 'unknown' when the
+ *  look could not be made at all (its Runtime could not be asked). */
+export type MediaLook = MediaStat | null | 'unknown'
+
+/** reloadStep for a look that may not have been made: an unknown one changes nothing, so an outage neither removes
+ *  what is on screen nor ends a change waiting for its second look. */
+export function lookStep(s: ReloadState, seq: number, look: MediaLook): { state: ReloadState; action: 'none' | 'reload' | 'gone' } {
+  return look === 'unknown' ? { state: s, action: 'none' } : reloadStep(s, seq, look)
+}
+
+/** A remote viewer's link to its Runtime, and whether its element failed while that link was down. */
+export interface OutageState {
+  down: boolean
+  errored: boolean
+}
+
+/** What the viewer does when its Runtime's link goes down or comes back, or its element fails (design §7.2). An
+ *  element error is shown (`broken`) only while the link is up: one during an outage is the stream giving up, kept
+ *  quietly, and the link coming back asks for one `retry` of the same file. */
+export function outageStep(s: OutageState, ev: 'down' | 'up' | 'error'): { state: OutageState; retry: boolean; broken: boolean } {
+  if (ev === 'error') return s.down ? { state: { down: true, errored: true }, retry: false, broken: false } : { state: s, retry: false, broken: true }
+  if (ev === 'down') return { state: { down: true, errored: s.errored }, retry: false, broken: false }
+  return { state: { down: false, errored: false }, retry: s.errored, broken: false }
 }
