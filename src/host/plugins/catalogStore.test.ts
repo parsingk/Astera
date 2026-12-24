@@ -307,10 +307,17 @@ describe('createCatalogStore, final review fixes', () => {
     // Node's own fetch, not a fake: its body is cut by the signal it was given, and a fake that does not do that is how
     // a 20 s limit on the whole download went unnoticed
     const chunks = 8
+    const everyMs = 150
+    // A second for the answer to start, so a busy machine still makes it; the chunks take longer than that in all
+    const startMs = 1000
     const body = Buffer.alloc(chunks * 1024, 7)
     const sha = createHash('sha256').update(body).digest('hex')
     const server = http.createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/octet-stream' })
+      // The answer starts now. Left alone, Node sends the head with the first chunk, and the wait for a start then
+      // hangs on the chunks' pace: with 100 ms to start and a first chunk at 40, a loaded Windows runner missed it
+      // (2026-12-24)
+      res.flushHeaders()
       let n = 0
       const t = setInterval(() => {
         res.write(body.subarray(n * 1024, (n + 1) * 1024))
@@ -318,7 +325,7 @@ describe('createCatalogStore, final review fixes', () => {
           clearInterval(t)
           res.end()
         }
-      }, 40)
+      }, everyMs)
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
@@ -328,9 +335,12 @@ describe('createCatalogStore, final review fixes', () => {
       return new Response(r.body, { status: r.status, headers: r.headers })
     }) as unknown as typeof fetch
     try {
-      const store = createCatalogStore({ root, now: () => 0, fetch: viaLocal, startMs: 100, idleMs: 1000 })
+      const store = createCatalogStore({ root, now: () => 0, fetch: viaLocal, startMs, idleMs: 10_000 })
       await store.setSource(SOURCE('https://example.invalid/index.json'))
+      const began = Date.now()
       const file = await store.download({ version: '0.1.0', asteraRange: '>=1.0.0', artifactUrl: 'https://a.invalid/x.tgz', sha256: sha, sizeBytes: body.length, permissions: [] })
+      // What the case is about: the download outlasted the wait for its start, and was not cut for it
+      expect(Date.now() - began).toBeGreaterThan(startMs)
       expect(await fs.readFile(file)).toEqual(body)
     } finally {
       server.close()
