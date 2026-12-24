@@ -193,6 +193,7 @@ import { defaultSshRunner, openSshPortForward } from '../core/remote/sshTranspor
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
 import { createOrchRouter } from './remote/orchRouter'
 import { createServerDownloads, registerServerDownloads } from './remote/serverDownloads'
+import { registerRemoteMediaCall } from './media/remoteProtocol'
 import type { Handoff } from '../core/handoff/types'
 import { WorkUnitCollector, type CollectorSession } from '../core/workUnit/collector'
 import { readGitRef, isAncestorOf, readChangedFiles } from '../core/workUnit/gitProbe'
@@ -5967,6 +5968,9 @@ export function registerIpc(
     reveal: (p) => shell.showItemInFolder(p)
   })
   registerServerDownloads(serverDownloads)
+  // A remote video or image plays through the same call (remote render and outputs design §7.3): the media scheme's
+  // remote reader asks the file's Runtime for pieces with `files-chunk`.
+  registerRemoteMediaCall((runtimeId, cmd, args) => orchRouter.command('', cmd, args, runtimeId))
   ipcMain.handle('serverFiles.download', (_e, a: unknown) => serverDownloads.download(a as Parameters<typeof serverDownloads.download>[0]))
   ipcMain.handle('serverFiles.cancel', (_e, id: unknown) => {
     if (typeof id === 'string') serverDownloads.cancel(id)

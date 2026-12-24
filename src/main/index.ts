@@ -38,7 +38,8 @@ import type { Theme } from '../core/theme/themes'
 import { pickInitialLang } from '../core/i18n/locale'
 import { shouldForceWaylandOzone } from './ozone'
 import { registerIpc, parseAllowedExternalUrl, type OrchHandle } from './ipc'
-import { handleMediaRequest } from './media/protocol'
+import { handleMediaRequest, routeMediaRequest } from './media/protocol'
+import { remoteMediaHandler } from './media/remoteProtocol'
 import { mediaAllowlist } from './media/allowlist'
 import { MEDIA_SCHEME } from '../core/files/media'
 import { PLUGIN_SCHEME } from '../core/plugins/panelGuest'
@@ -561,7 +562,14 @@ app.whenReady().then(async () => {
   // defence-in-depth allowlist, not a boundary against the renderer (main/media/allowlist.ts says
   // what it does and does not bind). On the default session, which is the main
   // window's; the preview webviews run in their own partitions and never see this scheme.
-  protocol.handle(MEDIA_SCHEME, (req) => handleMediaRequest(req, { allowed: (p) => mediaAllowlist.has(p) }))
+  // One handler, on the default session only: a file of this computer is read from disk behind the allowlist, a file of
+  // a paired Runtime over its link (remote render and outputs design §7.3). No guest session gets either.
+  protocol.handle(MEDIA_SCHEME, (req) =>
+    routeMediaRequest(req, {
+      local: (r) => handleMediaRequest(r, { allowed: (p) => mediaAllowlist.has(p) }),
+      remote: remoteMediaHandler()
+    })
+  )
   // The app's own session asks for permissions as before, except openExternal: main opens links itself (shell.openExternal
   // after its own checks), so a page or frame never hands a scheme to the operating system (plugin panels review M1)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))

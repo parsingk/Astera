@@ -2,9 +2,9 @@ import { describe, it, expect, beforeAll, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { mediaUrl } from '../../core/files/media'
+import { mediaUrl, remoteMediaUrl } from '../../core/files/media'
 import { createMediaAllowlist } from './allowlist'
-import { handleMediaRequest, parseRange } from './protocol'
+import { handleMediaRequest, parseRange, routeMediaRequest } from './protocol'
 
 describe('parseRange', () => {
   it('reads a closed, an open-ended and a suffix range', () => {
@@ -159,5 +159,23 @@ describe('handleMediaRequest', () => {
     await fs.mkdir(d, { recursive: true })
     const res = await handleMediaRequest(get(d), { allowed: () => true })
     expect(res.status).toBe(404)
+  })
+})
+
+// Remote render and outputs design §7.3, A2: the scheme's one handler picks its reader by the address's host alone
+describe('routeMediaRequest', () => {
+  const h = { local: vi.fn(async () => new Response('L')), remote: vi.fn(async () => new Response('R')) }
+  it('sends a file address to the local handler and a remote one to the remote handler', async () => {
+    expect(await (await routeMediaRequest(new Request(mediaUrl('/a.mp4')), h)).text()).toBe('L')
+    expect(h.remote).not.toHaveBeenCalled()
+    expect(await (await routeMediaRequest(new Request(remoteMediaUrl({ runtimeId: 'r', projectId: 'p', path: 'a.mp4' })), h)).text()).toBe('R')
+    expect(h.local).toHaveBeenCalledTimes(1)
+  })
+  it('answers any other host with 404 and calls neither', async () => {
+    h.local.mockClear()
+    h.remote.mockClear()
+    expect((await routeMediaRequest(new Request('astera-media://else/a.mp4'), h)).status).toBe(404)
+    expect(h.local).not.toHaveBeenCalled()
+    expect(h.remote).not.toHaveBeenCalled()
   })
 })
