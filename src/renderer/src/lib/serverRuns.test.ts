@@ -1,7 +1,7 @@
 // A server project's runs on the app's side (server runs design §5.5, §5.8): one waiting request per server project in
 // view, its rows read as the local Run tab reads runs, and the launches this computer pressed followed once.
 import { describe, it, expect } from 'vitest'
-import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
+import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, outputsOfRun, runStatusOf, serverRefusal, serverRunPick, serverRunShown, type ServerRunRow, type ServerRunsAnswer } from './serverRuns'
 import { WATCH_BACKOFF_MS } from './serverWatch'
 import type { RunConfig } from '../../../core/types'
 
@@ -241,5 +241,43 @@ describe('useServerRuns', () => {
     expect(src).toMatch(/code === 'CONFIGS_CHANGED'\) return 'changed'/)
     // An answer for a project the view left is dropped
     expect(src).toMatch(/onAnswer: \(a\) => \{\s*if \(current\.current !== key\) return/)
+  })
+})
+
+// Remote render and outputs design §7.4: a finished remote run's row carries the videos and images it made
+describe('outputsOfRun', () => {
+  const row = (o: Partial<ServerRunRow>): ServerRunRow => ({ runId: 'r', ptyId: null, configId: 'c', configName: 'render', command: 'x', seq: 1, status: 'exited', exitCode: 0, startedAt: 0, cwd: '', byOther: false, launchId: '', ...o })
+  const outputs = { total: 1, cut: false, files: [{ rel: 'out/a.mp4', kind: 'video' as const, size: 9, mtimeMs: 1 }] }
+  it('a finished run with outputs has a strip, complete after exit 0', () => expect(outputsOfRun(row({ outputs }))).toEqual({ outputs, incomplete: false }))
+  it('a failed or a stopped run marks its outputs incomplete', () => {
+    expect(outputsOfRun(row({ outputs, exitCode: 1 }))?.incomplete).toBe(true)
+    expect(outputsOfRun(row({ outputs, stopped: true }))?.incomplete).toBe(true)
+    expect(outputsOfRun(row({ outputs, exitCode: undefined }))?.incomplete).toBe(true)
+  })
+  it('a running run, a run without outputs and an unknown run have none', () => {
+    expect(outputsOfRun(row({ outputs, status: 'running' }))).toBeNull()
+    expect(outputsOfRun(row({ outputs, status: 'stopping' }))).toBeNull()
+    expect(outputsOfRun(row({}))).toBeNull()
+    expect(outputsOfRun(undefined)).toBeNull()
+    expect(outputsOfRun(row({ outputs: { total: 0, cut: false, files: [] } }))).toBeNull()
+  })
+  // The row comes from another computer's Astera, of whatever version: a shape this app does not know draws nothing
+  // rather than breaking the Run tab
+  it('reads only what is of the shape it knows', () => {
+    const good = { rel: 'out/a.mp4', kind: 'video', size: 9, mtimeMs: 1, facts: { durationMs: 42_000 } }
+    const mixed = { total: 5, cut: true, files: [good, { rel: 7, kind: 'video', size: 1, mtimeMs: 1 }, { rel: 'b.txt', kind: 'text', size: 1, mtimeMs: 1 }, null, { rel: 'c.png', kind: 'image', size: 'big', mtimeMs: 1 }] }
+    expect(outputsOfRun(row({ outputs: mixed as never }))).toEqual({ outputs: { total: 5, cut: true, files: [good] }, incomplete: false })
+    for (const bad of ['x', 7, null, { total: '3', files: [] }, { total: 2, files: 'x' }, { total: 2 }])
+      expect(outputsOfRun(row({ outputs: bad as never })), JSON.stringify(bad)).toBeNull()
+    // facts that are not an object are left out, the file kept
+    expect(outputsOfRun(row({ outputs: { total: 1, cut: false, files: [{ ...good, facts: 'x' }] } as never }))?.outputs.files).toEqual([{ rel: 'out/a.mp4', kind: 'video', size: 9, mtimeMs: 1 }])
+    // a count smaller than the rows it came with is raised to them
+    expect(outputsOfRun(row({ outputs: { total: 0, cut: false, files: [good] } as never }))?.outputs.total).toBe(1)
+  })
+  it('a run that ended with its Host keeps its outputs', () => {
+    const before = answer(1, { service: 's1', now: 500, runs: [row({ runId: 'a', outputs, exitedAt: 300 })] })
+    const kept = endedWithHost(before, answer(2, { service: 's2', now: 900, runs: [] }))
+    expect(kept[0].outputs).toEqual(outputs)
+    expect(outputsOfRun(kept[0])).toEqual({ outputs, incomplete: false })
   })
 })

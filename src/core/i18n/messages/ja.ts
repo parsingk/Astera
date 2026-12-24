@@ -2899,6 +2899,10 @@ export const ja: Catalog = {
   'run.panel.previewOpen': 'プレビューで開く',
   'run.panel.clear': '消去',
   'run.panel.collapse': '折りたたむ',
+  // A finished remote run's outputs strip (remote render and outputs design §7.4)
+  'run.outputs.title': '結果 {count}',
+  'run.outputs.incomplete': '最後まで実行されなかったため、完成していない可能性があります',
+  'run.outputs.more': 'ほか {count} 件',
   'run.find.placeholder': '出力を検索',
   'run.find.count': '{n} / {total}',
   'run.find.countMany': '{total} 件',

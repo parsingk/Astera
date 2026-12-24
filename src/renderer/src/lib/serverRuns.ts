@@ -7,6 +7,7 @@ import { pickRunSelection, pickRunToShow } from '../../../core/run/selection'
 import { WATCH_BACKOFF_MS, WATCH_ROUND_MS } from './serverWatch'
 import { SERVER_RUNS_LIVE_MAX } from '../../../core/remote/serverRuns'
 import type { MessageKey, MessageParams } from '../../../core/i18n'
+import type { OutputFile, RunOutputs } from '../../../core/remote/outputs'
 
 /** A run as `consoles-watch` answers it (host/runs/serverRuns.ts). */
 export interface ServerRunRow {
@@ -25,6 +26,9 @@ export interface ServerRunRow {
   cwd: string
   byOther: boolean
   launchId: string
+  /** The videos and images the run made, once it has ended and its folder was searched (remote render and outputs
+   *  design §7.4); none from a Host before that, or for a run that made none. */
+  outputs?: RunOutputs
 }
 
 export interface ServerLaunch {
@@ -134,6 +138,31 @@ export function runStatusOf(row: ServerRunRow, root: { path: string; projectName
 export function endedWithHost(prev: ServerRunsAnswer | null, next: ServerRunsAnswer): ServerRunRow[] {
   if (prev?.service === undefined || next.service === undefined || prev.service === next.service) return []
   return prev.runs.map((r) => (r.status === 'exited' ? r : { ...r, status: 'exited' as const, exitedAt: next.now ?? r.startedAt }))
+}
+
+/** A file of a run's outputs as this app reads it, or null: the row comes from another computer's Astera, of whatever
+ *  version, and a file in a shape this app does not know is left out rather than drawn wrong. */
+function outputFileOf(f: unknown): OutputFile | null {
+  if (typeof f !== 'object' || f === null) return null
+  const o = f as Record<string, unknown>
+  if (typeof o.rel !== 'string' || o.rel === '' || (o.kind !== 'video' && o.kind !== 'image') || typeof o.size !== 'number') return null
+  const facts = typeof o.facts === 'object' && o.facts !== null ? { facts: o.facts as OutputFile['facts'] } : {}
+  return { rel: o.rel, kind: o.kind, size: o.size, mtimeMs: typeof o.mtimeMs === 'number' ? o.mtimeMs : 0, ...facts }
+}
+
+/** The strip under a run's console (remote render and outputs design §7.4): its outputs, and whether they may be
+ *  unfinished. None unless the run has ended and made something. `incomplete` for a run that did not end with 0, one
+ *  that was stopped, and one whose end nobody saw (its Host went away). */
+export function outputsOfRun(row: ServerRunRow | undefined): { outputs: RunOutputs; incomplete: boolean } | null {
+  if (row === undefined || row.status !== 'exited') return null
+  const o = row.outputs as unknown
+  if (typeof o !== 'object' || o === null) return null
+  const { total, cut, files } = o as Record<string, unknown>
+  if (typeof total !== 'number' || !Array.isArray(files)) return null
+  const known = files.map(outputFileOf).filter((f): f is OutputFile => f !== null)
+  const count = Math.max(total, known.length)
+  if (count <= 0) return null
+  return { outputs: { total: count, cut: cut === true, files: known }, incomplete: row.exitCode !== 0 || row.stopped === true }
 }
 
 /** What a watch, or a read, says of a project's configurations: a computer reads the list again when it moves. */

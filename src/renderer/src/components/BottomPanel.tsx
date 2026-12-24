@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RunStatus, TerminalBuffer } from '../../../core/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { RunPanel } from './RunPanel'
+import { RunOutputs } from './RunOutputs'
+import type { RunOutputs as RunOutputFiles } from '../../../core/remote/outputs'
 import { RunTabStrip } from './RunTabStrip'
 import { RunToolRail } from './RunToolRail'
 import { TerminalBody } from './TerminalBody'
@@ -129,6 +131,12 @@ export function BottomPanel({
     onOpenFile: (rel: string, at: { line?: number; col?: number }) => void
     /** A URL link in a server run's console. */
     onOpenUrl: (url: string, ev: MouseEvent) => void
+    /** The videos and images a finished run made, and whether they may be unfinished (remote render and outputs
+     *  design §7.4); null while it runs and when it made none. Listed under its console. */
+    outputs(runId: string): { outputs: RunOutputFiles; incomplete: boolean } | null
+    /** Open one of them in a tab, and download one: the file's path from the project's root. */
+    onOpenOutput: (rel: string) => void
+    onDownloadOutput: (rel: string) => void
   }
   /** Open a running server's address in a preview tab — the run tab's globe button. */
   onOpenPreview: (url: string) => void
@@ -613,6 +621,11 @@ export function BottomPanel({
                       onOpenFile={serverRun?.onOpenFile ?? onOpenFile}
                       onOpenUrl={serverRun?.onOpenUrl ?? onOpenUrl}
                     />
+                    {serverRun !== undefined && (() => {
+                      // What a finished remote run made, under its console (remote render and outputs design §7.4)
+                      const o = serverRun.outputs(r.runId)
+                      return o === null ? null : <RunOutputs outputs={o.outputs} incomplete={o.incomplete} onOpen={serverRun.onOpenOutput} onDownload={serverRun.onDownloadOutput} />
+                    })()}
                   </div>
                 ))}
               </div>

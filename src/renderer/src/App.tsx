@@ -208,7 +208,7 @@ import * as sessionBus from './lib/sessionBus'
 import { useServerRuns } from './hooks/useServerRuns'
 import { useServerTests, useServerTestsWake } from './hooks/useServerTests'
 import { serverTestRows, withTestRows } from './lib/serverTests'
-import { serverApplyResult, serverRefusal, serverRunPick, serverRunShown } from './lib/serverRuns'
+import { outputsOfRun, serverApplyResult, serverRefusal, serverRunPick, serverRunShown } from './lib/serverRuns'
 import { serverRunSource, serverRunSourceKey } from './lib/serverRunSource'
 import type { RunConsoleSource } from './lib/runConsoleSource'
 import * as sticky from './lib/stickyProject'
@@ -9369,7 +9369,12 @@ export default function App(): React.JSX.Element {
                             offline: serverRuns.offline,
                             readOnly: serverRunReadOnly,
                             onOpenFile: (rel, at) => openServerFile(serverRunRoot, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined),
-                            onOpenUrl: openServerRunUrl
+                            onOpenUrl: openServerRunUrl,
+                            // A finished run's videos and images (remote render and outputs design §7.4): open is the
+                            // remote file's open, which plays them in a tab; download is the explorer's
+                            outputs: (id) => outputsOfRun(serverRuns.rows.find((r) => r.runId === id)),
+                            onOpenOutput: (rel) => openServerFile(serverRunRoot, rel),
+                            onDownloadOutput: (rel) => void startServerDownload(serverRunRoot, rel, t('workspace.server.download.failed'))
                           }
                     }
                     onOpenFile={openLinkedPath}

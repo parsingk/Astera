@@ -3046,6 +3046,10 @@ export const ko = {
   'run.panel.previewOpen': '미리보기로 열기',
   'run.panel.clear': '지우기',
   'run.panel.collapse': '접기',
+  // A finished remote run's outputs strip (remote render and outputs design §7.4)
+  'run.outputs.title': '결과 {count}',
+  'run.outputs.incomplete': '끝까지 실행되지 않아 완성되지 않았을 수 있습니다',
+  'run.outputs.more': '외 {count}개',
   'run.find.placeholder': '출력에서 찾기',
   'run.find.count': '{n} / {total}',
   'run.find.countMany': '{total}개',

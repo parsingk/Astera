@@ -2866,6 +2866,10 @@ export const en: Record<keyof typeof ko, string> = {
   'run.panel.previewOpen': 'Open a preview',
   'run.panel.clear': 'Clear',
   'run.panel.collapse': 'Collapse',
+  // A finished remote run's outputs strip (remote render and outputs design §7.4)
+  'run.outputs.title': 'Outputs {count}',
+  'run.outputs.incomplete': 'The run did not finish, so these may be incomplete',
+  'run.outputs.more': '{count} more',
   'run.find.placeholder': 'Find in output',
   'run.find.count': '{n} / {total}',
   'run.find.countMany': '{total} match(es)',

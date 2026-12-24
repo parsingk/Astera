@@ -2917,6 +2917,10 @@ export const es: Catalog = {
   'run.panel.previewOpen': 'Abrir una vista previa',
   'run.panel.clear': 'Limpiar',
   'run.panel.collapse': 'Contraer',
+  // A finished remote run's outputs strip (remote render and outputs design §7.4)
+  'run.outputs.title': 'Resultados {count}',
+  'run.outputs.incomplete': 'La ejecución no terminó, así que pueden estar incompletos',
+  'run.outputs.more': '{count} más',
   'run.find.placeholder': 'Buscar en la salida',
   'run.find.count': '{n} / {total}',
   'run.find.countMany': '{total} coincidencia(s)',
