@@ -4082,7 +4082,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .run-console > .run-panel-body { flex: 1; height: auto; min-height: 0; }
 /* A finished remote run's outputs, under its console (remote render and outputs design §7.4): the console keeps what
    is left, the strip takes at most a third and scrolls past that */
-.run-outputs { flex: none; max-height: 33%; overflow-y: auto; border-top: 1px solid var(--line-soft); background: var(--bg); font-size: 12.5px; }
+.run-outputs { flex: none; max-height: max(33%, 88px); overflow-y: auto; border-top: 1px solid var(--line-soft); background: var(--bg); font-size: 12.5px; }
 .run-outputs-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; }
 .run-outputs-title { font-weight: 500; }
 .run-outputs-warn { color: var(--warn-ink); }

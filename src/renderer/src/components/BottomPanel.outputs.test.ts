@@ -24,7 +24,9 @@ describe('BottomPanel, a remote run\'s outputs', () => {
   it('stacks the console over the strip', () => {
     expect(css).toMatch(/\.run-console \{[^}]*flex-direction: column/)
     expect(css).toMatch(/\.run-console > \.run-panel-body \{[^}]*flex: 1;[^}]*height: auto;[^}]*min-height: 0/)
-    expect(css).toMatch(/\.run-outputs \{[^}]*flex: none;[^}]*max-height: 33%;[^}]*overflow-y: auto;[^}]*border-top: 1px solid var\(--line-soft\)/)
+    // A third of the panel, and never less than its head and two rows (29 + 28 + 28 px, found in the real check: at
+    // the panel's default height a third is 53 px, the head and one row, so a run's second output was out of sight)
+    expect(css).toMatch(/\.run-outputs \{[^}]*flex: none;[^}]*max-height: max\(33%, 88px\);[^}]*overflow-y: auto;[^}]*border-top: 1px solid var\(--line-soft\)/)
     expect(css).toMatch(/\.run-outputs-warn \{[^}]*color: var\(--warn-ink\)/)
   })
 })
