@@ -3121,7 +3121,7 @@ export const ko = {
   'preview.remote.waiting': '{port} 포트를 기다리는 중…',
   'preview.remote.empty': '원격의 {port} 포트에 응답이 없습니다',
   'preview.remote.dropped': '원격과 연결이 끊겼습니다. 다시 잇는 중…',
-  'preview.remote.blockedHint': 'sshd 설정의 AllowTcpForwarding 을 확인하세요',
+  'preview.remote.blockedHint': 'sshd 설정의 AllowTcpForwarding 과 PermitOpen 을 확인하세요',
   'preview.remote.chip': '{name} 의 {address}',
   'preview.remote.moved': '이 PC 의 {port} 이 쓰이는 중이라 {local} 로 열었습니다',
   'preview.remote.readOnly': '읽기 전용으로 연결한 원격에서는 열 수 없습니다',

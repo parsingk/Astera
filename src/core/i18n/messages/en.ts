@@ -2941,7 +2941,7 @@ export const en: Record<keyof typeof ko, string> = {
   'preview.remote.waiting': 'Waiting for port {port}…',
   'preview.remote.empty': "Nothing answers on the remote's port {port}",
   'preview.remote.dropped': 'The connection to the remote dropped. Reconnecting…',
-  'preview.remote.blockedHint': "Check AllowTcpForwarding in the remote's sshd settings",
+  'preview.remote.blockedHint': "Check AllowTcpForwarding and PermitOpen in the remote's sshd settings",
   'preview.remote.chip': '{address} on {name}',
   'preview.remote.moved': 'Port {port} is in use on this computer, so it opened on {local}',
   'preview.remote.readOnly': 'A remote paired read-only cannot be previewed',
