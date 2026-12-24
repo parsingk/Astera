@@ -251,4 +251,17 @@ describe('findFfprobe', () => {
     await fs.writeFile(path.join(b, name), '', { mode: 0o755 })
     expect(await findFfprobe({ loginPath: { fresh: async () => null }, env: { PATH: [a, b].join(path.delimiter) }, platform: process.platform })).toBe(path.join(b, name))
   })
+
+  // Final review, set aside: an entry such as `.` or `bin` is read against whatever folder the Host runs in, so a
+  // project that ships a file called ffprobe could be the one that is run. Only an absolute entry names a place
+  it('passes over a PATH entry that is not absolute', async () => {
+    const [here, real] = [await mk(), await mk()]
+    await fs.writeFile(path.join(here, name), '', { mode: 0o755 })
+    await fs.writeFile(path.join(real, name), '', { mode: 0o755 })
+    const rel = path.relative(process.cwd(), here)
+    // another drive: there is no relative path to it, and nothing to check
+    if (path.isAbsolute(rel)) return
+    expect(await findFfprobe({ loginPath: { fresh: async () => null }, env: { PATH: [rel, '.', real].join(path.delimiter) }, platform: process.platform })).toBe(path.join(real, name))
+    expect(await findFfprobe({ loginPath: { fresh: async () => rel }, env: { PATH: rel }, platform: process.platform })).toBeNull()
+  })
 })

@@ -26,12 +26,22 @@ const publish = (rows: DownloadRow[]): void => {
 export function dismissDownload(id: string): void {
   publish(withoutDownloadRow(shared, id))
 }
+/** Whether a row is the end of a download nobody could watch: it is done or has failed, and no strip is on screen
+ *  (`strips`: how many are). A cancelled one is the person's own doing. */
+export const unseenEnd = (row: DownloadRow, strips: number): boolean => strips === 0 && (row.state === 'done' || row.state === 'failed')
+let onUnseenEnd: ((row: DownloadRow) => void) | null = null
 /** Hears main's download rows, once for the app (App calls it at start, final review): a download begun before any server
- *  explorer showed keeps its rows for the strip that shows later. */
-export function listenServerDownloads(): void {
+ *  explorer showed keeps its rows for the strip that shows later. `unseen` is told of each download that ends while no
+ *  strip is on screen: the strip is the remote explorer's, and a download can be started from a tab with the sidebar
+ *  closed. */
+export function listenServerDownloads(unseen?: (row: DownloadRow) => void): void {
+  if (unseen) onUnseenEnd = unseen
   if (heard || !window.api?.serverFiles) return
   heard = true
-  window.api.serverFiles.onProgress((row) => publish(withDownloadRow(shared, row)))
+  window.api.serverFiles.onProgress((row) => {
+    publish(withDownloadRow(shared, row))
+    if (unseenEnd(row, listeners.size)) onUnseenEnd?.(row)
+  })
 }
 export function useServerDownloads(): DownloadRow[] {
   const [rows, setRows] = useState(shared)
@@ -76,6 +86,10 @@ const REASON_KEY: Record<
   failed: 'workspace.server.download.failed'
 }
 
+/** What a download that stopped says, in the strip and in the toast of one nobody watched: that it is done, or why not. */
+export const downloadEndKey = (r: DownloadRow): (typeof REASON_KEY)[string] | 'workspace.server.download.done' =>
+  r.state === 'done' ? 'workspace.server.download.done' : (REASON_KEY[r.reason ?? 'failed'] ?? 'workspace.server.download.failed')
+
 export function ServerDownloads(p: {
   rows: ReadonlyArray<DownloadRow>
   onCancel(id: string): void
@@ -89,11 +103,7 @@ export function ServerDownloads(p: {
       {p.rows.map((r) => {
         const running = r.state === 'running'
         const pct = r.total > 0 ? Math.floor((r.done / r.total) * 100) : 0
-        const state = running
-          ? `${pct}%`
-          : r.state === 'done'
-            ? t('workspace.server.download.done')
-            : t(REASON_KEY[r.reason ?? 'failed'] ?? 'workspace.server.download.failed')
+        const state = running ? `${pct}%` : t(downloadEndKey(r))
         return (
           <div key={r.id} className={`server-download server-download-${r.state}`}>
             <span className="server-download-name" title={r.dest ?? r.name}>

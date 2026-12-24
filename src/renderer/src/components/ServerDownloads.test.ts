@@ -72,3 +72,36 @@ describe('ServerDownloads', () => {
     expect(withoutDownloadRow(rows, 'd1')).toEqual([])
   })
 })
+
+// Final review, set aside: the strip is the remote explorer's, so a download started from a media tab or a run's
+// outputs with the sidebar closed, or on another view, showed nothing after the save dialog
+describe('a download that ends with no strip on screen', () => {
+  it('is said once, when it is done or has failed and nothing shows the strip', async () => {
+    const { unseenEnd } = await import('./ServerDownloads')
+    expect(unseenEnd(row({ state: 'done' }), 0)).toBe(true)
+    expect(unseenEnd(row({ state: 'failed', reason: 'offline' }), 0)).toBe(true)
+    expect(unseenEnd(row({ state: 'running' }), 0)).toBe(false)
+    // the person cancelled it: they know
+    expect(unseenEnd(row({ state: 'cancelled' }), 0)).toBe(false)
+    expect(unseenEnd(row({ state: 'done' }), 1)).toBe(false)
+  })
+  it('says what the strip would: the done line, or the reason', async () => {
+    const { downloadEndKey } = await import('./ServerDownloads')
+    expect(downloadEndKey(row({ state: 'done' }))).toBe('workspace.server.download.done')
+    expect(downloadEndKey(row({ state: 'failed', reason: 'offline' }))).toBe('workspace.server.download.offline')
+    expect(downloadEndKey(row({ state: 'failed', reason: 'changed' }))).toBe('workspace.server.download.changed')
+    expect(downloadEndKey(row({ state: 'failed', reason: 'busy' }))).toBe('workspace.server.download.busy')
+    expect(downloadEndKey(row({ state: 'failed' }))).toBe('workspace.server.download.failed')
+    expect(downloadEndKey(row({ state: 'failed', reason: 'who-knows' }))).toBe('workspace.server.download.failed')
+  })
+  it('the strip words its rows by the same key, and the app is told of an end nobody saw', async () => {
+    const { readFileSync } = await import('node:fs')
+    const nodePath = await import('node:path')
+    const src = readFileSync(nodePath.join(__dirname, 'ServerDownloads.tsx'), 'utf8')
+    expect(src).toMatch(/const state = running \? `\$\{pct\}%` : t\(downloadEndKey\(r\)\)/)
+    expect(src).toMatch(/publish\(withDownloadRow\(shared, row\)\)\s*if \(unseenEnd\(row, listeners\.size\)\) onUnseenEnd\?\.\(row\)/)
+    const app = readFileSync(nodePath.join(__dirname, '..', 'App.tsx'), 'utf8')
+    expect(app).toMatch(/listenServerDownloads\(\(row\) => \(row\.state === 'done' \? toast\.success : toast\.error\)\(`\$\{row\.name\}: \$\{tRef\.current\(downloadEndKey\(row\)\)\}`\)\)/)
+  })
+})
+

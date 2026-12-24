@@ -161,7 +161,9 @@ export async function findFfprobe(a: { loginPath: Pick<LoginPathCache, 'fresh'>;
   const win = a.platform === 'win32'
   const delimiter = win ? ';' : ':'
   const login = await a.loginPath.fresh().catch(() => null)
-  const dirs = [...(login ?? '').split(delimiter), ...(a.env.PATH ?? a.env.Path ?? '').split(delimiter)].filter((x) => x !== '')
+  // An entry that is not absolute (`.`, `bin`) names a place only against the folder the Host happens to run in: a
+  // project could put a file called ffprobe there. Only absolute entries are looked in
+  const dirs = [...(login ?? '').split(delimiter), ...(a.env.PATH ?? a.env.Path ?? '').split(delimiter)].filter((x) => x !== '' && path.isAbsolute(x))
   const name = win ? 'ffprobe.exe' : 'ffprobe'
   for (const dir of new Set(dirs)) {
     const at = path.join(dir, name)

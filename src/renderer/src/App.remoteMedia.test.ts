@@ -44,4 +44,15 @@ describe('App, remote media tabs', () => {
   })
   it('hands the grid the Runtime\'s name and whether it can read facts', () =>
     expect(app).toMatch(/remoteMedia=\{\{ runtimeName, canProbe: \(id\) => pairedRuntimes\.find\(\(r\) => r\.runtimeId === id\)\?\.capabilities\?\.includes\(SERVER_MEDIA_CAPABILITY\) === true \}\}/))
+  // Final review, set aside: a media tab renamed to a name that is no video's or image's (a.mp4 to a.mp4.bak) kept its
+  // place and said the file cannot be opened. It has nothing to show, so it closes, here and for a file of this computer
+  it('a rename to a name that is no video or image closes the tab', () => {
+    const fn = app.slice(app.indexOf('const handleServerRenamed = '), app.indexOf('const handleServerDeleted = '))
+    expect(fn).toMatch(/if \(mediaKindOf\(rel\) === null\) unshown\.push\(oldId\)\s*else media\.set\(oldId, remoteMediaTab\(\{ \.\.\.target, path: rel \}\)\)/)
+    expect(fn).toMatch(/for \(const id of unshown\) \{\s*dropTabFromTree\(id\)\s*setMediaNonces\(\(\{ \[id\]: _n, \.\.\.rest \}\) => rest\)\s*\}/)
+  })
+  it('a local media tab renamed to such a name closes too', () => {
+    const fn = app.slice(app.indexOf('const handlePathRenamed = '), app.indexOf('const affected = fileTabsRef.current.filter((t) => isSubPath(from, t.path))'))
+    expect(fn).toMatch(/const moved = rebasePath\(old, from, to\)\s*(?:\/\/[^\n]*\s*)?if \(mediaKindOf\(moved\) === null\) \{\s*dropTabFromTree\(mediaTab\(old\)\)\s*setMediaNonces\(\(\{ \[mediaTab\(old\)\]: _n, \.\.\.rest \}\) => rest\)\s*continue\s*\}/)
+  })
 })

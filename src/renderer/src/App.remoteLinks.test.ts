@@ -28,4 +28,7 @@ describe('App, links in remote sessions', () => {
     expect(app).toMatch(/const remoteSessionRuntimes = [\s\S]{0,300}useEffect\(\(\) => \{\s*for \(const id of [\s\S]{0,200}if \(serverProjects\[id\] === undefined\) void readServerProjects\(id\)/))
   it('the grid passes a remote terminal the resolver and the opener', () =>
     expect(grid).toMatch(/<RemoteTerminalView session=\{r\}[^\n]*resolvePath=\{links\?\.resolvePath\} onOpenFile=\{links\?\.onOpenFile\} \/>/))
+  // Final review, set aside: the links kept per session were never let go, one entry for every remote session ever shown
+  it('lets go of the links kept for a session that is no longer open', () =>
+    expect(app).toMatch(/useEffect\(\(\) => \{\s*const open = new Set\(remoteSessions\.map\(\(r\) => r\.key\)\)\s*for \(const key of \[\.\.\.remoteLinksHeld\.current\.keys\(\)\]\) if \(!open\.has\(key\)\) remoteLinksHeld\.current\.delete\(key\)\s*\}, \[remoteSessions\]\)/))
 })

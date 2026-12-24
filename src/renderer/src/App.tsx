@@ -67,7 +67,7 @@ import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf,
 import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
-import { listenServerDownloads, startServerDownload } from './components/ServerDownloads'
+import { downloadEndKey, listenServerDownloads, startServerDownload } from './components/ServerDownloads'
 import { ServerGitPanel } from './components/git/ServerGitPanel'
 import { ServerDiffTab } from './components/git/ServerDiffTab'
 import type { ChangedFile } from '../../core/git/changedFile'
@@ -2980,10 +2980,18 @@ export default function App(): React.JSX.Element {
   const handleServerRenamed = (root: RemoteRoot, from: string, to: string): void => {
     // A media tab at or under the path follows too, keeping its place and its reload nonce (handlePathRenamed's rule)
     const media = new Map<string, string>()
+    // A name that is no longer a video's or an image's leaves the viewer nothing to show: that tab closes
+    const unshown: string[] = []
     for (const oldId of remoteMediaTabsUnder(layoutRef.current, { runtimeId: root.runtimeId, projectId: root.projectId, rel: from })) {
       const target = parseRemoteMediaTab(oldId.slice('rmedia:'.length))
       const rel = target ? rebaseRel(target.path, from, to) : null
-      if (target && rel !== null) media.set(oldId, remoteMediaTab({ ...target, path: rel }))
+      if (!target || rel === null) continue
+      if (mediaKindOf(rel) === null) unshown.push(oldId)
+      else media.set(oldId, remoteMediaTab({ ...target, path: rel }))
+    }
+    for (const id of unshown) {
+      dropTabFromTree(id)
+      setMediaNonces(({ [id]: _n, ...rest }) => rest)
     }
     if (media.size > 0) {
       setLayout((cur) => {
@@ -3460,6 +3468,12 @@ export default function App(): React.JSX.Element {
     // new path is admitted first, or the viewer could not load it; the tab keeps its place and its reload nonce.
     for (const old of mediaTabsUnder(layoutRef.current, from)) {
       const moved = rebasePath(old, from, to)
+      // A name that is no longer a video's or an image's leaves the viewer nothing to show: that tab closes
+      if (mediaKindOf(moved) === null) {
+        dropTabFromTree(mediaTab(old))
+        setMediaNonces(({ [mediaTab(old)]: _n, ...rest }) => rest)
+        continue
+      }
       void window.api.files.admitMedia(moved).then((r) => {
         const next = r?.path ?? moved
         setLayout((cur) => (cur && groupOfTab(cur, mediaTab(old)) ? replaceTabId(cur, mediaTab(old), mediaTab(next)) : cur))
@@ -6013,6 +6027,11 @@ export default function App(): React.JSX.Element {
    *  resolves them against the registered project that holds the session's folder, and what it names opens as that
    *  project's file. None for a session outside every project, and for a Runtime that resolves no links. */
   const remoteLinksHeld = useRef(new Map<string, { sig: string; links: RemoteSessionLinks }>())
+  // What was kept for a session that is no longer open is let go
+  useEffect(() => {
+    const open = new Set(remoteSessions.map((r) => r.key))
+    for (const key of [...remoteLinksHeld.current.keys()]) if (!open.has(key)) remoteLinksHeld.current.delete(key)
+  }, [remoteSessions])
   const remoteSessionLinks = (session: RemoteSessionRef): RemoteSessionLinks | null => {
     const { runtimeId } = session
     const runtime = pairedRuntimesRef.current.find((r) => r.runtimeId === runtimeId)
@@ -6585,9 +6604,10 @@ export default function App(): React.JSX.Element {
   // them) and the tabs of the files they name (checkActive)
   const watchIdBase = useRef(`w-${Math.random().toString(36).slice(2)}`)
   // Main's download rows, heard from the start (final review): a download begun from a tab before any server explorer
-  // showed keeps its rows for the strip
+  // showed keeps its rows for the strip. One that ends while no strip is on screen (a media tab's or a run's outputs'
+  // download, with the sidebar closed or on another view) says so in a toast, in the strip's own words
   useEffect(() => {
-    listenServerDownloads()
+    listenServerDownloads((row) => (row.state === 'done' ? toast.success : toast.error)(`${row.name}: ${tRef.current(downloadEndKey(row))}`))
   }, [])
   const watchRoots = useMemo(() => {
     const roots = new Map<string, RemoteRoot>()

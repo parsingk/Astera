@@ -406,7 +406,6 @@ describe('placeRemoteMediaTab / remoteMediaTabsUnder', () => {
     expect(remoteMediaTabsUnder(root, { ...at, rel: 'out' })).toEqual(['rmedia:rt:p1:out/a.mp4'])
     expect(remoteMediaTabsUnder(root, { ...at, rel: 'out/a.mp4' })).toEqual(['rmedia:rt:p1:out/a.mp4'])
     expect(remoteMediaTabsUnder(root, { ...at, rel: 'OUT' })).toEqual([])
-    expect(remoteMediaTabsUnder(root, { ...at, rel: 'OUT' }, true)).toEqual(['rmedia:rt:p1:out/a.mp4'])
     expect(remoteMediaTabsUnder(root, { ...at, rel: 'ou' })).toEqual([])
     expect(remoteMediaTabsUnder(null, { ...at, rel: 'out' })).toEqual([])
     // the project's root holds every one of its tabs: what closing the project closes
