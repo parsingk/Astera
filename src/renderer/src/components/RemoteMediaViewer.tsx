@@ -1,11 +1,11 @@
 // A remote video's or image's viewer tab (remote render and outputs design §7.2): the one media viewer, given a file of
 // a paired Runtime's project. This puts around it what only a remote file has: the Runtime's link, whose drop the
 // viewer says in a band, the facts the remote's ffprobe reads, and the download a remote file is taken out by.
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RemoteFileTarget } from '../../../core/panes/tabId'
 import type { MediaFacts } from '../../../core/remote/outputs'
 import { useI18n } from '../i18n/I18nProvider'
-import { probeFactsOf, remoteMediaSource } from '../lib/mediaSource'
+import { probeDropped, probeDue, probeFactsOf, remoteMediaSource, type ProbeAsk } from '../lib/mediaSource'
 import { remoteCall } from '../lib/remoteSessions'
 import { useServerLink } from '../lib/serverLinks'
 import { MediaViewer } from './MediaViewer'
@@ -30,19 +30,32 @@ export function RemoteMediaViewer({
   const link = useServerLink(target.runtimeId)
   const source = useMemo(() => remoteMediaSource(target), [target.runtimeId, target.projectId, target.path])
   const [facts, setFacts] = useState<MediaFacts | null>(null)
-  const askedRef = useRef(0)
-  // Each version the viewer loads is asked about once: the facts of the file before are not this one's
+  // How many versions the viewer has loaded: the facts of the file before are not this one's
+  const [version, setVersion] = useState(0)
+  const askRef = useRef<ProbeAsk | null>(null)
   const onLoaded = useCallback((): void => {
-    const asked = ++askedRef.current
     setFacts(null)
-    if (!canProbe) return
-    void remoteCall(target.runtimeId, 'media-probe', { root: target.projectId, path: target.path }).then(
-      (r) => {
-        if (asked === askedRef.current) setFacts(probeFactsOf(r))
-      },
-      () => {}
-    )
-  }, [canProbe, target.runtimeId, target.projectId, target.path])
+    setVersion((n) => n + 1)
+  }, [])
+  // Each loaded version is asked about once, when the Runtime has the command and its link is up (probeDue): at the
+  // load, or later when the command appears or the link is back after a call it dropped
+  useEffect(() => {
+    if (!probeDue(askRef.current, { version, canProbe, linkDown: link.down })) return
+    const ask: ProbeAsk = { version, state: 'asking' }
+    askRef.current = ask
+    void remoteCall(target.runtimeId, 'media-probe', { root: target.projectId, path: target.path })
+      .catch(() => 'failed' as const)
+      .then((r) => {
+        // A newer version, or a newer ask of this one, took its place: a late answer is dropped
+        if (askRef.current !== ask) return
+        if (probeDropped(r)) {
+          ask.state = 'failed'
+          return
+        }
+        ask.state = 'answered'
+        setFacts(probeFactsOf(r))
+      })
+  }, [version, canProbe, link.down, target.runtimeId, target.projectId, target.path])
   return (
     <MediaViewer
       source={source}

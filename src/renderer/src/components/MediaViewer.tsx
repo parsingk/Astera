@@ -110,8 +110,19 @@ export function MediaViewer({
     void sourceRef.current.stat().then(apply, () => apply(null))
   }
 
-  // Mount, a second click on the same link, and coming back on screen
+  // Mount, a second click on the same link, and coming back on screen. A second open of a file whose element gave up
+  // is the person asking for it again: the same version is loaded anew (outageStep), as nothing else would
+  const nonceRef = useRef(nonce)
   useEffect(() => {
+    if (nonceRef.current !== nonce) {
+      nonceRef.current = nonce
+      const r = outageStep(outageRef.current, 'reopen')
+      outageRef.current = r.state
+      if (r.retry) {
+        setBroken(false)
+        setRetry((n) => n + 1)
+      }
+    }
     if (active) checkRef.current()
   }, [source.key, nonce, active])
 
@@ -132,19 +143,23 @@ export function MediaViewer({
     }
   }, [active])
 
-  // The Runtime's link going down and coming back (a local file's never does). Back up: one look at
-  // once, and an element that gave up is loaded again where it was, whether or not its error was
-  // shown (outageStep).
+  // The Runtime's link going down and coming back (a local file's never does). Down: an error shown
+  // before anything said so is the outage's, and the band says it. Back up: one look at once, and an
+  // element that gave up is loaded again where it was, whether or not its error was shown
+  // (outageStep). At mount the link is only said to be up, and the mount's own look is the one made.
   const linkDown = remote?.linkDown === true
   useEffect(() => {
     const r = outageStep(outageRef.current, linkDown ? 'down' : 'up')
     outageRef.current = r.state
-    if (linkDown) return
+    if (linkDown) {
+      setBroken(false)
+      return
+    }
     if (r.retry) {
       setBroken(false)
       setRetry((n) => n + 1)
     }
-    if (activeRef.current) checkRef.current()
+    if (r.look && activeRef.current) checkRef.current()
   }, [linkDown])
 
   // The element failed. With the link up that is said; with it down it is the stream giving up, kept

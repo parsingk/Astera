@@ -98,6 +98,19 @@ describe('MediaViewer source', () => {
     expect(src).toMatch(/outageStep\(outageRef\.current, linkDown \? 'down' : 'up'\)[\s\S]{0,400}if \(r\.retry\) \{\s*setBroken\(false\)\s*setRetry\(\(n\) => n \+ 1\)\s*\}[\s\S]{0,200}checkRef\.current\(\)/)
     expect(src).toMatch(/source\.url\(mediaVersion\(stat\), retry\)/)
   })
+  // Final review Minor 1: an error shown before anything said the link was down is the outage's, and the band says it
+  it('hides a shown error when the link is said to be down', () => {
+    expect(src).toMatch(/outageStep\(outageRef\.current, linkDown \? 'down' : 'up'\)[\s\S]{0,200}if \(linkDown\) \{[\s\S]{0,200}setBroken\(false\)\s*return\s*\}/)
+  })
+  // Final review Minor 6: at mount the link effect asked for a second look beside the mount's own
+  it('looks from the link effect only when outageStep asks, which is never at mount', () => {
+    expect(src).toMatch(/if \(r\.look && activeRef\.current\) checkRef\.current\(\)/)
+    expect(src).not.toMatch(/\n\s*if \(activeRef\.current\) checkRef\.current\(\)/)
+  })
+  // Final review Minor 1: a second open of a file whose element gave up loads the same version again
+  it('a second open is given to outageStep, and its retry loads the element again', () => {
+    expect(src).toMatch(/if \(nonceRef\.current !== nonce\) \{\s*nonceRef\.current = nonce\s*const r = outageStep\(outageRef\.current, 'reopen'\)\s*outageRef\.current = r\.state\s*if \(r\.retry\) \{\s*setBroken\(false\)\s*setRetry\(\(n\) => n \+ 1\)\s*\}\s*\}\s*if \(active\) checkRef\.current\(\)/)
+  })
   it('follows the source by its key, not by the object, which is new on every draw', () => {
     expect(src).toMatch(/\}, \[source\.key, nonce, active\]\)/)
   })
@@ -122,8 +135,14 @@ describe('RemoteMediaViewer', () => {
     noteServerAnswer('rt', false)
   })
   const src = readFileSync(path.join(__dirname, 'RemoteMediaViewer.tsx'), 'utf8')
-  it('asks for the facts once per loaded version, only of a Runtime that has the command, and drops a late answer', () => {
-    expect(src).toMatch(/const onLoaded = [\s\S]{0,300}const asked = \+\+askedRef\.current[\s\S]{0,200}if \(!canProbe\) return[\s\S]{0,400}'media-probe', \{ root: target\.projectId, path: target\.path \}[\s\S]{0,300}if \(asked === askedRef\.current\) setFacts\(probeFactsOf\(/)
+  // Final review Minor 5: when to ask is probeDue's (lib/mediaSource.ts), and the effect follows the three things it reads
+  it('asks for the facts when probeDue says so, of the version loaded, and drops a late answer', () => {
+    expect(src).toMatch(/const onLoaded = useCallback\(\(\): void => \{\s*setFacts\(null\)\s*setVersion\(\(n\) => n \+ 1\)\s*\}, \[\]\)/)
+    expect(src).toMatch(/if \(!probeDue\(askRef\.current, \{ version, canProbe, linkDown: link\.down \}\)\) return/)
+    expect(src).toMatch(/'media-probe', \{ root: target\.projectId, path: target\.path \}/)
+    expect(src).toMatch(/if \(askRef\.current !== ask\) return/)
+    expect(src).toMatch(/if \(probeDropped\(r\)\) \{\s*ask\.state = 'failed'\s*return\s*\}\s*ask\.state = 'answered'\s*setFacts\(probeFactsOf\(r\)\)/)
+    expect(src).toMatch(/\}, \[version, canProbe, link\.down, target\.runtimeId, target\.projectId, target\.path\]\)/)
   })
   it('downloads through the remote explorer\'s download', () => {
     expect(src).toMatch(/startServerDownload\(target, target\.path, t\('workspace\.server\.download\.failed'\)\)/)

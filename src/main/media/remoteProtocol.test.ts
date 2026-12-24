@@ -161,14 +161,60 @@ describe('createRemoteMedia', () => {
     expect((await createRemoteMedia({ call: refused.call }).handle(get())).status).toBe(404)
     const malformed = fakeRemote(data, { fail: () => ({ status: 200, body: { size: 'big' } }) })
     expect((await createRemoteMedia({ call: malformed.call }).handle(get())).status).toBe(404)
+    // an unreachable Runtime is waited for as long as a piece is (below), then 503
+    const clock = (): { sleep: (ms: number) => Promise<void>; now: () => number } => {
+      let t = 0
+      return { sleep: async (ms) => void (t += ms), now: () => t }
+    }
     const down = fakeRemote(data, { fail: () => offline })
-    expect((await createRemoteMedia({ call: down.call }).handle(get())).status).toBe(503)
+    expect((await createRemoteMedia({ call: down.call, ...clock() }).handle(get())).status).toBe(503)
     const late = fakeRemote(data, { fail: () => ({ status: 504, body: { code: 'REMOTE_TIMEOUT' } }) })
-    expect((await createRemoteMedia({ call: late.call }).handle(get())).status).toBe(503)
+    expect((await createRemoteMedia({ call: late.call, ...clock() }).handle(get())).status).toBe(503)
     const dropped: RemoteMediaCall = async () => {
       throw new Error('link dropped')
     }
-    expect((await createRemoteMedia({ call: dropped }).handle(get())).status).toBe(503)
+    expect((await createRemoteMedia({ call: dropped, ...clock() }).handle(get())).status).toBe(503)
+  })
+
+  // Final review Minor 1: the player asks for the file again after a drop (a seek, a retry), and that request's first
+  // look met the same drop. Answered 503 at once, the element gave up while the link was back seconds later
+  it('a first look answered offline, then answered, serves the range', async () => {
+    const waits: number[] = []
+    let t = 0
+    const sleep = async (ms: number): Promise<void> => {
+      waits.push(ms)
+      t += ms
+    }
+    const { call } = fakeRemote(data, { fail: (n) => (n === 1 || n === 2 ? offline : null) })
+    const r = await createRemoteMedia({ call, sleep, now: () => t }).handle(get('bytes=100-199'))
+    expect(r.status).toBe(206)
+    expect(await body(r)).toEqual(data.subarray(100, 200))
+    expect(waits).toEqual([3000, 3000])
+  })
+  it('a first look still offline after a minute is 503, having asked every three seconds', async () => {
+    const waits: number[] = []
+    let t = 0
+    const sleep = async (ms: number): Promise<void> => {
+      waits.push(ms)
+      t += ms
+    }
+    const { call, calls } = fakeRemote(data, { fail: () => offline })
+    expect((await createRemoteMedia({ call, sleep, now: () => t }).handle(get())).status).toBe(503)
+    expect(waits).toHaveLength(20)
+    expect(calls).toHaveLength(21)
+  })
+  it('a request given up while its first look waits asks no more', async () => {
+    let wake: () => void = () => {}
+    const sleep = (): Promise<void> => new Promise((r) => (wake = r))
+    const { call, calls } = fakeRemote(data, { fail: () => offline })
+    const gone = new AbortController()
+    const answer = createRemoteMedia({ call, sleep }).handle(new Request(get().url, { signal: gone.signal }))
+    await tick()
+    expect(calls).toHaveLength(1)
+    gone.abort()
+    wake()
+    expect((await answer).status).toBe(503)
+    expect(calls).toHaveLength(1)
   })
 
   it('cancelling the body stops further reads', async () => {

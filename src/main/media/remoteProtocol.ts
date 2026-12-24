@@ -81,9 +81,16 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
     const mime = mediaMime(t.path)
     if (!mime) return status(403)
     const file = { root: t.projectId, path: t.path }
-    // A zero-length piece is the look at the file: its size, and the identity every later read must still find
-    const look = await ask(t.runtimeId, { ...file, offset: 0, length: 0 })
-    if (isOffline(look)) return status(503)
+    // A zero-length piece is the look at the file: its size, and the identity every later read must still find. An
+    // offline spell is waited out as a piece's is: the player asks again right after a drop (a seek, a retry), and a
+    // 503 at once would end an element whose Runtime is back seconds later
+    let look = await ask(t.runtimeId, { ...file, offset: 0, length: 0 })
+    for (const offlineSince = now(); isOffline(look); look = await ask(t.runtimeId, { ...file, offset: 0, length: 0 })) {
+      if (now() - offlineSince >= MEDIA_OFFLINE_GIVE_UP_MS) return status(503)
+      await sleep(MEDIA_OFFLINE_RETRY_MS)
+      // The player let the request go meanwhile: nothing more is asked for it
+      if (req.signal?.aborted) return status(503)
+    }
     const stat = look.status === 200 ? (look.body as { identity?: unknown; size?: unknown } | null) : null
     if (!stat || typeof stat.identity !== 'string' || typeof stat.size !== 'number' || !Number.isSafeInteger(stat.size) || stat.size < 0) return status(404)
     const size = stat.size

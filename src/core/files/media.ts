@@ -200,14 +200,24 @@ export interface OutageState {
   errored: boolean
 }
 
-/** What the viewer does when its Runtime's link goes down or comes back, its element fails, or a file is `loaded`
- *  (design §7.2). An element error is shown (`broken`) only while the link is up: one during an outage is the stream
- *  giving up, kept quietly. Either way it is remembered until the next load, and the link coming back after being down
- *  asks for one `retry` of the same file: a tab that is not in front does not look at its file, so its stream can give
- *  up, and its error be shown, before anything has said the link is down. */
-export function outageStep(s: OutageState, ev: 'down' | 'up' | 'error' | 'loaded'): { state: OutageState; retry: boolean; broken: boolean } {
-  if (ev === 'error') return { state: { down: s.down, errored: true }, retry: false, broken: !s.down }
-  if (ev === 'loaded') return { state: { down: s.down, errored: false }, retry: false, broken: false }
-  if (ev === 'down') return { state: { down: true, errored: s.errored }, retry: false, broken: false }
-  return s.down ? { state: { down: false, errored: false }, retry: s.errored, broken: false } : { state: s, retry: false, broken: false }
+/** What the viewer does when its Runtime's link goes down or comes back, its element fails, a file is `loaded`, or the
+ *  file on screen is opened a second time (`reopen`) (design §7.2). An element error is shown (`broken`) only while the
+ *  link is up: one during an outage is the stream giving up, kept quietly, and one shown before anything said the link
+ *  was down is hidden when that is said (`broken` false on `down`: the band says it). Either way it is remembered until
+ *  the next load, and the link coming back after being down asks for one `retry` of the same file: a tab that is not in
+ *  front does not look at its file, so its stream can give up, and its error be shown, before anything has said the
+ *  link is down. A second open of an element that gave up with the link up asks for that retry too: its file did not
+ *  change, so nothing else would load it again. `look`: the link came back, and the file is looked at once; the link
+ *  said to be up when it was never down (the viewer's mount, which looks itself) asks for none. */
+export function outageStep(
+  s: OutageState,
+  ev: 'down' | 'up' | 'error' | 'loaded' | 'reopen'
+): { state: OutageState; retry: boolean; broken: boolean; look: boolean } {
+  const quiet = { retry: false, broken: false, look: false }
+  if (ev === 'error') return { ...quiet, state: { down: s.down, errored: true }, broken: !s.down }
+  if (ev === 'loaded') return { ...quiet, state: { down: s.down, errored: false } }
+  if (ev === 'down') return { ...quiet, state: { down: true, errored: s.errored } }
+  // During an outage the retry is the link's to ask for, when it is back
+  if (ev === 'reopen') return s.down ? { ...quiet, state: s } : { ...quiet, state: { down: false, errored: false }, retry: s.errored }
+  return s.down ? { state: { down: false, errored: false }, retry: s.errored, broken: false, look: true } : { ...quiet, state: s }
 }

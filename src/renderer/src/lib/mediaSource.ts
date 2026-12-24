@@ -47,6 +47,11 @@ type Answer = { status: number; body: unknown }
  *  remote explorer reads its answers by, lib/serverSource.ts). */
 const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
 
+const unreachable = (r: Answer): boolean => {
+  const code = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>).code : undefined
+  return typeof code === 'string' && code !== '' ? OFFLINE_CODES.has(code) : r.status === 503 || r.status === 504
+}
+
 /** What a zero-length `files-chunk` says of the file: its stat; null when the Runtime answered that it is not there or
  *  may not be read (or answered in no shape this app knows); 'unknown' when the Runtime could not be asked. A Host from
  *  before the time was sent gives none: its identity and size still tell one file from another. */
@@ -57,8 +62,7 @@ export function remoteLookOf(r: Answer | 'failed'): MediaLook {
     if (typeof b.identity !== 'string' || typeof b.size !== 'number') return null
     return { identity: b.identity, size: b.size, mtimeMs: typeof b.mtimeMs === 'number' ? b.mtimeMs : 0 }
   }
-  const code = typeof b.code === 'string' ? b.code : ''
-  return OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504)) ? 'unknown' : null
+  return unreachable(r) ? 'unknown' : null
 }
 
 export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string, cmd: string, args: Record<string, unknown>) => Promise<Answer> = remoteCall): MediaSource {
@@ -80,7 +84,27 @@ export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string,
 
 /** The facts a `media-probe` answer carries (remote render and outputs design §7.6), each only when it is of the kind
  *  the bar writes; null when the Runtime has no ffprobe, could not read the file, or is from before the command. */
-export function probeFactsOf(r: Answer): MediaFacts | null {
-  if (r.status !== 200 || typeof r.body !== 'object' || r.body === null) return null
+export function probeFactsOf(r: Answer | 'failed'): MediaFacts | null {
+  if (r === 'failed' || r.status !== 200 || typeof r.body !== 'object' || r.body === null) return null
   return mediaFactsOf(r.body)
+}
+
+/** What a remote viewer has asked its Runtime's ffprobe: of which loaded version (counted from 1), and how that went. */
+export interface ProbeAsk {
+  version: number
+  state: 'asking' | 'answered' | 'failed'
+}
+
+/** Whether the facts are asked for now (design §7.6): of each version the viewer loads, once, only of a Runtime that
+ *  has the command and while its link is up; and again after a call the link dropped. So a Runtime whose hello comes
+ *  after the tab (a restored tab, a reconnect) is asked then, about the version already on screen. */
+export function probeDue(asked: ProbeAsk | null, now: { version: number; canProbe: boolean; linkDown: boolean }): boolean {
+  if (now.version === 0 || !now.canProbe || now.linkDown) return false
+  return asked === null || asked.version !== now.version || asked.state === 'failed'
+}
+
+/** A `media-probe` call the Runtime never answered: one to make again when the link is back, where any answer of the
+ *  Runtime's own (no ffprobe, a file it cannot read) is final for that version. */
+export function probeDropped(r: Answer | 'failed'): boolean {
+  return r === 'failed' || unreachable(r)
 }

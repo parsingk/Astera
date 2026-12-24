@@ -261,30 +261,47 @@ describe('lookStep', () => {
 describe('outageStep', () => {
   const calm = { down: false, errored: false }
   it('an element error with the link up is shown, and remembered', () =>
-    expect(outageStep(calm, 'error')).toEqual({ state: { down: false, errored: true }, retry: false, broken: true }))
+    expect(outageStep(calm, 'error')).toEqual({ state: { down: false, errored: true }, retry: false, broken: true, look: false }))
   // A tab that is not in front does not look, so its stream can give up before anything says the link is down: the
   // error is shown, and the link coming back still loads the file again
   it('an error shown before the link was known to be down is retried when the link is back', () => {
     const shown = outageStep(calm, 'error')
     const down = outageStep(shown.state, 'down')
-    expect(down).toEqual({ state: { down: true, errored: true }, retry: false, broken: false })
-    expect(outageStep(down.state, 'up')).toEqual({ state: calm, retry: true, broken: false })
+    expect(down).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false })
+    expect(outageStep(down.state, 'up')).toEqual({ state: calm, retry: true, broken: false, look: true })
   })
   it('a load forgets an error, so a sound element is not loaded again when the link comes back', () => {
     const loaded = outageStep({ down: false, errored: true }, 'loaded')
-    expect(loaded).toEqual({ state: calm, retry: false, broken: false })
+    expect(loaded).toEqual({ state: calm, retry: false, broken: false, look: false })
     expect(outageStep(outageStep(loaded.state, 'down').state, 'up').retry).toBe(false)
     // and it says nothing of the link
     expect(outageStep({ down: true, errored: true }, 'loaded').state).toEqual({ down: true, errored: false })
   })
   it('the link said to be up when it was never down asks for nothing', () =>
-    expect(outageStep({ down: false, errored: true }, 'up')).toEqual({ state: { down: false, errored: true }, retry: false, broken: false }))
+    expect(outageStep({ down: false, errored: true }, 'up')).toEqual({ state: { down: false, errored: true }, retry: false, broken: false, look: false }))
   it('an element error with the link down is kept and not shown', () =>
-    expect(outageStep({ down: true, errored: false }, 'error')).toEqual({ state: { down: true, errored: true }, retry: false, broken: false }))
+    expect(outageStep({ down: true, errored: false }, 'error')).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false }))
   it('the link going down is noted and shows nothing', () =>
-    expect(outageStep(calm, 'down')).toEqual({ state: { down: true, errored: false }, retry: false, broken: false }))
+    expect(outageStep(calm, 'down')).toEqual({ state: { down: true, errored: false }, retry: false, broken: false, look: false }))
   it('the link back after an error asks for one retry', () =>
-    expect(outageStep({ down: true, errored: true }, 'up')).toEqual({ state: calm, retry: true, broken: false }))
+    expect(outageStep({ down: true, errored: true }, 'up')).toEqual({ state: calm, retry: true, broken: false, look: true }))
   it('the link back with a sound element asks for none', () =>
-    expect(outageStep({ down: true, errored: false }, 'up')).toEqual({ state: calm, retry: false, broken: false }))
+    expect(outageStep({ down: true, errored: false }, 'up')).toEqual({ state: calm, retry: false, broken: false, look: true }))
+  // Final review Minor 6: the link is said to be up when the viewer mounts, and the mount looks at the file itself
+  it('only the link coming back after being down asks for a look', () => {
+    expect(outageStep(calm, 'up').look).toBe(false)
+    expect(outageStep({ down: true, errored: false }, 'up').look).toBe(true)
+    for (const ev of ['down', 'error', 'loaded', 'reopen'] as const) expect(outageStep({ down: true, errored: true }, ev).look, ev).toBe(false)
+  })
+  // Final review Minor 1: a file opened again while its element shows that it gave up is loaded again, the same
+  // version: nothing else would, since the file did not change
+  it('a second open of an element that gave up with the link up asks for one retry', () =>
+    expect(outageStep({ down: false, errored: true }, 'reopen')).toEqual({ state: calm, retry: true, broken: false, look: false }))
+  it('a second open of a sound element asks for none', () =>
+    expect(outageStep(calm, 'reopen')).toEqual({ state: calm, retry: false, broken: false, look: false }))
+  it('a second open while the link is down leaves the retry to the link coming back', () => {
+    const held = outageStep({ down: true, errored: true }, 'reopen')
+    expect(held).toEqual({ state: { down: true, errored: true }, retry: false, broken: false, look: false })
+    expect(outageStep(held.state, 'up').retry).toBe(true)
+  })
 })

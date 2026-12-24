@@ -1,7 +1,7 @@
 // Remote render and outputs design §7.2: where the media viewer gets a file from, this computer or a paired Runtime
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mediaUrl, remoteMediaUrl } from '../../../core/files/media'
-import { localMediaSource, probeFactsOf, remoteLookOf, remoteMediaSource } from './mediaSource'
+import { localMediaSource, probeDropped, probeDue, probeFactsOf, remoteLookOf, remoteMediaSource } from './mediaSource'
 import { noteServerAnswer, serverLinkOf } from './serverLinks'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -111,8 +111,48 @@ describe('probeFactsOf', () => {
       { status: 422, body: { code: 'PROBE_FAILED' } },
       { status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } },
       { status: 200, body: null },
-      { status: 200, body: 'x' }
+      { status: 200, body: 'x' },
+      'failed' as const
     ])
       expect(probeFactsOf(r), JSON.stringify(r)).toBeNull()
+  })
+})
+
+// Final review Minor 5: the facts were asked for only when a version loaded, so a Runtime whose hello came after the
+// tab (a restored tab, a reconnect) and a call the link dropped left the bar without a codec for good
+describe('probeDue', () => {
+  const up = { version: 1, canProbe: true, linkDown: false }
+  it('asks of a loaded version nobody asked about', () => expect(probeDue(null, up)).toBe(true))
+  it('asks nothing before a version is loaded, of a Runtime without the command, or while the link is down', () => {
+    expect(probeDue(null, { ...up, version: 0 })).toBe(false)
+    expect(probeDue(null, { ...up, canProbe: false })).toBe(false)
+    expect(probeDue(null, { ...up, linkDown: true })).toBe(false)
+  })
+  it('asks once per version, in flight or answered', () => {
+    expect(probeDue({ version: 1, state: 'asking' }, up)).toBe(false)
+    expect(probeDue({ version: 1, state: 'answered' }, up)).toBe(false)
+    expect(probeDue({ version: 1, state: 'answered' }, { ...up, version: 2 })).toBe(true)
+  })
+  it('asks again after a call the link dropped, once the link is up', () => {
+    expect(probeDue({ version: 1, state: 'failed' }, { ...up, linkDown: true })).toBe(false)
+    expect(probeDue({ version: 1, state: 'failed' }, up)).toBe(true)
+  })
+})
+describe('probeDropped', () => {
+  it('is a call that failed, or an answer that says the Runtime could not be reached', () => {
+    expect(probeDropped('failed')).toBe(true)
+    expect(probeDropped({ status: 503, body: { code: 'RUNTIME_OFFLINE' } })).toBe(true)
+    expect(probeDropped({ status: 504, body: { code: 'REMOTE_TIMEOUT' } })).toBe(true)
+    expect(probeDropped({ status: 503, body: null })).toBe(true)
+  })
+  it('is not an answer the Runtime gave about the file or about its ffprobe', () => {
+    for (const r of [
+      { status: 200, body: { width: 2 } },
+      { status: 404, body: { code: 'NO_FFPROBE' } },
+      { status: 422, body: { code: 'PROBE_FAILED' } },
+      { status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } },
+      { status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } }
+    ])
+      expect(probeDropped(r), JSON.stringify(r)).toBe(false)
   })
 })
