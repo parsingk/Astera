@@ -49,7 +49,8 @@ describe('App and server file tabs', () => {
     expect(app).toContain("onDownload={(rel) => void startServerDownload(explorerServerRoot, rel, t('workspace.server.download.failed'))}")
   })
   it('hears the downloads from the start, so a download begun before any server explorer showed keeps its rows (final review)', () => {
-    expect(app).toMatch(/useEffect\(\(\) => \{\s*listenServerDownloads\(\)\s*\}, \[\]\)/)
+    // and is told of each download that ends while no strip is on screen (ServerDownloads.test.ts has the rule)
+    expect(app).toMatch(/useEffect\(\(\) => \{\s*listenServerDownloads\(\(row\) => [^\n]*\)\s*\}, \[\]\)/)
   })
   it('a created server file opens in a tab', () => {
     expect(app).toContain('onCreatedFile={(rel) => openServerFile(explorerServerRoot, rel)}')
