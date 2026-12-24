@@ -21,6 +21,15 @@ const sources = (dir: string): string[] =>
     return statSync(full).isDirectory() ? sources(full) : /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [full] : []
   })
 
+describe('App: a remote preview tab in front', () => {
+  it('names no folder of this computer, so the bottom panel keeps the folder it had (real check, scene 1)', () => {
+    // Its projectRoot is the empty string, which `??` keeps: currentProject became '' and the panel under the page,
+    // with the run console the address was clicked in, went away
+    const root = between('const activeTabRoot =', '?? null')
+    expect(root).toContain("browserTabs.find((t) => t.id === activeTabId)?.projectRoot || undefined")
+  })
+})
+
 describe('App: opening a remote address', () => {
   const open = between('const openRemoteAddress = ', '\n  const openRemoteAddressRef')
 

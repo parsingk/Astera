@@ -4214,8 +4214,9 @@ export default function App(): React.JSX.Element {
           // tab would drop this tab from the list, with no way left to close it.
           recordTabs.find((t) => t.id === activeTabId)?.projectRoot
         : activeTab?.kind === 'browser'
-          ? // A browser tab names its project the same way a file tab does
-            browserTabs.find((t) => t.id === activeTabId)?.projectRoot
+          ? // A browser tab names its project the same way a file tab does. A remote preview tab names none of this
+            // computer's (its projectRoot is empty): the last folder stays, and with it the panel under the page
+            browserTabs.find((t) => t.id === activeTabId)?.projectRoot || undefined
           : // A plugin's panel names the project it was opened in, and none when it was opened without one
             activeTab?.kind === 'plugin'
             ? pluginTabs.find((t) => t.id === activeTabId)?.projectRoot || undefined
