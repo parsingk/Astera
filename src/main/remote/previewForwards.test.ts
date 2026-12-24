@@ -59,6 +59,7 @@ function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {})
   /** What the system hands out as free next, when a test says: it may name the same number twice. */
   const frees: number[] = []
   let startFails: RemoteError | null = null
+  let freeFails: Error | null = null
   const reg = createPreviewForwards({
     gate: async (id) => {
       gateAsks.push(id)
@@ -76,7 +77,10 @@ function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {})
       if (probeMs > 0) await new Promise((r) => setTimeout(r, probeMs))
       return !busy.has(p)
     },
-    anyFree: async () => frees.shift() ?? ++free,
+    anyFree: async () => {
+      if (freeFails) throw freeFails
+      return frees.shift() ?? ++free
+    },
     ipv6: async () => true,
     listening: async (p) => listening.has(p),
     emit: (m) => emitted.push(m),
@@ -96,6 +100,8 @@ function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {})
     open,
     states,
     failStart: (e: RemoteError | null) => void (startFails = e),
+    /** The system has no free port to hand out, or has one again. */
+    failFree: (e: Error | null) => void (freeFails = e),
     /** Whether an ssh started from now on is seen listening. */
     setReady: (v: boolean) => void (ready = v),
     last: () => emitted[emitted.length - 1]
@@ -728,6 +734,51 @@ describe('two forwards asked for a moment apart (final review 5)', () => {
     const [ra, rb] = await Promise.all([a, b])
     if (!ra.ok || !rb.ok) throw new Error('refused')
     expect([ra.local, rb.local].sort()).toEqual([41000, 41001])
+  })
+})
+
+describe('a local port that cannot be had (final review, set aside by the reviewer)', () => {
+  it('fails the open and leaves no forward behind, so the next open of the same address starts afresh', async () => {
+    const h = harness()
+    h.busy.add(5173)
+    h.failFree(new Error('EMFILE'))
+    const a = await h.open('tab-1')
+    expect(a).toMatchObject({ ok: false, code: 'NO_LOCAL_PORT' })
+    expect(h.reg.size()).toBe(0)
+    expect(h.starts).toHaveLength(0)
+    h.failFree(null)
+    const b = await h.open('tab-1')
+    await advance(200)
+    expect(b.ok).toBe(true)
+    expect(h.starts).toHaveLength(1)
+  })
+  it('a second tab that asked while the first was failing is told the same, and holds nothing', async () => {
+    const h = harness({ probeMs: 20 })
+    h.busy.add(5173)
+    h.failFree(new Error('EMFILE'))
+    const a = h.open('tab-1')
+    await advance(5)
+    const b = h.open('tab-2')
+    await advance(100)
+    expect(await a).toMatchObject({ ok: false, code: 'NO_LOCAL_PORT' })
+    expect(await b).toMatchObject({ ok: false, code: 'NO_LOCAL_PORT' })
+    expect(h.reg.size()).toBe(0)
+  })
+  it('a restart that cannot get one is a drop like any other: it is tried again by the pacing', async () => {
+    const h = harness()
+    const a = await up(h)
+    // Its own number is taken here while it is down, and the system has no other
+    h.listening.clear()
+    h.busy.add(a.local)
+    h.failFree(new Error('EMFILE'))
+    h.starts[0].fwd.end(sshErr('ssh-network'))
+    await advance(RESTART_FIRST_MS + 50)
+    expect(h.starts).toHaveLength(1)
+    expect(h.last().state.kind).toBe('dropped')
+    h.failFree(null)
+    await advance(RESTART_STEPS_MS[0] + RESTART_GAP_MS + 500)
+    expect(h.starts).toHaveLength(2)
+    expect(h.starts[1].f.local).not.toBe(a.local)
   })
 })
 

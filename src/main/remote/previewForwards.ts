@@ -87,6 +87,8 @@ interface Entry {
   blocked: boolean
   /** Its last look found the Runtime's link down. */
   linkWait: boolean
+  /** No local port could be had for it when it was opened: it was never started, and is forgotten. */
+  noPort: boolean
 }
 
 export function createPreviewForwards(deps: {
@@ -139,6 +141,7 @@ export function createPreviewForwards(deps: {
   /** Counts stopAll: an open that was waiting when everything stopped belongs to a window that is gone. */
   let stops = 0
   const STOPPED = { ok: false, code: 'STOPPED', message: 'the window that asked was closed or loaded again' } as const
+  const NO_PORT = { ok: false, code: 'NO_LOCAL_PORT', message: 'this computer has no free port to show the page on' } as const
 
   const emit = (e: Entry): void => deps.emit({ forwardId: e.id, local: e.local, state: e.state })
   const setState = (e: Entry, state: PreviewForwardState): void => {
@@ -184,6 +187,8 @@ export function createPreviewForwards(deps: {
     e.asking = port
     return port
   }
+  /** `pick`, with null when this computer has no port to give: the system's own search failed. */
+  const pickOrNone = (wanted: number | null, e: Entry): Promise<number | null> => pick(wanted, e).catch(() => null)
   const forget = (e: Entry): void => {
     halt(e)
     entries.delete(e.key)
@@ -251,8 +256,9 @@ export function createPreviewForwards(deps: {
     const old = halt(e)
     const run = e.run
     if (old) await Promise.race([old.ended, new Promise((r) => setTimeout(r, OLD_CHILD_MS))])
-    const local = await pick(null, e)
+    const local = await pickOrNone(null, e)
     if (e.run !== run) return
+    if (local === null) return fail(e, 'ssh-network')
     e.local = local
     // The tab learns its new port here, before the page is ever loaded on the old one
     setState(e, e.everUp ? { kind: 'dropped' } : { kind: 'connecting' })
@@ -278,8 +284,10 @@ export function createPreviewForwards(deps: {
     if (again) {
       if (old) await Promise.race([old.ended, new Promise((r) => setTimeout(r, OLD_CHILD_MS))])
       if (e.run !== run) return
-      const local = await pick(e.local, e)
+      const local = await pickOrNone(e.local, e)
       if (e.run !== run) return
+      // No port to start on: a drop like any other, tried again by the pacing
+      if (local === null) return over(e, new RemoteError('RUNTIME_OFFLINE', 'no free local port', { reason: 'ssh-network' }))
       if (local !== e.local) {
         e.local = local
         emit(e)
@@ -346,7 +354,7 @@ export function createPreviewForwards(deps: {
       if (held) {
         held.users.add(a.user)
         await held.picked
-        if (!alive(held)) return STOPPED
+        if (!alive(held)) return held.noPort ? NO_PORT : STOPPED
         // A person's click does not wait in line behind restarts
         if (held.state.kind !== 'up' && wantsStart(held)) revive(held, gate)
         return { ok: true, forwardId: held.id, local: held.local, ipv6: held.ipv6, state: held.state }
@@ -373,17 +381,22 @@ export function createPreviewForwards(deps: {
         step: 0,
         rebound: false,
         blocked: false,
-        linkWait: false
+        linkWait: false,
+        noPort: false
       }
       entries.set(key, e)
       byId.set(e.id, e)
       e.picked = (async () => {
         e.ipv6 = await deps.ipv6()
-        e.local = await pick(a.port, e)
+        const local = await pickOrNone(a.port, e)
+        if (local !== null) return void (e.local = local)
+        // Nothing to start it on: forgotten, so the next ask for the same address starts afresh
+        e.noPort = true
+        if (alive(e)) forget(e)
       })()
       await e.picked
-      // Stopped, or its only tab closed, while its port was picked
-      if (!alive(e)) return STOPPED
+      // No port for it; or stopped, or its only tab closed, while its port was picked
+      if (!alive(e)) return e.noPort ? NO_PORT : STOPPED
       void begin(e, gate.ssh, false)
       return { ok: true, forwardId: e.id, local: e.local, ipv6: e.ipv6, state: e.state }
     },

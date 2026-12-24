@@ -1036,7 +1036,7 @@ export interface PreviewForwardMessage {
 /** The answer to `remote.preview.open`: the forward the tab now uses and the port to load, or why none was opened. */
 export type PreviewOpenAnswer =
   | { ok: true; forwardId: string; local: number; ipv6: boolean; state: PreviewForwardState }
-  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'BAD_TARGET' | 'STOPPED'; message: string }
+  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'BAD_TARGET' | 'STOPPED' | 'NO_LOCAL_PORT'; message: string }
 
 /** The answer to `remote.preview.join`: the forward a tab's page turned out to be on, which the tab now uses too, with
  *  what it leads to on the remote. `ok: false` when that local port is no forward of the Runtime: it is this
