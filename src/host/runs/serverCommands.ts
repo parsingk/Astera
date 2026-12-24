@@ -8,6 +8,7 @@
 import type { ControllerPrincipal } from '../../core/host/orchProtocol'
 import type { OrchState } from '../../core/orchestration/state'
 import { findProjectByKey } from '../../core/orchestration/projects'
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { isPathWithin, isSamePath } from '../../core/files/tree'
 import { readablePath } from '../../core/files/remoteFiles'
@@ -182,6 +183,12 @@ export async function serverRunCommand(a: {
         if ('status' in project) return project
         const real = await readablePath(project.path, args.path, { credentials: false })
         if (typeof real !== 'string') return coded(real.refused.status, real.refused.code, real.refused.message)
+        // A regular file only: ffprobe opens what it is given, and a pipe by a video's name would be read in its reader's place
+        const isFile = await fs.stat(real).then(
+          (st) => st.isFile(),
+          () => false
+        )
+        if (!isFile) return coded(400, 'NOT_A_FILE', 'media-probe reads a regular file')
         const facts = await a.probe.probe(real)
         if (facts === 'no-ffprobe') return coded(404, 'NO_FFPROBE', 'this computer has no ffprobe on its PATH')
         if (facts === 'failed') return coded(422, 'PROBE_FAILED', 'ffprobe could not read the file')

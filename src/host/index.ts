@@ -1433,6 +1433,7 @@ async function main(): Promise<void> {
     ...projectReadRules(),
     probe: mediaProbe,
     set: (runId, o) => serverRuns.setOutputs(runId, o),
+    held: (runId) => serverRuns.rootOf(runId) !== null,
     log: (m) => log.write(`server runs: ${m}`)
   })
   const lspOpenSets = createLspOpenSets({

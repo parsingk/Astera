@@ -230,12 +230,37 @@ describe('scanOutputs', () => {
 
 describe('createRunOutputs', () => {
   const exited = (root: string, startedAt = Date.now() - 1000) => ({ runId: 'r1', projectPath: root, startedAt })
-  const make = (root: string, probe: MediaProbe['probe']) => {
+  const make = (root: string, probe: MediaProbe['probe'], held: (runId: string) => boolean = () => true) => {
     const set = vi.fn<(runId: string, o: RunOutputs) => void>()
     const log = vi.fn()
-    const outputs = createRunOutputs({ realOf: (r, rel) => realOf(r)(rel), probe: { probe }, set, log, limits: long })
+    const outputs = createRunOutputs({ realOf: (r, rel) => realOf(r)(rel), probe: { probe }, set, held, log, limits: long })
     return { outputs, set, log }
   }
+
+  // Final review Minor 7: a run dismissed or run again while its outputs are read has no row to put facts on, and its
+  // probes would only hold the two slots an open tab's own question waits for
+  it('probes nothing for a run that is no longer held when the scan ends', async () => {
+    const root = await mk(['a.mp4', 'b.mp4', 'c.mp4'])
+    const probe = vi.fn(async (): Promise<MediaFacts> => ({ width: 2, height: 1 }))
+    const { outputs, set } = make(root, probe, () => false)
+    await outputs.recordExit(exited(root), root)
+    expect(probe).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+  })
+  it('stops probing once the run is let go, between two batches', async () => {
+    const root = await mk(['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4'])
+    let held = true
+    const probe = vi.fn(async (): Promise<MediaFacts> => {
+      // the run is dismissed while the first batch of two is being read
+      held = false
+      return { width: 2, height: 1 }
+    })
+    const { outputs, set } = make(root, probe, () => held)
+    await outputs.recordExit(exited(root), root)
+    expect(probe).toHaveBeenCalledTimes(2)
+    // the scan was set while the run was held; the facts of a run nobody holds are not
+    expect(set).toHaveBeenCalledTimes(1)
+  })
 
   it('sets nothing for a run that made no media', async () => {
     const root = await mk(['a.txt'])

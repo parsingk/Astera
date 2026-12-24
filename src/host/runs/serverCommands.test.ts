@@ -365,6 +365,14 @@ describe('serverRunCommand', () => {
       await clip(failed)
       expect(await failed.run('media-probe', { root: 'p1', path: 'out/clip.mp4' })).toMatchObject({ status: 422, body: { code: 'PROBE_FAILED' } })
     })
+    // Final review Minor 3: ffprobe opens what it is given, and a named pipe called out/live.mp4 would be read for five
+    // seconds, taking bytes meant for its real reader
+    it('refuses what is not a regular file before ffprobe is run', async () => {
+      const h = await rig()
+      await fs.mkdir(path.join(h.root, 'out', 'folder.mp4'), { recursive: true })
+      expect(await h.run('media-probe', { root: 'p1', path: 'out/folder.mp4' })).toMatchObject({ status: 400, body: { code: 'NOT_A_FILE' } })
+      expect(h.probe.probe).not.toHaveBeenCalled()
+    })
     it('refuses a path outside the project, a missing file and an unknown project by the read rules', async () => {
       const h = await rig()
       await fs.writeFile(path.join(h.dir, 'outside.mp4'), 'x')

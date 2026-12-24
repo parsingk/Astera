@@ -136,6 +136,9 @@ export function createRunOutputs(d: {
   closed?(real: string): boolean
   probe: MediaProbe
   set(runId: string, o: RunOutputs): void
+  /** Whether the run is still held: one that was dismissed, or whose seat ▶ took, has no row for its outputs, and
+   *  nothing more is read for it. */
+  held(runId: string): boolean
   log(m: string): void
   limits?: Limits
   now?: () => number
@@ -145,10 +148,12 @@ export function createRunOutputs(d: {
       try {
         const root = s.projectPath
         const scanned = await scanOutputs({ root, cwd, since: s.startedAt, realOf: (rel) => d.realOf(root, rel), closed: d.closed, limits: d.limits, now: d.now })
-        if (scanned === null) return
+        if (scanned === null || !d.held(s.runId)) return
         d.set(s.runId, scanned)
         let files = scanned.files
         for (let i = 0; i < files.length; i += PROBE_BATCH) {
+          // Let go while the last batch was read: its probes would only keep an open tab's own question waiting
+          if (!d.held(s.runId)) return
           const batch = files.slice(i, i + PROBE_BATCH)
           const answers = await Promise.all(
             batch.map(async (f) => {
@@ -166,6 +171,7 @@ export function createRunOutputs(d: {
             learned = true
           })
           if (!learned) continue
+          if (!d.held(s.runId)) return
           files = next
           d.set(s.runId, { ...scanned, files })
         }
