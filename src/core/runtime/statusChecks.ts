@@ -24,7 +24,7 @@ export interface StatusCheckInput {
   terminal: { ok: true } | { ok: false; error: string }
   settings: { state: 'ok'; summary: SettingsSummary } | { state: 'missing' } | { state: 'unreadable'; error: string }
   accounts:
-    | { state: 'ok'; list: Array<{ id: string; provider: string; dir: string; exists: boolean; mode: number | null }> }
+    | { state: 'ok'; list: Array<{ id: string; label?: string; provider: string; dir: string; exists: boolean; mode: number | null }> }
     | { state: 'unreadable'; error: string }
   /** Where each tool was found: on the shell's PATH, the running Host's (null: no Host answered) and the installed
    *  astera-runtime unit's (null: no unit). */
@@ -105,13 +105,16 @@ function accounts(i: StatusCheckInput): StatusCheck {
   if (a.state === 'unreadable') return fail('accounts', 'accounts.unreadable', `accounts.json cannot be read: ${a.error}`, 'repair the file, or remove it and add the accounts again')
   if (a.list.length === 0)
     return warn('accounts', 'accounts.none', 'no account is registered, so no agent can sign in', 'astera accounts add --provider claude --label <name> (or --provider codex)')
+  /** An account as the app's line names it: by the label the person gave it, and by its id only when it has none. The
+   *  command line's own sentences keep the id, which is what its commands take. */
+  const shown = (x: { id: string; label?: string }): string => x.label?.trim() || x.id
   const missing = a.list.filter((x) => !x.exists)
   if (missing.length > 0)
-    return fail('accounts', { code: 'accounts.folderMissing', params: { ids: list(missing.map((x) => x.id)) } }, `the folder of ${list(missing.map((x) => x.id))} is missing`, 'astera accounts remove --id <id>, then add the account again')
+    return fail('accounts', { code: 'accounts.folderMissing', params: { ids: list(missing.map(shown)) } }, `the folder of ${list(missing.map((x) => x.id))} is missing`, 'astera accounts remove --id <id>, then add the account again')
   // Windows reports no Unix modes worth reading; the probe answers null there.
   const open = i.platform === 'win32' ? [] : a.list.filter((x) => x.mode !== null && (x.mode & 0o077) !== 0)
   if (open.length > 0)
-    return warn('accounts', { code: 'accounts.open', params: { ids: list(open.map((x) => x.id)) } }, `other users can read the sign-in folder of ${list(open.map((x) => x.id))}`, open.map((x) => `chmod 700 ${x.dir}`).join(' && '))
+    return warn('accounts', { code: 'accounts.open', params: { ids: list(open.map(shown)) } }, `other users can read the sign-in folder of ${list(open.map((x) => x.id))}`, open.map((x) => `chmod 700 ${x.dir}`).join(' && '))
   return ok('accounts', `${a.list.length} account${a.list.length === 1 ? '' : 's'}, each folder there and owner-only`)
 }
 

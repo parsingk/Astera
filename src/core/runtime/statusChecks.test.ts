@@ -69,6 +69,16 @@ describe('statusChecks: what a fresh server still needs (Host package design §4
     const open = check({ accounts: { state: 'ok', list: [{ id: 'a1', provider: 'claude', dir: '/home/u/.claude', exists: true, mode: 0o755 }] } }, 'accounts')
     expect(open.status).toBe('warn')
     expect(open.fix).toBe('chmod 700 /home/u/.claude')
+    // Real check, finding D: the app's line named the account by a long id nobody chose. With a label it says the label;
+    // the command line's own sentence keeps the id, which is what its commands take
+    const named = (list: Array<{ exists: boolean; mode: number | null; label?: string }>): ReturnType<typeof check> =>
+      check({ accounts: { state: 'ok', list: list.map((x, n) => ({ id: `0f3c-${n}`, provider: 'claude', dir: `/home/u/c${n}`, ...x })) } }, 'accounts')
+    const openNamed = named([{ exists: true, mode: 0o755, label: 'work' }, { exists: true, mode: 0o755 }, { exists: true, mode: 0o755, label: '  ' }])
+    expect(openNamed.params).toEqual({ ids: 'work, 0f3c-1, 0f3c-2' })
+    expect(openNamed.message).toContain('0f3c-0, 0f3c-1, 0f3c-2')
+    const goneNamed = named([{ exists: false, mode: null, label: 'work' }])
+    expect(goneNamed.params).toEqual({ ids: 'work' })
+    expect(goneNamed.message).toContain('0f3c-0')
     const bad = check({ accounts: { state: 'unreadable', error: 'accounts.json is not JSON' } }, 'accounts')
     expect(bad.status).toBe('fail')
     expect(bad.message).toContain('accounts.json is not JSON')

@@ -103,15 +103,15 @@ describe('probeLocal: the facts runtime status judges (Host package design §4)'
     const dir = path.join(profile, 'claude-a')
     await fs.mkdir(dir)
     const gone = path.join(profile, 'gone')
-    const acct = (id: string, configDir: string, provider: string) => ({ id, label: id, configDir, provider, color: '#888', createdAt: '2026-12-21T00:00:00Z' })
+    const acct = (id: string, configDir: string, provider: string) => ({ id, label: `the ${id}`, configDir, provider, color: '#888', createdAt: '2026-12-21T00:00:00Z' })
     await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [acct('a1', dir, 'claude'), acct('a2', gone, 'codex')] }))
     const p = await probeLocal(rig({ stat: async (q) => (q === dir ? { mode: 0o40755 } : null) }).deps)
     expect(p.settings).toEqual({ state: 'missing' })
     expect(p.accounts).toEqual({
       state: 'ok',
       list: [
-        { id: 'a1', provider: 'claude', dir, exists: true, mode: 0o40755 },
-        { id: 'a2', provider: 'codex', dir: gone, exists: false, mode: null }
+        { id: 'a1', label: 'the a1', provider: 'claude', dir, exists: true, mode: 0o40755 },
+        { id: 'a2', label: 'the a2', provider: 'codex', dir: gone, exists: false, mode: null }
       ]
     })
   })

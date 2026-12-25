@@ -120,7 +120,7 @@ async function accounts(d: ProbeDeps): Promise<StatusCheckInput['accounts']> {
         list.map(async (a) => {
           const st = await d.stat(a.configDir).catch(() => null)
           // Never a credential file: the folder's own mode is all this reads.
-          return { id: a.id, provider: providerOf(a), dir: a.configDir, exists: st !== null, mode: st === null || d.platform === 'win32' ? null : st.mode }
+          return { id: a.id, label: a.label, provider: providerOf(a), dir: a.configDir, exists: st !== null, mode: st === null || d.platform === 'win32' ? null : st.mode }
         })
       )
     }
