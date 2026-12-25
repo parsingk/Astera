@@ -1,10 +1,12 @@
 // "지금" in a paired Runtime's detail (remote status design §7.7 to §7.11): how busy the remote computer is, what runs
-// there with a stop on each row, its checks, and the three actions, each with the line that says what it ends. The view
-// is pure; what its buttons do is `nowActions`, a plain object of functions with every effect handed in; the section
-// joins the two to the reading loop (lib/remoteNow.ts).
+// there with a stop on each row, what waits to start and the limits it waits on (short resources design §5.5, §6), its
+// checks, and the three actions, each with the line that says what it ends. The view is pure; what its buttons do is
+// `nowActions`, a plain object of functions with every effect handed in; the section joins the two to the reading loop
+// (lib/remoteNow.ts).
 import { useEffect, useId, useRef, useState } from 'react'
 import type { RemoteApi, RemoteRuntimeInfo } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
+import { LIMIT_RANGES, type RuntimeLimits } from '../../../core/remote/limits'
 import { cpuLevel, diskLevel, memoryLevel, type Level, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
 import { LevelMark } from './RemoteNowMark'
 import { useI18n } from '../i18n/I18nProvider'
@@ -12,7 +14,29 @@ import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
 import { remoteCall } from '../lib/remoteSessions'
 import { canTurnOnServer, disconnectServer, noteServerPing } from '../lib/serverLinks'
-import { NOW_POLL_MS, byWord, caseKeys, checkSummary, createNowLoop, elapsedMs, gbText, sizeText, spanText, stopAllAsk, stopArgs, turnOffAsk, type NowState, NOW_FAILED_POLL_MS, windowShown } from '../lib/remoteNow'
+import {
+  NOW_POLL_MS,
+  NOW_FAILED_POLL_MS,
+  byWord,
+  caseKeys,
+  checkSummary,
+  createNowLoop,
+  elapsedMs,
+  gbText,
+  holdIsShort,
+  holdReason,
+  limitInRange,
+  limitValue,
+  overviewAsk,
+  sizeText,
+  spanText,
+  stopAllAsk,
+  stopArgs,
+  turnOffAsk,
+  windowShown,
+  type LimitKey,
+  type NowState
+} from '../lib/remoteNow'
 import { failureLine } from './remoteRuntimesText'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
@@ -24,8 +48,15 @@ export interface NowPreview {
   tabId: string
   title: string
 }
-/** The wide action or the check read in flight, if any. */
-export type NowBusy = null | 'stopAll' | 'turnOff' | 'checks'
+/** The wide action, the check read or the save of a limit in flight, if any. */
+export type NowBusy = null | 'stopAll' | 'turnOff' | 'checks' | 'limits'
+/** The limit whose row is a number field, with what is typed in it. `invalid` once 저장 was pressed on a value outside
+ *  the limit's range: the row then says the range, until the value is one that can be sent. */
+export interface LimitEdit {
+  key: LimitKey
+  text: string
+  invalid: boolean
+}
 
 const LEVEL_CLASS: Record<Level, string> = { ok: '', warn: ' is-warn', danger: ' is-danger' }
 /** A share as a whole percent a bar can be as wide as. */
@@ -58,12 +89,131 @@ function Action(p: { label: string; line: string; disabled: boolean; danger?: bo
   )
 }
 
+const LIMIT_ROWS: ReadonlyArray<{ key: LimitKey; label: MessageKey }> = [
+  { key: 'jobWorkers', label: 'settings.remote.now.limits.jobWorkers' },
+  { key: 'freeDiskGb', label: 'settings.remote.now.limits.freeDisk' },
+  { key: 'freeMemoryPercent', label: 'settings.remote.now.limits.freeMemory' }
+]
+/** A limit as its row says it: a count alone, gigabytes, a percent. */
+const limitText = (key: LimitKey, n: number, t: T): string =>
+  key === 'jobWorkers' ? String(n) : t(key === 'freeDiskGb' ? 'settings.remote.now.limits.gb' : 'settings.remote.now.limits.percent', { n })
+
+/** The three limits a Runtime keeps for its Jobs' work agents (short resources design §5.5). A pairing with full control
+ *  has 바꾸기 on each row, which turns that one row into a number field with 저장 and 취소; a read-only pairing sees the
+ *  values. The range is said only for a value outside it. */
+function Limits(p: {
+  limits: RuntimeLimits
+  canChange: boolean
+  /** Something else is on its way: nothing here is pressed meanwhile. */
+  off: boolean
+  saving: boolean
+  edit: LimitEdit | null
+  t: T
+  onChange(key: LimitKey): void
+  onText(text: string): void
+  onSave(): void
+  onCancel(): void
+}): React.JSX.Element {
+  const { t } = p
+  const id = useId()
+  const open = p.canChange ? (p.edit?.key ?? null) : null
+  /** A row that closes hands the focus back to its 바꾸기, so the keyboard stays where the person was. */
+  const changers = useRef<Partial<Record<LimitKey, HTMLButtonElement | null>>>({})
+  const was = useRef<LimitKey | null>(null)
+  useEffect(() => {
+    if (was.current !== null && open === null) changers.current[was.current]?.focus()
+    was.current = open
+  }, [open])
+  return (
+    <div className="remote-now-block">
+      <div className="remote-now-head">
+        <h3 className="remote-now-title">{t('settings.remote.now.limits.title')}</h3>
+        <span className="remote-now-sub">{t('settings.remote.now.limits.note')}</span>
+      </div>
+      <div className="remote-now-limits">
+        {LIMIT_ROWS.map(({ key, label }) => {
+          const name = t(label)
+          if (p.edit !== null && open === key) {
+            const [min, max] = LIMIT_RANGES[key]
+            const fieldId = `${id}-${key}`
+            const rangeId = `${fieldId}-range`
+            return (
+              <form
+                key={key}
+                className="remote-now-limit-row is-edit"
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  p.onSave()
+                }}
+              >
+                <label htmlFor={fieldId}>{name}</label>
+                <input
+                  id={fieldId}
+                  className="remote-now-limit-edit"
+                  type="number"
+                  inputMode="numeric"
+                  min={min}
+                  max={max}
+                  step={1}
+                  value={p.edit.text}
+                  disabled={p.saving}
+                  autoFocus
+                  aria-invalid={p.edit.invalid ? true : undefined}
+                  aria-describedby={p.edit.invalid ? rangeId : undefined}
+                  onChange={(e) => p.onText(e.target.value)}
+                />
+                <button type="submit" className="remote-now-row-act is-primary" disabled={p.off}>
+                  {t('settings.remote.now.limits.save')}
+                </button>
+                <button type="button" className="remote-now-row-act" disabled={p.saving} onClick={p.onCancel}>
+                  {t('common.cancel')}
+                </button>
+                {p.edit.invalid && (
+                  <span id={rangeId} className="remote-now-limit-range" role="alert">
+                    {t('settings.remote.now.limits.range', { min, max })}
+                  </span>
+                )}
+              </form>
+            )
+          }
+          return (
+            <div key={key} className="remote-now-limit-row">
+              <span className="remote-now-limit-name">{name}</span>
+              <span className="remote-now-limit-value">{limitText(key, p.limits[key], t)}</span>
+              {p.canChange && (
+                <button
+                  className="remote-now-row-act"
+                  disabled={p.off}
+                  aria-label={`${t('settings.remote.now.limits.change')} ${name}`}
+                  ref={(el) => {
+                    changers.current[key] = el
+                  }}
+                  onClick={() => p.onChange(key)}
+                >
+                  {t('settings.remote.now.limits.change')}
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** The work folders a check names (`worktrees.leftover` sends them one to a line), which the block lists in the code
+ *  face under its line: they are what the person removes on the remote. No other check lists anything. */
+const checkPaths = (c: OverviewCheck): string[] =>
+  c.code === 'worktrees.leftover' && typeof c.params?.paths === 'string' ? c.params.paths.split('\n').filter((x) => x !== '') : []
+
 /** A check that is not ok: its status word, then the case's title and line, or its name alone for a case this build has
  *  no words for (§7.4). */
 function CheckBlock(p: { check: OverviewCheck; t: T }): React.JSX.Element {
   const { check: c, t } = p
   const keys = caseKeys(c)
   const fail = c.status === 'fail'
+  const paths = checkPaths(c)
   return (
     <div className={`remote-now-check ${fail ? 'is-fail' : 'is-warn'}`}>
       <span className="remote-now-check-status">{t(fail ? 'settings.remote.now.checks.fail' : 'settings.remote.now.checks.warn')}</span>
@@ -72,6 +222,13 @@ function CheckBlock(p: { check: OverviewCheck; t: T }): React.JSX.Element {
       ) : (
         <span>
           <span className="remote-now-check-title">{t(keys.title, c.params)}</span> <span className="remote-now-check-line">{t(keys.line, c.params)}</span>
+          {paths.length > 0 && (
+            <span className="remote-now-check-paths">
+              {paths.map((x) => (
+                <code key={x}>{x}</code>
+              ))}
+            </span>
+          )}
         </span>
       )}
     </div>
@@ -86,12 +243,18 @@ export function RemoteNowView(p: {
   /** The rows being stopped, as `<kind>:<id>`: their buttons are off until they are gone. */
   stopping?: ReadonlySet<string>
   notice: string | null
+  /** The limit being changed, if any. */
+  limitEdit?: LimitEdit | null
   onRowStop(row: OverviewRow): void
   onClosePreview(tabId: string): void
   onRecheck(): void
   onDisconnect(): void
   onStopAll(): void
   onTurnOff(): void
+  onLimitChange?(key: LimitKey): void
+  onLimitText?(text: string): void
+  onLimitSave?(): void
+  onLimitCancel?(): void
 }): React.JSX.Element {
   const { t: translate } = useI18n()
   const t = translate as unknown as T
@@ -151,6 +314,9 @@ export function RemoteNowView(p: {
   /** What a reader hears for a meter that is not well, at either level: the word the checks use. */
   const levelWord = t('settings.remote.now.checks.warn')
   const checkName = (id: string): string => t(`settings.remote.now.check.${id}` as MessageKey)
+  /** The Job work agents that wait to start, when there is one, and whether a shortage holds them. */
+  const waiting = o.waiting !== undefined && o.waiting.n > 0 ? o.waiting : null
+  const short = waiting !== null && holdIsShort(waiting.hold)
 
   return (
     <div className="remote-now">
@@ -166,7 +332,7 @@ export function RemoteNowView(p: {
             foot={t('settings.remote.now.cores', { n: o.cpu.cores })}
           />
           <Card
-            level={memoryLevel(o.memory)}
+            level={memoryLevel(o.memory, o.limits)}
             word={levelWord}
             label={t('settings.remote.now.memory')}
             value={`${gbText(used)} GB`}
@@ -175,7 +341,7 @@ export function RemoteNowView(p: {
           />
           {o.disk !== null && (
             <Card
-              level={diskLevel(o.disk.free)}
+              level={diskLevel(o.disk.free, o.limits)}
               word={levelWord}
               label={t('settings.remote.now.disk')}
               value={t('settings.remote.now.diskFree', { free: gbText(o.disk.free) })}
@@ -272,8 +438,32 @@ export function RemoteNowView(p: {
             </table>
           </div>
         )}
+        {waiting !== null && (
+          <p className={short ? 'remote-now-waiting is-danger' : 'remote-now-waiting'}>
+            {short && <LevelMark level="danger" word={levelWord} />}
+            <span>
+              {t('settings.remote.now.waiting', { n: waiting.n })}
+              {waiting.hold !== null && <span className="remote-now-waiting-why">{` · ${holdReason(waiting.hold, t)}`}</span>}
+            </span>
+          </p>
+        )}
         {o.rowUsage && typeof o.own?.memory === 'number' && <span className="settings-hint">{t('settings.remote.now.own', { size: sizeText(o.own.memory) })}</span>}
       </div>
+
+      {o.limits !== undefined && (
+        <Limits
+          limits={o.limits}
+          canChange={fullControl}
+          off={p.busy !== null}
+          saving={p.busy === 'limits'}
+          edit={p.limitEdit ?? null}
+          t={t}
+          onChange={(key) => p.onLimitChange?.(key)}
+          onText={(text) => p.onLimitText?.(text)}
+          onSave={() => p.onLimitSave?.()}
+          onCancel={() => p.onLimitCancel?.()}
+        />
+      )}
 
       <div className="remote-now-block">
         <div className="remote-now-head">
@@ -369,6 +559,8 @@ export function nowActions(d: NowActionsDeps): {
   turnOff(o: RuntimeOverview): Promise<void>
   disconnect(): Promise<void>
   recheck(): Promise<void>
+  /** Sets one limit on the Runtime. True when it was saved. */
+  setLimit(key: LimitKey, value: number): Promise<boolean>
 } {
   const { t } = d
   const refusal = (r: Reply): string => {
@@ -475,6 +667,24 @@ export function nowActions(d: NowActionsDeps): {
       d.setBusy('checks')
       await d.again(true)
       d.setBusy(null)
+    },
+
+    async setLimit(key, value) {
+      // A value the Runtime would refuse is never sent: the row says the range instead
+      if (d.busy() !== null || !limitInRange(key, value)) return false
+      d.setBusy('limits')
+      let saved = false
+      try {
+        const r = await d.call('runtime-limits-set', { [key]: value })
+        saved = answered(r.status)
+        if (!saved) d.fail(refusal(r))
+      } catch (err) {
+        d.fail(thrown(err))
+      }
+      // The checks too: where the disk and the memory checks fail follows the limits
+      if (saved) await d.again(true)
+      d.setBusy(null)
+      return saved
     }
   }
 }
@@ -493,6 +703,7 @@ export function RemoteNowSection(p: {
   const [state, setState] = useState<NowState>({ phase: 'reading' })
   const [busy, setBusy] = useState<NowBusy>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [limitEdit, setLimitEdit] = useState<LimitEdit | null>(null)
   /** What is in flight, for a press that comes before the next render. */
   const busyNow = useRef<NowBusy>(null)
   const inFlight = useRef(new Set<string>())
@@ -503,7 +714,7 @@ export function RemoteNowSection(p: {
   const loop = useRef<ReturnType<typeof createNowLoop> | null>(null)
   useEffect(() => {
     const made = createNowLoop({
-      read: (args) => remoteCall(runtimeId, 'runtime-overview', args),
+      read: (args) => remoteCall(runtimeId, 'runtime-overview', overviewAsk(args)),
       onState: (s) => {
         latest.current = s
         setState(s)
@@ -516,6 +727,8 @@ export function RemoteNowSection(p: {
     })
     loop.current = made
     made.start({ rows: true, checks: true })
+    // Another Runtime's limits are not this one's: a row left open closes
+    setLimitEdit(null)
     return () => {
       made.stop()
       loop.current = null
@@ -554,6 +767,14 @@ export function RemoteNowSection(p: {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   })
   const overview = state.phase === 'ready' ? state.overview : null
+  const saveLimit = (): void => {
+    if (limitEdit === null) return
+    const value = limitValue(limitEdit.key, limitEdit.text)
+    if (value === null) return setLimitEdit({ ...limitEdit, invalid: true })
+    void actions.setLimit(limitEdit.key, value).then((saved) => {
+      if (saved) setLimitEdit(null)
+    })
+  }
 
   return (
     <RemoteNowView
@@ -563,6 +784,11 @@ export function RemoteNowSection(p: {
       busy={busy}
       stopping={stopping}
       notice={notice}
+      limitEdit={limitEdit}
+      onLimitChange={(key) => overview?.limits && setLimitEdit({ key, text: String(overview.limits[key]), invalid: false })}
+      onLimitText={(text) => setLimitEdit((e) => (e === null ? e : { ...e, text, invalid: e.invalid && limitValue(e.key, text) === null }))}
+      onLimitSave={saveLimit}
+      onLimitCancel={() => setLimitEdit(null)}
       onRowStop={(row) => void actions.rowStop(row)}
       onClosePreview={p.onClosePreview}
       onRecheck={() => void actions.recheck()}

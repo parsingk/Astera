@@ -10,7 +10,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { remoteCall } from '../lib/remoteSessions'
 import { disconnectServer, linkUsable, reconnectServer, useServerLink, type ServerLink } from '../lib/serverLinks'
-import { NOW_POLL_MS, busiestRow, createNowLoop, gbText, kindCounts, sizeText, spanText, type NowState, NOW_FAILED_POLL_MS, windowShown } from '../lib/remoteNow'
+import { NOW_POLL_MS, busiestRow, createNowLoop, gbText, holdIsShort, kindCounts, overviewAsk, sizeText, spanText, type NowState, NOW_FAILED_POLL_MS, windowShown } from '../lib/remoteNow'
 import { failureLine } from './remoteRuntimesText'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
@@ -110,12 +110,12 @@ export function RemoteNowPopoverView(p: {
                 {t('settings.remote.now.cores', { n: o.cpu.cores })}
               </span>
             </Meter>
-            <Meter level={memoryLevel(o.memory)} word={levelWord} label={t('settings.remote.now.memory')} bar={o.memory.total > 0 ? share((used / o.memory.total) * 100) : null}>
+            <Meter level={memoryLevel(o.memory, o.limits)} word={levelWord} label={t('settings.remote.now.memory')} bar={o.memory.total > 0 ? share((used / o.memory.total) * 100) : null}>
               {t('settings.remote.now.memoryOf', { used: gbText(used), total: gbText(o.memory.total) })}
             </Meter>
             {o.disk !== null && (
               <Meter
-                level={diskLevel(o.disk.free)}
+                level={diskLevel(o.disk.free, o.limits)}
                 word={levelWord}
                 label={t('settings.remote.now.disk')}
                 bar={o.disk.total > 0 ? share(((o.disk.total - o.disk.free) / o.disk.total) * 100) : null}
@@ -131,12 +131,18 @@ export function RemoteNowPopoverView(p: {
               <span className="remote-now-pop-dim">{t('settings.remote.now.empty')}</span>
             ) : (
               <div className="remote-now-pop-kinds">
-                {kinds.map((c) => (
-                  <span key={c.kind} className="remote-now-pop-kind">
-                    {`${t(`settings.remote.now.kind.${c.kind}`)} `}
-                    <b>{c.n}</b>
-                  </span>
-                ))}
+                {kinds.map((c) => {
+                  // What waits for the disk or the memory is a shortage: the danger tone and its mark. What waits for
+                  // a place among the work agents that run at once is the Runtime working as set
+                  const short = c.kind === 'waiting' && holdIsShort(o.waiting?.hold)
+                  return (
+                    <span key={c.kind} className={short ? 'remote-now-pop-kind is-danger' : 'remote-now-pop-kind'}>
+                      {`${t(`settings.remote.now.kind.${c.kind}`)} `}
+                      <b>{c.n}</b>
+                      {short && <LevelMark level="danger" word={levelWord} />}
+                    </span>
+                  )
+                })}
               </div>
             )}
             {top !== null && top.cpu !== null && top.memory !== null && (
@@ -202,7 +208,7 @@ export function RemoteNowPopover(p: {
     if (!usable) return
     setState({ phase: 'reading' })
     const loop = createNowLoop({
-      read: (args) => remoteCall(runtimeId, 'runtime-overview', args),
+      read: (args) => remoteCall(runtimeId, 'runtime-overview', overviewAsk(args)),
       onState: setState,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       paused: () => document.hidden,

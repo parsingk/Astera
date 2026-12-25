@@ -137,6 +137,33 @@ describe('RemoteNowPopoverView: a connected Runtime', () => {
     expect(html).not.toContain('settings.remote.now.kind.preview')
   })
 
+  it('counts what waits last, in the danger tone with its mark while the disk or the memory holds it', () => {
+    const kinds = (html: string): string[] => html.split('class="remote-now-pop-kind').slice(1).filter((x) => !x.startsWith('s'))
+    const disk = kinds(draw({ state: ready({ waiting: { n: 3, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } } }) }))
+    expect(disk).toHaveLength(5)
+    expect(disk[4]).toMatch(/^ is-danger">settings\.remote\.now\.kind\.waiting <b>3<\/b>/)
+    expect(disk[4]).toContain('remote-now-mark is-danger')
+    expect(disk[4]).toContain('<span class="sr-only">settings.remote.now.checks.warn</span>')
+    const memory = kinds(draw({ state: ready({ waiting: { n: 1, hold: { why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 } } }) }))
+    expect(memory[4]).toMatch(/^ is-danger">/)
+  })
+
+  it('what waits for a free place among those that run at once is counted plainly, and nothing waiting is not counted', () => {
+    const kinds = (html: string): string[] => html.split('class="remote-now-pop-kind').slice(1).filter((x) => !x.startsWith('s'))
+    const limit = kinds(draw({ state: ready({ waiting: { n: 2, hold: { why: 'limit', limit: 6, open: 6 } } }) }))
+    expect(limit[4]).toMatch(/^">settings\.remote\.now\.kind\.waiting <b>2<\/b>/)
+    expect(limit[4]!.split('</span>')[0]).not.toContain('remote-now-mark')
+    expect(kinds(draw({ state: ready({ waiting: { n: 0, hold: null } }) }))).toHaveLength(4)
+    expect(draw({ state: ready({ waiting: { n: 0, hold: null } }) })).not.toContain('settings.remote.now.kind.waiting')
+  })
+
+  it('a meter\u2019s level follows the limits the remote keeps', () => {
+    const limits = { jobWorkers: 6, freeDiskGb: 10, freeMemoryPercent: 5 }
+    const at = (over: Partial<RuntimeOverview>): string => meters(draw({ state: ready({ disk: { free: 9 * GIB, total: 468 * GIB, where: 'projects' }, ...over }) }))[2]!
+    expect(at({ limits })).toMatch(/^is-danger"/)
+    expect(at({})).toMatch(/^is-warn"/)
+  })
+
   it('with nothing running it says so', () => {
     const html = draw({ state: ready({ rows: [], counts: { jobs: 0, sessions: 0, held: 0, runs: 0, terminals: 0 } }) })
     expect(html).toContain('settings.remote.now.empty')

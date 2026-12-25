@@ -1,5 +1,7 @@
 // Remote status design §7.6, §7.7, §7.9, §7.10: what the status window and the settings section draw, worked out from one
 // `runtime-overview` answer, and the loop that reads it.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { GIB, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
 import {
@@ -15,7 +17,10 @@ import {
   nowWindowFor,
   elapsedMs,
   gbText,
+  holdReason,
   kindCounts,
+  limitValue,
+  overviewAsk,
   nowStateOf,
   sizeText,
   spanText,
@@ -142,6 +147,62 @@ describe('kindCounts', () => {
     ])
     expect(kindCounts(overview(), 0)).toEqual([])
   })
+
+  it('counts the Job work agents that wait last, and says nothing of them when none waits', () => {
+    const waiting = { n: 3, hold: { why: 'disk' as const, free: 3 * GIB, keep: 5 * GIB } }
+    expect(kindCounts(overview({ counts: { jobs: 1, sessions: 0, held: 0, runs: 0, terminals: 0 }, waiting }), 1)).toEqual([
+      { kind: 'job', n: 1 },
+      { kind: 'preview', n: 1 },
+      { kind: 'waiting', n: 3 }
+    ])
+    expect(kindCounts(overview({ waiting: { n: 0, hold: null } }), 0)).toEqual([])
+  })
+})
+
+describe('holdReason', () => {
+  it('says why work waits: the disk, the memory, or how many run at once', () => {
+    expect(holdReason({ why: 'disk', free: 3 * GIB, keep: 5 * GIB }, t)).toBe('jobs.held.why.disk')
+    expect(holdReason({ why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 }, t)).toBe('jobs.held.why.memory')
+    expect(holdReason({ why: 'limit', limit: 6, open: 6 }, t)).toBe('jobs.held.why.limit{"n":6}')
+  })
+})
+
+describe('limitValue', () => {
+  it('reads a whole number inside the limit\u2019s range', () => {
+    expect(limitValue('jobWorkers', '4')).toBe(4)
+    expect(limitValue('jobWorkers', ' 32 ')).toBe(32)
+    expect(limitValue('freeDiskGb', '0')).toBe(0)
+    expect(limitValue('freeDiskGb', '1000')).toBe(1000)
+    expect(limitValue('freeMemoryPercent', '50')).toBe(50)
+  })
+
+  it('reads nothing from a number out of range, a fraction, or what is no plain number', () => {
+    expect(limitValue('jobWorkers', '0')).toBeNull()
+    expect(limitValue('jobWorkers', '33')).toBeNull()
+    expect(limitValue('jobWorkers', '2.5')).toBeNull()
+    expect(limitValue('jobWorkers', '')).toBeNull()
+    expect(limitValue('jobWorkers', '1e1')).toBeNull()
+    expect(limitValue('jobWorkers', '0x10')).toBeNull()
+    expect(limitValue('freeDiskGb', '1001')).toBeNull()
+    expect(limitValue('freeMemoryPercent', '51')).toBeNull()
+    expect(limitValue('freeMemoryPercent', '-1')).toBeNull()
+  })
+})
+
+describe('overviewAsk', () => {
+  it('sends what this version reads with every ask, whatever else is asked', () => {
+    expect(overviewAsk({})).toEqual({ reads: 2 })
+    expect(overviewAsk({ rows: true, checks: true })).toEqual({ rows: true, checks: true, reads: 2 })
+  })
+
+  it('every ask for the overview in the window goes through it', () => {
+    const src = (rel: string): string => readFileSync(path.join(__dirname, '..', rel), 'utf8')
+    for (const rel of ['App.tsx', 'components/RemoteNowPopover.tsx', 'components/RemoteNowSection.tsx']) {
+      const asks = src(rel).split("'runtime-overview'").slice(1)
+      expect(asks.length, rel).toBeGreaterThan(0)
+      for (const ask of asks) expect(ask.startsWith(', overviewAsk('), rel).toBe(true)
+    }
+  })
 })
 
 describe('byWord', () => {
@@ -247,6 +308,18 @@ describe('barWarning', () => {
   it("is the memory's verdict alone when no disk was read", () => {
     expect(barWarning(overview({ disk: null }))).toBeNull()
     expect(barWarning(overview({ disk: null, memory: tight }))).toEqual({ key: 'settings.remote.now.bar.memory', free: '4.0' })
+  })
+
+  it('follows the limits the remote keeps: 9 GB left of 10 kept is a danger, 15 GB is none', () => {
+    const limits = { jobWorkers: 6, freeDiskGb: 10, freeMemoryPercent: 5 }
+    expect(barWarning(overview({ disk: { free: 9 * GIB, total: 100 * GIB, where: 'projects' }, limits }))).toEqual({ key: 'settings.remote.now.bar.disk', free: '9.0' })
+    expect(barWarning(overview({ disk: { free: 15 * GIB, total: 100 * GIB, where: 'projects' }, limits }))).toBeNull()
+  })
+
+  it('a remote that keeps 20% of its memory free warns from there', () => {
+    const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 20 }
+    expect(barWarning(overview({ memory: { total: 100 * GIB, available: 15 * GIB }, limits }))).toEqual({ key: 'settings.remote.now.bar.memory', free: '15' })
+    expect(barWarning(overview({ memory: { total: 100 * GIB, available: 15 * GIB } }))).toBeNull()
   })
 })
 

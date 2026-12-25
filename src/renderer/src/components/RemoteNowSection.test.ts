@@ -324,6 +324,176 @@ describe('RemoteNowView: a Runtime with full control over SSH', () => {
   })
 })
 
+describe('RemoteNowView: what waits and the limits (short resources design §5.5, §6)', () => {
+  const LIMITS = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+  const waitingLine = (html: string): string => html.split('<p class="remote-now-waiting')[1]!.split('</p>')[0]!
+  const limitRows = (html: string): string[] => html.split('class="remote-now-limit-row').slice(1).map((r) => r.split('class="remote-now-limit-row')[0]!)
+
+  it('says how many Job work agents wait and why, in the danger tone with its mark while the disk is short', () => {
+    const line = waitingLine(draw({ state: ready({ limits: LIMITS, waiting: { n: 3, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } } }) }))
+    expect(line).toMatch(/^ is-danger"/)
+    expect(line).toContain(k('settings.remote.now.waiting', { n: 3 }))
+    expect(line).toContain('· jobs.held.why.disk')
+    expect(line).toContain('remote-now-mark is-danger')
+    expect(line).toContain('<span class="sr-only">settings.remote.now.checks.warn</span>')
+  })
+
+  it('the memory reads the same way', () => {
+    const line = waitingLine(draw({ state: ready({ waiting: { n: 1, hold: { why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 } } }) }))
+    expect(line).toMatch(/^ is-danger"/)
+    expect(line).toContain('· jobs.held.why.memory')
+  })
+
+  it('work that waits for a place among those that run at once is said plainly, with how many run', () => {
+    const line = waitingLine(draw({ state: ready({ waiting: { n: 2, hold: { why: 'limit', limit: 6, open: 6 } } }) }))
+    expect(line).toMatch(/^"/)
+    expect(line).toContain(k('settings.remote.now.waiting', { n: 2 }))
+    expect(line).toContain(`· ${k('jobs.held.why.limit', { n: 6 })}`)
+    expect(line).not.toContain('remote-now-mark')
+  })
+
+  it('a reason this version has no words for leaves the count alone', () => {
+    const line = waitingLine(draw({ state: ready({ waiting: { n: 2, hold: null } }) }))
+    expect(line).toContain(k('settings.remote.now.waiting', { n: 2 }))
+    expect(line).not.toContain('·')
+  })
+
+  it('nothing waiting, or a remote that says nothing of it, draws no line', () => {
+    expect(draw({ state: ready({ waiting: { n: 0, hold: null } }) })).not.toContain('remote-now-waiting')
+    expect(draw()).not.toContain('remote-now-waiting')
+  })
+
+  it('the line sits under the table, before the limits and the checks', () => {
+    const html = draw({ state: ready({ limits: LIMITS, waiting: { n: 3, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } } }) })
+    const at = (mark: string): number => html.indexOf(mark)
+    expect(at('</table>')).toBeLessThan(at('class="remote-now-waiting'))
+    expect(at('class="remote-now-waiting')).toBeLessThan(at('class="remote-now-limits'))
+    expect(at('class="remote-now-limits')).toBeLessThan(at('settings.remote.now.checks.title'))
+  })
+
+  it('draws the limits: a title with what they apply to, and three rows with their values and 바꾸기', () => {
+    const html = draw({ state: ready({ limits: LIMITS }) })
+    expect(html).toContain('settings.remote.now.limits.title')
+    expect(html).toContain('settings.remote.now.limits.note')
+    const rows = limitRows(html)
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toContain('settings.remote.now.limits.jobWorkers')
+    expect(rows[0]).toContain('<span class="remote-now-limit-value">6</span>')
+    expect(rows[1]).toContain('settings.remote.now.limits.freeDisk')
+    expect(rows[1]).toContain(`<span class="remote-now-limit-value">${k('settings.remote.now.limits.gb', { n: 5 })}</span>`)
+    expect(rows[2]).toContain('settings.remote.now.limits.freeMemory')
+    expect(rows[2]).toContain(`<span class="remote-now-limit-value">${k('settings.remote.now.limits.percent', { n: 5 })}</span>`)
+    for (const row of rows) expect(row).toMatch(/<button[^>]*aria-label="settings\.remote\.now\.limits\.change settings\.remote\.now\.limits\.\w+"[^>]*>settings\.remote\.now\.limits\.change<\/button>/)
+  })
+
+  it('a read-only pairing sees the three values and nothing to press', () => {
+    const html = draw({ runtime: READ_ONLY, state: ready({ limits: LIMITS }) })
+    expect(limitRows(html)).toHaveLength(3)
+    expect(html).toContain('<span class="remote-now-limit-value">6</span>')
+    expect(html).not.toContain('settings.remote.now.limits.change')
+  })
+
+  it('a read-only pairing is shown no field even when a row is said to be open', () => {
+    const html = draw({ runtime: READ_ONLY, state: ready({ limits: LIMITS }), limitEdit: { key: 'jobWorkers', text: '4', invalid: false } })
+    expect(html).not.toContain('<input')
+    expect(html).not.toContain('settings.remote.now.limits.save')
+  })
+
+  it('a remote that sends no limits has no block', () => {
+    expect(draw()).not.toContain('remote-now-limits')
+    expect(draw()).not.toContain('settings.remote.now.limits.title')
+  })
+
+  it('the row being changed is a labelled number field with its range, 저장 and 취소, and the others keep 바꾸기', () => {
+    const rows = limitRows(draw({ state: ready({ limits: LIMITS }), limitEdit: { key: 'jobWorkers', text: '4', invalid: false } }))
+    const id = rows[0]!.match(/<label for="([^"]+)"/)?.[1]
+    expect(id).toBeTruthy()
+    expect(rows[0]).toMatch(/<label for="[^"]+">settings\.remote\.now\.limits\.jobWorkers<\/label>/)
+    const input = rows[0]!.match(/<input[^>]*>/)![0]
+    expect(input).toContain(`id="${id}"`)
+    expect(input).toContain('type="number"')
+    expect(input).toContain('min="1"')
+    expect(input).toContain('max="32"')
+    expect(input).toContain('step="1"')
+    expect(input).toContain('value="4"')
+    expect(input).not.toContain('aria-invalid')
+    expect(rows[0]).toMatch(/<button[^>]*>settings\.remote\.now\.limits\.save<\/button>/)
+    expect(rows[0]).toMatch(/<button[^>]*>common\.cancel<\/button>/)
+    expect(rows[0]).not.toContain('settings.remote.now.limits.change')
+    expect(rows[0]).not.toContain('settings.remote.now.limits.range')
+    expect(rows[1]).toContain('settings.remote.now.limits.change')
+    expect(rows[2]).toContain('settings.remote.now.limits.change')
+  })
+
+  it('each limit\u2019s field carries its own range', () => {
+    const field = (key: 'freeDiskGb' | 'freeMemoryPercent', n: number): string =>
+      limitRows(draw({ state: ready({ limits: LIMITS }), limitEdit: { key, text: '7', invalid: false } }))[n]!.match(/<input[^>]*>/)![0]
+    expect(field('freeDiskGb', 1)).toContain('min="0"')
+    expect(field('freeDiskGb', 1)).toContain('max="1000"')
+    expect(field('freeMemoryPercent', 2)).toContain('max="50"')
+  })
+
+  it('a value out of range says the range under the field, tied to it for a reader', () => {
+    const row = limitRows(draw({ state: ready({ limits: LIMITS }), limitEdit: { key: 'freeMemoryPercent', text: '80', invalid: true } }))[2]!
+    const range = row.match(/<span[^>]*id="([^"]+)"[^>]*class="remote-now-limit-range"[^>]*>|<span[^>]*class="remote-now-limit-range"[^>]*id="([^"]+)"[^>]*>/)
+    const id = range?.[1] ?? range?.[2]
+    expect(id).toBeTruthy()
+    expect(row).toContain(k('settings.remote.now.limits.range', { min: 0, max: 50 }))
+    const input = row.match(/<input[^>]*>/)![0]
+    expect(input).toContain('aria-invalid="true"')
+    expect(input).toContain(`aria-describedby="${id}"`)
+  })
+
+  it('while a save is on its way the field and its two buttons wait, and so does every other 바꾸기', () => {
+    const rows = limitRows(draw({ state: ready({ limits: LIMITS }), busy: 'limits', limitEdit: { key: 'jobWorkers', text: '4', invalid: false } }))
+    expect(rows[0]!.match(/<input[^>]*>/)![0]).toContain('disabled=""')
+    expect(rows[0]).toMatch(/<button[^>]*disabled=""[^>]*>settings\.remote\.now\.limits\.save<\/button>/)
+    expect(rows[0]).toMatch(/<button[^>]*disabled=""[^>]*>common\.cancel<\/button>/)
+    expect(rows[1]).toMatch(/<button[^>]*disabled=""[^>]*>settings\.remote\.now\.limits\.change<\/button>/)
+  })
+
+  it('while everything is being stopped no limit is changed', () => {
+    const rows = limitRows(draw({ state: ready({ limits: LIMITS }), busy: 'stopAll' }))
+    for (const row of rows) expect(row).toMatch(/<button[^>]*disabled=""[^>]*>settings\.remote\.now\.limits\.change<\/button>/)
+  })
+
+  it('a card\u2019s level follows the limits the remote keeps', () => {
+    const disk = { free: 9 * GIB, total: 468 * GIB, where: 'projects' as const }
+    expect(card(draw({ state: ready({ disk, limits: { jobWorkers: 6, freeDiskGb: 10, freeMemoryPercent: 5 } }) }), 2)).toMatch(/^ is-danger"/)
+    expect(card(draw({ state: ready({ disk }) }), 2)).toMatch(/^ is-warn"/)
+    const memory = { total: 100 * GIB, available: 15 * GIB }
+    expect(card(draw({ state: ready({ memory, limits: { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 20 } }) }), 1)).toMatch(/^ is-danger"/)
+  })
+
+  it('lists the work folders that could not be removed under their check, each in the code face', () => {
+    const paths = '/home/u/astera-worktrees/promo-7f3a\n/home/u/astera-worktrees/promo-c21e'
+    const html = draw({ state: ready({ checks: [{ id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 2, paths } }] }) })
+    const block = html.split('remote-now-check ')[1]!
+    expect(block).toContain('settings.remote.now.case.worktrees.leftover.title')
+    expect(block).toContain('settings.remote.now.case.worktrees.leftover.line')
+    const list = block.split('class="remote-now-check-paths"')[1]!
+    expect(list).toContain('<code>/home/u/astera-worktrees/promo-7f3a</code>')
+    expect(list).toContain('<code>/home/u/astera-worktrees/promo-c21e</code>')
+    expect(block.indexOf('leftover.line')).toBeLessThan(block.indexOf('remote-now-check-paths'))
+  })
+
+  it('a check with no folders to name draws no list, and neither does another check that happens to send paths', () => {
+    expect(draw()).not.toContain('remote-now-check-paths')
+    const empty = draw({ state: ready({ checks: [{ id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 1, paths: '' } }] }) })
+    expect(empty).not.toContain('remote-now-check-paths')
+    const other = draw({ state: ready({ checks: [{ id: 'media', status: 'warn', code: 'media.noFfprobe', params: { paths: '/x' } }] }) })
+    expect(other).not.toContain('remote-now-check-paths')
+  })
+
+  it('the new rows are styled: the waiting line, the limits and their field, and folder paths that break anywhere', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    for (const rule of ['.remote-now-waiting', '.remote-now-waiting.is-danger', '.remote-now-limits', '.remote-now-limit-row', '.remote-now-limit-edit', '.remote-now-limit-range'])
+      expect(css, rule).toMatch(new RegExp(`\\${rule.replace(/\./g, '\\.').slice(1)}\\s*[{,]`))
+    expect(css).toMatch(/\.remote-now-check-paths\s*\{[^}]*overflow-wrap:\s*anywhere/)
+    expect(css).toMatch(/\.remote-now-limit-edit\s*\{[^}]*min-height:\s*30px/)
+  })
+})
+
 describe('RemoteNowView: the other faces (§7.11)', () => {
   it('a pairing with no SSH route has no Astera 끄기', () => {
     const html = draw({ runtime: PAIRED })
@@ -410,6 +580,42 @@ describe('nowActions: what the buttons do', () => {
     }
     return { deps, log, actions: nowActions(deps) }
   }
+
+  it('저장 sends the one limit and reads the status again, its checks too', async () => {
+    const { deps, log, actions } = setup()
+    expect(await actions.setLimit('freeDiskGb', 10)).toBe(true)
+    expect(deps.call).toHaveBeenCalledWith('runtime-limits-set', { freeDiskGb: 10 })
+    expect(deps.confirm).not.toHaveBeenCalled()
+    expect(log).toEqual(['busy limits', 'call runtime-limits-set', 'again true', 'busy null'])
+  })
+
+  it('a save the Runtime refuses is said with its reason, and nothing is read again', async () => {
+    const { log, actions } = setup({ call: vi.fn(async () => ({ status: 400, body: { code: 'INVALID_ARGUMENTS', error: 'jobWorkers must be a whole number from 1 to 32' } })) })
+    expect(await actions.setLimit('jobWorkers', 4)).toBe(false)
+    expect(log).toEqual(['busy limits', `fail ${t('settings.remote.failed', { code: 'INVALID_ARGUMENTS', message: 'jobWorkers must be a whole number from 1 to 32' })}`, 'busy null'])
+  })
+
+  it('a save that could not be sent is said too', async () => {
+    const { log, actions } = setup({ call: vi.fn(async () => Promise.reject(new Error('link down'))) })
+    expect(await actions.setLimit('jobWorkers', 4)).toBe(false)
+    expect(log).toEqual(['busy limits', `fail ${t('settings.remote.failed', { code: 'FAILED', message: 'link down' })}`, 'busy null'])
+  })
+
+  it('a value out of its range or not whole sends nothing', async () => {
+    const { deps, log, actions } = setup()
+    expect(await actions.setLimit('jobWorkers', 0)).toBe(false)
+    expect(await actions.setLimit('jobWorkers', 2.5)).toBe(false)
+    expect(await actions.setLimit('freeMemoryPercent', 51)).toBe(false)
+    expect(await actions.setLimit('freeDiskGb', Number.NaN)).toBe(false)
+    expect(deps.call).not.toHaveBeenCalled()
+    expect(log).toEqual([])
+  })
+
+  it('while another action runs a save sends nothing', async () => {
+    const { deps, actions } = setup({ busy: () => 'stopAll' })
+    expect(await actions.setLimit('jobWorkers', 4)).toBe(false)
+    expect(deps.call).not.toHaveBeenCalled()
+  })
 
   it("a row's button sends that row's stop command with its id, asking nothing, then reads again", async () => {
     const { deps, log, actions } = setup()

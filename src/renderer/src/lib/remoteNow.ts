@@ -2,9 +2,11 @@
 // settings section work out from one `runtime-overview` answer, and the loop that reads it. Pure but for the loop, whose
 // clock and reads are handed in, so the two screens draw the same thing from the same answer.
 import type { MessageKey } from '../../../core/i18n'
+import { LIMIT_RANGES, type Hold, type RuntimeLimits } from '../../../core/remote/limits'
 import {
   GIB,
   OVERVIEW_CASE_CODES,
+  OVERVIEW_READS,
   diskLevel,
   endable,
   gbFigure,
@@ -93,17 +95,55 @@ export function busiestRow(rows: readonly OverviewRow[]): OverviewRow | null {
   return top
 }
 
+/** What a count in the small window is of: a kind of thing that runs, this app's previews, or the Job work agents that
+ *  wait to start (short resources design §6). */
+export type CountKind = OverviewRowKind | 'preview' | 'waiting'
+
 /** What is running, a count per kind in the order the screens say them, a kind with none left out. `previews` is this
- *  app's own forwards to the remote, which the remote does not count. */
-export function kindCounts(o: RuntimeOverview, previews: number): Array<{ kind: OverviewRowKind | 'preview'; n: number }> {
-  const all: Array<{ kind: OverviewRowKind | 'preview'; n: number | null }> = [
+ *  app's own forwards to the remote, which the remote does not count. What waits comes last: it is not running. */
+export function kindCounts(o: RuntimeOverview, previews: number): Array<{ kind: CountKind; n: number }> {
+  const all: Array<{ kind: CountKind; n: number | null }> = [
     { kind: 'job', n: o.counts.jobs },
     { kind: 'session', n: o.counts.sessions },
     { kind: 'run', n: o.counts.runs },
     { kind: 'terminal', n: o.counts.terminals },
-    { kind: 'preview', n: previews }
+    { kind: 'preview', n: previews },
+    { kind: 'waiting', n: o.waiting?.n ?? 0 }
   ]
   return all.flatMap((c) => (c.n !== null && c.n > 0 ? [{ kind: c.kind, n: c.n }] : []))
+}
+
+/** Why work waits, as the screens say it after the count (§6): the disk, the memory, or how many run at once. */
+export function holdReason(hold: Hold, t: T): string {
+  return hold.why === 'limit' ? t('jobs.held.why.limit', { n: hold.limit }) : t(hold.why === 'disk' ? 'jobs.held.why.disk' : 'jobs.held.why.memory')
+}
+
+/** Whether a hold is a shortage (the disk or the memory), which the screens draw in the danger tone; a full count of
+ *  work agents is the Runtime working as set, and is drawn plainly. */
+export const holdIsShort = (hold: Hold | null | undefined): boolean => hold?.why === 'disk' || hold?.why === 'memory'
+
+/** One of the three limits (§5.5). */
+export type LimitKey = keyof RuntimeLimits
+
+/** What was typed into a limit's field, as the number to send: a whole number inside the limit's range, written in
+ *  plain digits. Null for anything else, which is never sent. */
+export function limitValue(key: LimitKey, text: string): number | null {
+  const typed = text.trim()
+  if (!/^\d+$/.test(typed)) return null
+  const n = Number(typed)
+  return limitInRange(key, n) ? n : null
+}
+
+/** Whether a number is one a limit can be set to. */
+export function limitInRange(key: LimitKey, n: number): boolean {
+  const [min, max] = LIMIT_RANGES[key]
+  return Number.isSafeInteger(n) && n >= min && n <= max
+}
+
+/** What every ask for the overview carries beside what it asks for: what this version reads, so a newer Runtime sends
+ *  the checks this window has words for (§7). */
+export function overviewAsk(args: { rows?: boolean; checks?: boolean }): { rows?: boolean; checks?: boolean; reads: number } {
+  return { ...args, reads: OVERVIEW_READS }
 }
 
 /** "시작한 곳": this PC, that computer, or another computer, which is never named (§7.13). Nothing when not known. */
@@ -169,11 +209,11 @@ export function caseKeys(c: OverviewCheck): { title: MessageKey; line: MessageKe
 }
 
 /** What the status bar says beside the remote's name (§7.12): only a danger, the disk before the memory, with what is
- *  left. A warning waits for the window to be opened. */
+ *  left. A warning waits for the window to be opened. The danger starts where the remote's own limits put it. */
 export type BarWarning = { key: 'settings.remote.now.bar.disk' | 'settings.remote.now.bar.memory'; free: string }
 export function barWarning(o: RuntimeOverview): BarWarning | null {
-  if (o.disk !== null && diskLevel(o.disk.free) === 'danger') return { key: 'settings.remote.now.bar.disk', free: gbText(o.disk.free) }
-  if (memoryLevel(o.memory) === 'danger') return { key: 'settings.remote.now.bar.memory', free: gbText(o.memory.available) }
+  if (o.disk !== null && diskLevel(o.disk.free, o.limits) === 'danger') return { key: 'settings.remote.now.bar.disk', free: gbText(o.disk.free) }
+  if (memoryLevel(o.memory, o.limits) === 'danger') return { key: 'settings.remote.now.bar.memory', free: gbText(o.memory.available) }
   return null
 }
 

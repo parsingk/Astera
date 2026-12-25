@@ -143,7 +143,7 @@ import {
 } from './lib/workspaceRoot'
 import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverDotClass, serverStatusParts } from './lib/serverStatus'
-import { BAR_POLL_MS, nowWindowFor, watchBarWarning, type BarWarning } from './lib/remoteNow'
+import { BAR_POLL_MS, nowWindowFor, overviewAsk, watchBarWarning, type BarWarning } from './lib/remoteNow'
 import { failureLine } from './components/remoteRuntimesText'
 import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
 import { RemoteNowPopover } from './components/RemoteNowPopover'
@@ -4508,7 +4508,7 @@ export default function App(): React.JSX.Element {
     setBarWarning(null)
     if (barRuntime === null || !barUsable || !barCapable) return
     return watchBarWarning({
-      read: () => remoteCall(barRuntime, 'runtime-overview', {}),
+      read: () => remoteCall(barRuntime, 'runtime-overview', overviewAsk({})),
       onWarning: setBarWarning,
       hidden: () => document.hidden,
       everyMs: BAR_POLL_MS
