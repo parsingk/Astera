@@ -467,6 +467,11 @@ While the Astera app is open on that computer it is refused, from the button and
 without: that app would start a Host again within seconds, and the person sitting there would lose their sessions to a
 button pressed elsewhere.
 
+Stopping a run, from its row or with **Stop all**, ends everything it started, not its shell alone. On a Linux Runtime
+that includes a command that moved to a process group of its own (`timeout` does) and a child the command left behind
+by ending first. One thing is not found: a process that started a session of its own and whose parent had already
+ended. It stays, and is ended on that computer.
+
 **Disconnect** asks nothing first, and it lasts: the mark survives a restart of the app and of this computer. While it
 stands, the app, `--runtime`, `astera runtimes ping` and the MCP server on this computer answer `RUNTIME_DISCONNECTED`
 for that Runtime without connecting. From a shell it is `astera runtimes disconnect --id <name>`, and

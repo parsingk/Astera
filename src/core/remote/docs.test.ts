@@ -389,6 +389,13 @@ describe("docs/remote-runtime.md: a Runtime's status, the three actions, and sle
     expect(now).toMatch(/status bar[\s\S]{0,200}danger/)
   })
 
+  // Real check, finding B: what a stopped run takes with it, and what it cannot
+  it('says a stopped run ends with everything it started, and what is not found', () => {
+    expect(doc).toMatch(/Stopping a run[\s\S]{0,160}everything it started/)
+    expect(doc).toMatch(/process group of its own[\s\S]{0,120}left behind/)
+    expect(doc).toMatch(/session of its own[\s\S]{0,160}(stays|is not found)/)
+  })
+
   it('names the three actions in one table, each row with what ends, what goes on and its undo', () => {
     const rows = tableRows(three)
     expect(rows.map((r) => r[0])).toEqual(['**Disconnect**', '**Stop all**', '**Turn off Astera**'])
