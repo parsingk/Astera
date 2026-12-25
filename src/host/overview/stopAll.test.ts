@@ -24,9 +24,9 @@ const rig = (o: {
       if (r.status === 200) running.delete(id)
       return r
     },
-    sessionsOutside: async (leftRuns) => {
-      log.push(`sessions?${leftRuns.join(',')}`)
-      return (o.sessions ?? []).filter((s) => s.run === undefined || !leftRuns.includes(s.run)).map((s) => ({ id: s.id, heldByApp: s.heldByApp === true }))
+    sessionsOutside: async (runs) => {
+      log.push(`sessions?${runs.join(',')}`)
+      return (o.sessions ?? []).filter((s) => s.run === undefined || !runs.includes(s.run)).map((s) => ({ id: s.id, heldByApp: s.heldByApp === true }))
     },
     stopSession: async (id) => {
       log.push(`session:${id}`)
@@ -51,7 +51,7 @@ describe('stop-all on a Runtime', () => {
   it('ends runs, then the sessions outside them, then server runs, then every terminal, and counts each', async () => {
     const r = rig({ runs: { r1: [OK], r2: [OK] }, sessions: [{ id: 's1' }, { id: 's2' }], serverRuns: { c1: true }, shells: 3 })
     expect(await stopAll(r.d)).toEqual({ ended: { job: 2, session: 2, run: 1, terminal: 3 }, left: none })
-    expect(r.log).toEqual(['run:r1', 'run:r2', 'sessions?', 'session:s1', 'session:s2', 'console:c1', 'shells'])
+    expect(r.log).toEqual(['run:r1', 'run:r2', 'sessions?r1,r2', 'session:s1', 'session:s2', 'console:c1', 'shells'])
   })
 
   it('with nothing running it ends nothing and asks nothing to stop', async () => {
@@ -63,7 +63,7 @@ describe('stop-all on a Runtime', () => {
   it('a run whose worker is still starting is tried again once a second', async () => {
     const r = rig({ runs: { r1: [STARTING, STARTING, OK], r2: [OK] } })
     expect(await stopAll(r.d)).toEqual({ ended: { ...none, job: 2 }, left: none })
-    expect(r.log).toEqual(['run:r1', 'run:r2', 'sleep:1000', 'run:r1', 'sleep:1000', 'run:r1', 'sessions?', 'shells'])
+    expect(r.log).toEqual(['run:r1', 'run:r2', 'sleep:1000', 'run:r1', 'sleep:1000', 'run:r1', 'sessions?r2,r1', 'shells'])
   })
 
   it('and after ten seconds it is left, with its sessions', async () => {
@@ -86,7 +86,15 @@ describe('stop-all on a Runtime', () => {
     const r = rig({ runs: { r1: [REFUSED], r2: [OK] } })
     expect(await stopAll(r.d)).toEqual({ ended: { ...none, job: 1 }, left: { ...none, job: 1 } })
     expect(r.log.filter((x) => x.startsWith('sleep'))).toEqual([])
-    expect(r.log).toContain('sessions?r1')
+    expect(r.log).toContain('sessions?r2,r1')
+  })
+
+  // Final review M2 (design §7.9 step 2, "every live session that belongs to no run"): the coordinator and workers of
+  // a run step 1 just stopped are alive for a moment longer. They ended with their run, which is counted as a Job
+  it('the sessions of a run it just stopped are not stopped again, nor counted as sessions', async () => {
+    const r = rig({ runs: { r1: [OK] }, sessions: [{ id: 'coordinator', run: 'r1' }, { id: 'worker', run: 'r1' }, { id: 'loose' }] })
+    expect(await stopAll(r.d)).toEqual({ ended: { ...none, job: 1, session: 1 }, left: none })
+    expect(r.log).toEqual(['run:r1', 'sessions?r1', 'session:loose', 'shells'])
   })
 
   it('a run that finished by itself while it was being stopped is neither ended nor left', async () => {

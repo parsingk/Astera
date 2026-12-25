@@ -43,11 +43,13 @@ export function overviewRowInputs(d: {
   lsp: { status(): Array<{ pid?: number }> } | null
 }): () => Promise<Omit<Parameters<typeof overviewRows>[0], 'caller'>> {
   return async () => {
+    // Before the list is asked for: a session created while it is being read is not in it, and keeps its note
+    const asked = d.starters.mark()
     const conversations = d.acp?.rows() ?? []
     const isConversation = new Set(conversations.map((s) => s.id))
     const sessions = [...(await d.sessions()), ...conversations]
     // Before the rows read a note: a session that replaced another in a roll takes its note, an ended one's goes
-    d.starters.settle(sessions.filter((s) => s.alive))
+    d.starters.settle(sessions.filter((s) => s.alive), asked)
     return {
       state: d.state(),
       sessions,
@@ -124,11 +126,11 @@ export function stopAllOver(d: {
       return s.runs.filter((r) => runIsRunning(s, r)).map((r) => r.id)
     },
     stopRun: d.hostStop,
-    sessionsOutside: async (leftRuns) => {
+    sessionsOutside: async (runs) => {
       // The sessions of a run that could not be stopped are left: ending them without pausing the run would let it
-      // place its next Task
+      // place its next Task. Those of a run that was just stopped ended with it, and are not sessions to count
       const s = d.state()
-      const left = new Set(leftRuns)
+      const left = new Set(runs)
       const taskRun = new Map(s.tasks.map((t) => [t.id, t.runId]))
       const theirs = new Set<string>()
       for (const run of s.runs) if (left.has(run.id) && run.coordinatorSessionId !== undefined) theirs.add(run.coordinatorSessionId)

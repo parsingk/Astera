@@ -14,17 +14,22 @@ const ME = 'pairing-AAA'
 
 const session = (over: Partial<HostSession> & { id: string }): HostSession => ({ kind: 'terminal', title: over.id, accountId: 'acc', cwd: '/work/p', alive: true, state: 'unknown', ...over })
 
-const rig = (o: { noAcp?: boolean; noChats?: boolean; bare?: boolean } = {}) => {
+const LISTED: HostSession[] = [
+  session({ id: 's1', ptyId: 'pty-1' }),
+  session({ id: 'chat1', kind: 'chat', procId: 'proc-1' }),
+  session({ id: 'agt_1', ptyId: 'pty-agt' }),
+  session({ id: 'gone', ptyId: 'pty-gone', alive: false })
+]
+
+const rig = (o: { noAcp?: boolean; noChats?: boolean; bare?: boolean; whileListing?: (starters: ReturnType<typeof createSessionStarters>) => void } = {}) => {
   const starters = createSessionStarters()
   const opened: Record<string, number> = { 'pty-1': T(1), 'proc-1': T(2), 'shell-1': T(4), 'pty-agt': T(5) }
   const inputs = overviewRowInputs({
     state: () => stateFromLegacy({}),
-    sessions: async () => [
-      session({ id: 's1', ptyId: 'pty-1' }),
-      session({ id: 'chat1', kind: 'chat', procId: 'proc-1' }),
-      session({ id: 'agt_1', ptyId: 'pty-agt' }),
-      session({ id: 'gone', ptyId: 'pty-gone', alive: false })
-    ],
+    sessions: async () => {
+      o.whileListing?.(starters)
+      return LISTED
+    },
     acp: o.noAcp || o.bare
       ? null
       : {
@@ -68,6 +73,15 @@ describe('what the Host\u2019s registries say now, gathered for the overview', (
     const by = Object.fromEntries((await rowsOf(rig())).rows.map((x) => [x.id, x.by]))
     expect(by.acp_old).toBeNull()
     expect(by.acp_1).toBe('runtime')
+  })
+
+  // Final review M5: the mark is taken before the list is asked for
+  it('a session noted while the list was being read keeps its note', async () => {
+    const r = rig({ whileListing: (starters) => starters.note('made-meanwhile', ME) })
+    r.starters.note('ended', 'pairing-BBB')
+    await r.inputs()
+    expect(r.starters.of('made-meanwhile')).toBe(ME)
+    expect(r.starters.of('ended')).toBeUndefined()
   })
 
   it('reads each session\u2019s note, and settles the notes against the sessions that are live', async () => {

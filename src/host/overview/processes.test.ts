@@ -117,8 +117,23 @@ describe('the ps reader', () => {
       }
     })
     expect(await reader.read()).toEqual([p(5, 1, 100, 100 * 1024)])
-    expect(calls).toEqual([{ file: 'ps', args: ['-A', '-o', 'pid=,ppid=,rss=,time='], o: { timeoutMs: PS_TIMEOUT_MS, env: { LC_ALL: 'C' } } }])
+    expect(calls).toEqual([{ file: 'ps', args: ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'rss=', '-o', 'time='], o: { timeoutMs: PS_TIMEOUT_MS, env: { LC_ALL: 'C' } } }])
     expect(PS_TIMEOUT_MS).toBe(5_000)
+  })
+
+  // Final review M11: POSIX reads everything after the first `=` of one -o as a single header, so the four columns
+  // are asked for with one -o each, as the tree listing of a desk does (posixProc PS_TREE_ARGS)
+  it('asks for each column with its own -o', async () => {
+    let args: string[] = []
+    await psReader({ run: async (_file, a) => ((args = a), { code: 0, stdout: ' 1 0 10 0:00.01\n' }) }).read()
+    expect(args).toEqual(['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'rss=', '-o', 'time='])
+  })
+
+  // A ps that ran but whose lines could not be read is a table that was not read: rows then carry no figures and the
+  // screen says so, where an empty table would read as every process being gone
+  it('answers nothing when no line of the output could be read', async () => {
+    expect(await psReader({ run: async () => ({ code: 0, stdout: 'PID PPID RSS TIME\n' }) }).read()).toBeNull()
+    expect(await psReader({ run: async () => ({ code: 0, stdout: '' }) }).read()).toBeNull()
   })
 
   it('answers nothing when ps fails or could not run', async () => {

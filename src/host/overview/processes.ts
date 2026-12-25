@@ -145,14 +145,20 @@ export function linuxReader(d: { readdir(p: string): Promise<string[]>; readFile
 }
 
 export const PS_TIMEOUT_MS = 5_000
+/** The whole table, one row a process and no header: the columns each with their own -o, since POSIX reads everything
+ *  after the first `=` of one -o as a single header (the tree listing of a desk asks the same way, posixProc). */
+export const PS_ARGS = ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'rss=', '-o', 'time=']
 
 export function psReader(d: { run(file: string, args: string[], o: { timeoutMs: number; env: Record<string, string> }): Promise<{ code: number; stdout: string }> }): ProcessReader {
   return {
     async read() {
       try {
         // LC_ALL=C: the time's decimal mark and the column widths are the C locale's whatever the service's locale is.
-        const r = await d.run('ps', ['-A', '-o', 'pid=,ppid=,rss=,time='], { timeoutMs: PS_TIMEOUT_MS, env: { LC_ALL: 'C' } })
-        return r.code === 0 ? parsePs(r.stdout) : null
+        const r = await d.run('ps', PS_ARGS, { timeoutMs: PS_TIMEOUT_MS, env: { LC_ALL: 'C' } })
+        if (r.code !== 0) return null
+        // A machine always runs something, this Host for one: a table with no row is one whose lines were not read
+        const table = parsePs(r.stdout)
+        return table.length > 0 ? table : null
       } catch {
         return null
       }

@@ -24,8 +24,8 @@ export async function stopAll(d: {
   runningRunIds(): string[]
   /** `runs-stop` as the Host itself asks it: a worker's hold is cleared first. */
   stopRun(id: string): Promise<{ status: number; body: unknown }>
-  /** The live sessions that belong to none of `leftRuns`, read after the runs were stopped. */
-  sessionsOutside(leftRuns: readonly string[]): Promise<Array<{ id: string; heldByApp: boolean }>>
+  /** The live sessions that belong to none of `runs`, read after the runs were stopped. */
+  sessionsOutside(runs: readonly string[]): Promise<Array<{ id: string; heldByApp: boolean }>>
   stopSession(id: string): Promise<{ status: number }>
   serverRunIds(): string[]
   stopServerRun(id: string): boolean
@@ -38,11 +38,12 @@ export async function stopAll(d: {
 
   // 1. The runs. One that throws is one that refused
   const tryRun = (id: string): Promise<{ status: number; body: unknown }> => d.stopRun(id).catch(() => ({ status: 500, body: null }))
+  const stopped: string[] = []
   const refused: string[] = []
   let starting: string[] = []
   for (const id of d.runningRunIds()) {
     const r = await tryRun(id)
-    if (ok(r.status)) ended.job += 1
+    if (ok(r.status)) stopped.push(id)
     else if (stillStarting(r)) starting.push(id)
     else refused.push(id)
   }
@@ -51,7 +52,7 @@ export async function stopAll(d: {
     const again: string[] = []
     for (const id of starting) {
       const r = await tryRun(id)
-      if (ok(r.status)) ended.job += 1
+      if (ok(r.status)) stopped.push(id)
       else if (stillStarting(r)) again.push(id)
       else refused.push(id)
     }
@@ -60,10 +61,12 @@ export async function stopAll(d: {
   // A run that refused because it finished meanwhile is not one that could not be stopped
   const still = new Set(d.runningRunIds())
   const leftRuns = [...refused, ...starting].filter((id) => still.has(id))
+  ended.job = stopped.length
   left.job = leftRuns.length
 
-  // 2. The sessions that belong to none of the runs that were left
-  for (const s of await d.sessionsOutside(leftRuns)) {
+  // 2. The sessions that belong to no run: not to one that was left, whose sessions are left with it, and not to one
+  //    that was just stopped, whose coordinator and workers ended with it and are alive only until their processes exit
+  for (const s of await d.sessionsOutside([...stopped, ...leftRuns])) {
     if (s.heldByApp) continue
     const status = await d.stopSession(s.id).then(
       (r) => r.status,

@@ -9,31 +9,37 @@ export const STARTERS_MAX = 5_000
 export interface SessionStarters {
   note(sessionId: string, by: string): void
   of(sessionId: string): string | undefined
-  /** Told the sessions that are live now: a session that replaced another in an account roll takes that one's note,
-   *  and the notes of sessions that are gone are forgotten. */
-  settle(live: readonly { id: string; rolledFrom?: string }[]): void
+  /** Where the notes stand now. Taken before the list of live sessions is asked for, and handed to `settle` with it. */
+  mark(): number
+  /** Told the sessions that were live when `asked` was taken: a session that replaced another in an account roll takes
+   *  that one's note, and the notes of sessions that are gone are forgotten. A note written after `asked` stays: its
+   *  session was created while the list was being read, so the list cannot say it is gone. */
+  settle(live: readonly { id: string; rolledFrom?: string }[], asked: number): void
 }
 
 export function createSessionStarters(): SessionStarters {
-  const notes = new Map<string, string>()
+  const notes = new Map<string, { by: string; at: number }>()
+  /** Counts the writings; a note's `at` is the count when it was last written. */
+  let written = 0
   return {
     note(sessionId, by) {
       notes.delete(sessionId)
-      notes.set(sessionId, by)
+      notes.set(sessionId, { by, at: ++written })
       if (notes.size > STARTERS_MAX) for (const oldest of notes.keys()) {
         notes.delete(oldest)
         if (notes.size <= STARTERS_MAX) break
       }
     },
-    of: (sessionId) => notes.get(sessionId),
-    settle(live) {
+    of: (sessionId) => notes.get(sessionId)?.by,
+    mark: () => written,
+    settle(live, asked) {
       for (const s of live) {
         if (s.rolledFrom === undefined || notes.has(s.id)) continue
         const from = notes.get(s.rolledFrom)
-        if (from !== undefined) notes.set(s.id, from)
+        if (from !== undefined) notes.set(s.id, { by: from.by, at: ++written })
       }
       const ids = new Set(live.map((s) => s.id))
-      for (const id of [...notes.keys()]) if (!ids.has(id)) notes.delete(id)
+      for (const [id, note] of [...notes]) if (!ids.has(id) && note.at <= asked) notes.delete(id)
     }
   }
 }
