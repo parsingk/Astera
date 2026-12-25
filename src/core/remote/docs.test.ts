@@ -645,3 +645,13 @@ describe('the other pages say where the limits are', () => {
     expect(guide).toMatch(/\(remote-runtime\.md#when-a-runtime-runs-short\)/)
   })
 })
+
+// Real check (remote short resources): a key that allowed the tunnel as `127.0.0.1:4173` was still refused, because
+// the app asks for it by the name `localhost`; the page named the settings and not the value they must hold
+describe('the Remote page says what name a blocked preview tunnel is asked for by', () => {
+  it('names localhost as what PermitOpen and permitopen must allow', () => {
+    const page = read('docs/remote-runtime.md')
+    expect(page).toMatch(/asks\s+for\s+the\s+tunnel\s+as\s+`localhost:<port>`/)
+    expect(page).toMatch(/`127\.0\.0\.1:<port>`\s+does\s+not\s+match/)
+  })
+})

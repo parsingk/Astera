@@ -614,7 +614,9 @@ preview tab by forwarding the port over SSH.
   starts; nothing is answering on the remote's port, with Retry; the connection dropped, said over the page it was
   showing, and it comes back by itself (Retry there starts it at once); or the server blocks the tunnel to that port
   (`AllowTcpForwarding` or `PermitOpen` in its sshd settings, or a `permitopen` on the key), said when the page could
-  not load, with Retry once that is changed. A connection that keeps dropping is started again twenty times in a row
+  not load, with Retry once that is changed. Astera asks for the tunnel as `localhost:<port>`, whether the address
+  you pressed said `localhost` or `127.0.0.1`, and sshd compares that name as it is written: a `PermitOpen` or
+  `permitopen` of `127.0.0.1:<port>` does not match it. A connection that keeps dropping is started again twenty times in a row
   (about ten minutes), then the tab says it stopped reconnecting and waits for your Retry; one that stayed up a minute
   starts that count over, and the time spent waiting for the Runtime itself to be reachable again is not counted.
   Any other ssh failure is named as it is when pairing ([When it fails](#when-it-fails)).
