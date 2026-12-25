@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createDiskReader, createOverviewSampler, memoryOf, type OverviewSampler } from './machine'
+import { DISK_READ_BOUND_MS, createDiskReader, createOverviewSampler, memoryOf, type OverviewSampler } from './machine'
 import { PS_TIMEOUT_MS, linuxReader, linuxUnits, psReader, type ProcessReader } from './processes'
 import { execTextWithin } from '../workspace/posixProc'
 
@@ -18,18 +18,56 @@ export const diskOf = (p: string): Promise<{ free: number; total: number } | nul
     () => null
   )
 
+const isThere = (p: string): Promise<boolean> =>
+  fsp.stat(p).then(
+    () => true,
+    () => false
+  )
+
+/** Runs `fn` after `ms` without keeping the process up for it; what it returns calls it off. */
+const afterMs = (ms: number, fn: () => void): (() => void) => {
+  const timer = setTimeout(fn, ms)
+  timer.unref()
+  return () => clearTimeout(timer)
+}
+
 /** `p` when it is there, else the nearest folder above it that is: the place to measure the disk a folder not made
  *  yet will be made on. */
-export async function nearestExisting(p: string): Promise<string> {
+export async function nearestExisting(p: string, exists: (p: string) => Promise<boolean> = isThere): Promise<string> {
   let at = p
   for (;;) {
-    const there = await fsp.stat(at).then(
-      () => true,
-      () => false
-    )
+    const there = await exists(at)
     const up = path.dirname(at)
     if (there || up === at) return at
     at = up
+  }
+}
+
+/** The folder to measure a worktree root's disk at, found within the bound one disk read is given. The root may sit
+ *  on a mount of its own, and a mount that stopped answering never answers a `stat`: the gate, the Jobs view and the
+ *  status all wait on this figure, so a walk that has not come back is left out (null) when the bound passes, and is
+ *  not started again while it is still out, since each one out holds a thread Node reads files with. */
+export function createRootFinder(d: {
+  exists(p: string): Promise<boolean>
+  /** Runs `fn` after `ms`; what it returns calls it off. */
+  after(ms: number, fn: () => void): () => void
+}): (root: string) => Promise<string | null> {
+  /** The roots whose walk has not come back. */
+  const out = new Set<string>()
+  return (root) => {
+    if (out.has(root)) return Promise.resolve(null)
+    out.add(root)
+    const walk = Promise.resolve()
+      .then(() => nearestExisting(root, d.exists))
+      .catch(() => null)
+      .finally(() => out.delete(root))
+    return new Promise((resolve) => {
+      const cancel = d.after(DISK_READ_BOUND_MS, () => resolve(null))
+      void walk.then((at) => {
+        cancel()
+        resolve(at)
+      })
+    })
   }
 }
 
@@ -57,7 +95,11 @@ export function createLiveSampler(a: {
    *  and it need not hold a project or the profile. Measured with the projects' disks; a root not made yet is measured
    *  by the folder above it. Absent or null: a Host that makes no worktrees. */
   worktreeRoot?(): string | null
+  /** For a test: whether a folder is there, and the timer the worktree root's bound runs on. */
+  exists?(p: string): Promise<boolean>
+  after?(ms: number, fn: () => void): () => void
 }): OverviewSampler {
+  const rootAt = createRootFinder({ exists: a.exists ?? isThere, after: a.after ?? afterMs })
   const osMemory = (): { total: number; available: number } => ({ total: os.totalmem(), available: os.freemem() })
   // One reader for the Host's life: it remembers which folders have a read that never came back (design §7.13)
   const disk = createDiskReader({
@@ -86,8 +128,8 @@ export function createLiveSampler(a: {
       }),
     disk: async () => {
       const root = a.worktreeRoot?.() ?? null
-      const roots = await a.projectRoots()
-      return disk({ profileDir: a.profileDir, projectRoots: root === null ? roots : [...roots, await nearestExisting(root)] })
+      const [roots, at] = await Promise.all([a.projectRoots(), root === null ? null : rootAt(root)])
+      return disk({ profileDir: a.profileDir, projectRoots: at === null ? roots : [...roots, at] })
     },
     reader: liveProcessReader(a.platform)
   })

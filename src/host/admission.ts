@@ -31,6 +31,17 @@ export interface HostAdmission {
 
 export type HeldKind = 'restart' | 'check'
 
+/** How long the gate waits for one of its reads (the settings, the disk, the memory): a little over what one disk read
+ *  is given. Every start of a Job's work agent, the dispatch loop and the Jobs view wait on these, so a read that never
+ *  comes back costs this once and then reads as a figure that cannot be told, whatever the reader behind it does. */
+export const GATE_READ_BOUND_MS = 3_000
+
+const afterMs = (ms: number, fn: () => void): (() => void) => {
+  const timer = setTimeout(fn, ms)
+  timer.unref()
+  return () => clearTimeout(timer)
+}
+
 const NOTHING = { hold: null, held: {}, n: 0 } as const
 
 export function createHostAdmission(d: {
@@ -39,14 +50,30 @@ export function createHostAdmission(d: {
   disk(): Promise<{ free: number } | null>
   memory(): Promise<{ total: number; available: number } | null>
   state(): OrchState
+  /** For a test: the timer the reads' bound runs on. Runs `fn` after `ms`; what it returns calls it off. */
+  after?(ms: number, fn: () => void): () => void
 }): HostAdmission {
   const noted = new Map<string, HeldKind>()
+  const after = d.after ?? afterMs
+
+  /** A read's answer, or null when it failed or did not come back within the bound. */
+  const within = <T>(read: () => Promise<T>): Promise<T | null> =>
+    new Promise((resolve) => {
+      const cancel = after(GATE_READ_BOUND_MS, () => resolve(null))
+      const end = (answer: T | null): void => {
+        cancel()
+        resolve(answer)
+      }
+      Promise.resolve()
+        .then(read)
+        .then(end, () => end(null))
+    })
 
   /** A figure or a setting that cannot be read never holds work back (design §5.2). */
   const figures = async (): Promise<GateFigures | null> => {
-    const remote = await d.remote().catch(() => null)
+    const remote = await within(() => d.remote())
     if (!remote || !remote.open) return null
-    const [disk, memory] = await Promise.all([d.disk().catch(() => null), d.memory().catch(() => null)])
+    const [disk, memory] = await Promise.all([within(() => d.disk()), within(() => d.memory())])
     return { limits: remote.limits, disk: disk === null ? null : { free: disk.free }, memory }
   }
 
@@ -60,7 +87,7 @@ export function createHostAdmission(d: {
     },
 
     async limits() {
-      const remote = await d.remote().catch(() => null)
+      const remote = await within(() => d.remote())
       return remote && remote.open ? remote.limits : null
     },
 

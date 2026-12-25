@@ -85,8 +85,8 @@ export async function memoryOf(d: {
 export type DiskFigure = { free: number; total: number; where: 'projects' | 'astera' }
 
 /** The disk with the fewest free bytes among those that hold the profile folder and the project roots, each disk
- *  asked once. It "holds projects" when a root is on it. A folder that is gone or a disk that cannot be read is
- *  skipped; null when none could be read. */
+ *  asked once. It "holds projects" when a root is on it. A folder that is gone, a disk that cannot be read and one
+ *  that answers a size of zero are skipped; null when none could be read. */
 export async function tightestDisk(d: {
   profileDir: string
   projectRoots: readonly string[]
@@ -107,7 +107,9 @@ export async function tightestDisk(d: {
   let tightest: DiskFigure | null = null
   for (const disk of disks.values()) {
     const space = await d.statfs(disk.path).catch(() => null)
-    if (!space) continue
+    // A size of zero is a filesystem that told nothing (a FUSE mount with no statfs of its own), not a full disk: read
+    // as 0 bytes free it would hold every Job's work back for good
+    if (!space || !(space.total > 0)) continue
     if (tightest === null || space.free < tightest.free) tightest = { free: space.free, total: space.total, where: disk.projects ? 'projects' : 'astera' }
   }
   return tightest

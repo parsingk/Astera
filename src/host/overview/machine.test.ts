@@ -175,6 +175,18 @@ describe('the tightest disk', () => {
     expect(r.asked).toHaveLength(2)
   })
 
+  // Final review, Review Focus 3: a filesystem that answers no size at all (a FUSE mount that implements no statfs) has
+  // told nothing. Read as "0 bytes free" it would hold every Job's work back, and freeing space would never end it.
+  it('skips a disk that answers a size of zero', async () => {
+    const r = rig({ '/p': 1, '/fuse': 2 }, { 1: { free: 9, total: 10 }, 2: { free: 0, total: 0 } })
+    expect(await tightestDisk({ profileDir: '/p', projectRoots: ['/fuse'], dev: r.dev, statfs: r.statfs })).toEqual({ free: 9, total: 10, where: 'astera' })
+  })
+
+  it('is none when every disk answers a size of zero', async () => {
+    const r = rig({ '/p': 1, '/fuse': 2 }, { 1: { free: 0, total: 0 }, 2: { free: 0, total: 0 } })
+    expect(await tightestDisk({ profileDir: '/p', projectRoots: ['/fuse'], dev: r.dev, statfs: r.statfs })).toBeNull()
+  })
+
   it('skips a folder that is gone and a disk that cannot be read', async () => {
     const r = rig({ '/p': 1, '/gone': null, '/odd': 3 }, { 1: { free: 9, total: 10 }, 3: null })
     expect(await tightestDisk({ profileDir: '/p', projectRoots: ['/gone', '/odd'], dev: r.dev, statfs: r.statfs })).toEqual({ free: 9, total: 10, where: 'astera' })

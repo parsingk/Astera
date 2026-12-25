@@ -3862,7 +3862,15 @@ export async function handleCommand(
   // down, in the turn that reads the state and opens the Dispatch, so a start that waited on the read decides over the
   // state as it then is. Awaited only by the three commands that start a work agent, and only where a Host gave the
   // read, so every other command reads the state in the same turn as before.
-  const gateFigures = HELD_AT_GATE.has(cmd) && deps.gateFigures ? await deps.gateFigures() : null
+  // A read that fails holds nothing back (§5.2), and must not fail the start it was read for.
+  let gateFigures: GateFigures | null = null
+  if (HELD_AT_GATE.has(cmd) && deps.gateFigures) {
+    try {
+      gateFigures = await deps.gateFigures()
+    } catch (err) {
+      deps.log?.(`could not read what this Runtime holds work back for: ${String(err)}`)
+    }
+  }
   const now = deps.now?.() ?? new Date().toISOString()
   const s = deps.getState()
 

@@ -109,6 +109,15 @@ describe('worker-start waits at the Runtime’s gate', () => {
     expect((await start(none.deps, none.ids[0])).status).toBe(200)
   })
 
+  // Final review, Minor 5: the Host's reader never throws, and a read that did must not fail the start it was for
+  it('a read of the figures that throws holds nothing back: the start goes on', async () => {
+    const log = vi.fn()
+    const { deps, ids, startWorker } = await seeded({ gateFigures: vi.fn(async () => Promise.reject(new Error('the sampler broke'))), log })
+    expect((await start(deps, ids[0])).status).toBe(200)
+    expect(startWorker).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls.flat().join(' ')).toMatch(/could not read what this Runtime holds work back for: Error: the sampler broke/)
+  })
+
   it('only the commands that start a work agent read the figures', async () => {
     const gateFigures = figures(SHORT_DISK)
     const { deps, ids } = await seeded({ gateFigures })

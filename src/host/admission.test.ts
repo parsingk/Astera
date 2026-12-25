@@ -1,7 +1,7 @@
 // The Host's gate for a Job's work agent (remote short resources design §5.2, §5.3): the figures the command layer
 // decides by, the loop's own question, and what is held now and why. Only on a computer used as a remote.
 import { describe, it, expect, vi } from 'vitest'
-import { createHostAdmission } from './admission'
+import { GATE_READ_BOUND_MS, createHostAdmission } from './admission'
 import { GIB } from '../core/remote/overview'
 import { LIMIT_DEFAULTS, type RuntimeLimits } from '../core/remote/limits'
 import { emptyState, type OrchState } from '../core/orchestration/state'
@@ -35,14 +35,23 @@ const twoJobs = (over: Partial<OrchState> = {}): OrchState => ({
   ...over
 })
 
-const rig = (o: { open?: boolean; limits?: Partial<RuntimeLimits>; free?: number | null; available?: number | null; state?: OrchState } = {}) => {
+const rig = (
+  o: {
+    open?: boolean
+    limits?: Partial<RuntimeLimits>
+    free?: number | null
+    available?: number | null
+    state?: OrchState
+    after?: (ms: number, fn: () => void) => () => void
+  } = {}
+) => {
   let state = o.state ?? twoJobs()
   let free: number | null = o.free === undefined ? 100 * GIB : o.free
   let available: number | null = o.available === undefined ? 8 * GIB : o.available
   const disk = vi.fn(async () => (free === null ? null : { free }))
   const memory = vi.fn(async () => (available === null ? null : { total: 16 * GIB, available }))
   const remote = vi.fn(async () => ({ open: o.open ?? true, limits: { ...LIMIT_DEFAULTS, ...o.limits } }))
-  const gate = createHostAdmission({ remote, disk, memory, state: () => state })
+  const gate = createHostAdmission({ remote, disk, memory, state: () => state, ...(o.after ? { after: o.after } : {}) })
   return {
     gate,
     disk,
@@ -108,6 +117,57 @@ describe('a computer used as a remote', () => {
     const r = rig()
     r.remote.mockRejectedValueOnce(new Error('remote-runtime.json is not JSON'))
     expect(await r.gate.ask()).toEqual({ ok: true, room: Infinity })
+  })
+
+  // Final review, Important 1: every start of a Job's work agent, the loop and the Jobs view wait on these reads. One
+  // that never comes back must cost a bound and then read as "cannot be told", whatever the reader behind it does.
+  const bound = () => {
+    const waits: Array<{ ms: number; fn: () => void }> = []
+    return { after: (ms: number, fn: () => void) => (waits.push({ ms, fn }), () => {}), pass: () => waits.splice(0).forEach((w) => w.fn()), waits }
+  }
+  const never = (): Promise<never> => new Promise(() => {})
+  const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+  it('a disk read that does not come back holds nothing back once the bound passes', async () => {
+    const b = bound()
+    const r = rig({ after: b.after })
+    r.disk.mockImplementation(never)
+    const asked = r.gate.figures()
+    await settled()
+    b.pass()
+    expect(await asked).toEqual({ limits: LIMIT_DEFAULTS, disk: null, memory: { total: 16 * GIB, available: 8 * GIB } })
+    const again = r.gate.ask()
+    await settled()
+    b.pass()
+    expect(await again).toEqual({ ok: true, room: 6 })
+  })
+
+  it('a memory read that does not come back holds nothing back once the bound passes', async () => {
+    const b = bound()
+    const r = rig({ after: b.after, free: 100 * GIB })
+    r.memory.mockImplementation(never)
+    const asked = r.gate.figures()
+    await settled()
+    b.pass()
+    expect(await asked).toEqual({ limits: LIMIT_DEFAULTS, disk: { free: 100 * GIB }, memory: null })
+  })
+
+  it('settings whose read does not come back hold nothing back, and what is held now still answers', async () => {
+    const b = bound()
+    const r = rig({ after: b.after })
+    r.remote.mockImplementation(never)
+    const asked = r.gate.now()
+    await settled()
+    b.pass()
+    expect(await asked).toEqual({ hold: null, held: {}, n: 0 })
+  })
+
+  it('waits three seconds for a read, a little over what one disk read is given', async () => {
+    const b = bound()
+    const r = rig({ after: b.after })
+    await r.gate.figures()
+    expect(new Set(b.waits.map((w) => w.ms))).toEqual(new Set([GATE_READ_BOUND_MS]))
+    expect(GATE_READ_BOUND_MS).toBe(3_000)
   })
 })
 
