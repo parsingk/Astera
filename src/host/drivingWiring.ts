@@ -19,6 +19,7 @@
 // review).
 //
 // Imports only core modules, node builtins and the Host's own modules: this bundles into the Host.
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DispatchGate, Driver } from '../core/host/driver'
 import { HOST_YIELD_DISPATCH, type HostMessage } from '../core/host/protocol'
@@ -68,6 +69,17 @@ export interface HostDrivingWiring {
   dispose(): void
 }
 
+/** Whether a folder is no longer on disk. Only "it is not there" counts: any other failure (no permission, a disk that
+ *  does not answer) is "still there", so a worktree is never taken for removed on a guess. */
+export async function folderGone(p: string): Promise<boolean> {
+  try {
+    await fs.stat(p)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT'
+  }
+}
+
 /** Late-bound on purpose: orch and server do not exist yet when index.ts calls this, so every argument
  *  that names them is a function, the way index.ts already passes `() => server.broadcast(m)`. */
 export function composeHostDriving(a: {
@@ -98,6 +110,9 @@ export function composeHostDriving(a: {
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at the call: host/index.ts
    *  builds it after this wiring, from the sampler and the Remote settings. Null or absent: nothing is held back. */
   admission?(): HostAdmission | null
+  /** Whether other computers may connect to this Host now (design §5.8): a worktree that will not be removed is then
+   *  given up for good and listed. Read at each pass. */
+  reapGivesUp?(): boolean
   /** Test seams, passed through to createHostDriving. */
   every?(ms: number, fn: () => void): () => void
   after?(ms: number, fn: () => void): () => void
@@ -218,6 +233,9 @@ export function composeHostDriving(a: {
     worktrees: a.worktrees,
     checks,
     admission: async () => (await a.admission?.()?.ask()) ?? { ok: true, room: Infinity },
+    // On a Host other computers connect to, a worktree that will not go is given up for good; a folder a person
+    // removed by hand is found by one stat (design §5.8)
+    ...(a.reapGivesUp ? { reapGivesUp: () => a.reapGivesUp?.() === true, gone: folderGone } : {}),
     // What it holds back, for the report this computer's own app reads (design §5.9)
     ...(a.admission ? { holdNow: async () => (await a.admission?.()?.now()) ?? { hold: null, held: {}, n: 0 } } : {}),
     startRepair: (x) => checks.startRepair(x),

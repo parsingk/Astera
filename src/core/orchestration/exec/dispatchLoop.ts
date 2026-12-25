@@ -63,6 +63,9 @@ export const ORCH_FIRE_TICK_MS = 15_000
 export const COORDINATOR_NUDGE_MS = 90_000
 /** How often a worktree the reap gave up on is tried again, quietly (final review I2). */
 export const REAP_QUIET_RETRY_MS = 60 * 60_000
+/** How often, at most, the loop looks whether a worktree it gave up on for good is gone from disk (remote short
+ *  resources design §5.8), so that a removal by hand clears it. A look is one stat, never a kill or a git call. */
+export const REAP_GONE_CHECK_MS = 60_000
 
 /** The idle workers of finished Runs (audit OR-1): each Dispatch closed, not retained, the latest of its session, and of
  *  a Task the finished Run owns. One sweep with its indexes built once; it walked every Dispatch per finished Run and
@@ -141,6 +144,13 @@ export interface DispatchLoopContext {
   forkRunWorktree(a: { repoPath: string; name: string }): Promise<string>
   integrate(runRoot: string, merges: string[]): Promise<Integration>
   reap(worktreePath: string): Promise<boolean>
+  /** True on a Host other computers may connect to (remote short resources design §5.8): a worktree that will not be
+   *  removed is then given up for good and listed (`leftover`), not tried hourly. Nobody is at such a computer to
+   *  close the window that keeps a folder, and the hourly kill, poll and failed git remove would go on for as long as
+   *  the Host lives. Absent or false (the app, a Host that is no remote): the hourly quiet retry, as before. */
+  reapGivesUp?(): boolean
+  /** Whether the folder is no longer on disk: the one look a given-up worktree still gets. Absent: never gone. */
+  gone?(worktreePath: string): Promise<boolean>
   isRegisteredWorktree(p: string): boolean
   sessionAlive(sessionId: string): boolean
   /** True only when this process **knows** the session has ended for real (limits pass L1): the Host's
@@ -220,6 +230,13 @@ export interface DispatchLoop {
   armOnly(): void
   /** The armed next fire of a schedule template, or null: what orchSnapshotOf shows as nextFireAt (N3). */
   nextFireOf(runId: string): number | null
+  /** The worktrees this loop gave up removing for good (remote short resources design §5.8), by path. Empty where
+   *  `reapGivesUp` is not true: there each is still tried hourly, and nothing shows it. In memory only, as the retry
+   *  itself is: a restarted process starts over with every worktree. */
+  leftover(): string[]
+  /** One more removal of each of those, when a person asks for the checks (design §5.10). One that goes is forgotten.
+   *  Alone, never beside a pass, and only in a process that still drives. Never rejects. */
+  retryLeftover(): Promise<void>
 }
 
 /** The module reads every `c.*` at each call, never a copy taken at construction (C5): the app and the
@@ -1145,28 +1162,85 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       // A worktree that will not go (a file Windows keeps locked) is tried again after a growing wait, and given up
       // on after the waits reach their cap a few times (audit OR-4): it was a kill, a 5 s poll and a failed git
       // remove on every pass.
-      const reapable = reapableChildRuns(c.getState(), (p) => c.isRegisteredWorktree(p))
-      const stillThere = new Set(reapable.flatMap((r) => r.worktrees))
-      for (const p of [...reapRetry.keys()]) if (!stillThere.has(p)) reapRetry.delete(p)
+      const reapable = reapableNow()
       for (const r of reapable)
         for (const w of r.worktrees) {
           const nowMs = c.nowMs()
           const retry = reapRetry.get(w)
           if (retry && nowMs < retry.nextAt) continue
+          if (retry?.gaveUp && reapGivesUp()) {
+            // Given up for good (remote short resources design §5.8): no kill, no poll and no git. One look, at most
+            // once a minute, whether a person removed the folder by hand; then one reap clears what Git still holds
+            retry.nextAt = nowMs + REAP_GONE_CHECK_MS
+            if (!(await isGone(w))) continue
+            if (await c.reap(w)) reapRetry.delete(w)
+            continue
+          }
           if (retry && !retry.gaveUp && retry.capped >= COORDINATOR_STOP_RETRY_CAP_TRIES) {
             // Said once, then tried again quietly every hour (final review I2): a worker someone held, or a folder
-            // a window kept open, lets it go later, and a driver (often the Host) lives for days.
+            // a window kept open, lets it go later, and a driver (often the Host) lives for days. Not on a Host other
+            // computers connect to: there it is given up for good and listed
             retry.gaveUp = true
-            log(`run=${r.runId}: gave up removing its worktree ${w} after ${retry.tries} attempts; trying again hourly`)
+            log(
+              `run=${r.runId}: gave up removing its worktree ${w} after ${retry.tries} attempts; ${
+                reapGivesUp() ? 'the checks list it, and it is tried once more when they are asked for or once it is removed by hand' : 'trying again hourly'
+              }`
+            )
           }
           if (await c.reap(w)) reapRetry.delete(w)
-          else if (retry?.gaveUp) reapRetry.set(w, { ...retry, nextAt: nowMs + REAP_QUIET_RETRY_MS })
+          else if (retry?.gaveUp) reapRetry.set(w, { ...retry, nextAt: nowMs + (reapGivesUp() ? REAP_GONE_CHECK_MS : REAP_QUIET_RETRY_MS) })
           else reapRetry.set(w, nextTry(retry, nowMs).entry)
         }
     } finally {
       // finally 여야 한다 — 위의 `if (!c.mayStart()) return` 도, handleCommand 안에서 올라오는 예외(디스크가
       // 찬 store.save 가 그것이다)도 이 자리를 지나간다. 한 번이라도 놓치면 scheduling 이 true 로
       // 남아 스케줄러가 앱이 사는 내내 다시는 돌지 않는다.
+      scheduling = false
+      wakeIdle()
+    }
+  }
+
+  /** The finished child Runs whose worktrees are to be removed now. An entry of a worktree that is no longer one of
+   *  them is forgotten here. */
+  const reapableNow = (): ReturnType<typeof reapableChildRuns> => {
+    const reapable = reapableChildRuns(c.getState(), (p) => c.isRegisteredWorktree(p))
+    const stillThere = new Set(reapable.flatMap((r) => r.worktrees))
+    for (const p of [...reapRetry.keys()]) if (!stillThere.has(p)) reapRetry.delete(p)
+    return reapable
+  }
+  const reapGivesUp = (): boolean => {
+    try {
+      return c.reapGivesUp?.() === true
+    } catch {
+      return false
+    }
+  }
+  /** A look that fails, or no way to look, is "still there": a given-up worktree is never reaped on a guess. */
+  const isGone = async (p: string): Promise<boolean> => {
+    try {
+      return (await c.gone?.(p)) === true
+    } catch {
+      return false
+    }
+  }
+  const leftover = (): string[] => (reapGivesUp() ? [...reapRetry].filter(([, r]) => r.gaveUp).map(([p]) => p) : [])
+  const retryLeftover = async (): Promise<void> => {
+    if (leftover().length === 0) return
+    // As `dispatchOne`: a reap kills a worker and runs git, so it never runs beside a pass's own
+    while (scheduling) await new Promise<void>((resolve) => idleWaiters.push(resolve))
+    scheduling = true
+    try {
+      if (!c.mayStart()) return
+      reapableNow()
+      for (const w of leftover()) {
+        if (!c.mayStart()) return
+        const retry = reapRetry.get(w)
+        if (await c.reap(w)) reapRetry.delete(w)
+        else if (retry) reapRetry.set(w, { ...retry, nextAt: c.nowMs() + REAP_GONE_CHECK_MS })
+      }
+    } catch (err) {
+      log(`could not try the left-behind worktrees again: ${String(err)}`)
+    } finally {
       scheduling = false
       wakeIdle()
     }
@@ -1406,6 +1480,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
   return {
     run: runScheduler,
     dispatchOne,
+    leftover,
+    retryLeftover,
     fireTick: orchFireTick,
     nudge: nudgeSleepingCoordinators,
     /** 운전하지 않는 동안에는 **무장을 들고 있지 않고 버린다.** 들고 있으면 서 있지 않던 동안 지나간

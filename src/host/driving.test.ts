@@ -13,13 +13,13 @@ import { promises as fs, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
-import { APP_LEFT_GRACE_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, chatBusy, hostSessionAlive, type HostDriving } from './driving'
+import { APP_LEFT_GRACE_MS, LEFTOVER_RETRY_WAIT_MS, TICKS_SKIPPED_BEFORE_SAYING, createHostDriving, chatBusy, hostSessionAlive, type HostDriving } from './driving'
 import { createHostOrch, type HostOrch } from './orch'
 import type { HostLocal } from './spawner'
 import { emptyState, type OrchState } from '../core/orchestration/state'
 import type { Dispatch, Job, Task } from '../core/orchestration/types'
 import { readDispatchGate, type DispatchGate } from '../core/host/driver'
-import { ORCH_FIRE_TICK_MS } from '../core/orchestration/exec/dispatchLoop'
+import { COORDINATOR_STOP_RETRY_MAX_MS, ORCH_FIRE_TICK_MS } from '../core/orchestration/exec/dispatchLoop'
 import { pendingReportFileName, pendingReportsDirIn, serializePendingReport } from '../core/orchestration/pendingReports'
 import type { Lang } from '../core/i18n'
 import type { Account } from '../core/types'
@@ -114,6 +114,9 @@ interface RigOpts {
   admission?: Parameters<typeof createHostDriving>[0]['admission']
   /** What the Runtime holds back now (design §5.3, §5.9), for the report to its own app. */
   holdNow?: Parameters<typeof createHostDriving>[0]['holdNow']
+  /** Other computers may connect to this Host, so a worktree that will not go is given up for good (design §5.8). */
+  reapGivesUp?: Parameters<typeof createHostDriving>[0]['reapGivesUp']
+  gone?: Parameters<typeof createHostDriving>[0]['gone']
   /** The loop's `acp` and `chat` deps, as host/index.ts gives them: the ACP manager's record and turn, and the chat news door. */
   acp?: ReturnType<NonNullable<Parameters<typeof createHostDriving>[0]['acp']>>
   chat?: Parameters<typeof createHostDriving>[0]['chat']
@@ -303,7 +306,7 @@ async function rig(o: RigOpts = {}) {
   /** While `hold` is set, the app-left grace waits in `pending` until `fireGrace`. */
   const grace = { hold: false, pending: [] as Array<{ ms: number; fn: () => void; cancelled: boolean }> }
   const reaped: string[] = []
-  const reapHook = { onReap: (_p: string): void => {} }
+  const reapHook = { onReap: (_p: string): void => {}, answer: async (_p: string): Promise<boolean> => true }
   /** Every report the driving made (limits L3), in order. */
   const reports: Array<{ driver: string; gate: string | null; hold?: unknown; held?: Record<string, number> }> = []
   const driving = createHostDriving({
@@ -323,7 +326,7 @@ async function rig(o: RigOpts = {}) {
       reap: async (p) => {
         reaped.push(p)
         reapHook.onReap(p)
-        return true
+        return reapHook.answer(p)
       },
       isRegistered: (p) => childWorktrees().includes(p)
     },
@@ -344,6 +347,8 @@ async function rig(o: RigOpts = {}) {
     ...(o.guard ? { guard: o.guard } : {}),
     ...(o.admission ? { admission: o.admission } : {}),
     ...(o.holdNow ? { holdNow: o.holdNow } : {}),
+    ...(o.reapGivesUp ? { reapGivesUp: o.reapGivesUp } : {}),
+    ...(o.gone ? { gone: o.gone } : {}),
     ...(o.refuseGates
       ? { interruptStalled: (st: OrchState) => ({ state: st, interrupted: null, resume: null, stuck: true }) }
       : {}),
@@ -1892,5 +1897,97 @@ describe('hostSessionAlive', () => {
     expect(chatBusy({ alive: true, status: 'idle', error: null, prompt: { kind: 'permission' } as never })).toBe(true)
     expect(chatBusy({ alive: false, status: 'idle', error: null, prompt: null })).toBe(true)
     expect(chatBusy(undefined)).toBe(true)
+  })
+})
+
+// Remote short resources design §5.8, §5.10: the worktrees a Runtime gave up removing, for its checks
+describe('createHostDriving — worktrees left behind on a Runtime', () => {
+  /** A Host other computers connect to, whose two finished child worktrees will not be removed, after it gave up. */
+  const givenUp = async () => {
+    const h = await rig({ reapableChildren: true, reapGivesUp: () => true })
+    h.reapHook.answer = async () => false
+    await h.load()
+    await h.tickNow()
+    for (let i = 0; i < 40; i++) {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+    }
+    expect(h.driving.leftover().sort()).toEqual([...childWorktrees()].sort())
+    return h
+  }
+
+  it('lists nothing while nothing was given up, and asking again then does nothing', async () => {
+    const h = await rig({ reapableChildren: true, reapGivesUp: () => true })
+    await h.load()
+    await h.tickNow()
+    expect(h.driving.leftover()).toEqual([])
+    await expect(h.driving.retryLeftover()).resolves.toBeUndefined()
+  })
+
+  it('a Host that is no remote lists nothing, though it gave up the same way', async () => {
+    const h = await rig({ reapableChildren: true })
+    h.reapHook.answer = async () => false
+    await h.load()
+    for (let i = 0; i < 41; i++) {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+    }
+    expect(h.logs.join('\n')).toMatch(/gave up removing/)
+    expect(h.driving.leftover()).toEqual([])
+  })
+
+  it('asking tries each once more, and one that goes leaves the list', async () => {
+    const h = await givenUp()
+    const before = h.reaped().length
+    h.reapHook.answer = async (p) => p === childWorktrees()[0]
+    await h.driving.retryLeftover()
+    expect(h.reaped().slice(before).sort()).toEqual([...childWorktrees()].sort())
+    expect(h.driving.leftover()).toEqual([childWorktrees()[1]])
+  })
+
+  it('asking waits for the retry at most ten seconds, and the list is read then as it is', async () => {
+    const h = await givenUp()
+    let release!: (gone: boolean) => void
+    h.reapHook.answer = () => new Promise<boolean>((resolve) => (release = resolve))
+    h.grace.hold = true
+    let answered = false
+    const asked = h.driving.retryLeftover().then(() => (answered = true))
+    await vi.waitFor(() => expect(h.grace.pending.map((e) => e.ms)).toEqual([LEFTOVER_RETRY_WAIT_MS]))
+    await h.settle()
+    expect(answered).toBe(false)
+    expect(h.fireGrace()).toBe(1)
+    await asked
+    expect(h.driving.leftover().sort()).toEqual([...childWorktrees()].sort())
+    // The retry itself goes on, and what it removes leaves the list
+    h.reapHook.answer = async () => true
+    release(true)
+    await vi.waitFor(() => expect(h.driving.leftover()).toEqual([]))
+  })
+
+  it('a quick retry answers without waiting out the ten seconds, and cancels its timer', async () => {
+    const h = await givenUp()
+    h.reapHook.answer = async () => true
+    h.grace.hold = true
+    await h.driving.retryLeftover()
+    expect(h.driving.leftover()).toEqual([])
+    expect(h.grace.pending.every((e) => e.cancelled)).toBe(true)
+  })
+
+  it('a folder removed by hand is looked for, reaped once and forgotten', async () => {
+    const gone = vi.fn(async () => true)
+    const h = await rig({ reapableChildren: true, reapGivesUp: () => true, gone })
+    h.reapHook.answer = async () => false
+    await h.load()
+    await h.tickNow()
+    for (let i = 0; i < 40; i++) {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+    }
+    // Given up at the cap, then the look found it gone and the reap still failed: it stays listed and looked for
+    expect(gone).toHaveBeenCalled()
+    h.reapHook.answer = async () => true
+    h.clock += 61_000
+    await h.tickNow()
+    expect(h.driving.leftover()).toEqual([])
   })
 })

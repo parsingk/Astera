@@ -734,10 +734,14 @@ async function main(): Promise<void> {
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2). Built below, once the sampler
    *  and the orchestration it reads exist; until then, and on a computer not used as a remote, nothing is held back. */
   let admission: HostAdmission | null = null
+  /** Whether other computers may connect to this Host, as the supervisor's settings read last said (set below, where
+   *  that read is). False until then. */
+  let remoteOpenNow: () => boolean = () => false
   const wiring = spawner
     ? composeHostDriving({
         profileDir,
         admission: () => admission,
+        reapGivesUp: () => remoteOpenNow(),
         loginPath,
         launch,
         platform: process.platform,
@@ -1198,6 +1202,7 @@ async function main(): Promise<void> {
   let remoteEnabled = false
   /** What this Runtime holds back for when it runs short (remote short resources design §5.1), as last read. */
   let runtimeLimits: RuntimeLimits = { ...LIMIT_DEFAULTS }
+  remoteOpenNow = () => remoteEnabled
   let remoteIdentity: RuntimeIdentity | null = null
   const gateway = createGatewaySupervisor({
     settings: async () => {
@@ -1678,7 +1683,12 @@ async function main(): Promise<void> {
         const limits = await hostAdmission.limits()
         return limits ? { limits } : null
       },
-      memory: () => overviewSampler.memory()
+      memory: () => overviewSampler.memory(),
+      // The worktrees it gave up removing, after one more try at each (bounded, design §5.10)
+      leftover: async () => {
+        await wiring?.driving.retryLeftover()
+        return wiring?.driving.leftover() ?? []
+      }
     }),
     // The limits and what waits (remote short resources design §5.3): the gate's own answer, so the overview and the
     // Jobs view agree
@@ -1713,6 +1723,7 @@ async function main(): Promise<void> {
     // `runtime-status`
     holdNow: () => hostAdmission.now(),
     runtimeLimits: () => hostAdmission.limits(),
+    ...(wiring ? { leftover: { retry: () => wiring.driving.retryLeftover(), list: () => wiring.driving.leftover() } } : {}),
     // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
     // shutdown` asks this of a Runtime that may be misbehaving
     running: async () => overviewRows({ ...(await overviewInputs()), caller: { clientId: null, permission: 'full-control' } }).counts,

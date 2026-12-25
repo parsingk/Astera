@@ -339,6 +339,16 @@ const heldAmong = (rows: readonly JobRow[], held: Record<string, number>): Recor
   return Object.keys(out).length > 0 ? out : null
 }
 
+/** The left-behind worktrees after one more try at each. A retry that fails costs nothing: the list is read as it is. */
+const leftoverNow = async (l: { retry(): Promise<void>; list(): string[] }): Promise<string[] | null> => {
+  try {
+    await l.retry().catch(() => {})
+    return l.list()
+  } catch {
+    return null
+  }
+}
+
 const bodyOf = (reply: Reply): Record<string, unknown> =>
   typeof reply.body === 'object' && reply.body !== null ? (reply.body as Record<string, unknown>) : {}
 
@@ -591,6 +601,10 @@ export function createHostOrch(a: {
   holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
   /** The limits in force, or null on a computer that is not used as a remote, for `runtime-status`. */
   runtimeLimits?(): Promise<RuntimeLimits | null>
+  /** The Job worktrees the Runtime gave up removing (remote short resources design §5.8), for `runtime-status` and its
+   *  `worktrees` check: `retry` gives each one more removal (bounded by its maker), then `list` says what is still
+   *  there. Absent: the answer carries no `leftover`. */
+  leftover?: { retry(): Promise<void>; list(): string[] }
   /** The Host's own checks and whether it drives now (orchDeps' HOST_DRIVES), passed through to
    *  `hostOrchDeps`. Absent: validation, review and repair take their pre-S5 routes. */
   drive?: { owns(): boolean; checks: HostChecks } | null
@@ -2441,6 +2455,8 @@ export function createHostOrch(a: {
           // The limits and what waits now (remote short resources design §5.5), each left out when it cannot be told
           const limits = cmd === 'runtime-status' && a.runtimeLimits ? await a.runtimeLimits().catch(() => null) : null
           const waits = cmd === 'runtime-status' && a.holdNow ? await a.holdNow().catch(() => null) : null
+          // A person asked for the status: each worktree the Runtime gave up on gets one more removal first (§5.10)
+          const leftover = cmd === 'runtime-status' && a.leftover ? await leftoverNow(a.leftover) : null
           return {
             status: 200,
             body: {
@@ -2451,6 +2467,7 @@ export function createHostOrch(a: {
               ...(running ? { running } : {}),
               ...(limits ? { limits } : {}),
               ...(waits ? { waiting: { n: waits.n, hold: waits.hold } } : {}),
+              ...(leftover ? { leftover } : {}),
               appAttached: a.hasApp(),
               gateway: a.gateway.status(),
               clients: a.controllers?.list() ?? [],

@@ -6683,6 +6683,28 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
     expect(reload.body).not.toHaveProperty('limits')
     expect(reload.body).not.toHaveProperty('waiting')
   })
+  // Remote short resources design §5.10: the worktrees the Runtime gave up removing, for the `worktrees` check
+  it('runtime-status carries the left-behind worktrees after one more try at each, and none on a Host that cannot tell', async () => {
+    const from = { role: 'cli' as const, toOthers: () => {} }
+    const order: string[] = []
+    const full = await orchOver({
+      gateway: gateway().dep,
+      leftover: { retry: async () => void order.push('retry'), list: () => (order.push('list'), ['/w/a', '/w/b']) }
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(full.body).toMatchObject({ leftover: ['/w/a', '/w/b'] })
+    expect(order).toEqual(['retry', 'list'])
+    const none = await orchOver({ gateway: gateway().dep, leftover: { retry: async () => {}, list: () => [] } }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(none.body).toMatchObject({ leftover: [] })
+    expect((await orchOver({ gateway: gateway().dep }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })).body).not.toHaveProperty('leftover')
+    const broken = await orchOver({
+      gateway: gateway().dep,
+      leftover: { retry: async () => Promise.reject(new Error('EIO')), list: () => ['/w/a'] }
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(broken.body).toMatchObject({ leftover: ['/w/a'] })
+    const reload = await orchOver({ gateway: gateway().dep, leftover: { retry: async () => void order.push('reload'), list: () => ['/w/a'] } }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
+    expect(reload.body).not.toHaveProperty('leftover')
+    expect(order).not.toContain('reload')
+  })
   it('runtime-status leaves both out on a Host that cannot tell, when the read fails, and on a reload', async () => {
     const from = { role: 'cli' as const, toOthers: () => {} }
     const bare = await orchOver({ gateway: gateway().dep }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })

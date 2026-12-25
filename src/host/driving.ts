@@ -88,8 +88,18 @@ export interface HostDriving {
   dispatchOne(taskId: string): Promise<{ status: number; body: unknown }>
   /** When a scheduled Job's template fires next (epoch ms), or null: the loop's own arming, for `jobs-view`. */
   nextFireOf(runId: string): number | null
+  /** The Job worktrees this Runtime gave up removing (remote short resources design §5.8), by path: what its
+   *  `worktrees` check and `runtime status` say. Empty on a Host no other computer connects to. */
+  leftover(): string[]
+  /** One more removal of each, for a person who asked for the checks (design §5.10): waited for at most
+   *  `LEFTOVER_RETRY_WAIT_MS`, after which the retry goes on by itself and `leftover` is read as it is. Never rejects. */
+  retryLeftover(): Promise<void>
   dispose(): void
 }
+
+/** How long asking for the checks waits for one more removal of the left-behind worktrees (design §5.10). A removal
+ *  ends a worker and runs git, which a locked folder can hold for long; the checks answer by then regardless. */
+export const LEFTOVER_RETRY_WAIT_MS = 10_000
 
 /** How long a Task nobody is checking must stay exactly as it was before its restart Gate opens
  *  (final review I1). Longer than the Host's own commit-to-start gap (a store write), shorter than a
@@ -158,6 +168,11 @@ export function createHostDriving(d: {
   /** What the Runtime holds back now and why (design §5.3), for the report to this computer's own app (§5.9). Asked
    *  at each tick and when an app attaches, only while one is attached. Absent: the report says nothing of it. */
   holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
+  /** True while other computers may connect to this Host (design §5.8): a worktree that will not be removed is then
+   *  given up for good and listed, not tried hourly. Absent: the hourly retry. */
+  reapGivesUp?(): boolean
+  /** Whether a folder is no longer on disk: the one look a given-up worktree still gets. */
+  gone?(worktreePath: string): Promise<boolean>
   specsDir: string
   log(m: string): void
   nowMs(): number
@@ -469,6 +484,8 @@ export function createHostDriving(d: {
     forkRunWorktree: (a) => d.worktrees.fork(a),
     integrate: (runRoot, merges) => d.worktrees.integrate(runRoot, merges),
     reap: reapWhileDriving,
+    reapGivesUp: () => d.reapGivesUp?.() === true,
+    gone: async (p) => (await d.gone?.(p)) === true,
     isRegisteredWorktree: (p) => d.worktrees.isRegistered(p),
     sessionAlive: (id) => hostSessionAlive(d.registry, d.procs, id, d.acp?.() ?? null),
     // L1: an ended pty the registry still holds, never a session it never held (that answers null).
@@ -753,6 +770,16 @@ export function createHostDriving(d: {
       return loop.dispatchOne(taskId)
     },
     nextFireOf: (runId) => loop.nextFireOf(runId),
+    leftover: () => loop.leftover(),
+    retryLeftover: () =>
+      new Promise<void>((resolve) => {
+        if (loop.leftover().length === 0) return resolve()
+        const cancel = after(LEFTOVER_RETRY_WAIT_MS, resolve)
+        void loop.retryLeftover().then(() => {
+          cancel()
+          resolve()
+        })
+      }),
     dispose: () => {
       stop()
       grace.dispose()

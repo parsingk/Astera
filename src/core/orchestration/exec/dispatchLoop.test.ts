@@ -11,6 +11,7 @@ import {
   COORDINATOR_STOP_RETRY_MS,
   FINISHED_RUN_BUSY_CAP_MS,
   FINISHED_RUN_GRACE_MS,
+  REAP_GONE_CHECK_MS,
   createDispatchLoop, type DispatchLoop, type DispatchLoopContext,
   idleWorkersOf
 } from './dispatchLoop'
@@ -687,6 +688,120 @@ describe('createDispatchLoop', () => {
     await pass()
     expect(h.reaped).toHaveLength(tried + 1)
     expect(h.logs.filter((l) => l.includes('gave up removing'))).toHaveLength(1)
+  })
+
+  // Remote short resources design §5.8: on a computer used as a remote nobody is there to close the window that keeps
+  // a folder, and an hourly kill, poll and failed git remove would go on for as long as the Host lives. It is given up
+  // for good, listed for the checks, and tried again only when the folder is gone from disk or a person asks
+  describe('a worktree that will not be removed, on a Runtime', () => {
+    const givenUp = async (): Promise<{ h: ReturnType<typeof rig>; pass: () => Promise<void>; tried: number }> => {
+      const h = rig({ reapableChild: true, reapFails: true })
+      h.ctx.reapGivesUp = () => true
+      const pass = async (): Promise<void> => {
+        await h.loop.run()
+        await h.settle()
+      }
+      await pass()
+      for (let i = 0; i < 40; i++) {
+        h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+        await pass()
+      }
+      expect(h.logs.filter((l) => l.includes('gave up removing'))).toHaveLength(1)
+      return { h, pass, tried: h.reaped.length }
+    }
+
+    it('is given up for good: no further try across five hours, and it is listed', async () => {
+      const { h, pass, tried } = await givenUp()
+      expect(h.logs.find((l) => l.includes('gave up removing'))).not.toMatch(/hourly/)
+      for (let i = 0; i < 5 * 6; i++) {
+        h.clock += 10 * 60_000
+        await pass()
+      }
+      expect(h.reaped).toHaveLength(tried)
+      expect(h.loop.leftover()).toEqual(['/wt-child'])
+      expect(h.logs.filter((l) => l.includes('gave up removing'))).toHaveLength(1)
+    })
+
+    it('lists nothing before it gives up, and nothing where it tries again hourly', async () => {
+      const h = rig({ reapableChild: true, reapFails: true })
+      h.ctx.reapGivesUp = () => true
+      await h.loop.run()
+      await h.settle()
+      expect(h.loop.leftover()).toEqual([])
+      const given = await givenUp()
+      given.h.ctx.reapGivesUp = () => false
+      expect(given.h.loop.leftover()).toEqual([])
+    })
+
+    it('a folder gone from disk is reaped once and forgotten, looked for at most once a minute', async () => {
+      const { h, pass, tried } = await givenUp()
+      let there = true
+      const looks: string[] = []
+      h.ctx.gone = async (p) => (looks.push(p), !there)
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      await pass()
+      await pass()
+      expect(looks).toEqual(['/wt-child'])
+      expect(h.reaped).toHaveLength(tried)
+      // Removed by hand: the next look finds it gone, and one reap clears what Git still holds of it
+      there = false
+      h.ctx.reap = async (p) => (h.reaped.push(p), true)
+      await pass()
+      expect(h.reaped).toHaveLength(tried)
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      expect(looks).toEqual(['/wt-child', '/wt-child'])
+      expect(h.reaped).toHaveLength(tried + 1)
+      expect(h.loop.leftover()).toEqual([])
+    })
+
+    it('a look that fails, or no way to look, leaves it given up', async () => {
+      const { h, pass, tried } = await givenUp()
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      h.ctx.gone = async () => Promise.reject(new Error('EIO'))
+      h.clock += REAP_GONE_CHECK_MS
+      await pass()
+      expect(h.reaped).toHaveLength(tried)
+      expect(h.loop.leftover()).toEqual(['/wt-child'])
+    })
+
+    it('when a person asks, each is tried once more: kept when it fails, forgotten when it goes', async () => {
+      const { h, tried } = await givenUp()
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried + 1)
+      expect(h.loop.leftover()).toEqual(['/wt-child'])
+      h.ctx.reap = async (p) => (h.reaped.push(p), true)
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried + 2)
+      expect(h.loop.leftover()).toEqual([])
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried + 2)
+    })
+
+    it('asking tries nothing in a process that does not drive, and never beside a pass', async () => {
+      const { h, tried } = await givenUp()
+      h.ctx.mayStart = () => false
+      await h.loop.retryLeftover()
+      expect(h.reaped).toHaveLength(tried)
+      h.ctx.mayStart = () => true
+      // A pass in flight holds the reap: the retry waits for it to end
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const order: string[] = []
+      h.clock += REAP_GONE_CHECK_MS
+      h.ctx.gone = async () => (order.push('pass'), await held, false)
+      const running = h.loop.run()
+      await vi.waitFor(() => expect(order).toEqual(['pass']))
+      h.ctx.reap = async (p) => (order.push('retry'), h.reaped.push(p), false)
+      const asked = h.loop.retryLeftover()
+      await Promise.resolve()
+      expect(order).toEqual(['pass'])
+      release()
+      await Promise.all([running, asked])
+      expect(order).toEqual(['pass', 'retry'])
+    })
   })
 
   // Final review I1: each candidate was checked again on the current state before the cheap "is its session alive",
