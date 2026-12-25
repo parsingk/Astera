@@ -115,6 +115,43 @@ export function slotsToFill(s: OrchState): Slot[] {
   return slots
 }
 
+/** `slotsToFill`, within the room a computer used as a remote gives across all its Jobs (remote short resources design
+ *  §5.2). `room`: how many more work agents may start now; `Infinity` where nothing is counted. `skip`: Tasks left out
+ *  before choosing (the loop's "already tried this round").
+ *
+ *  One slot at a time goes to the Run with the fewest work agents open, counting what this call already gave it, and
+ *  to the earlier Run on a tie: a Job with twenty ready Tasks does not take every place a Job with one is waiting for.
+ *  Inside a Run, and in the result, the order is `slotsToFill`'s.
+ *
+ *  `held`: per Run, the slots its own limit would have started and the Runtime's room did not. A Task that stays
+ *  `ready` is all that "waiting" is; nothing is stored, and the next call decides afresh. */
+export function slotsWithin(s: OrchState, room: number, skip?: ReadonlySet<string>): { slots: Slot[]; held: Record<string, number> } {
+  const all = skip ? slotsToFill(s).filter((x) => !skip.has(x.taskId)) : slotsToFill(s)
+  if (!(room < all.length)) return { slots: all, held: {} }
+  const load = new Map<string, number>()
+  for (const d of s.dispatches) {
+    if (d.outcome || d.endedAt) continue
+    const runId = s.tasks.find((t) => t.id === d.taskId)?.runId
+    if (runId !== undefined) load.set(runId, (load.get(runId) ?? 0) + 1)
+  }
+  const waiting = new Map<string, Slot[]>()
+  for (const slot of all) waiting.set(slot.runId, [...(waiting.get(slot.runId) ?? []), slot])
+  const given = new Set<string>()
+  for (let left = Math.max(0, Math.floor(room)); left > 0; left--) {
+    let next: string | null = null
+    // `waiting` keeps the Runs in s.runs' order (slotsToFill walks them so), and `<` leaves a tie with the earlier one
+    for (const [runId, queue] of waiting)
+      if (queue.length > 0 && (next === null || (load.get(runId) ?? 0) < (load.get(next) ?? 0))) next = runId
+    const slot = next === null ? undefined : waiting.get(next)?.shift()
+    if (next === null || !slot) break
+    given.add(slot.taskId)
+    load.set(next, (load.get(next) ?? 0) + 1)
+  }
+  const held: Record<string, number> = {}
+  for (const [runId, queue] of waiting) if (queue.length > 0) held[runId] = queue.length
+  return { slots: all.filter((x) => given.has(x.taskId)), held }
+}
+
 /** 계정이 없어서 **띄울 수 없는** ready Task 들. slotsToFill 이 건너뛴 것들 중, 사람이 그 사실을
  *  알아야 하는 것만 낸다.
  *
