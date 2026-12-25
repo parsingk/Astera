@@ -18,7 +18,8 @@ export function RemotePreviewChip({ remote }: { remote: RemoteTabPart }): React.
 /** What a remote preview tab says over or in place of its page (remote preview design §7.6), drawn from the one rule
  *  (lib/remotePreview.ts remoteViewOf). A drop while a page is showing is a band over it, so the page stays readable;
  *  everything else stands where the page would. `onReload` loads the page again; `onRetryForward` asks for the
- *  forward again, which is what a blocked or failed one needs: a reload would meet the same closed tunnel. */
+ *  forward again, which is what a dropped, blocked or failed one needs: a reload would meet the same closed tunnel.
+ *  A dropped one is being started again by itself; its Retry starts it now, without waiting its turn. */
 export function RemotePreviewNotice({
   view,
   port,
@@ -34,8 +35,11 @@ export function RemotePreviewNotice({
   if (view === null) return null
   if (view.kind === 'dropped' && view.overPage)
     return (
-      <div className="bp-remote-band" role="status">
-        {t('preview.remote.dropped')}
+      <div className="bp-remote-band">
+        <span role="status">{t('preview.remote.dropped')}</span>
+        <button type="button" onClick={onRetryForward}>
+          {t('preview.error.retry')}
+        </button>
       </div>
     )
   return (
@@ -56,6 +60,9 @@ export function RemotePreviewNotice({
         <>
           <span className="bp-spinner" />
           <div>{t('preview.remote.dropped')}</div>
+          <button type="button" onClick={onRetryForward}>
+            {t('preview.error.retry')}
+          </button>
         </>
       )}
       {view.kind === 'empty' && (

@@ -3831,7 +3831,10 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* The connection dropped while a page is showing (remote preview design §7.6): a band under the toolbar in the colours
    the other "link is down" notes use, over the page dimmed, so what was on it can still be read */
 .bp-remote-band { position: absolute; top: 0; left: 0; right: 0; z-index: 4; padding: 5px 12px; font-size: 12.5px;
+  display: flex; align-items: center; gap: 10px;
   color: var(--warn-ink); background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); }
+/* Its Retry, kept as low as the sentence so the band is no taller than it was */
+.bp-remote-band button { flex: none; padding: 0 8px; line-height: 18px; }
 .bp-stage.remote-dropped .bp-view { opacity: .45; }
 .bp-remote-hint { font-size: 12px; }
 /* The stage holds the <webview> and, over it, the overlays. `overflow: hidden` clips a fixed-width

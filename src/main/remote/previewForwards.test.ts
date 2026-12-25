@@ -12,6 +12,7 @@ import {
   RESTART_AFTER_LINK_MS,
   RESTART_FIRST_MS,
   RESTART_GAP_MS,
+  RESTART_MAX,
   RESTART_STEPS_MS,
   STEADY_MS,
   type PreviewGate
@@ -496,6 +497,115 @@ describe('a drop and its restarts (§7.4)', () => {
     await advance(50)
     expect(h.emitted).toHaveLength(count)
     expect(h.starts).toHaveLength(2)
+  })
+})
+
+// Remote short resources design §5.8: restarts that never hold have an end, and a person's Retry starts them over
+describe('a forward that keeps dropping stops', () => {
+  const drop = async (h: ReturnType<typeof harness>): Promise<void> => {
+    h.starts[h.starts.length - 1].fwd.end(sshErr('ssh-network'))
+    await advance(1)
+  }
+  /** Waits for the next restart, at most a minute. */
+  const restarted = async (h: ReturnType<typeof harness>): Promise<boolean> => {
+    const before = h.starts.length
+    for (let waited = 0; waited < 60_000 && h.starts.length === before; waited += 100) await advance(100)
+    return h.starts.length > before
+  }
+  /** Drops it and lets it restart, `n` times: each restart comes up and is dropped before it was up a minute. */
+  const dropAndRestart = async (h: ReturnType<typeof harness>, n: number): Promise<void> => {
+    for (let i = 0; i < n; i++) {
+      await drop(h)
+      expect(await restarted(h), `restart ${i + 1}`).toBe(true)
+    }
+  }
+
+  it('after twenty restarts in a row that did not hold, the next drop ends it: failed, with its own reason, and nothing starts again', async () => {
+    expect(RESTART_MAX).toBe(20)
+    const h = harness()
+    await up(h)
+    await dropAndRestart(h, RESTART_MAX)
+    expect(h.starts).toHaveLength(1 + RESTART_MAX)
+    expect(h.last().state).toEqual({ kind: 'up', blocked: false })
+    await drop(h)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'gave-up' })
+    const asks = h.gateAsks.length
+    await advance(30 * 60_000)
+    expect(h.starts).toHaveLength(1 + RESTART_MAX)
+    expect(h.gateAsks).toHaveLength(asks)
+    expect(h.starts[h.starts.length - 1].fwd.closed).toBe(false) // it ended by itself; nothing was left running to close
+  })
+
+  it('one that never listens at all is ended the same way', async () => {
+    const h = harness({ ready: false })
+    const a = await h.open('tab-1')
+    expect(a.ok).toBe(true)
+    // Each start is given up as a drop after its twenty seconds, then waits its turn: well inside two minutes a round
+    for (let i = 0; i < 60 && h.last()?.state.kind !== 'failed'; i++) await advance(60_000)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'gave-up' })
+    expect(h.starts).toHaveLength(1 + RESTART_MAX)
+  })
+
+  it('a forward that stays up a minute between its drops never ends', async () => {
+    const h = harness()
+    await up(h)
+    for (let i = 0; i < RESTART_MAX + 10; i++) {
+      await drop(h)
+      expect(await restarted(h)).toBe(true)
+      await advance(STEADY_MS + 1_000)
+    }
+    expect(h.last().state).toEqual({ kind: 'up', blocked: false })
+    expect(h.starts).toHaveLength(1 + RESTART_MAX + 10)
+  })
+
+  it('waiting for the Runtime’s link is not counted and does not end: the forward comes back with the link', async () => {
+    const h = harness()
+    await up(h)
+    await dropAndRestart(h, RESTART_MAX - 1)
+    // The link goes down: the twentieth restart waits for it, for as long as it takes
+    h.gates.rt_1 = { ...OK, offline: true }
+    await drop(h)
+    await advance(60 * 60_000)
+    expect(h.last().state).toEqual({ kind: 'dropped' })
+    expect(h.starts).toHaveLength(RESTART_MAX)
+    h.gates.rt_1 = OK
+    await advance(LINK_POLL_MS + RESTART_AFTER_LINK_MS + RESTART_GAP_MS)
+    expect(h.starts).toHaveLength(1 + RESTART_MAX)
+    expect(h.last().state).toEqual({ kind: 'up', blocked: false })
+  })
+
+  it('Retry starts a given-up forward at once, and its restarts are counted from the start again', async () => {
+    const h = harness()
+    const a = await up(h)
+    await dropAndRestart(h, RESTART_MAX)
+    await drop(h)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'gave-up' })
+    // The person comes back to it a minute later (so the Runtime's ten seconds between restarts play no part below)
+    await advance(60_000)
+    h.reg.retry(a.forwardId)
+    await advance(200)
+    expect(h.starts).toHaveLength(2 + RESTART_MAX)
+    expect(h.states().slice(-3)).toEqual(['failed:gave-up', 'connecting', 'up'])
+    // The next drop is a first one: two seconds, and twenty more restarts before it ends again
+    await drop(h)
+    expect(h.last().state).toEqual({ kind: 'dropped' })
+    await advance(RESTART_FIRST_MS + 300)
+    expect(h.starts).toHaveLength(3 + RESTART_MAX)
+    await dropAndRestart(h, RESTART_MAX - 1)
+    expect(h.last().state).toEqual({ kind: 'up', blocked: false })
+    await drop(h)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'gave-up' })
+  })
+
+  it('a Runtime that reconnects on the same route leaves a given-up forward to the person’s Retry', async () => {
+    const h = harness()
+    await up(h)
+    await dropAndRestart(h, RESTART_MAX)
+    await drop(h)
+    h.reg.runtimeChanged('rt_1')
+    await advance(60_000)
+    expect(h.starts).toHaveLength(1 + RESTART_MAX)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'gave-up' })
   })
 })
 

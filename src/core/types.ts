@@ -1037,6 +1037,8 @@ export type PreviewFailure =
   | 'ssh-host-key-changed'
   | 'ssh-missing'
   | 'ssh-network'
+  // It kept dropping and its restarts did not hold (remote short resources design §5.8): a person's Retry starts it again
+  | 'gave-up'
 
 /** A remote preview's forward, as its tabs see it (remote preview design §7.4): `connecting` before ssh listens for the
  *  first time; `up` while it does, `blocked` once the server's sshd refused a connection through it; `dropped` while

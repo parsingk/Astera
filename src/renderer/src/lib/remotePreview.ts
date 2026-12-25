@@ -96,7 +96,8 @@ const FAILURE_TITLES: Record<PreviewFailure, MessageKey> = {
   'ssh-host-key-unknown': 'settings.remote.connect.hostKey.unknownTitle',
   'ssh-host-key-changed': 'settings.remote.connect.hostKey.changedTitle',
   'ssh-missing': 'settings.remote.connect.fail.ssh-missing.title',
-  'ssh-network': 'settings.remote.connect.fail.ssh-network.title'
+  'ssh-network': 'settings.remote.connect.fail.ssh-network.title',
+  'gave-up': 'preview.remote.gaveUp'
 }
 
 /** A failed forward's title (§7.6, §9): the words the connect screen already has for the same reason. */

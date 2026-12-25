@@ -3107,6 +3107,7 @@ export const ja: Catalog = {
   'preview.remote.empty': 'サーバーのポート {port} が応答しません',
   'preview.remote.dropped': 'サーバーとの接続が切れました。再接続しています…',
   'preview.remote.blockedHint': 'サーバーの sshd 設定の AllowTcpForwarding と PermitOpen を確認してください',
+  'preview.remote.gaveUp': '接続が切れ続けたため、再接続を止めました',
   'preview.remote.chip': '{name} の {address}',
   'preview.remote.moved': 'この PC のポート {port} は使用中のため、{local} で開きました',
   'preview.remote.readOnly': '読み取り専用でペアリングしたサーバーでは開けません',

@@ -3125,6 +3125,7 @@ export const es: Catalog = {
   'preview.remote.empty': 'Nada responde en el puerto {port} del servidor',
   'preview.remote.dropped': 'Se perdió la conexión con el servidor. Reconectando…',
   'preview.remote.blockedHint': 'Revisa AllowTcpForwarding y PermitOpen en la configuración de sshd del servidor',
+  'preview.remote.gaveUp': 'La conexión se cortaba una y otra vez y dejó de reconectarse',
   'preview.remote.chip': '{address} en {name}',
   'preview.remote.moved': 'El puerto {port} está en uso en este equipo, así que se abrió en {local}',
   'preview.remote.readOnly': 'Un servidor emparejado en solo lectura no se puede previsualizar',

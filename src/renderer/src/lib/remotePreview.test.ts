@@ -148,6 +148,8 @@ describe('failureTitleKey (§7.6)', () => {
     expect(failureTitleKey('ssh-network')).toBe('settings.remote.connect.fail.ssh-network.title')
     expect(failureTitleKey('ssh-host-key-unknown')).toBe('settings.remote.connect.hostKey.unknownTitle')
     expect(failureTitleKey('ssh-host-key-changed')).toBe('settings.remote.connect.hostKey.changedTitle')
+    // Remote short resources design §5.8: a forward that stopped restarting has its own sentence
+    expect(failureTitleKey('gave-up')).toBe('preview.remote.gaveUp')
   })
 })
 
@@ -188,6 +190,9 @@ describe('remoteViewOf (§7.6)', () => {
     for (const reason of ['read-only', 'ssh-only', 'gone', 'disconnected'] as const) expect(view({ kind: 'failed', reason })).toMatchObject({ kind: 'failed', retry: false })
     // Retry asks the gate, which refuses until the person reconnects: the words are the ones a Runtime not connected has
     expect(view({ kind: 'failed', reason: 'disconnected' })).toEqual({ kind: 'failed', titleKey: 'preview.remote.gone', retry: false })
+    // Given up after its restarts did not hold: a person's Retry is the way on, over a page that still shows or not
+    expect(view({ kind: 'failed', reason: 'gave-up' })).toEqual({ kind: 'failed', titleKey: 'preview.remote.gaveUp', retry: true })
+    expect(view({ kind: 'failed', reason: 'gave-up' }, { pageShown: true })).toEqual({ kind: 'failed', titleKey: 'preview.remote.gaveUp', retry: true })
   })
 })
 

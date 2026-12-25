@@ -526,9 +526,12 @@ preview tab by forwarding the port over SSH.
   in its own tab first.
 - **When it cannot show the page.** The tab says which: connecting; waiting for the port while the run it belongs to
   starts; nothing is answering on the remote's port, with Retry; the connection dropped, said over the page it was
-  showing, and it comes back by itself; or the server blocks the tunnel to that port (`AllowTcpForwarding` or
-  `PermitOpen` in its sshd settings, or a `permitopen` on the key), said when the page could not load, with Retry once
-  that is changed. Any other ssh failure is named as it is when pairing ([When it fails](#when-it-fails)).
+  showing, and it comes back by itself (Retry there starts it at once); or the server blocks the tunnel to that port
+  (`AllowTcpForwarding` or `PermitOpen` in its sshd settings, or a `permitopen` on the key), said when the page could
+  not load, with Retry once that is changed. A connection that keeps dropping is started again twenty times in a row
+  (about ten minutes), then the tab says it stopped reconnecting and waits for your Retry; one that stayed up a minute
+  starts that count over, and the time spent waiting for the Runtime itself to be reachable again is not counted.
+  Any other ssh failure is named as it is when pairing ([When it fails](#when-it-fails)).
 - **What it keeps.** A page's cookies and storage are kept per Runtime, apart from this computer's previews and from
   other Runtimes, and are cleared when the Runtime is removed. A preview tab comes back with the window and connects
   again when you select it.

@@ -29,6 +29,10 @@ export const RESTART_STEPS_MS = [10_000, 30_000] as const
 export const RESTART_GAP_MS = 10_000
 /** A forward that stayed up this long starts its restart sequence over on its next drop. */
 export const STEADY_MS = 60_000
+/** How many restarts in a row a forward gets while none of them stays up that long (remote short resources design
+ *  §5.8): about ten minutes. The drop after the last of them ends it as failed, for a person's Retry. Waiting for the
+ *  Runtime's link is no restart and is not counted. */
+export const RESTART_MAX = 20
 /** How often a starting forward is asked whether ssh listens yet, and for how long before it is given up as a drop. */
 export const READY_POLL_MS = 100
 export const READY_CAP_MS = 20_000
@@ -224,6 +228,9 @@ export function createPreviewForwards(deps: {
     halt(e)
     const run = e.run
     if (e.upSince !== null && deps.now() - e.upSince >= STEADY_MS) e.step = 0
+    // Every restart it had dropped again before it was steady: no more by itself (§5.8). Each one is a new SSH
+    // connection to a server that may be counting them, and a tab that says "reconnecting" for ever says nothing
+    if (e.step >= RESTART_MAX) return fail(e, 'gave-up')
     e.upSince = null
     if (e.state.kind !== 'dropped') setState(e, { kind: 'dropped' })
     const wait = e.step === 0 ? RESTART_FIRST_MS : RESTART_STEPS_MS[Math.min(e.step - 1, RESTART_STEPS_MS.length - 1)]
@@ -347,6 +354,8 @@ export function createPreviewForwards(deps: {
   /** A person's act on a forward that is not running well: the gate, then a start at once, outside the pacing. */
   const revive = (e: Entry, gate: PreviewGate): void => {
     if (!gate.ok) return fail(e, refusalOf(gate.code))
+    // A person's act, or a new route: its restarts are counted from the start again
+    e.step = 0
     if (e.state.kind !== 'dropped') setState(e, { kind: 'connecting' })
     void begin(e, gate.ssh, true)
   }

@@ -66,18 +66,25 @@ describe('RemotePreviewNotice (§7.6)', () => {
     expect(html).toContain('>preview.error.retry</button>')
     expect(buttons(html)).toBe(1)
   })
-  it('dropped over a page: a status band, never the overlay that would hide the page', () => {
+  // Remote short resources design §5.8: the dropped notice has Retry too, which main already takes there
+  it('dropped over a page: a band with the sentence as its status and Retry, never the overlay that would hide the page', () => {
     const html = notice({ kind: 'dropped', overPage: true })
-    expect(html).toMatch(/^<div class="bp-remote-band" role="status">preview\.remote\.dropped<\/div>$/)
+    expect(html).toBe('<div class="bp-remote-band"><span role="status">preview.remote.dropped</span><button type="button">preview.error.retry</button></div>')
     expect(html).not.toContain('bp-overlay')
-    expect(buttons(html)).toBe(0)
   })
-  it('dropped with no page: the same sentence with the spinner', () => {
+  it('dropped with no page: the same sentence with the spinner, and Retry', () => {
     const html = notice({ kind: 'dropped', overPage: false })
     expect(html).toContain('class="bp-overlay"')
     expect(html).toContain('class="bp-spinner"')
     expect(html).toContain('preview.remote.dropped')
-    expect(buttons(html)).toBe(0)
+    expect(html).toContain('>preview.error.retry</button>')
+    expect(buttons(html)).toBe(1)
+  })
+  it('a forward that stopped reconnecting says so, with no spinner, and has Retry', () => {
+    const html = notice({ kind: 'failed', titleKey: 'preview.remote.gaveUp', retry: true })
+    expect(html).toContain('<div>preview.remote.gaveUp</div>')
+    expect(html).not.toContain('bp-spinner')
+    expect(buttons(html)).toBe(1)
   })
   it('blocked by sshd: the title the connect screen has, the hint, and Retry', () => {
     const html = notice({ kind: 'blocked' })
@@ -101,6 +108,9 @@ describe('RemotePreviewNotice (§7.6)', () => {
     const body = src.slice(src.indexOf('export function RemotePreviewNotice'))
     const part = (from: string, to: string): string => body.slice(body.indexOf(from), body.indexOf(to, body.indexOf(from) + from.length))
     expect(part("view.kind === 'empty'", "view.kind === 'blocked'")).toContain('onClick={onReload}')
+    // A dropped forward is asked for again, over a page or not: a reload would meet the same closed tunnel
+    expect(part("view.kind === 'dropped' && view.overPage", 'className="bp-overlay"')).toContain('onClick={onRetryForward}')
+    expect(part("{view.kind === 'dropped' && (", "view.kind === 'empty'")).toContain('onClick={onRetryForward}')
     expect(part("view.kind === 'blocked'", '{/* failed')).toContain('onClick={onRetryForward}')
     expect(body.slice(body.indexOf('{/* failed'))).toContain('onClick={onRetryForward}')
   })
