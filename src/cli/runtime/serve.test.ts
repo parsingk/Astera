@@ -96,6 +96,23 @@ describe('astera runtime serve (remote runtime design §2.9, X1-13)', () => {
     expect(r.children()).toBe(0)
     expect(r.waits).toEqual([SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS])
   })
+  // Final review M8: turning a Runtime off retires its Host, which leaves with 0. That is not another Host holding
+  // the address, and the wait is the mark's own two seconds, not the ten of a Host to watch
+  it('a Host that left because the Runtime was turned off is logged as that, and waited for at the mark\u2019s pace', async () => {
+    const r = rig({ shut: [false, true], exits: [0], stopAfter: 2 })
+    expect(await runServe(r.deps)).toBe(0)
+    expect(r.children()).toBe(1)
+    expect(r.waits).toEqual([SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS])
+    const logs = r.events.filter((e) => e.startsWith('log:'))
+    expect(logs).toEqual(['log:the Host left with 0 (the Runtime was turned off); starting none until `astera runtime start`'])
+  })
+  it('a Host that left with 0 for any other reason is still another Host\u2019s to watch, in 10 s', async () => {
+    const r = rig({ exits: [0], stopAfter: 1 })
+    expect(await runServe(r.deps)).toBe(0)
+    expect(r.waits).toEqual([SERVE_POLL_MS])
+    expect(r.events.filter((e) => e.startsWith('log:'))).toEqual(['log:the Host left with 0 (another Host holds this profile address); looking again in 10 s'])
+  })
+
   it('shut down with Remote off looks every 2 s as well: a start sets both', async () => {
     const r = rig({ enabled: false, shut: [true], stopAfter: 2 })
     await runServe(r.deps)

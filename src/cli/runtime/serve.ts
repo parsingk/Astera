@@ -104,6 +104,12 @@ export async function runServe(d: ServeDeps): Promise<number> {
     // It waits all the same: a Host this CLI cannot handshake with (another protocol, a hung one) makes every child
     // leave with 0 at once, and that must not become a spawn loop.
     if (code === 0) {
+      // Turned off from another computer (design §7.10): the mark was written before the Host was retired. Not another
+      // Host, and the mark's own pace is the wait, taken at the top of the loop
+      if (await d.settings().then((now) => now.shutDown === true, () => false)) {
+        d.log('the Host left with 0 (the Runtime was turned off); starting none until `astera runtime start`')
+        continue
+      }
       d.log('the Host left with 0 (another Host holds this profile address); looking again in 10 s')
       await d.sleep(SERVE_POLL_MS)
       continue
