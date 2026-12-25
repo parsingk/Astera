@@ -79,6 +79,13 @@ export const SESSION_BY_HERE = 'here'
 export const GIB = 1024 ** 3
 export const OVERVIEW_ROWS_MAX = 200
 
+/** Bytes as the GB figure a person reads: whole from 10 GiB, one decimal below, and cut, never rounded up, so a disk
+ *  under a threshold never reads as the threshold. */
+export function gbFigure(bytes: number): number {
+  const gb = Math.max(0, bytes) / GIB
+  return gb >= 10 ? Math.floor(gb) : Math.floor(gb * 10) / 10
+}
+
 export const DISK_WARN_BYTES = 20 * GIB
 export const DISK_DANGER_BYTES = 5 * GIB
 export const USED_WARN_PERCENT = 85

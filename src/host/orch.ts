@@ -548,6 +548,10 @@ export function createHostOrch(a: {
   /** Where claude, codex and git sit on the Host's own PATH, for `runtime-status` (headless Host package design §4, the
    *  agents check). Absent (a Windows Host): the answer carries no `tools`. */
   lookupTools?(): Promise<ToolLookup>
+  /** The tightest disk among the ones the projects and Astera's own folders are on, and whether ffprobe is on the Host's
+   *  PATH, for `runtime-status` (remote status design §7.4, the disk and media checks). Absent: the answer carries
+   *  neither, and `astera runtime status` reads what it can itself. */
+  statusFacts?(): Promise<{ disk: { free: number; total: number; where: 'projects' | 'astera' } | null; ffprobe: boolean }>
   /** The Host's own checks and whether it drives now (orchDeps' HOST_DRIVES), passed through to
    *  `hostOrchDeps`. Absent: validation, review and repair take their pre-S5 routes. */
   drive?: { owns(): boolean; checks: HostChecks } | null
@@ -2342,11 +2346,14 @@ export function createHostOrch(a: {
             if (a.gateway.status().state === 'disabled') a.controllers?.dropPairings()
           }
           const tools = cmd === 'runtime-status' && a.lookupTools ? await a.lookupTools() : undefined
+          // A read that fails says nothing, as a Host that cannot tell: the status itself still answers
+          const facts = cmd === 'runtime-status' && a.statusFacts ? await a.statusFacts().catch(() => null) : null
           return {
             status: 200,
             body: {
               hostVersion: a.version,
               ...(tools ? { tools } : {}),
+              ...(facts ? { disk: facts.disk, ffprobe: facts.ffprobe } : {}),
               gateway: a.gateway.status(),
               clients: a.controllers?.list() ?? [],
               ...(a.controllers ? { health: a.controllers.health(), pairings: a.controllers.pendingPairings() } : {})

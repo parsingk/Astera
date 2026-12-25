@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './commands'
 import type { RemoteSettings } from '../../core/remote/settings'
-import type { LocalProbe } from './statusProbe'
+import type { LocalProbe } from '../../core/runtime/statusProbe'
 
 const FP = 'F'.repeat(43)
+const GIB = 1024 ** 3
 
 const TOOLS = { claude: '/usr/bin/claude', codex: '/usr/bin/codex', git: '/usr/bin/git' }
 /** This machine all well, as statusProbe would read it. */
@@ -16,7 +17,9 @@ const wellProbe = (): LocalProbe => ({
   service: { state: 'ok', installed: true, enabled: true, active: true, linger: true },
   sandbox: { missing: [], usernsRestricted: false },
   shellTools: TOOLS,
-  unitTools: TOOLS
+  unitTools: TOOLS,
+  localDisk: { free: 50 * GIB, total: 100 * GIB },
+  shellFfprobe: true
 })
 
 /** A fake machine: settings in memory, an identity once made, and a Host that answers what the test says. */
@@ -75,14 +78,14 @@ const machine = (
 }
 
 describe('astera runtime status checks (Host package design §4)', () => {
-  type Check = { id: string; status: string; message: string; fix?: string }
+  type Check = { id: string; status: string; message: string; fix?: string; code?: string; params?: Record<string, unknown> }
   const checkOf = (body: unknown, id: string): Check => ((body as { checks: Check[] }).checks.find((c) => c.id === id) as Check)
 
   it('with the Host down: install, and checks with the version skipped', async () => {
     const r = await runRuntimeCommand('runtime-status', {}, machine().deps)
     expect(r).toMatchObject({ ok: true, body: { host: 'not running', install: { kind: 'host-package', version: '1.5.11' } } })
     const body = (r as { body: unknown }).body
-    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'desk'])
+    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media', 'desk'])
     expect(checkOf(body, 'version').status).toBe('skipped')
   })
 
@@ -98,6 +101,34 @@ describe('astera runtime status checks (Host package design §4)', () => {
     expect(checkOf(body, 'agents')).toMatchObject({ status: 'warn' })
     expect(checkOf(body, 'agents').message).toContain("running Host's PATH")
     expect(checkOf(body, 'version')).toMatchObject({ status: 'warn' })
+  })
+
+  // Remote status design §7.4: the registered projects live in the Host's state, so the Host says which disk is
+  // tightest and whether ffprobe is on its PATH; with no Host the CLI reads what it can and says so
+  it('with the Host up: its disk and its ffprobe are what the disk and media checks judge', async () => {
+    const m = machine({ hostUp: true, hostExtra: { tools: TOOLS, hostVersion: '1.5.11', disk: { free: 3 * GIB, total: 200 * GIB, where: 'projects' }, ffprobe: false } })
+    const body = ((await runRuntimeCommand('runtime-status', {}, m.deps)) as { body: unknown }).body
+    expect(checkOf(body, 'disk')).toMatchObject({ status: 'fail', code: 'disk.critical', params: { free: 3 } })
+    expect(checkOf(body, 'disk').message).not.toMatch(/profile folder/)
+    expect(checkOf(body, 'media')).toMatchObject({ status: 'warn', code: 'media.noFfprobe' })
+    expect(checkOf(body, 'media').message).not.toMatch(/only the shell/)
+  })
+
+  it('with the Host down: the profile folder’s disk and the shell’s PATH are read, and the checks say so', async () => {
+    const m = machine({ probe: { ...wellProbe(), localDisk: { free: 12 * GIB, total: 100 * GIB }, shellFfprobe: false } })
+    const body = ((await runRuntimeCommand('runtime-status', {}, m.deps)) as { body: unknown }).body
+    expect(checkOf(body, 'disk')).toMatchObject({ status: 'warn', code: 'disk.low', params: { free: 12 } })
+    expect(checkOf(body, 'disk').message).toMatch(/only the profile folder's disk was read/)
+    expect(checkOf(body, 'media')).toMatchObject({ status: 'warn', code: 'media.noFfprobe' })
+    expect(checkOf(body, 'media').message).toMatch(/only the shell's PATH was read/)
+  })
+
+  it('a Host that says nothing of its disk or ffprobe (an older one, or a disk it could not read) leaves both to this machine', async () => {
+    const m = machine({ hostUp: true, hostExtra: { tools: TOOLS, hostVersion: '1.5.11', disk: null }, probe: { ...wellProbe(), localDisk: null } })
+    const body = ((await runRuntimeCommand('runtime-status', {}, m.deps)) as { body: unknown }).body
+    expect(checkOf(body, 'disk').status).toBe('skipped')
+    expect(checkOf(body, 'media')).toMatchObject({ status: 'ok' })
+    expect(checkOf(body, 'media').message).toMatch(/only the shell's PATH was read/)
   })
 
   it("with no probe (the app's Settings screen) the answer carries no install and no checks", async () => {

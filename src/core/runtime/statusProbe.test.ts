@@ -38,6 +38,7 @@ const rig = (o: Partial<ProbeDeps> & { answers?: Record<string, Ran | Error> } =
     },
     readFileSync: () => null,
     loadPty: () => {},
+    statfs: async () => ({ free: 40 * 1024 ** 3, total: 100 * 1024 ** 3 }),
     findTool: async (pathValue, name) => {
       asked.push(`${pathValue}#${name}`)
       return `${pathValue.split(':')[0]}/${name}`
@@ -134,5 +135,22 @@ describe('probeLocal: the facts runtime status judges (Host package design §4)'
     const manifest = path.join(profile, 'host-manifest.json')
     const { deps } = rig({ readFileSync: (q) => (q === manifest ? JSON.stringify({ kind: 'host-package', version: '1.5.11' }) : null) })
     expect((await probeLocal(deps)).install.kind).toBe('host-package')
+  })
+
+  // Remote status design §7.4: with no Host answering, `runtime status` judges this folder's disk and the shell's PATH
+  it('reads the disk the profile folder is on, and null when it cannot be read', async () => {
+    const asked: string[] = []
+    const p = await probeLocal(rig({ statfs: async (q) => (asked.push(q), { free: 7, total: 9 }) }).deps)
+    expect(p.localDisk).toEqual({ free: 7, total: 9 })
+    expect(asked).toEqual([profile])
+    expect((await probeLocal(rig({ statfs: async () => null }).deps)).localDisk).toBeNull()
+    expect((await probeLocal(rig({ statfs: async () => Promise.reject(new Error('EACCES')) }).deps)).localDisk).toBeNull()
+  })
+
+  it('looks for ffprobe on the shell’s PATH', async () => {
+    const found = rig()
+    expect((await probeLocal(found.deps)).shellFfprobe).toBe(true)
+    expect(found.asked).toContain('/usr/local/bin:/usr/bin#ffprobe')
+    expect((await probeLocal(rig({ findTool: async (_p, name) => (name === 'ffprobe' ? null : `/usr/bin/${name}`) }).deps)).shellFfprobe).toBe(false)
   })
 })

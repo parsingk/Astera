@@ -632,12 +632,17 @@ skipping permissions stops at it.
 
 `runtime status` also answers `install` and `checks`. `install` says what runs this CLI: `kind` (`host-package` for the
 Linux Host package, `app`, or `source`), `version`, `node` and `arch`. `checks` is what a new server still needs, in
-this order, each `{ id, status, message, fix? }` with `status` `ok`, `warn`, `fail` or `skipped`: `terminal` (node-pty
+this order, each `{ id, status, message, fix?, code?, params? }` with `status` `ok`, `warn`, `fail` or `skipped`: `terminal` (node-pty
 loads), `settings` (the file, the permission mode and Job Continuity), `accounts` (at least one, each folder there and
 owner-only), `agents` (`git`, and `claude` or `codex` when an account uses it, on the PATH the Runtime uses: the
 installed `astera-runtime` unit's, else the running Host's, else the shell's), `service` (the unit installed, enabled,
 running, and lingering), `sandbox` (`bwrap`, `socat` and `rg` there and user namespaces not restricted, on Linux),
-`version` (the running Host is this install's) and `desk`. A `warn` or `fail` carries `fix`, the line that mends it.
+`version` (the running Host is this install's), `disk` (free space on the tightest of the disks the projects and
+Astera's own folders are on: `warn` below 20 GiB, `fail` below 5 GiB), `media` (`ffprobe` on the Host's PATH, which a
+video's length and size are read with) and `desk`. With no Host running, `disk` reads the profile folder's disk alone
+and `media` the shell's PATH, and each message says so. A `warn` or `fail` carries `fix`, the line that mends it, and
+`code`, a stable name for which case it is (`disk.low`, `service.noLinger`), with `params` when the case has values
+(`{ "free": 12 }`): a script reads those instead of the sentence.
 `--human` prints the Runtime's own lines (what Remote listens on, its identity, the Host and its Gateway with the reason
 it failed, the paired clients) and then a line per check. Status still exits 0 whatever the checks say: a script reads `checks`. Never a credential: `accounts` reads
 each folder's mode, not what is in it.

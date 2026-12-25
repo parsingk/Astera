@@ -8,7 +8,7 @@ import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput
 import type { RemoteSettings } from '../../core/remote/settings'
 import { formatPairing } from '../../core/remote/pairing'
 import { statusChecks, type StatusCheck, type ToolLookup } from '../../core/runtime/statusChecks'
-import type { LocalProbe } from './statusProbe'
+import type { LocalProbe } from '../../core/runtime/statusProbe'
 
 export interface RuntimeCommandDeps {
   readSettings(): Promise<RemoteSettings>
@@ -42,12 +42,23 @@ const isToolLookup = (v: unknown): v is ToolLookup => {
   return typeof o === 'object' && o !== null && ['claude', 'codex', 'git'].every((k) => o[k] === null || typeof o[k] === 'string')
 }
 
+const diskOf = (v: unknown): { free: number; total: number } | null => {
+  const o = v as { free?: unknown; total?: unknown } | null
+  const sized = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+  return typeof o === 'object' && o !== null && sized(o.free) && sized(o.total) ? { free: o.free, total: o.total } : null
+}
+
 /** `install` and `checks` for `runtime status`: this machine's facts, with the Host's PATH and version when it answered. */
 const report = (local: LocalProbe, host: Record<string, unknown> | null): { install: LocalProbe['install']; checks: StatusCheck[] } => {
-  const { shellTools, unitTools, ...facts } = local
+  const { shellTools, unitTools, localDisk, shellFfprobe, ...facts } = local
   const hostTools = host && isToolLookup(host.tools) ? host.tools : null
   const hostVersion = host && typeof host.hostVersion === 'string' ? host.hostVersion : null
-  return { install: local.install, checks: statusChecks({ ...facts, tools: { shell: shellTools, host: hostTools, unit: unitTools }, hostVersion }) }
+  // The registered projects live in the Host's state, so only it knows which disk is tightest; and its PATH is the one
+  // ffprobe is run from. A Host that says neither (an older one, or a disk it could not read) leaves both to this side.
+  const hostDisk = host ? diskOf(host.disk) : null
+  const disk = hostDisk ? { ...hostDisk, scope: 'host' as const } : localDisk ? { ...localDisk, scope: 'profile-only' as const } : null
+  const ffprobe = host && typeof host.ffprobe === 'boolean' ? { found: host.ffprobe, scope: 'host' as const } : { found: shellFfprobe, scope: 'shell' as const }
+  return { install: local.install, checks: statusChecks({ ...facts, tools: { shell: shellTools, host: hostTools, unit: unitTools }, hostVersion, disk, ffprobe }) }
 }
 
 /** `runtime start` and `runtime pair` from an agent session (security audit SEC-10). A speed bump, as every role check

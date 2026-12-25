@@ -6408,6 +6408,27 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
     expect(s.status).toBe(200)
     expect(s.body).toMatchObject({ tools: { claude: null, codex: null, git: '/usr/bin/git' }, hostVersion: '9.9.9' })
   })
+  // Remote status design §7.4: the registered projects live here, so the Host says which disk is tightest, and it is the
+  // Host's PATH ffprobe is run from; `astera runtime status` judges its disk and media checks from these
+  it('runtime-status says how full the tightest disk is and whether the Host finds ffprobe', async () => {
+    const facts = { disk: { free: 3, total: 9, where: 'projects' as const }, ffprobe: false }
+    const orch = orchOver({ gateway: gateway().dep, statusFacts: async () => facts })
+    const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(s.body).toMatchObject({ disk: { free: 3, total: 9, where: 'projects' }, ffprobe: false })
+  })
+  it('runtime-status leaves both out on a Host that cannot tell, when the read fails, and on a reload', async () => {
+    const from = { role: 'cli' as const, toOthers: () => {} }
+    const bare = await orchOver({ gateway: gateway().dep }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(bare.body).not.toHaveProperty('disk')
+    expect(bare.body).not.toHaveProperty('ffprobe')
+    const broken = await orchOver({ gateway: gateway().dep, statusFacts: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(broken.status).toBe(200)
+    expect(broken.body).not.toHaveProperty('disk')
+    let asked = 0
+    const reload = await orchOver({ gateway: gateway().dep, statusFacts: async () => (asked++, { disk: null, ffprobe: true }) }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
+    expect(reload.status).toBe(200)
+    expect(asked).toBe(0)
+  })
   const gateway = (state: object = { state: 'ready', listen: '127.0.0.1', port: 47831, fingerprint: 'fp' }) => {
     let reloads = 0
     return { reloads: () => reloads, dep: { reload: async () => void reloads++, status: () => state as never } }

@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { statusChecks, type StatusCheck, type StatusCheckInput, type ToolLookup } from './statusChecks'
+import { overviewChecks, statusChecks, type StatusCheck, type StatusCheckInput, type ToolLookup } from './statusChecks'
+import { GIB } from '../remote/overview'
 
-const ORDER = ['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'desk']
+const ORDER = ['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media', 'desk']
 const ALL: ToolLookup = { claude: '/usr/local/bin/claude', codex: '/usr/local/bin/codex', git: '/usr/bin/git' }
 
 const well = (): StatusCheckInput => ({
@@ -19,7 +20,9 @@ const well = (): StatusCheckInput => ({
   tools: { shell: ALL, host: ALL, unit: ALL },
   service: { state: 'ok', installed: true, enabled: true, active: true, linger: true },
   sandbox: { missing: [], usernsRestricted: false },
-  hostVersion: '1.5.11'
+  hostVersion: '1.5.11',
+  disk: { free: 25 * GIB, total: 100 * GIB, scope: 'host' },
+  ffprobe: { found: true, scope: 'host' }
 })
 
 const run = (patch: Partial<StatusCheckInput>): StatusCheck[] => {
@@ -186,5 +189,174 @@ describe('statusChecks: what a fresh server still needs (Host package design §4
     const app = check({ install: { kind: 'app', version: '1.5.11', node: '24.15.0', arch: 'x64' } }, 'desk')
     expect(app.status).toBe('skipped')
     expect(app.message).toMatch(/not checked here/)
+  })
+})
+
+// Remote status design §7.4, §9.3: the app words a check from its code, so each case names itself beside the sentence
+// the CLI prints. No sentence moves: `runtimesSsh.ts` reads one by its words, and must go on reading an older remote's.
+describe('statusChecks: each case names itself with a code', () => {
+  const coded = (patch: Partial<StatusCheckInput>, id: string): Pick<StatusCheck, 'status' | 'code' | 'params' | 'message'> => {
+    const { status, code, params, message } = check(patch, id)
+    return { status, code, params, message }
+  }
+  const settingsOf = (permissionMode: 'ask' | 'skip', jobContinuity: boolean): Partial<StatusCheckInput> => ({
+    settings: { state: 'ok', summary: { permissionMode, jobContinuity, dispatchGate: 'migrated' } }
+  })
+  const account = (id: string, over: Partial<{ exists: boolean; mode: number | null; provider: string }> = {}) => ({ id, provider: 'claude', dir: `/home/u/${id}`, exists: true, mode: 0o700, ...over })
+  const serviceOf = (over: Partial<{ installed: boolean; enabled: boolean; active: boolean; linger: boolean }>): Partial<StatusCheckInput> => ({
+    service: { state: 'ok', installed: true, enabled: true, active: true, linger: true, ...over }
+  })
+
+  it('a check that is well, or skipped, carries no code', () => {
+    for (const c of run({})) expect([c.id, c.code, c.params]).toEqual([c.id, undefined, undefined])
+    expect(check({ service: { state: 'no-systemd' } }, 'service').code).toBeUndefined()
+    expect(check({ hostVersion: null }, 'version').code).toBeUndefined()
+  })
+
+  it('terminal', () => {
+    expect(coded({ terminal: { ok: false, error: 'boom' } }, 'terminal')).toEqual({
+      status: 'fail',
+      code: 'terminal.unloadable',
+      params: undefined,
+      message: 'the terminal module (node-pty) does not load, so no agent session can start: boom'
+    })
+  })
+
+  it('settings', () => {
+    expect(coded({ settings: { state: 'missing' } }, 'settings')).toEqual({ status: 'warn', code: 'settings.missing', params: undefined, message: 'this profile has no app-settings.json yet' })
+    expect(coded({ settings: { state: 'unreadable', error: 'bad' } }, 'settings')).toEqual({ status: 'fail', code: 'settings.unreadable', params: undefined, message: 'app-settings.json cannot be read: bad' })
+    expect(coded(settingsOf('skip', true), 'settings')).toEqual({ status: 'warn', code: 'settings.skip', params: undefined, message: 'agents act without asking (permission mode skip)' })
+    expect(coded(settingsOf('ask', false), 'settings')).toEqual({
+      status: 'warn',
+      code: 'settings.continuityOff',
+      params: undefined,
+      message: 'Job Continuity is off, so a Host restart loses running Jobs'
+    })
+  })
+
+  it('two cases at once send the first by the table’s order', () => {
+    const both = coded(settingsOf('skip', false), 'settings')
+    expect(both.code).toBe('settings.skip')
+    expect(both.message).toBe('agents act without asking (permission mode skip); Job Continuity is off, so a Host restart loses running Jobs')
+    expect(coded({ sandbox: { missing: ['bwrap'], usernsRestricted: true } }, 'sandbox').code).toBe('sandbox.missing')
+  })
+
+  it('accounts', () => {
+    expect(coded({ accounts: { state: 'unreadable', error: 'bad' } }, 'accounts')).toEqual({ status: 'fail', code: 'accounts.unreadable', params: undefined, message: 'accounts.json cannot be read: bad' })
+    expect(coded({ accounts: { state: 'ok', list: [] } }, 'accounts')).toEqual({ status: 'warn', code: 'accounts.none', params: undefined, message: 'no account is registered, so no agent can sign in' })
+    expect(coded({ accounts: { state: 'ok', list: [account('a1', { exists: false, mode: null }), account('a2', { exists: false, mode: null }), account('a3')] } }, 'accounts')).toEqual({
+      status: 'fail',
+      code: 'accounts.folderMissing',
+      params: { ids: 'a1, a2' },
+      message: 'the folder of a1, a2 is missing'
+    })
+    expect(coded({ accounts: { state: 'ok', list: [account('a1', { mode: 0o755 }), account('a2', { mode: 0o750 })] } }, 'accounts')).toEqual({
+      status: 'warn',
+      code: 'accounts.open',
+      params: { ids: 'a1, a2' },
+      message: 'other users can read the sign-in folder of a1, a2'
+    })
+  })
+
+  it('agents: what is found nowhere is absent, and what only the shell finds is a case the app has no words for', () => {
+    const noCodex = { ...ALL, codex: null }
+    expect(coded({ tools: { shell: noCodex, host: null, unit: null } }, 'agents')).toMatchObject({ status: 'warn', code: 'agents.absent', params: { tools: 'codex' } })
+    expect(coded({ tools: { shell: noCodex, host: ALL, unit: noCodex } }, 'agents')).toMatchObject({ status: 'warn', code: 'agents.absent', params: { tools: 'codex' } })
+    const hidden = coded({ tools: { shell: ALL, host: ALL, unit: noCodex } }, 'agents')
+    expect(hidden).toMatchObject({ status: 'warn', code: 'agents.hidden', params: { tools: 'codex' } })
+    // both at once: absent is the case with words
+    const both = coded({ tools: { shell: { ...ALL, git: null }, host: ALL, unit: { ...ALL, git: null, codex: null } } }, 'agents')
+    expect(both).toMatchObject({ code: 'agents.absent', params: { tools: 'git' } })
+  })
+
+  it('service', () => {
+    expect(coded(serviceOf({ installed: false, enabled: false, active: false, linger: false }), 'service')).toMatchObject({
+      status: 'warn',
+      code: 'service.notInstalled',
+      message: 'the astera-runtime user unit is not installed, so the Runtime does not start on its own'
+    })
+    expect(coded(serviceOf({ enabled: false }), 'service')).toMatchObject({ code: 'service.notEnabled', message: 'the astera-runtime unit is installed but not enabled' })
+    expect(coded(serviceOf({ linger: false }), 'service')).toMatchObject({ code: 'service.noLinger', message: 'the astera-runtime unit is enabled without lingering, so it stops at logout' })
+    expect(coded(serviceOf({ active: false }), 'service')).toMatchObject({ code: 'service.notActive', message: 'the astera-runtime unit is enabled but not running' })
+  })
+
+  it('sandbox', () => {
+    expect(coded({ sandbox: { missing: ['bwrap', 'socat'], usernsRestricted: false } }, 'sandbox')).toEqual({
+      status: 'warn',
+      code: 'sandbox.missing',
+      params: { tools: 'bwrap, socat' },
+      message: 'not on the PATH: bwrap, socat, so sandboxed Claude Tasks cannot run'
+    })
+    expect(coded({ sandbox: { missing: [], usernsRestricted: true } }, 'sandbox')).toEqual({
+      status: 'warn',
+      code: 'sandbox.userns',
+      params: undefined,
+      message: "Ubuntu's AppArmor profile for bubblewrap keeps a sandboxed Claude Task from running commands"
+    })
+  })
+
+  it('version', () => {
+    expect(coded({ hostVersion: '1.5.10' }, 'version')).toEqual({
+      status: 'warn',
+      code: 'version.mismatch',
+      params: { running: '1.5.10', installed: '1.5.11' },
+      message: 'the running Host is 1.5.10 and this install is 1.5.11: it was replaced under a running Host'
+    })
+  })
+})
+
+describe('statusChecks: disk and ffprobe (remote status design §7.4)', () => {
+  const disk = (free: number, scope: 'host' | 'profile-only' = 'host'): StatusCheck => check({ disk: { free, total: 100 * GIB, scope } }, 'disk')
+
+  it('a disk nobody could read is skipped', () => {
+    const c = check({ disk: null }, 'disk')
+    expect([c.status, c.code]).toEqual(['skipped', undefined])
+  })
+
+  it('20 GiB free or more is ok', () => {
+    expect(disk(25 * GIB)).toMatchObject({ status: 'ok' })
+    expect(disk(20 * GIB)).toMatchObject({ status: 'ok' })
+    expect(disk(25 * GIB).message).toContain('25 GB free of 100 GB')
+  })
+
+  it('below 20 GiB warns, and below 5 GiB fails, each with how much is left', () => {
+    expect(disk(12 * GIB)).toMatchObject({ status: 'warn', code: 'disk.low', params: { free: 12 } })
+    expect(disk(20 * GIB - 1)).toMatchObject({ status: 'warn', code: 'disk.low', params: { free: 19 } })
+    expect(disk(5 * GIB)).toMatchObject({ status: 'warn', code: 'disk.low', params: { free: 5 } })
+    expect(disk(3 * GIB)).toMatchObject({ status: 'fail', code: 'disk.critical', params: { free: 3 } })
+    expect(disk(5 * GIB - 1)).toMatchObject({ status: 'fail', code: 'disk.critical', params: { free: 4.9 } })
+    expect(disk(0)).toMatchObject({ status: 'fail', code: 'disk.critical', params: { free: 0 } })
+  })
+
+  it('with no Host answering it says only the profile folder’s disk was read', () => {
+    expect(disk(25 * GIB).message).not.toMatch(/profile folder/)
+    for (const free of [25 * GIB, 12 * GIB, 3 * GIB]) expect(disk(free, 'profile-only').message).toMatch(/only the profile folder's disk was read/)
+  })
+
+  it('ffprobe found is ok, and absent warns', () => {
+    expect(check({ ffprobe: { found: true, scope: 'host' } }, 'media')).toMatchObject({ status: 'ok' })
+    const none = check({ ffprobe: { found: false, scope: 'host' } }, 'media')
+    expect(none).toMatchObject({ status: 'warn', code: 'media.noFfprobe' })
+    expect(none.params).toBeUndefined()
+    expect(none.message).toMatch(/Host's PATH/)
+  })
+
+  it('with no Host answering it says only the shell’s PATH was read', () => {
+    expect(check({ ffprobe: { found: true, scope: 'shell' } }, 'media').message).toMatch(/only the shell's PATH was read/)
+    expect(check({ ffprobe: { found: false, scope: 'shell' } }, 'media').message).toMatch(/only the shell's PATH was read/)
+  })
+})
+
+describe('overviewChecks: what the app is sent', () => {
+  it('every check but the desk, with its status, code and params and no sentence', () => {
+    const sent = overviewChecks(run({ disk: { free: 3 * GIB, total: 100 * GIB, scope: 'host' }, hostVersion: '1.5.10' }))
+    expect(sent.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media'])
+    expect(sent.find((c) => c.id === 'disk')).toEqual({ id: 'disk', status: 'fail', code: 'disk.critical', params: { free: 3 } })
+    expect(sent.find((c) => c.id === 'version')).toEqual({ id: 'version', status: 'warn', code: 'version.mismatch', params: { running: '1.5.10', installed: '1.5.11' } })
+    expect(sent.find((c) => c.id === 'terminal')).toEqual({ id: 'terminal', status: 'ok' })
+    for (const c of sent) {
+      expect(c).not.toHaveProperty('message')
+      expect(c).not.toHaveProperty('fix')
+    }
   })
 })

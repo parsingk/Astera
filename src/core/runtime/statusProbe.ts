@@ -1,23 +1,34 @@
 // The facts `astera runtime status` judges, read on this machine (headless Host package design §4): everything but
 // what the running Host answers itself. Every reader catches its own failure into a fact, so a damaged file or a
 // machine with no user systemd session still gets a report.
+//
+// It sits in core, not beside the CLI command, because the Host collects the same facts with its own environment for a
+// Runtime's overview (remote status design §7.4).
 
 import { execFile } from 'node:child_process'
 import { promises as fsp, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { readAccountEntries } from '../../core/accounts/accountsFile'
-import { providerOf } from '../../core/providers/meta'
-import { readSettingsSummary } from '../../core/settings/headlessSettings'
-import { readAppSettingsObject } from '../../core/settings/settingsObject'
-import { ubuntuBwrapRestricted } from '../../core/sandbox/startWarnings'
-import { installOf } from '../../core/runtime/installKind'
-import { findTool } from '../../core/runtime/toolLookup'
-import { defaultProbe } from '../../core/sessions/pathProbe'
-import { SANDBOX_TOOLS, type SandboxTool, type StatusCheckInput, type ToolLookup, type ToolName } from '../../core/runtime/statusChecks'
+import { readAccountEntries } from '../accounts/accountsFile'
+import { providerOf } from '../providers/meta'
+import { readSettingsSummary } from '../settings/headlessSettings'
+import { readAppSettingsObject } from '../settings/settingsObject'
+import { ubuntuBwrapRestricted } from '../sandbox/startWarnings'
+import { installOf } from './installKind'
+import { findTool } from './toolLookup'
+import { defaultProbe } from '../sessions/pathProbe'
+import { SANDBOX_TOOLS, type SandboxTool, type StatusCheckInput, type ToolLookup, type ToolName } from './statusChecks'
 
-export type LocalProbe = Omit<StatusCheckInput, 'tools' | 'hostVersion'> & { shellTools: ToolLookup; unitTools: ToolLookup | null }
+export type LocalProbe = Omit<StatusCheckInput, 'tools' | 'hostVersion' | 'disk' | 'ffprobe'> & {
+  shellTools: ToolLookup
+  unitTools: ToolLookup | null
+  /** The disk the profile folder is on, in bytes; null when it could not be read. What `disk` is judged from when no
+   *  Host says which disk is tightest. */
+  localDisk: { free: number; total: number } | null
+  /** Whether ffprobe is on the shell's PATH: what `media` is judged from when no Host says. */
+  shellFfprobe: boolean
+}
 
 export interface ProbeDeps {
   platform: NodeJS.Platform
@@ -38,6 +49,8 @@ export interface ProbeDeps {
   loadPty(): void
   /** Where `name` sits on `pathValue`, or null. */
   findTool(pathValue: string, name: string): Promise<string | null>
+  /** The free and whole size, in bytes, of the disk `p` is on; null when it cannot be read. */
+  statfs(p: string): Promise<{ free: number; total: number } | null>
 }
 
 const TOOLS: readonly ToolName[] = ['claude', 'codex', 'git']
@@ -63,7 +76,8 @@ const properties = (stdout: string): Map<string, string> =>
 /** The PATH in a unit's `Environment=` value (space-separated assignments; systemd quotes one with a space in it). */
 const pathOf = (environment: string): string | null => /(?:^|\s)"?PATH=([^\s"]+)/.exec(environment)?.[1] ?? null
 
-async function service(d: ProbeDeps): Promise<{ service: StatusCheckInput['service']; unitPath: string | null }> {
+/** The astera-runtime user unit as systemd tells it, and the PATH it runs with. */
+export async function probeService(d: ProbeDeps): Promise<{ service: StatusCheckInput['service']; unitPath: string | null }> {
   if (d.platform !== 'linux') return { service: { state: 'no-systemd' }, unitPath: null }
   let shown: { code: number; stdout: string; stderr: string }
   try {
@@ -126,12 +140,14 @@ function terminal(d: ProbeDeps): StatusCheckInput['terminal'] {
 
 export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
   const shellPath = d.env.PATH ?? ''
-  const [svc, set, acc, shellTools, sandboxFound] = await Promise.all([
-    service(d),
+  const [svc, set, acc, shellTools, sandboxFound, localDisk, ffprobeAt] = await Promise.all([
+    probeService(d),
     settings(d),
     accounts(d),
     toolsOn(d, shellPath),
-    d.platform === 'linux' ? Promise.all(SANDBOX_TOOLS.map((t) => d.findTool(shellPath, t))) : Promise.resolve(null)
+    d.platform === 'linux' ? Promise.all(SANDBOX_TOOLS.map((t) => d.findTool(shellPath, t))) : Promise.resolve(null),
+    d.statfs(d.profileDir).catch(() => null),
+    d.findTool(shellPath, 'ffprobe').catch(() => null)
   ])
   const sandboxMissing: SandboxTool[] = sandboxFound === null ? [] : SANDBOX_TOOLS.filter((_, n) => sandboxFound[n] === null)
   return {
@@ -143,7 +159,9 @@ export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
     service: svc.service,
     sandbox: d.platform === 'linux' ? { missing: sandboxMissing, usernsRestricted: ubuntuBwrapRestricted(d.readFileSync) } : null,
     shellTools,
-    unitTools: svc.unitPath === null ? null : await toolsOn(d, svc.unitPath)
+    unitTools: svc.unitPath === null ? null : await toolsOn(d, svc.unitPath),
+    localDisk,
+    shellFfprobe: ffprobeAt !== null
   }
 }
 
@@ -185,6 +203,8 @@ export function probeDepsFor(a: { platform: NodeJS.Platform; env: NodeJS.Process
     loadPty: () => {
       createRequire(cliEntry || path.join(process.cwd(), 'cli.js'))('node-pty')
     },
-    findTool: (pathValue, name) => findTool(pathValue, name, { platform: a.platform, probe: defaultProbe, pathext: a.env.PATHEXT })
+    findTool: (pathValue, name) => findTool(pathValue, name, { platform: a.platform, probe: defaultProbe, pathext: a.env.PATHEXT }),
+    // What an unprivileged process may use (`bavail`), as `df` shows it
+    statfs: (p) => fsp.statfs(p).then((s) => ({ free: s.bavail * s.bsize, total: s.blocks * s.bsize }), () => null)
   }
 }

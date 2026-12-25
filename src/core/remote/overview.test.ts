@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { GIB, OVERVIEW_CAPABILITY, OVERVIEW_ROWS_MAX, cpuLevel, diskLevel, endable, memoryLevel, parseOverview, type OverviewRow, type RuntimeOverview } from './overview'
+import { gbFigure } from './overview'
 
 const row = (over: Partial<OverviewRow> = {}): OverviewRow => ({ kind: 'session', id: 's1', name: 'a session', by: 'you', startedAt: 1_000, cpu: 12, memory: 2048, stop: 'sessions-stop', ...over })
 
@@ -124,5 +125,16 @@ describe('reading an overview another computer sent', () => {
     ['a time that is not a number', { ...full(), at: 'now' }]
   ])('refuses %s', (_name, body) => {
     expect(parseOverview(body)).toBeNull()
+  })
+})
+
+describe('gbFigure: free space as a person reads it', () => {
+  it('is whole from 10 GiB and has one decimal below, never rounded up past what is there', () => {
+    expect(gbFigure(56.4 * GIB)).toBe(56)
+    expect(gbFigure(19.99 * GIB)).toBe(19)
+    expect(gbFigure(10 * GIB)).toBe(10)
+    expect(gbFigure(7.44 * GIB)).toBe(7.4)
+    expect(gbFigure(5 * GIB - 1)).toBe(4.9)
+    expect(gbFigure(0)).toBe(0)
   })
 })

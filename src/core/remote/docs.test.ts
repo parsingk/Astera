@@ -1,6 +1,7 @@
 // The Remote Runtime docs say what v1 promises and asks of a person (design §6 Phase 11 acceptance, v1 §31 and §32):
 // each sentence below is one a person acts on, so losing it in an edit is a regression.
 import { describe, it, expect } from 'vitest'
+import { DISK_DANGER_BYTES, DISK_WARN_BYTES, GIB } from './overview'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -162,12 +163,20 @@ describe('docs/remote-runtime.md', () => {
 // Final review F9: `ping` exits as `get` does, for the link failures a retry does not mend
 describe('docs/cli.md: runtime status checks (Host package design §5)', () => {
   const cli = read('docs/cli.md')
-  it('says what install and checks hold, with the eight ids in order, and that status still exits 0', () => {
+  it('says what install and checks hold, with the ten ids in order, and that status still exits 0', () => {
     const at = cli.indexOf('`runtime status` also answers `install`')
     expect(at).toBeGreaterThan(0)
-    const para = cli.slice(at, at + 1500)
-    expect(para).toMatch(/`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`desk`/)
+    const para = cli.slice(at, at + 2200)
+    expect(para).toMatch(/`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`disk`[\s\S]*`media`[\s\S]*`desk`/)
     expect(para).toMatch(/exits 0/)
+  })
+  // Remote status design §7.4: the two thresholds are the registry's, and a script is told to read the code
+  it('gives the disk thresholds the checks judge by, and says a case has a code', () => {
+    const at = cli.indexOf('`runtime status` also answers `install`')
+    const para = cli.slice(at, at + 2200)
+    expect(para).toContain(`\`warn\` below ${DISK_WARN_BYTES / GIB} GiB, \`fail\` below ${DISK_DANGER_BYTES / GIB} GiB`)
+    expect(para).toMatch(/`code`[\s\S]{0,80}`disk\.low`/)
+    expect(para).toMatch(/no Host running[\s\S]{0,160}profile folder/)
   })
   it('the Install section sends a server with no desktop to the Host package', () =>
     expect(cli.slice(cli.indexOf('## Install'), cli.indexOf('### Uninstall'))).toMatch(/Host package[\s\S]{0,200}install-on-a-server-with-no-desktop/))
