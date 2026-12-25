@@ -37,3 +37,13 @@ describe('ServerShellBanner', () => {
     expect(buttons(html)).toEqual(['다시 열기'])
   })
 })
+
+// Remote status design §7.8: a terminal of a Runtime this computer disconnected from says so, with the way back
+describe('ServerShellBanner: a disconnected Runtime', () => {
+  it('draws the band and 다시 연결, nothing else', () => {
+    const html = draw({ kind: 'disconnected', name: 'build-box' })
+    expect(html).toContain('build-box 와의 연결을 끊었습니다 · 작업은 거기서 계속됩니다')
+    expect(buttons(html)).toEqual(['다시 연결'])
+    expect(html).not.toContain('지금 다시 연결')
+  })
+})

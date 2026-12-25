@@ -124,6 +124,12 @@ describe('serverSource', () => {
     expect(serverLinkOf('rt_s1').down).toBe(false)
     expect(serverLinkOf('rt_s1').lastReadAt).not.toBeNull()
   })
+  // Remote status design §7.8: a refusal for a disconnect is not the Runtime answering
+  it('a disconnected Runtime is not reached, and the link says disconnected rather than up', async () => {
+    const s = serverSource(box('rt_s_cut'), reply(503, { error: 'build-box is disconnected on this computer.', code: 'RUNTIME_DISCONNECTED' }))
+    expect(await s.read('a.ts')).toMatchObject({ ok: false, failure: { code: 'RUNTIME_DISCONNECTED', offline: true } })
+    expect(serverLinkOf('rt_s_cut')).toMatchObject({ down: true, disconnected: true, hostOff: false })
+  })
   it('a body that is not an object still reads as a failure with its status', async () => {
     const r = await serverSource(box(), reply(500, 'boom')).changes()
     expect(r).toEqual({ ok: false, failure: { status: 500, code: '', message: '', offline: false } })

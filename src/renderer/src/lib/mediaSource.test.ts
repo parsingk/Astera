@@ -78,6 +78,18 @@ describe('remoteMediaSource', () => {
   })
 })
 
+// Remote status design §7.8
+describe('remoteMediaSource and a disconnected Runtime', () => {
+  it('a look refused for a disconnect could not be made, and marks the link disconnected, never up', async () => {
+    const cut = { status: 503, body: { error: 'x', code: 'RUNTIME_DISCONNECTED' } }
+    expect(remoteLookOf(cut)).toBe('unknown')
+    expect(probeDropped(cut)).toBe(true)
+    const s = remoteMediaSource({ runtimeId: 'rt-media-cut', projectId: 'p1', path: 'out/a.mp4' }, vi.fn(async () => cut))
+    await expect(s.stat()).resolves.toBe('unknown')
+    expect(serverLinkOf('rt-media-cut')).toMatchObject({ down: true, disconnected: true })
+  })
+})
+
 describe('localMediaSource', () => {
   it('keeps the address and the names a file of this computer has today', () => {
     const s = localMediaSource('C:\\clips\\out\\a.mp4')

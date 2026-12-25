@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { SERVER_SHELLS_PER_PAIRING } from '../../../core/remote/serverShells'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 import { remoteCall } from '../lib/remoteSessions'
-import { isHostOff, noteServerAnswer, serverLinkOf, subscribeServerLinks } from '../lib/serverLinks'
+import { isHostOff, noteServerAnswer, noteServerCode, noteServerList, serverLinkOf, subscribeServerLinks } from '../lib/serverLinks'
 import {
   HeldCloses,
   REMEMBERED_SERVERS_KEY,
@@ -43,6 +43,9 @@ function noteAnswer(runtimeId: string, r: { status: number; body: unknown }): { 
   const b = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>) : {}
   const code = typeof b.code === 'string' ? b.code : ''
   const message = typeof b.error === 'string' ? b.error : ''
+  // Refused because this computer disconnected from the server (remote status design §7.8): not reached, and the link
+  // says disconnected rather than "does not answer"
+  if (noteServerCode(runtimeId, code)) return { offline: true, code, message }
   const offline = OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504))
   const reason = typeof b.reason === 'string' ? b.reason : undefined
   noteServerAnswer(runtimeId, offline, Date.now(), offline && reason !== undefined ? isHostOff(code, reason) : undefined)
@@ -157,9 +160,12 @@ export function useServerShells(o: {
     if (asked.current) return
     asked.current = true
     launchList.current = paired
+    // The link store hears the list first: a server this computer disconnected from (remote status design §7.8) is not
+    // asked for its shells. It stays among those waiting, and is restored when its link comes back, as an unreachable one is
+    noteServerList(paired)
     const still = serversToRestore(pendingRef.current, paired)
     if (still.length !== pendingRef.current.length) setPending(still)
-    for (const id of still) void restore(id)
+    for (const id of still) if (!serverLinkOf(id).disconnected) void restore(id)
   }
   useEffect(() => {
     if (pendingRef.current.length === 0) return
@@ -187,7 +193,8 @@ export function useServerShells(o: {
   useEffect(() => {
     const wasDown = new Map<string, boolean>()
     const look = (): void => {
-      const ids = new Set([...pairedRef.current.map((r) => r.runtimeId), ...tabsRef.current.map((t) => t.runtimeId)])
+      // The servers still waiting to be restored too: App's paired list may not be read yet when one of them comes back
+      const ids = new Set([...pairedRef.current.map((r) => r.runtimeId), ...tabsRef.current.map((t) => t.runtimeId), ...pendingRef.current])
       for (const id of ids) {
         const down = serverLinkOf(id).down
         if (wasDown.get(id) === true && !down) {

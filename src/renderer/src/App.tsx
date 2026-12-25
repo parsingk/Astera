@@ -141,7 +141,7 @@ import {
   type ServerProjectRow,
   type WorkspaceRoot
 } from './lib/workspaceRoot'
-import { canTurnOnServer, downServers, noteServerList, noteServerPing, pingServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverStatusParts } from './lib/serverStatus'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
@@ -1747,6 +1747,9 @@ export default function App(): React.JSX.Element {
           applyPanels(presetPanels('default'))
           setKubeHeld(false)
         }
+        // The link store hears the list before any restored tab of a Runtime is drawn: one this computer disconnected from
+        // (remote status design §7.8) is asked nothing
+        if (paired) noteServerList(paired)
         // An agent's session that ended closed its tab (core/sessions/agentTab.ts): a reload does not bring it back. One the
         // app lost sight of is left out too: if the Host still runs it, its hand-back places a tab again (session:created)
         const list = all.filter((s) => !closesWhenEnded(s, { afterLostSight: true }))
@@ -4583,6 +4586,8 @@ export default function App(): React.JSX.Element {
   /** Why a terminal cannot open on that server, said, or null when it can. */
   const workspaceShellOff = ((): string | null => {
     if (shellServerRoot === null) return null
+    // Disconnected on this computer (remote status design §7.8): said as that, not as a server that cannot be reached
+    if (shellServerLink.disconnected) return t('settings.remote.now.disconnected.state')
     const off = serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId), shellServerLink.down)
     return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
   })()
@@ -4620,7 +4625,7 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     const stops = serverShells.waiting.map((id) =>
       pollWhileVisible(() => {
-        if (serverLinkOf(id).down) void pingServer(id)
+        if (pingDue(serverLinkOf(id))) void pingServer(id)
       }, 10_000)
     )
     return () => stops.forEach((stop) => stop())
@@ -4653,7 +4658,7 @@ export default function App(): React.JSX.Element {
     if (downInViewKey === '') return
     const stops = downInViewKey.split(' ').map((id) =>
       pollWhileVisible(() => {
-        if (serverLinkOf(id).down) void pingServer(id)
+        if (pingDue(serverLinkOf(id))) void pingServer(id)
       }, 10_000)
     )
     return () => stops.forEach((stop) => stop())
@@ -5253,7 +5258,14 @@ export default function App(): React.JSX.Element {
   // ... when the new session dialog opens, for its choice of where the session runs; and once at start, so a
   // controller with no CLI of its own can open that dialog at all (canStart). A local file read, nothing remote.
   useEffect(() => {
-    void window.api.remote.list().then(setPairedRuntimes, () => {})
+    void window.api.remote.list().then(
+      (list) => {
+        // The link store too: a Runtime this computer disconnected from is asked nothing by any tab
+        noteServerList(list)
+        setPairedRuntimes(list)
+      },
+      () => {}
+    )
   }, [anyRemoteTab, showNew, pairedChanged])
   useRemoteSessionWatch({
     refs: remoteSessions,
@@ -6628,7 +6640,7 @@ export default function App(): React.JSX.Element {
           emitWatch(key, c.dirs)
           for (const tab of serverFlow.getState().tabs) if (watchKeyOf(tab) === key && c.files.includes(tab.rel)) void serverFlow.checkActive(tab.id)
         },
-        linkUp: () => !serverLinkOf(root.runtimeId).down,
+        linkUp: () => linkUsable(serverLinkOf(root.runtimeId)),
         paused: () => document.hidden,
         onActive: (on) => setWatchActive(key, on),
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -6793,7 +6805,7 @@ export default function App(): React.JSX.Element {
       loop.stop()
       serverLspLoops.current.delete(id)
       // Its set goes empty once, so the server lets the files go now rather than after the lapse
-      if (!serverLinkOf(id).down) void remoteCall(id, 'lsp-open', { files: [] }).catch(() => {})
+      if (linkUsable(serverLinkOf(id))) void remoteCall(id, 'lsp-open', { files: [] }).catch(() => {})
       setServerLspAnswers((prev) => {
         const { [id]: _gone, ...rest } = prev
         return rest
@@ -6810,7 +6822,7 @@ export default function App(): React.JSX.Element {
             return r?.status === 200 ? (r.body as ServerLspAnswer) : null
           },
           files: () => serverLspFiles(serverFlow.getState().tabs).get(runtimeId) ?? [],
-          linkUp: () => !serverLinkOf(runtimeId).down,
+          linkUp: () => linkUsable(serverLinkOf(runtimeId)),
           paused: () => document.hidden,
           onAnswer: (a) =>
             setServerLspAnswers((prev) => {
@@ -7193,8 +7205,17 @@ export default function App(): React.JSX.Element {
   // **The paired Runtimes, read each time the Jobs view opens** (Phase 6): Settings may have paired or removed one.
   useEffect(() => {
     if (!jobsOpen || !sidebarOpen) return
-    void window.api.remote.list().then(setPairedRuntimes, () => setPairedRuntimes([]))
+    void window.api.remote.list().then(
+      (list) => {
+        noteServerList(list)
+        setPairedRuntimes(list)
+      },
+      () => setPairedRuntimes([])
+    )
   }, [jobsOpen, sidebarOpen, pairedChanged])
+  /** Whether this computer disconnected from the Jobs panel's Runtime (remote status design §7.8): nothing of it is polled
+   *  then, and the view says so over what it last showed. */
+  const jobsDisconnected = useServerLink(isRemoteRuntime(jobsRuntime) ? jobsRuntime : null).disconnected
   // A Runtime removed in Settings falls back to this computer.
   useEffect(() => {
     if (isRemoteRuntime(jobsRuntime) && !pairedRuntimes.some((r) => r.runtimeId === jobsRuntime)) setJobsRuntime(LOCAL)
@@ -7226,8 +7247,9 @@ export default function App(): React.JSX.Element {
       setRemoteProject((p) => (p !== null && list.some((x) => x.id === p) ? p : (list[0]?.id ?? null)))
       setRemoteProjectFor(jobsRuntime)
     }, REMOTE_JOBS_POLL_MS, {
-      // Not asked while nobody sees it (performance audit, small): a hidden window, or the Jobs view closed
-      paused: () => document.hidden || !jobsOpenRef.current || !sidebarOpenRef.current
+      // Not asked while nobody sees it (performance audit, small): a hidden window, or the Jobs view closed. Nor while
+      // this computer is disconnected from the Runtime
+      paused: () => document.hidden || !jobsOpenRef.current || !sidebarOpenRef.current || serverLinkOf(jobsRuntime).disconnected
     })
     return () => {
       alive = false
@@ -7243,7 +7265,7 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     // R3 gap 1: while a remote Runtime is the Jobs panel's choice, the view or sidebar open or not: a person who goes to a
     // worker's tab to answer often closes them, and a wait is still to be heard
-    if (!remotePollReady({ runtimeId: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor })) return
+    if (!remotePollReady({ runtimeId: jobsRuntime, project: remoteProject, projectFor: remoteProjectFor, disconnected: jobsDisconnected })) return
     const project = remoteProject as string
     let alive = true
     // The last answered reply, to hear which workers start waiting on a person (R3 gap 1). Afresh for each Runtime and
@@ -7267,7 +7289,10 @@ export default function App(): React.JSX.Element {
         if (replyGate.accept('jobs', jobsRuntime, token, jobsRuntimeRef.current)) setRemoteSnapshot((prev) => sameOrNext(prev, snapshot))
         // The paired list too: a Runtime's reach and last answer for the choice, and one removed elsewhere.
         const paired = await window.api.remote.list().catch(() => null)
-        if (alive && paired) setPairedRuntimes((prev) => sameOrNext(prev, paired))
+        if (alive && paired) {
+          noteServerList(paired)
+          setPairedRuntimes((prev) => sameOrNext(prev, paired))
+        }
       },
       () => (document.hidden ? REMOTE_JOBS_HIDDEN_POLL_MS : REMOTE_JOBS_POLL_MS)
     )
@@ -7275,7 +7300,7 @@ export default function App(): React.JSX.Element {
       alive = false
       stop()
     }
-  }, [jobsRuntime, remoteProject, remoteProjectFor, replyGate, remoteRefresh])
+  }, [jobsRuntime, remoteProject, remoteProjectFor, replyGate, remoteRefresh, jobsDisconnected])
 
   // 배경 재생성이 끝나면 main 이 밀어 준다 — 그 결과가 화면에 닿는 유일한 길이다. 재생성은
   // 작업 단위가 닫힐 때 저절로 돌고 수십 초가 걸리므로, 이것이 없으면 새 설명은 사용자가 프로젝트를
@@ -9012,7 +9037,8 @@ export default function App(): React.JSX.Element {
                       pairedRuntimes.find((r) => r.runtimeId === jobsRuntime)?.lastSeenAt ??
                       null,
                     t as never,
-                    (iso) => new Date(iso).toLocaleString()
+                    (iso) => new Date(iso).toLocaleString(),
+                    jobsDisconnected
                   )}
                 />
               )}
@@ -9228,7 +9254,9 @@ export default function App(): React.JSX.Element {
           {workspaceServerDown && workspaceServerRoot !== null && (
             <ServerLinkBanner
               name={workspaceServerRoot.runtimeName}
-              onReconnect={() => void pingServer(workspaceServerRoot.runtimeId)}
+              // Disconnected on this computer (remote status design §7.8): the band says that, and its button reconnects
+              disconnected={workspaceServerLink.disconnected}
+              onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (m) => toast.error(m)) : pingServer(workspaceServerRoot.runtimeId))}
               // R3 gap 2: the server's Astera is off; turned on only by a pairing with full control over SSH
               hostOff={workspaceServerLink.hostOff}
               canTurnOn={canTurnOnServer(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId))}
@@ -9662,6 +9690,7 @@ export default function App(): React.JSX.Element {
                       active={runPanelOpen && bottomTabShown === tab.key}
                       onOpenUrl={(url, ev) => openRemoteUrl({ runtimeId: tab.runtimeId, runtimeName: tab.serverName, root: knownRemoteRoot(tab.runtimeId, tab.projectId) }, url, ev)}
                       shell={{
+                        serverName: tab.serverName,
                         ended: tab.ended,
                         onEnded: (end) => serverShells.end(tab.key, end),
                         onReopen: () => void serverShells.open({ runtimeId: tab.runtimeId, serverName: tab.serverName, projectId: tab.projectId }, tab.key)
@@ -9698,12 +9727,20 @@ export default function App(): React.JSX.Element {
             return (
               <>
                 <span className="status-item server-status" title={workspaceServerRoot.path}>
-                  <span className={`server-dot is-${parts.state === 'host-off' ? 'down' : parts.state}`} aria-hidden="true" />
+                  <span className={parts.state === 'disconnected' ? 'server-dot' : `server-dot is-${parts.state === 'host-off' ? 'down' : parts.state}`} aria-hidden="true" />
                   {parts.name}
                 </span>
                 <span className="status-item">{t(parts.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
                 <span className="status-item">
-                  {t(parts.state === 'up' ? 'workspace.server.status.up' : parts.state === 'host-off' ? 'workspace.server.status.hostOff' : 'workspace.server.status.down')}
+                  {t(
+                    parts.state === 'up'
+                      ? 'workspace.server.status.up'
+                      : parts.state === 'disconnected'
+                        ? 'settings.remote.now.disconnected.state'
+                        : parts.state === 'host-off'
+                          ? 'workspace.server.status.hostOff'
+                          : 'workspace.server.status.down'
+                  )}
                   {parts.lastRead !== null && ` · ${t('workspace.server.status.lastRead', { time: parts.lastRead })}`}
                 </span>
                 <span className="status-item">{t(parts.permission === 'read-only' ? 'settings.remote.connect.readOnly' : 'settings.remote.connect.fullControl')}</span>

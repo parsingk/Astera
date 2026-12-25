@@ -40,7 +40,7 @@ describe('server terminal tabs in App', () => {
     const close = hook.slice(hook.indexOf('const close = (key: string): void => {'))
     expect(close.slice(0, 900)).not.toContain('if (tab.ended !== null) return')
     expect(hook).toMatch(/if \(at >= 0 && replace !== undefined\) \{\s*hosts\.current\.delete\(replace\)\s*const old = prev\[at\][\s\S]{0,250}if \(!serverLinkOf\(old\.runtimeId\)\.down\) sendClose\(old\.runtimeId, old\.shellId\)/)
-    expect(app).toMatch(/shell=\{\{\s*ended: tab\.ended,/)
+    expect(app).toMatch(/shell=\{\{\s*serverName: tab\.serverName,\s*ended: tab\.ended,/)
   })
   it('holds a close made while the link is down and sends it on the next up', () => {
     expect(hook).toContain('new HeldCloses()')
@@ -59,7 +59,7 @@ describe('server terminal tabs in App', () => {
   // again. While a close is held for it, a down server is asked every 10 s, as the workspace server is, until it answers
   it('asks a down server with closes held for it until it answers', () => {
     expect(hook).toContain('waiting: heldServers')
-    expect(app).toMatch(/serverShells\.waiting[\s\S]{0,400}pollWhileVisible\(\(\) => \{\s*if \(serverLinkOf\(id\)\.down\) void pingServer\(id\)/)
+    expect(app).toMatch(/serverShells\.waiting[\s\S]{0,400}pollWhileVisible\(\(\) => \{\s*if \(pingDue\(serverLinkOf\(id\)\)\) void pingServer\(id\)/)
   })
   it('App draws each tab in its own element, as a shell, and hands the panel its tabs and menu', () => {
     expect(app).toContain('useServerShells(')

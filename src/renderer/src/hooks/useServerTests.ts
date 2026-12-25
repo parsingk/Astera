@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { TestRunResult } from '../../../core/tests/model'
 import { remoteCall } from '../lib/remoteSessions'
-import { serverLinkOf } from '../lib/serverLinks'
+import { linkUsable, serverLinkOf } from '../lib/serverLinks'
 import { createServerRunsLoop, type ServerRunsAnswer } from '../lib/serverRuns'
 import type { RemoteRoot } from '../lib/workspaceRoot'
 
@@ -72,7 +72,7 @@ export function useServerTestsWake(root: RemoteRoot | null, enabled: boolean): S
         const r = await remoteCall(runtimeId, 'consoles-watch', { root: projectId, wait: 25_000, ...(cursor !== undefined ? { cursor } : {}) }).catch(() => null)
         return r?.status === 200 ? (r.body as ServerRunsAnswer) : null
       },
-      linkUp: () => !serverLinkOf(runtimeId).down,
+      linkUp: () => linkUsable(serverLinkOf(runtimeId)),
       paused: () => document.hidden,
       onAnswer: (a) => setWake((w) => (w.seq === a.testsSeq && w.revision === a.configs?.revision ? w : { seq: a.testsSeq, revision: a.configs?.revision })),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms))

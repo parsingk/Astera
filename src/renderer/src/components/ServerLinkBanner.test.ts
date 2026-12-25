@@ -35,3 +35,15 @@ describe('ServerLinkBanner', () => {
     expect(html).not.toContain('workspace.server.link.turnOn')
   })
 })
+
+// Remote status design §7.8: the workspace's band for a Runtime this computer disconnected from
+describe('ServerLinkBanner: a disconnected Runtime', () => {
+  it('says so by name with one button, 다시 연결, and offers neither a ping nor a turn-on', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, disconnected: true, hostOff: true, canTurnOn: true, onTurnOn: () => {} })
+    )
+    expect(html).toContain('settings.remote.now.disconnected.band{&quot;name&quot;:&quot;build-box&quot;}')
+    expect([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])).toEqual(['settings.remote.now.reconnect'])
+    expect(html).not.toContain('workspace.server.link.')
+  })
+})

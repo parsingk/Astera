@@ -93,7 +93,7 @@ function setup(o: { permission?: 'read-only' | 'full-control'; choices?: Conflic
     source: src.source,
     permissionOf: () => ('permission' in o ? o.permission : 'full-control'),
     platformOf: () => 'linux',
-    linkOf: (id) => links[id] ?? { down: false, lastReadAt: null },
+    linkOf: (id) => links[id] ?? { down: false, lastReadAt: null, hostOff: false, disconnected: false },
     askConflict: async (name) => {
       asked.push(name)
       return choices.shift() ?? 'cancel'
@@ -145,7 +145,7 @@ describe('server file flow', () => {
     await s.flow.checkActive(id)
     expect(s.buf(id)).toMatchObject({ content: 'typed', changedOnServer: true, revision: 'r1' })
     s.flush.mockImplementation(() => s.flow.setContent(id, 'typed more'))
-    s.links.rt = { down: true, lastReadAt: 1, hostOff: false }
+    s.links.rt = { down: true, lastReadAt: 1, hostOff: false, disconnected: false }
     s.flow.onLinks()
     expect(s.buf(id)).toMatchObject({ content: 'typed more', lock: 'offline' })
     expect(s.flush).toHaveBeenCalledTimes(2)
@@ -421,10 +421,10 @@ describe('server file flow', () => {
 
   it('a tab opened offline waits and is read when its link answers', async () => {
     const s = setup()
-    s.links.rt = { down: true, lastReadAt: 1, hostOff: false }
+    s.links.rt = { down: true, lastReadAt: 1, hostOff: false, disconnected: false }
     const id = await opened(s, fail(503, 'RUNTIME_OFFLINE', { offline: true }))
     expect(s.buf(id)).toMatchObject({ lock: 'waiting', error: null })
-    s.links.rt = { down: false, lastReadAt: 2, hostOff: false }
+    s.links.rt = { down: false, lastReadAt: 2, hostOff: false, disconnected: false }
     s.src.reply('read', read({ content: 'back' }))
     s.flow.onLinks()
     await settle()

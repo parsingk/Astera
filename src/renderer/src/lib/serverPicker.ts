@@ -9,7 +9,8 @@ export type ServerPickerSection = {
   name: string
   method: 'ssh' | 'direct'
   state: 'up' | 'down' | 'unknown'
-  note: 'offline' | 'update' | null
+  /** `disconnected`: this computer disconnected from it (remote status design §7.8); its projects are not read. */
+  note: 'offline' | 'update' | 'disconnected' | null
   projects: Array<{ id: string; name: string; path: string }>
 }
 
@@ -46,8 +47,9 @@ export function serverSections(
   return runtimes.map((r) => {
     // The list has not heard from a Runtime just connected; its projects answering this run says it is up
     const answered = projects[r.runtimeId] !== undefined && projects[r.runtimeId] !== null
-    const state = r.offline === true ? 'down' : r.offline === false || answered ? 'up' : 'unknown'
-    const note = r.offline === true ? 'offline' : !servesFiles(r) ? 'update' : null
+    const cut = r.disconnected === true
+    const state = cut || r.offline === true ? 'down' : r.offline === false || answered ? 'up' : 'unknown'
+    const note = cut ? 'disconnected' : r.offline === true ? 'offline' : !servesFiles(r) ? 'update' : null
     const rows = note === null ? (projects[r.runtimeId] ?? []) : []
     return {
       runtimeId: r.runtimeId,

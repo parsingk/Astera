@@ -1,24 +1,42 @@
 // Remote workspace screens design §2.8: whether a Runtime's link is down, and when the screen last read from it.
-import { describe, expect, it, vi } from 'vitest'
-import { canTurnOnServer, downServers, isHostOff, noteServerAnswer, noteServerList, noteServerPing, reconnectingKey, serverLinkOf, subscribeServerLinks } from './serverLinks'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  DISCONNECTED_CODE,
+  canTurnOnServer,
+  disconnectServer,
+  downServers,
+  isHostOff,
+  linkUsable,
+  noteServerAnswer,
+  noteServerCode,
+  noteServerDisconnected,
+  noteServerList,
+  noteServerPing,
+  pingDue,
+  pingServer,
+  reconnectServer,
+  reconnectingKey,
+  serverLinkOf,
+  subscribeServerLinks
+} from './serverLinks'
 
 describe('server links', () => {
   it('an offline answer marks the Runtime down, the next answer up with the time it was read', () => {
-    expect(serverLinkOf('rt_l1')).toEqual({ down: false, lastReadAt: null, hostOff: false })
+    expect(serverLinkOf('rt_l1')).toEqual({ down: false, lastReadAt: null, hostOff: false, disconnected: false })
     noteServerAnswer('rt_l1', false, 1000)
     // an answer while up is kept quietly: the link a screen holds does not change
-    expect(serverLinkOf('rt_l1')).toEqual({ down: false, lastReadAt: null, hostOff: false })
+    expect(serverLinkOf('rt_l1')).toEqual({ down: false, lastReadAt: null, hostOff: false, disconnected: false })
     noteServerAnswer('rt_l1', true, 2000)
-    expect(serverLinkOf('rt_l1')).toEqual({ down: true, lastReadAt: 1000, hostOff: false })
+    expect(serverLinkOf('rt_l1')).toEqual({ down: true, lastReadAt: 1000, hostOff: false, disconnected: false })
     noteServerAnswer('rt_l1', false, 3000)
-    expect(serverLinkOf('rt_l1')).toEqual({ down: false, lastReadAt: 3000, hostOff: false })
+    expect(serverLinkOf('rt_l1')).toEqual({ down: false, lastReadAt: 3000, hostOff: false, disconnected: false })
   })
   it('the paired list marks a Runtime it says is offline down, and leaves an unknown one as it was', () => {
     noteServerAnswer('rt_l2', false, 10)
     noteServerList([{ runtimeId: 'rt_l2', offline: null }])
     expect(serverLinkOf('rt_l2').down).toBe(false)
     noteServerList([{ runtimeId: 'rt_l2', offline: true }])
-    expect(serverLinkOf('rt_l2')).toEqual({ down: true, lastReadAt: 10, hostOff: false })
+    expect(serverLinkOf('rt_l2')).toEqual({ down: true, lastReadAt: 10, hostOff: false, disconnected: false })
   })
   it('tells a listener only when something changed, and the same object stands while nothing does', () => {
     const fn = vi.fn()
@@ -41,7 +59,7 @@ describe('server links', () => {
     noteServerAnswer('rt_l4', true, 3)
     expect(fn).toHaveBeenCalledTimes(1)
     const held = serverLinkOf('rt_l4')
-    expect(held).toEqual({ down: true, lastReadAt: 2, hostOff: false })
+    expect(held).toEqual({ down: true, lastReadAt: 2, hostOff: false, disconnected: false })
     noteServerAnswer('rt_l4', true, 4)
     expect(serverLinkOf('rt_l4')).toBe(held)
     stop()
@@ -91,7 +109,7 @@ describe('a server whose Astera is off', () => {
   it('clears when the link answers again', () => {
     noteServerAnswer('rt_h3', true, 1, true)
     noteServerAnswer('rt_h3', false, 2)
-    expect(serverLinkOf('rt_h3')).toEqual({ down: false, lastReadAt: 2, hostOff: false })
+    expect(serverLinkOf('rt_h3')).toEqual({ down: false, lastReadAt: 2, hostOff: false, disconnected: false })
   })
 })
 
@@ -130,5 +148,147 @@ describe('the servers in view whose link is down', () => {
     noteServerAnswer('rt-dv-c', true)
     expect(downServers([null, 'rt-dv-c', 'rt-dv-a', 'rt-dv-b', 'rt-dv-c', 'rt-dv-unknown'])).toEqual(['rt-dv-c', 'rt-dv-a'])
     expect(downServers([null, null])).toEqual([])
+  })
+})
+
+// Remote status design §7.8: a Runtime this computer disconnected from is asked nothing, and says so
+describe('a disconnected Runtime', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const api = (remote: Record<string, unknown>): void => void vi.stubGlobal('window', { api: { remote } })
+
+  it('is marked, down with when it last answered, and its listeners are told once', () => {
+    noteServerAnswer('rt_d1', false, 100)
+    const fn = vi.fn()
+    const stop = subscribeServerLinks(fn)
+    noteServerDisconnected('rt_d1', true)
+    expect(serverLinkOf('rt_d1')).toEqual({ down: true, lastReadAt: 100, hostOff: false, disconnected: true })
+    noteServerDisconnected('rt_d1', true)
+    expect(fn).toHaveBeenCalledTimes(1)
+    stop()
+  })
+  it('forgets that its Astera was off: nothing is known of a Runtime nobody asks', () => {
+    noteServerAnswer('rt_d1b', true, 1, true)
+    noteServerDisconnected('rt_d1b', true)
+    expect(serverLinkOf('rt_d1b')).toMatchObject({ down: true, hostOff: false, disconnected: true })
+  })
+  it('no answer moves it, offline or not, a ping neither', () => {
+    noteServerDisconnected('rt_d2', true)
+    const held = serverLinkOf('rt_d2')
+    noteServerAnswer('rt_d2', false, 5)
+    noteServerAnswer('rt_d2', true, 6, true)
+    noteServerPing('rt_d2', { ok: true })
+    noteServerPing('rt_d2', { ok: false, code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' })
+    expect(serverLinkOf('rt_d2')).toBe(held)
+  })
+  it('the paired list sets it and clears it', () => {
+    noteServerList([{ runtimeId: 'rt_d3', offline: null, disconnected: true }])
+    expect(serverLinkOf('rt_d3')).toMatchObject({ down: true, disconnected: true })
+    noteServerList([{ runtimeId: 'rt_d3', offline: true, offlineReason: 'gateway-closed', disconnected: true }])
+    expect(serverLinkOf('rt_d3')).toMatchObject({ down: true, disconnected: true, hostOff: false })
+    // Cleared elsewhere (a re-pair, the CLI): the link is as one not asked yet, so the next answer says how it is
+    const fn = vi.fn()
+    const stop = subscribeServerLinks(fn)
+    noteServerList([{ runtimeId: 'rt_d3', offline: null }])
+    expect(serverLinkOf('rt_d3')).toMatchObject({ down: false, disconnected: false, hostOff: false })
+    expect(fn).toHaveBeenCalledTimes(1)
+    stop()
+    // And a list that says it is back and offline marks it down as any other
+    noteServerList([{ runtimeId: 'rt_d3', offline: null, disconnected: true }])
+    noteServerList([{ runtimeId: 'rt_d3', offline: true, offlineReason: 'gateway-closed' }])
+    expect(serverLinkOf('rt_d3')).toMatchObject({ down: true, disconnected: false, hostOff: true })
+  })
+  it('the code of a refusal says it, and no other code does', () => {
+    expect(DISCONNECTED_CODE).toBe('RUNTIME_DISCONNECTED')
+    expect(noteServerCode('rt_d4', 'RUNTIME_OFFLINE')).toBe(false)
+    expect(noteServerCode('rt_d4', undefined)).toBe(false)
+    expect(serverLinkOf('rt_d4').disconnected).toBe(false)
+    expect(noteServerCode('rt_d4', 'RUNTIME_DISCONNECTED')).toBe(true)
+    expect(serverLinkOf('rt_d4')).toMatchObject({ down: true, disconnected: true })
+  })
+  it('a ping, or a turn-on, answered with the code marks it rather than "does not answer"', () => {
+    noteServerPing('rt_d5', { ok: false, code: 'RUNTIME_DISCONNECTED' })
+    expect(serverLinkOf('rt_d5')).toMatchObject({ down: true, disconnected: true, hostOff: false })
+  })
+  it('is not usable, and neither is a link that is down', () => {
+    expect(linkUsable({ down: false, lastReadAt: null, hostOff: false, disconnected: false })).toBe(true)
+    expect(linkUsable({ down: true, lastReadAt: null, hostOff: false, disconnected: false })).toBe(false)
+    expect(linkUsable({ down: true, lastReadAt: null, hostOff: false, disconnected: true })).toBe(false)
+    expect(linkUsable({ down: false, lastReadAt: null, hostOff: false, disconnected: true })).toBe(false)
+  })
+  it('a ping is due of a link that is down and not disconnected, no other', () => {
+    expect(pingDue({ down: true, lastReadAt: null, hostOff: false, disconnected: false })).toBe(true)
+    expect(pingDue({ down: true, lastReadAt: null, hostOff: true, disconnected: false })).toBe(true)
+    expect(pingDue({ down: true, lastReadAt: null, hostOff: false, disconnected: true })).toBe(false)
+    expect(pingDue({ down: false, lastReadAt: null, hostOff: false, disconnected: false })).toBe(false)
+  })
+  it('is not among the servers asked every ten seconds', () => {
+    noteServerDisconnected('rt_d6', true)
+    noteServerAnswer('rt_d6b', true, 1)
+    expect(downServers(['rt_d6', 'rt_d6b'])).toEqual(['rt_d6b'])
+  })
+  it('where a tab says it is reconnecting, it says 연결 끊음', () => {
+    expect(reconnectingKey({ hostOff: false, disconnected: true })).toBe('settings.remote.now.disconnected.state')
+    expect(reconnectingKey({ hostOff: true, disconnected: true })).toBe('settings.remote.now.disconnected.state')
+    expect(reconnectingKey({ hostOff: true, disconnected: false })).toBe('remote.session.hostOff')
+  })
+  it('a ping of it asks nothing and answers false', async () => {
+    const ping = vi.fn(async () => ({ ok: true }))
+    api({ ping })
+    noteServerDisconnected('rt_d7', true)
+    expect(await pingServer('rt_d7')).toBe(false)
+    expect(ping).not.toHaveBeenCalled()
+  })
+  it('a ping that hears the code marks it', async () => {
+    api({ ping: vi.fn(async () => ({ ok: false, code: 'RUNTIME_DISCONNECTED', message: 'x' })) })
+    expect(await pingServer('rt_d8')).toBe(false)
+    expect(serverLinkOf('rt_d8').disconnected).toBe(true)
+  })
+  it('disconnectServer asks main, and marks the link once main did it', async () => {
+    const disconnect = vi.fn(async (_id: string): Promise<{ ok: boolean; code?: string; message?: string }> => ({ ok: true }))
+    api({ disconnect })
+    expect(await disconnectServer('rt_d9')).toBe(true)
+    expect(disconnect).toHaveBeenCalledWith('rt_d9')
+    expect(serverLinkOf('rt_d9').disconnected).toBe(true)
+    disconnect.mockImplementation(async () => ({ ok: false, code: 'RUNTIME_NOT_FOUND', message: 'no paired Runtime has the id rt_d9b' }))
+    const said = vi.fn()
+    expect(await disconnectServer('rt_d9b', said)).toBe(false)
+    expect(serverLinkOf('rt_d9b').disconnected).toBe(false)
+    expect(said).toHaveBeenCalledWith('no paired Runtime has the id rt_d9b')
+    disconnect.mockImplementation(async () => Promise.reject(new Error('ipc gone')))
+    expect(await disconnectServer('rt_d9c')).toBe(false)
+    expect(serverLinkOf('rt_d9c').disconnected).toBe(false)
+  })
+  it('reconnectServer asks main, clears the mark and notes what the Runtime answered', async () => {
+    const reconnect = vi.fn(async (_id: string): Promise<unknown> => ({ ok: true, ping: { ok: true, hello: null } }))
+    api({ reconnect })
+    noteServerDisconnected('rt_d10', true)
+    expect(await reconnectServer('rt_d10')).toBe(true)
+    expect(reconnect).toHaveBeenCalledWith('rt_d10')
+    expect(serverLinkOf('rt_d10')).toMatchObject({ down: false, disconnected: false })
+    // Back, and its Astera is off: connected again, and the link says what it found
+    noteServerDisconnected('rt_d10', true)
+    reconnect.mockImplementation(async () => ({ ok: true, ping: { ok: false, code: 'RUNTIME_OFFLINE', message: 'm', reason: 'gateway-closed' } }))
+    expect(await reconnectServer('rt_d10')).toBe(true)
+    expect(serverLinkOf('rt_d10')).toMatchObject({ down: true, disconnected: false, hostOff: true })
+  })
+  it('a reconnect main refused reads the paired list for what stands', async () => {
+    const list = vi.fn(async (): Promise<unknown[]> => [{ runtimeId: 'rt_d11', offline: null, disconnected: true }])
+    api({ reconnect: vi.fn(async () => ({ ok: false, code: 'FAILED', message: 'the registry could not be written' })), list })
+    noteServerDisconnected('rt_d11', true)
+    const said = vi.fn()
+    expect(await reconnectServer('rt_d11', said)).toBe(false)
+    expect(serverLinkOf('rt_d11').disconnected).toBe(true)
+    expect(said).toHaveBeenCalledWith('the registry could not be written')
+    said.mockClear()
+    // The mark went and the Runtime could not be asked: connected again, whatever it answers next
+    list.mockImplementation(async () => [{ runtimeId: 'rt_d11', offline: null }])
+    expect(await reconnectServer('rt_d11', said)).toBe(true)
+    expect(serverLinkOf('rt_d11').disconnected).toBe(false)
+    expect(said).not.toHaveBeenCalled()
+    // Main not reached at all
+    noteServerDisconnected('rt_d11', true)
+    api({ reconnect: vi.fn(async () => Promise.reject(new Error('ipc gone'))), list: vi.fn(async () => Promise.reject(new Error('ipc gone'))) })
+    expect(await reconnectServer('rt_d11')).toBe(false)
+    expect(serverLinkOf('rt_d11').disconnected).toBe(true)
   })
 })

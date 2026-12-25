@@ -15,7 +15,7 @@ import { ChatRequestCard } from "./ChatRequestCard";
 import { asThreadMessage, composerTextOf, toThreadMessages } from "./ConversationPane";
 import { RunningNotice } from "./PendingBanner";
 import { useI18n } from "../../i18n/I18nProvider";
-import { reconnectingKey, useServerLink } from "../../lib/serverLinks";
+import { reconnectingKey, serverLinkOf, useServerLink } from "../../lib/serverLinks";
 import { toast } from "../../lib/toast";
 import { confirmModal } from "../../lib/confirm";
 import type { ChatAnswer, ChatRequest } from "../../../../core/chat/types";
@@ -182,14 +182,21 @@ export function RemoteConversationPane({
       onFactsRef.current?.(f);
     };
     // A read that throws does not stop the polling (pollEvery), and nothing is read while the window is hidden: the tab
-    // watch is what notifies then (final review M7).
-    const stop = pollEvery(tick, () => paceRef.current, { paused: () => document.hidden });
+    // watch is what notifies then (final review M7). Nor while this computer is disconnected from the Runtime (remote
+    // status design §7.8): it is asked nothing until the person reconnects.
+    const stop = pollEvery(tick, () => paceRef.current, { paused: () => document.hidden || serverLinkOf(runtimeId).disconnected });
     pollRef.current = stop;
     return () => {
       stopped = true;
       stop();
     };
   }, [runtimeId, sessionId, run]);
+  // Reconnected: read now rather than at the poll's next turn
+  const wasDisconnected = useRef(serverLink.disconnected);
+  useEffect(() => {
+    if (wasDisconnected.current && !serverLink.disconnected) pollRef.current?.now();
+    wasDisconnected.current = serverLink.disconnected;
+  }, [serverLink.disconnected]);
 
   // What a refusal says: an ACP session's in the app's words, from its code and the lifecycle it is in; a remote chat's
   // as the Runtime said it.
@@ -564,7 +571,7 @@ export function RemoteConversationPane({
             <>
               <span className={`remote-chat-status is-${status}`}>{t(`remote.session.status.${status}` as never)}</span>
               {headModel && facts?.model && <span className="remote-chat-model">{facts.model}</span>}
-              {offline && <span className="remote-chat-note">{t(reconnectingKey(serverLink))}</span>}
+              {(offline || serverLink.disconnected) && <span className="remote-chat-note">{t(reconnectingKey(serverLink))}</span>}
               {readOnly && <span className="remote-chat-note">{t("remote.session.readOnly")}</span>}
               <span className="remote-chat-spacer" />
             </>

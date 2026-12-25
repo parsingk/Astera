@@ -4,6 +4,7 @@
 import { SESSION_INPUT_MAX, type RemoteSessionRow } from '../../../core/remote/sessions'
 import type { ConvTurn } from '../../../core/history/convTypes'
 import type { Message } from '../../../core/i18n'
+import { DISCONNECTED_CODE, noteServerCode } from './serverLinks'
 
 // The ref and the roll it follows live in core, where main's acceptance test reaches them too.
 export { refOf, followRolls, type RemoteSessionRef, type RemoteSessionRow } from '../../../core/remote/sessions'
@@ -176,7 +177,18 @@ export async function forgettingFacts<R>(facts: FactsReader, place: string, cmd:
 
 /** A Host command on the Runtime, through main's orchestration router (Phase 7). */
 export function remoteCall(runtimeId: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
-  return forgettingFacts(readFacts, runtimeId, cmd, args, window.api.orch.command('', cmd, args, runtimeId))
+  return forgettingFacts(readFacts, runtimeId, cmd, args, window.api.orch.command('', cmd, args, runtimeId)).then((r) => {
+    // Refused because this computer disconnected from the Runtime (remote status design §7.8): the link store hears it
+    // whoever asked, so every view of that Runtime stops asking
+    noteServerCode(runtimeId, codeOf(r))
+    return r
+  })
+}
+
+/** The code a reply's body carries (main's orchestration router gives a remote failure one), if any. */
+const codeOf = (r: unknown): string | undefined => {
+  const code = ((r as { body?: unknown } | null | undefined)?.body as { code?: unknown } | null | undefined)?.code
+  return typeof code === 'string' ? code : undefined
 }
 
 /** The new remote session form as `sessions-create` takes it (core/orchestration/command.ts): the account is `account`,
@@ -206,8 +218,11 @@ const FINAL_GONE = new Set([
 
 /** What a remote terminal tab does when its stream is given up: a session already ended stays ended (its pty may be
  *  gone after a reconnect), a final code is shown as such, anything else is tried again while the tab is open. */
-export function goneOutcome(code: string, o: { ended: boolean }): 'ended' | 'final' | 'retry' {
+export function goneOutcome(code: string, o: { ended: boolean }): 'ended' | 'final' | 'retry' | 'disconnected' {
   if (o.ended) return 'ended'
+  // Given up because this computer disconnected from the Runtime (remote status design §7.8): not final, the session goes
+  // on there, and not tried again either until the person reconnects
+  if (code === DISCONNECTED_CODE) return 'disconnected'
   return FINAL_GONE.has(code) ? 'final' : 'retry'
 }
 

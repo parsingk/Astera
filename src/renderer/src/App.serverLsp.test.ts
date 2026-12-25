@@ -21,7 +21,7 @@ describe('App and server language servers', () => {
     const loops = between('// Server language servers: a loop per server', '\n  }, [serverLspRuntimesKey])')
     expect(loops).toContain("remoteCall(runtimeId, 'lsp-open', { files })")
     expect(loops).toMatch(/remoteCall\(runtimeId, 'lsp-problems', \{ \.\.\.\(cursor !== undefined \? \{ cursor \} : \{\}\), wait: 25_000 \}\)/)
-    expect(loops).toContain('linkUp: () => !serverLinkOf(runtimeId).down')
+    expect(loops).toContain('linkUp: () => linkUsable(serverLinkOf(runtimeId))')
     expect(loops).toContain('paused: () => document.hidden')
     // A server whose tabs all closed, or the switch turned off: its set goes empty once, and its rows go
     expect(loops).toContain("void remoteCall(id, 'lsp-open', { files: [] }).catch(() => {})")

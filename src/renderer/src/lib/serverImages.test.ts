@@ -11,7 +11,7 @@ const failure = (status: number, code: string, offline = false): ServerAnswer<Se
 function setup(answer: ServerAnswer<ServerImage>, down = false) {
   const image = vi.fn(async (_rel: string) => answer)
   const source = { image } as unknown as ServerSource
-  const images = serverImages(source, repo, 'linux', () => ({ down, lastReadAt: null, hostOff: false }))
+  const images = serverImages(source, repo, 'linux', () => ({ down, lastReadAt: null, hostOff: false, disconnected: false }))
   return { image, images }
 }
 

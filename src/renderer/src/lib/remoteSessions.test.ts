@@ -1,6 +1,6 @@
 // A remote session as the renderer holds it (remote runtime design Phase 9b): its ref from a Runtime's row, the roll it
 // follows, when its facts call for a notification, the pages of its conversation, and its input batched for the link.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { refOf, followRolls, factsTransition, mergeTurns, InputCoalescer, createSessionArgs, goneOutcome, factsStatus, createFactsReader, pruneBaseline, followAction, remoteChatState, createRemoteAnswer, canStartSession, pollEvery, sameOrNext, callErrorText, answerFailedMessage, workerRowOf, type RemoteFacts } from './remoteSessions'
 import { SESSION_INPUT_MAX } from '../../../core/remote/sessions'
 
@@ -222,6 +222,37 @@ describe('InputCoalescer delivery', () => {
 })
 
 // Phase 9b review M1: what a tab does when its stream is given up.
+// Remote status design §7.8: a stream ended by a disconnect waits for the person, not for a timer
+describe('goneOutcome and a disconnect', () => {
+  it('is its own outcome, never a retry, and an ended session stays ended', () => {
+    expect(goneOutcome('RUNTIME_DISCONNECTED', { ended: false })).toBe('disconnected')
+    expect(goneOutcome('RUNTIME_DISCONNECTED', { ended: true })).toBe('ended')
+    expect(goneOutcome('RUNTIME_OFFLINE', { ended: false })).toBe('retry')
+  })
+})
+
+describe('remoteCall and a disconnect', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('an answer with the code marks the link, whoever asked', async () => {
+    const { remoteCall } = await import('./remoteSessions')
+    const { serverLinkOf } = await import('./serverLinks')
+    const command = vi.fn(async () => ({ status: 503, body: { error: 'Office is disconnected on this computer.', code: 'RUNTIME_DISCONNECTED' } }))
+    vi.stubGlobal('window', { api: { orch: { command } } })
+    expect(await remoteCall('rt_rc1', 'sessions-list', {})).toMatchObject({ status: 503 })
+    expect(serverLinkOf('rt_rc1')).toMatchObject({ down: true, disconnected: true })
+    expect(command).toHaveBeenCalledWith('', 'sessions-list', {}, 'rt_rc1')
+  })
+  it('any other answer marks nothing', async () => {
+    const { remoteCall } = await import('./remoteSessions')
+    const { serverLinkOf } = await import('./serverLinks')
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => ({ status: 503, body: { error: 'down', code: 'RUNTIME_OFFLINE' } })) } } })
+    await remoteCall('rt_rc2', 'sessions-list', {})
+    vi.stubGlobal('window', { api: { orch: { command: vi.fn(async () => ({ status: 200, body: [] })) } } })
+    await remoteCall('rt_rc2', 'sessions-list', {})
+    expect(serverLinkOf('rt_rc2').disconnected).toBe(false)
+  })
+})
+
 describe('goneOutcome', () => {
   it('an ended session stays ended', () => {
     expect(goneOutcome('RUNTIME_PTY_NOT_FOUND', { ended: true })).toBe('ended')

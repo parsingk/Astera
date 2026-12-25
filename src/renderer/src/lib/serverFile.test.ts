@@ -80,11 +80,11 @@ describe('serverFile', () => {
   })
   it('a save is sent only for an unlocked dirty buffer while its link is up', () => {
     const dirty = buffer({ content: 'new', savedContent: 'old' })
-    expect(canSaveServer(dirty, { down: false, lastReadAt: 1, hostOff: false })).toBe(true)
-    expect(canSaveServer(dirty, { down: true, lastReadAt: 1, hostOff: false })).toBe(false)
-    expect(canSaveServer({ ...dirty, lock: 'pairing' }, { down: false, lastReadAt: 1, hostOff: false })).toBe(false)
-    expect(canSaveServer({ ...dirty, revision: null }, { down: false, lastReadAt: 1, hostOff: false })).toBe(false)
-    expect(canSaveServer(buffer({ content: 'same', savedContent: 'same' }), { down: false, lastReadAt: 1, hostOff: false })).toBe(false)
+    expect(canSaveServer(dirty, { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(true)
+    expect(canSaveServer(dirty, { down: true, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
+    expect(canSaveServer({ ...dirty, lock: 'pairing' }, { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
+    expect(canSaveServer({ ...dirty, revision: null }, { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
+    expect(canSaveServer(buffer({ content: 'same', savedContent: 'same' }), { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
   })
   it('a server change reloads a clean tab and only marks a dirty one', () => {
     expect(onServerRevision(buffer({ revision: 'r1' }), readOk({ revision: 'r2', content: 'srv' }))).toMatchObject({ action: 'reload', buffer: { content: 'srv', revision: 'r2' } })
@@ -109,7 +109,7 @@ describe('serverFile', () => {
     expect(onServerRevision(clean, readOk({ revision: 'r2', content: 'x' }), 'read-only').buffer.lock).toBe('pairing')
     expect(onServerRevision(clean, readOk({ revision: 'r2', content: 'x' }), 'full-control', { outside: true }).buffer.lock).toBe('outside')
     const reloaded = onServerRevision(clean, readOk({ revision: 'r2', binary: true, content: undefined }), 'full-control').buffer
-    expect(canSaveServer({ ...reloaded, content: 'typed' }, { down: false, lastReadAt: 1, hostOff: false })).toBe(false)
+    expect(canSaveServer({ ...reloaded, content: 'typed' }, { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
   })
   it('a file deleted on the server marks the tab, clean or not, and its save is a conflict that offers to create it', () => {
     const gone = { ok: false as const, failure: { status: 404, code: 'FILE_NOT_FOUND', message: 'no such file', offline: false } }
@@ -123,7 +123,7 @@ describe('serverFile', () => {
     const b = bufferAfterRead({ [ID]: waitingBuffer() }, ID, refused, 'full-control')[ID]
     expect(b).toMatchObject({ lock: null, loading: false, error: 'outside the project' })
     expect(isServerDirty(b)).toBe(false)
-    expect(canSaveServer({ ...b, content: 'x' }, { down: false, lastReadAt: 1, hostOff: false })).toBe(false)
+    expect(canSaveServer({ ...b, content: 'x' }, { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
   })
 
   it('an answer for a closed tab or an offline answer while waiting returns the same buffers', () => {
@@ -154,7 +154,7 @@ describe('serverFile', () => {
     const gone = goneFor(dirty, false)
     expect(gone).toMatchObject({ lock: 'gone', content: 'typed' })
     expect(isServerDirty(gone)).toBe(true)
-    expect(canSaveServer(gone, { down: false, lastReadAt: 1, hostOff: false })).toBe(false)
+    expect(canSaveServer(gone, { down: false, lastReadAt: 1, hostOff: false, disconnected: false })).toBe(false)
     expect(goneFor(gone, false)).toBe(gone)
     expect(goneFor(gone, true).lock).toBeNull()
     const off = { ...dirty, lock: 'offline' as const }

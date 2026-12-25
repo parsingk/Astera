@@ -117,11 +117,11 @@ export function ExplorerFolderMenu({
         </li>
       )
     }),
-    // A paired Runtime's projects. A section with a note (offline, or a Runtime to update) lists none
+    // A paired Runtime's projects. A section with a note (offline, disconnected here, or a Runtime to update) lists none
     ...picker.servers.map((s) => [
       <li key={`server:${s.runtimeId}`} role="none" data-runtime={s.runtimeId} className={s.state === 'down' ? 'git-picker-row server-head missing' : 'git-picker-row server-head'}>
         <span className="git-picker-item">
-          <span className={`server-dot is-${s.state}`} aria-hidden="true" />
+          <span className={s.note === 'disconnected' ? 'server-dot' : `server-dot is-${s.state}`} aria-hidden="true" />
           <span className="git-picker-name">{s.name}</span>
           <span className="git-picker-meta">{t(s.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
         </span>
@@ -130,7 +130,7 @@ export function ExplorerFolderMenu({
         ? [
             <li key={`server:${s.runtimeId}:note`} role="none" className="git-picker-row missing">
               <span className="git-picker-item">
-                <span className="git-picker-meta">{t(s.note === 'offline' ? 'workspace.server.picker.offline' : 'workspace.server.picker.update')}</span>
+                <span className="git-picker-meta">{t(s.note === 'disconnected' ? 'settings.remote.now.disconnected.state' : s.note === 'offline' ? 'workspace.server.picker.offline' : 'workspace.server.picker.update')}</span>
               </span>
             </li>
           ]

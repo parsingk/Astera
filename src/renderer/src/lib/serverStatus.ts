@@ -5,8 +5,9 @@ import type { ServerLink } from './serverLinks'
 export type ServerStatusParts = {
   name: string
   method: 'ssh' | 'direct'
-  /** `host-off`: down because the server's Astera is off (R3 gap 2) */
-  state: 'up' | 'down' | 'host-off'
+  /** `host-off`: down because the server's Astera is off (R3 gap 2). `disconnected`: this computer disconnected from it
+   *  on purpose (remote status design §7.8), which gives no "last read": nothing is being read. */
+  state: 'up' | 'down' | 'host-off' | 'disconnected'
   lastRead: string | null
   permission: 'read-only' | 'full-control'
   branch: string | null
@@ -22,11 +23,11 @@ export function serverStatusParts(o: {
   branch: string | null
   now: Date
 }): ServerStatusParts {
-  const at = o.link.down && o.link.lastReadAt !== null ? new Date(o.link.lastReadAt) : null
+  const at = o.link.down && !o.link.disconnected && o.link.lastReadAt !== null ? new Date(o.link.lastReadAt) : null
   return {
     name: o.runtimeName,
     method: o.ssh ? 'ssh' : 'direct',
-    state: o.link.down ? (o.link.hostOff ? 'host-off' : 'down') : 'up',
+    state: o.link.disconnected ? 'disconnected' : o.link.down ? (o.link.hostOff ? 'host-off' : 'down') : 'up',
     lastRead: at ? `${two(at.getHours())}:${two(at.getMinutes())}` : null,
     permission: o.permission,
     branch: o.branch

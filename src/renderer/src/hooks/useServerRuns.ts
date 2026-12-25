@@ -6,7 +6,7 @@ import type { Jdk, PythonInterpreter, RunConfig, RunStatus } from '../../../core
 import type { RunContext } from '../../../core/run/build'
 import { useI18n } from '../i18n/I18nProvider'
 import { remoteCall } from '../lib/remoteSessions'
-import { serverLinkOf, useServerLink } from '../lib/serverLinks'
+import { linkUsable, serverLinkOf, useServerLink } from '../lib/serverLinks'
 import { configsKeyOf, createServerRunsLoop, endedWithHost, followLaunch, runStatusOf, serverRefusal, type ServerConfigsSave, type ServerRunRow, type ServerRunsAnswer, type ServerRunsLoop } from '../lib/serverRuns'
 import { toast } from '../lib/toast'
 import type { RemoteRoot } from '../lib/workspaceRoot'
@@ -132,7 +132,7 @@ export function useServerRuns(root: RemoteRoot | null, o: { enabled: boolean }):
         const r = await remoteCall(runtimeId, 'consoles-watch', { root: projectId, wait: 25_000, ...(cursor !== undefined ? { cursor } : {}) }).catch(() => null)
         return r?.status === 200 ? (r.body as ServerRunsAnswer) : null
       },
-      linkUp: () => !serverLinkOf(runtimeId).down,
+      linkUp: () => linkUsable(serverLinkOf(runtimeId)),
       paused: () => document.hidden,
       onAnswer: (a) => {
         if (current.current !== key) return

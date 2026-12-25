@@ -79,3 +79,11 @@ describe('serverSections', () => {
     expect(servesFiles(undefined)).toBe(false)
   })
 })
+
+// Remote status design §7.8: a disconnected Runtime lists no project, says so, and is asked for none
+describe('serverSections and a disconnected Runtime', () => {
+  it('lists none of its projects under its own note', () => {
+    const s = serverSections([rt('rt_cut', { disconnected: true, capabilities: ['remote.files'] })], { rt_cut: [{ id: 'p0', name: 'x', path: '/x' }] })
+    expect(s.map((x) => [x.runtimeId, x.note, x.state, x.projects.length])).toEqual([['rt_cut', 'disconnected', 'down', 0]])
+  })
+})

@@ -13,7 +13,7 @@ import { NOTE_RESERVE_PX, PaneSize, showOwn, showPty, wantedOf } from '../lib/te
 import { pinCursorBlinkOff } from '../lib/cursorBlink'
 import * as sessionBus from '../lib/sessionBus'
 import { useI18n } from '../i18n/I18nProvider'
-import { noteServerAnswer, pingServer, reconnectingKey, useServerLink } from '../lib/serverLinks'
+import { noteServerAnswer, noteServerCode, pingServer, reconnectServer, reconnectingKey, serverLinkOf, useServerLink } from '../lib/serverLinks'
 import { useTerminalFont } from '../lib/terminalFont'
 import { useTheme } from '../lib/theme'
 import { copyTextFor } from '../../../core/terminal/copy'
@@ -46,6 +46,8 @@ const SHELL_COMMANDS = { input: 'terminals-input', resize: 'terminals-resize' } 
 
 /** A server shell's tab (server terminal design 1.3): told how its shell ended, and asked for a new one in its project. */
 export interface ServerShellHooks {
+  /** The server's name as it is now, for the band a disconnect draws (remote status design §7.8). */
+  serverName: string
   /** How the tab's shell ended, when it already knows. */
   ended?: ShellEnd | null
   onEnded: (end: ShellEnd) => void
@@ -98,6 +100,8 @@ export function RemoteTerminalView({
   reconnectingRef.current = banner?.kind === 'reconnecting'
   /** 지금 다시 연결: set by the stream's effect, which holds the attach. */
   const reconnectRef = useRef<() => void>(() => {})
+  /** Attaches the stream again from the start: set by the stream's effect, called when a disconnect is undone. */
+  const reattachRef = useRef<() => void>(() => {})
   /** The stream's input queue, while its effect holds it. */
   const inputRef = useRef<InputCoalescer | null>(null)
   // A server shell's queued keys are dropped once its link drops or it ends: sent after the reconnect, they would run late
@@ -115,6 +119,13 @@ export function RemoteTerminalView({
   const { key, runtimeId, sessionId, ptyId } = session
   // Whether the server's Astera is off, for the reconnecting note (R3 re-check)
   const serverLink = useServerLink(runtimeId)
+  // Disconnected on this computer (remote status design §7.8): the stream was given up and nothing tries again. Once the
+  // person reconnects, the tab attaches again: the session, or a terminal's shell, went on there meanwhile
+  const wasDisconnected = useRef(serverLink.disconnected)
+  useEffect(() => {
+    if (wasDisconnected.current && !serverLink.disconnected) reattachRef.current()
+    wasDisconnected.current = serverLink.disconnected
+  }, [serverLink.disconnected])
   /** A server shell's stream is its server's link (server terminal design 1.3): its drop marks the link down, and its
    *  return from a drop marks it up, so the tab's dot, a close held meanwhile and a failed restore follow it. A session
    *  tab tells nobody, as before. */
@@ -217,7 +228,8 @@ export function RemoteTerminalView({
       fit()
     })
     const detachOutput = sessionBus.attach(key, (data) => {
-      setBanner((b) => (b?.kind === 'reconnecting' ? null : b))
+      // Output that was on its way when this computer disconnected does not take the band away: the stream is gone
+      setBanner((b) => (b?.kind === 'reconnecting' && !serverLinkOf(runtimeId).disconnected ? null : b))
       term.write(data)
     })
     const offSize = window.api.on('session:remote-size', (e) => {
@@ -250,6 +262,14 @@ export function RemoteTerminalView({
       if (e.sessionId !== key) return
       const outcome = goneOutcome(e.code, { ended: ended || !aliveRef.current })
       if (outcome === 'ended') return
+      if (outcome === 'disconnected') {
+        // This computer disconnected from the Runtime (remote status design §7.8): the link store hears it, and no timer
+        // is set. The tab says so and waits for the reconnect, which attaches it again (the effect on the link above)
+        noteServerCode(runtimeId, e.code)
+        clearTimeout(retry)
+        setBanner({ kind: 'reconnecting' })
+        return
+      }
       if (outcome === 'final') {
         // A server shell its server no longer has ended with it: its Astera restarted (server terminal design 1.3). One whose
         // pairing was refused ended too (removing a pairing ends its shells), and says why as a session's tab does
@@ -271,6 +291,10 @@ export function RemoteTerminalView({
       }, RETRY_MS)
     })
     attach()
+    reattachRef.current = () => {
+      clearTimeout(retry)
+      void window.api.remoteSessions.detach(key).then(() => !disposed && attach())
+    }
     reconnectRef.current = () => {
       void pingServer(runtimeId).then((up) => {
         if (!up || disposed) return
@@ -343,6 +367,7 @@ export function RemoteTerminalView({
       fitRef.current = null
       unlink?.()
       term.dispose()
+      reattachRef.current = () => {}
     }
     // A roll gives the tab a new pty: the view starts again from its checkpoint.
   }, [key, ptyId])
@@ -369,7 +394,11 @@ export function RemoteTerminalView({
       {(readOnly || sizeNote || banner || inputLost) && (
         <div className="remote-session-banners">
           {banner?.kind === 'reconnecting' && shell !== undefined && (
-            <ServerShellBanner state={{ kind: 'down', hostOff: serverLink.hostOff }} onReconnect={() => reconnectRef.current()} onReopen={shell.onReopen} />
+            <ServerShellBanner
+              state={serverLink.disconnected ? { kind: 'disconnected', name: shell.serverName } : { kind: 'down', hostOff: serverLink.hostOff }}
+              onReconnect={() => (serverLink.disconnected ? void reconnectServer(runtimeId) : reconnectRef.current())}
+              onReopen={shell.onReopen}
+            />
           )}
           {banner?.kind === 'reconnecting' && shell === undefined && <div className="remote-session-banner">{t(reconnectingKey(serverLink))}</div>}
           {banner?.kind === 'gone' && <div className="remote-session-banner is-error">{t('remote.session.gone', { message: banner.message })}</div>}

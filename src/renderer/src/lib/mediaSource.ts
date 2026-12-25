@@ -9,7 +9,7 @@ import { parentDir } from '../../../core/files/paths'
 import type { RemoteFileTarget } from '../../../core/panes/tabId'
 import { mediaFactsOf, type MediaFacts } from '../../../core/remote/outputs'
 import { remoteCall } from './remoteSessions'
-import { noteServerAnswer } from './serverLinks'
+import { DISCONNECTED_CODE, noteServerAnswer, noteServerCode } from './serverLinks'
 
 export interface MediaSource {
   /** What tells one file from another: the viewer starts over when it changes. */
@@ -45,11 +45,17 @@ export function localMediaSource(path: string): MediaSource {
 type Answer = { status: number; body: unknown }
 /** The codes that mean the Runtime could not be reached or did not answer in time, and a bare 503/504 (the rule the
  *  remote explorer reads its answers by, lib/serverSource.ts). */
-const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
+// A Runtime this computer disconnected from could not be asked either (remote status design §7.8)
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT', DISCONNECTED_CODE])
+
+const codeOf = (r: Answer): string | undefined => {
+  const code = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>).code : undefined
+  return typeof code === 'string' && code !== '' ? code : undefined
+}
 
 const unreachable = (r: Answer): boolean => {
-  const code = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>).code : undefined
-  return typeof code === 'string' && code !== '' ? OFFLINE_CODES.has(code) : r.status === 503 || r.status === 504
+  const code = codeOf(r)
+  return code !== undefined ? OFFLINE_CODES.has(code) : r.status === 503 || r.status === 504
 }
 
 /** What a zero-length `files-chunk` says of the file: its stat; null when the Runtime answered that it is not there or
@@ -73,9 +79,11 @@ export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string,
     title: t.path.slice(slash + 1),
     folder: slash < 0 ? '' : t.path.slice(0, slash),
     stat: async () => {
-      const look = remoteLookOf(await call(t.runtimeId, 'files-chunk', { root: t.projectId, path: t.path, offset: 0, length: 0 }).catch(() => 'failed' as const))
-      // A look is an answer from the Runtime like any other: it says when the link drops, and when it is back
-      noteServerAnswer(t.runtimeId, look === 'unknown')
+      const r = await call(t.runtimeId, 'files-chunk', { root: t.projectId, path: t.path, offset: 0, length: 0 }).catch(() => 'failed' as const)
+      const look = remoteLookOf(r)
+      // A look is an answer from the Runtime like any other: it says when the link drops, and when it is back. One refused
+      // because this computer disconnected from the Runtime says that instead
+      if (r === 'failed' || !noteServerCode(t.runtimeId, codeOf(r))) noteServerAnswer(t.runtimeId, look === 'unknown')
       return look
     },
     url: (version, retry) => remoteMediaUrl(t, version, retry)

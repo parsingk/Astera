@@ -235,7 +235,7 @@ describe('useServerRuns', () => {
     const path = await import('node:path')
     const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'useServerRuns.ts'), 'utf8')
     expect(src).toMatch(/paused: \(\) => document\.hidden/)
-    expect(src).toMatch(/linkUp: \(\) => !serverLinkOf\(runtimeId\)\.down/)
+    expect(src).toMatch(/linkUp: \(\) => linkUsable\(serverLinkOf\(runtimeId\)\)/)
     expect(src).toMatch(/followLaunch\(h, a\)[\s\S]*?toast\.error\(tRef\.current\('serverRun\.launchFailed'/)
     expect(src).toMatch(/body\.ok === true\) \{\s*await reloadConfigs\(\)/)
     expect(src).toMatch(/code === 'CONFIGS_CHANGED'\) return 'changed'/)

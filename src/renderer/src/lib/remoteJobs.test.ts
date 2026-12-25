@@ -48,6 +48,18 @@ describe('the remote Jobs view, review minors', () => {
     expect(remotePollReady({ ...base, project: null })).toBe(false)
     expect(remotePollReady({ ...base, runtimeId: LOCAL, projectFor: LOCAL })).toBe(false)
   })
+  // Remote status design §7.8: nothing is asked of a Runtime this computer disconnected from
+  it('polls nothing of a disconnected Runtime, and says so in the place of "does not answer"', () => {
+    const base = { runtimeId: 'rt_b', project: 'p1', projectFor: 'rt_b' }
+    expect(remotePollReady({ ...base, disconnected: true })).toBe(false)
+    expect(remotePollReady({ ...base, disconnected: false })).toBe(true)
+    const t = ((key: string, p?: Record<string, string | number>) => `${key}${p ? JSON.stringify(p) : ''}`) as never
+    expect(offlineNote(undefined, 'Build', null, t, (iso) => iso, true)).toBe('settings.remote.now.disconnected.band{"name":"Build"}')
+    // What it last showed is still shown, under that line, never "does not answer"
+    const view = { runtimeId: 'rt_b', offline: true, stale: true, version: 1 }
+    expect(offlineNote(view, 'Build', '2026-12-25T00:00:00.000Z', t, (iso) => iso, true)).toBe('settings.remote.now.disconnected.band{"name":"Build"}')
+    expect(offlineNote(view, 'Build', null, t, (iso) => iso, false)).toBe('jobs.runtime.offline{"name":"Build"}')
+  })
   it("a remote detail is asked again only when its own row or the Runtime's reach changes", () => {
     const row = (id: string, eventCount: number) => ({ id, objective: id, status: 'running', eventCount }) as unknown as OrchSnapshot['runs'][number]
     const snap = (rows: OrchSnapshot['runs'], offline = false): OrchSnapshot =>

@@ -136,11 +136,11 @@ describe('App and server file tabs', () => {
   it('asks every server in view whose link is down every 10 s, the explorer\'s as well as the workspace root\'s', () => {
     // And the Runtimes of open remote preview tabs: their forwards start again once the link is known to be back
     expect(app).toMatch(/const downInViewKey = downServers\(\[workspaceServerRoot\?\.runtimeId \?\? null, shellServerRoot\?\.runtimeId \?\? null, \.\.\.remoteTabRuntimes\]\)\.join\(' '\)/)
-    expect(app).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(serverLinkOf\(id\)\.down\) void pingServer\(id\)\s*\}, 10_000\)[\s\S]{0,200}\}, \[downInViewKey\]\)/)
+    expect(app).toMatch(/pollWhileVisible\(\(\) => \{\s*if \(pingDue\(serverLinkOf\(id\)\)\) void pingServer\(id\)\s*\}, 10_000\)[\s\S]{0,200}\}, \[downInViewKey\]\)/)
     expect(app).not.toMatch(/if \(!workspaceServerDown \|\| workspaceServerRoot === null\) return/)
   })
   it('shows the banner over the workspace while its server is down, and the server line in place of the Git item', () => {
-    expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner\s+name=\{workspaceServerRoot\.runtimeName\}\s+onReconnect=\{\(\) => void pingServer\(workspaceServerRoot\.runtimeId\)\}/)
+    expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner\s+name=\{workspaceServerRoot\.runtimeName\}[\s\S]{0,300}onReconnect=\{\(\) => void \(workspaceServerLink\.disconnected \? reconnectServer\(workspaceServerRoot\.runtimeId, \(m\) => toast\.error\(m\)\) : pingServer\(workspaceServerRoot\.runtimeId\)\)\}/)
     expect(app).toMatch(/\{workspaceServerRoot !== null \? \([\s\S]*serverStatusParts\([\s\S]*\) : \(\s*<GitStatusItem repo=\{projectRepo\} onOpen=\{openGitTab\} \/>\s*\)\}/)
   })
   it('spends a 프로젝트 열기 request when the menu opens, so an explorer drawn after a choice does not open it again', () => {

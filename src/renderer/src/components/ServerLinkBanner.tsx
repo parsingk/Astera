@@ -2,10 +2,13 @@ import { useI18n } from '../i18n/I18nProvider'
 
 /** A server project's link is down (remote workspace screens design §2.8). `hostOff`: SSH reached the server and its
  *  Astera is off (R3 gap 2); a pairing with full control over SSH may turn it on (`canTurnOn`), anyone else is told what
- *  to run there. Turning it on resumes the workers a restart interrupted, so it happens only when the person presses it. */
+ *  to run there. Turning it on resumes the workers a restart interrupted, so it happens only when the person presses it.
+ *  `disconnected`: this computer disconnected from the server on purpose (remote status design §7.8). The band says that,
+ *  grey rather than red, and its one button reconnects (`onReconnect`): neither a ping nor a turn-on is offered. */
 export function ServerLinkBanner({
   name,
   onReconnect,
+  disconnected = false,
   hostOff = false,
   canTurnOn = false,
   turningOn = false,
@@ -13,12 +16,24 @@ export function ServerLinkBanner({
 }: {
   name: string
   onReconnect(): void
+  disconnected?: boolean
   hostOff?: boolean
   canTurnOn?: boolean
   turningOn?: boolean
   onTurnOn?(): void
 }): React.JSX.Element {
   const { t } = useI18n()
+  if (disconnected) {
+    return (
+      <div className="server-link-banner" role="status">
+        <span className="server-dot" aria-hidden="true" />
+        <div className="server-link-text">
+          <span className="server-link-lost">{t('settings.remote.now.disconnected.band', { name })}</span>
+        </div>
+        <button type="button" onClick={onReconnect}>{t('settings.remote.now.reconnect')}</button>
+      </div>
+    )
+  }
   return (
     <div className="server-link-banner" role="status">
       <span className="server-dot is-down" aria-hidden="true" />

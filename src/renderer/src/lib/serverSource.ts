@@ -7,7 +7,7 @@ import type { GitAmendInfo, GitDiffReply, GitWriteReply } from '../../../core/gi
 import type { ServerGitStatus } from '../../../core/remote/serverGit'
 import type { TextMatch } from '../../../core/files/textMatch'
 import { remoteCall } from './remoteSessions'
-import { isHostOff, noteServerAnswer } from './serverLinks'
+import { DISCONNECTED_CODE, isHostOff, noteServerAnswer, noteServerCode } from './serverLinks'
 import type { RemoteRoot } from './workspaceRoot'
 
 /** `path`: the file a refusal names (a discard too large to keep a copy of, server Git writes). */
@@ -80,7 +80,8 @@ type Call = (runtimeId: string, cmd: string, args: Record<string, unknown>) => P
 
 /** The codes that mean the Runtime could not be reached or did not answer in time (main's link errors), and a bare
  *  503/504. A lost answer to a change (RUNTIME_OUTCOME_UNKNOWN) and an unpaired Runtime (404) are failures of their own. */
-const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT'])
+// A Runtime this computer disconnected from is not reached either (remote status design §7.8): a screen keeps what it shows
+const OFFLINE_CODES = new Set(['RUNTIME_OFFLINE', 'REMOTE_TIMEOUT', DISCONNECTED_CODE])
 
 function failureOf(status: number, body: unknown): ServerFailure {
   const b = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {}
@@ -138,7 +139,9 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
     const failure = failureOf(r.status, r.body)
     // The reason an offline answer carries says whether the server's Astera is off (R3 gap 2); none keeps what was known
     const reason = (r.body as { reason?: unknown } | null)?.reason
-    noteServerAnswer(root.runtimeId, failure.offline, Date.now(), failure.offline && typeof reason === 'string' ? isHostOff(failure.code, reason) : undefined)
+    // The disconnect's refusal is not the Runtime failing to answer: the link store hears that first
+    if (!noteServerCode(root.runtimeId, failure.code))
+      noteServerAnswer(root.runtimeId, failure.offline, Date.now(), failure.offline && typeof reason === 'string' ? isHostOff(failure.code, reason) : undefined)
     return { ok: false, failure }
   }
   return {

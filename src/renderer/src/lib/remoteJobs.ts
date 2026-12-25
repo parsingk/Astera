@@ -22,8 +22,9 @@ export function runtimeOptions(paired: Array<{ runtimeId: string; name: string; 
 
 /** Whether the remote list may be asked: the view is open, a paired Runtime is chosen, and the project is that
  *  Runtime's own. In the commit that switches Runtimes the project is still the last one's (review minor). */
-export function remotePollReady(a: { runtimeId: string; project: string | null; projectFor: string | null }): boolean {
-  return isRemoteRuntime(a.runtimeId) && a.project !== null && a.projectFor === a.runtimeId
+export function remotePollReady(a: { runtimeId: string; project: string | null; projectFor: string | null; disconnected?: boolean }): boolean {
+  // Nothing is asked of a Runtime this computer disconnected from (remote status design §7.8)
+  return isRemoteRuntime(a.runtimeId) && a.project !== null && a.projectFor === a.runtimeId && a.disconnected !== true
 }
 
 /** The remote Jobs poll's interval while the window is hidden (R3 gap 1): slower, never stopped, so a worker that starts
@@ -41,8 +42,17 @@ export function projectOptions(projects: Array<{ id: string; name: string | null
   return projects.map((p) => ({ value: p.id, label: p.id === 'unregistered' ? tt(t)('jobs.runtime.unregistered') : (p.name ?? p.path ?? p.id) }))
 }
 
-/** The line over an unreachable Runtime's Jobs, or null while it answers. */
-export function offlineNote(view: RuntimeView | undefined, name: string, lastSeenAt: string | null, t: T, when: (iso: string) => string): string | null {
+/** The line over an unreachable Runtime's Jobs, or null while it answers. `disconnected`: this computer disconnected from
+ *  it (remote status design §7.8), said in the place of "does not answer" whatever was last read. */
+export function offlineNote(
+  view: RuntimeView | undefined,
+  name: string,
+  lastSeenAt: string | null,
+  t: T,
+  when: (iso: string) => string,
+  disconnected = false
+): string | null {
+  if (disconnected) return tt(t)('settings.remote.now.disconnected.band', { name })
   if (!view?.offline) return null
   const head = tt(t)('jobs.runtime.offline', { name })
   return lastSeenAt ? `${head} ${tt(t)('jobs.runtime.lastSeen', { at: when(lastSeenAt) })}` : head
