@@ -199,6 +199,9 @@ const errorResult = (code: CliErrorCode, message: string, cmd?: string, body?: u
   // The same details the CLI's envelope carries (run.ts), so nextSteps branches the same way: a
   // request in flight points at `requests show`, a repair only the app can make gets none.
   let details = refusalDetailsOf(body)
+  // A Runtime this computer disconnected from names itself, so the next step is the reconnect, as the command line's is
+  const runtime = code === 'RUNTIME_DISCONNECTED' ? (body as { runtime?: unknown } | null | undefined)?.runtime : undefined
+  if (typeof runtime === 'string' && runtime !== '') details = { ...details, runtime }
   const nextSteps = nextStepsFor({ code, cmd, details })
   // A create_pr that failed after its push left the branch on the remote: the Host says so in `pushed`.
   const pushed = cmd === 'github-pr-create' ? (body as { pushed?: unknown } | undefined)?.pushed : undefined

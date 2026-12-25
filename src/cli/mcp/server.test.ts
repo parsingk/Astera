@@ -1362,6 +1362,39 @@ describe('serveMcp drains remote calls as well', () => {
   })
 })
 
+// Remote status real check S11: the command line answered a disconnected Runtime with the reconnect command as its next
+// step, and the MCP server, for the same refusal, with `astera runtimes list`
+describe('a tool call for a Runtime this computer disconnected from', () => {
+  it('names the reconnect command as its next step', async () => {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const lines: string[] = []
+    stdout.on('data', (c: Buffer) => lines.push(...c.toString('utf8').split('\n').filter(Boolean)))
+    const message = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
+    const done = serveMcp({
+      env: { ASTERA_PROFILE_DIR: '/nonexistent-astera-mcp-test' },
+      platform: process.platform,
+      home: '/nonexistent',
+      version: '1.4.1',
+      stdin,
+      stdout,
+      link: answering({}).link,
+      runtimes: { list: async () => [], refusal: async () => null, linkFor: async () => ({ code: 'RUNTIME_DISCONNECTED', message, details: { runtime: 'rt_a' } }), close: () => {} }
+    })
+    const send = (m: unknown): void => void stdin.write(JSON.stringify(m) + '\n')
+    send(INITIALIZE)
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_run', arguments: { runId: 'run_9', runtimeId: 'Office' } } })
+    stdin.end()
+    await done
+    const answer = lines.map((l) => JSON.parse(l)).find((m) => m.id === 2)
+    expect(answer?.result?.isError).toBe(true)
+    const text: string = answer.result.content[0].text
+    expect(text.startsWith(`RUNTIME_DISCONNECTED: ${message}`)).toBe(true)
+    expect(JSON.parse(text.slice(text.indexOf('\n') + 1))).toMatchObject({ code: 'RUNTIME_DISCONNECTED', nextSteps: ['astera runtimes reconnect --id rt_a'], details: { runtime: 'rt_a' } })
+  })
+})
+
 describe('the session and output tools (MCP P1)', () => {
   const SK = 'sk-abcdefghijklmnopqrstuvwxyz0123456789'
   const BEARER = 'abcDEF123ghiJKL456mnoPQR789'

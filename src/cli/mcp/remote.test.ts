@@ -516,8 +516,10 @@ describe('openMcpRuntimes and a disconnected Runtime', () => {
   it('linkFor answers the code and how to reconnect, and opens nothing', async () => {
     await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
     const h = rig()
-    expect(await h.r.linkFor('Office')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
-    expect(await h.r.linkFor('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    // Real check S11: with the Runtime's id, so the next step a client reads is the reconnect itself, as the command
+    // line's is
+    expect(await h.r.linkFor('Office')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } })
+    expect(await h.r.linkFor('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } })
     expect(h.opened).toEqual([])
   })
   // Final review M3: a tool call in flight when the person disconnects (a long wait) loses its connection and would

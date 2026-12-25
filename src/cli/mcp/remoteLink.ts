@@ -116,7 +116,7 @@ export function openMcpRuntimes(a: {
       const found = resolveRuntime(list, key)
       if ('code' in found) return { code: found.code, message: found.message }
       // Disconnected on this computer on purpose: refused before anything is opened, whoever asks
-      if (found.disconnected) return { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found) }
+      if (found.disconnected) return { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found), details: { runtime: found.runtimeId } }
       // Managed SSH design §4a: a sandboxed session, or a server with no session (ruling R13-4), is refused before ssh runs
       if (found.ssh !== undefined && (a.noSession === true || (await a.sandboxed?.()) === true))
         return { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { reason: 'sandboxed' } }
