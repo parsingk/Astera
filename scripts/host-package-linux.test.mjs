@@ -20,6 +20,21 @@ describe('the Linux Host package (Host package design §1, §2)', () => {
     expect(last.startsWith('exec ')).toBe(true)
   })
 
+  it('the shim says how it was called, as an absolute path, before it execs (remote update design §5.1)', () => {
+    const lines = shimScript().split('\n')
+    const said = lines.findIndex((l) => l.startsWith('export ASTERA_LAUNCHED_AS'))
+    expect(said).toBeGreaterThan(0)
+    expect(said).toBeLessThan(lines.findIndex((l) => l.startsWith('exec ')))
+    expect(shimScript()).toContain('/*) ASTERA_LAUNCHED_AS=$0 ;;')
+    expect(shimScript()).toContain('*) ASTERA_LAUNCHED_AS=$PWD/$0 ;;')
+  })
+
+  // The page says serve is not started again after 78 (no Host can start here); with Restart=on-failure alone it was,
+  // every 5 seconds (remote update design §5.9)
+  it('the unit stays stopped after exit 78', () => {
+    expect(unitFile('/usr/bin/astera runtime serve').split('\n')).toContain('RestartPreventExitStatus=78')
+  })
+
   it('the unit runs the given command, restarts on failure, sets a PATH, and says to add the folders of claude and codex', () => {
     const unit = unitFile('/usr/bin/astera runtime serve')
     const lines = unit.split('\n')

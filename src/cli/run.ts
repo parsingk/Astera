@@ -823,7 +823,7 @@ const serveDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home:
       return true
     },
     startHostChild: () => {
-      const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env })
+      const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env, served: true })
       // No CLI paths and the like: a configuration no restart changes (exit 78).
       if ('error' in planned) return { unusable: planned.error.message }
       // In the foreground: a child of this process, so a service manager that stops `serve` stops the Host with it. Its

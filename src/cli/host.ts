@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { HOST_PROTOCOL } from '../core/host/protocol'
 import { connectHost, type HostConnection } from '../core/host/connect'
-import { hostSpawnPlan, hostStderr, resolveHostEntry, type HostCliPaths } from '../core/host/spawn'
+import { LAUNCHED_AS, hostSpawnPlan, hostStderr, resolveHostEntry, type HostCliPaths } from '../core/host/spawn'
 import { hostRuntimeBase, hostRuntimePaths } from '../core/host/runtime'
 import { HOST_STOP_WAIT_MS } from '../core/host/unresponsive'
 import { siblingHostAddresses } from '../host/address'
@@ -442,6 +442,8 @@ export function hostSpawnPlanFor(a: {
   profileDir: string
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
+  /** `astera runtime serve` starts it (remote update design §5.5). */
+  served?: true
 }): { plan: ReturnType<typeof hostSpawnPlan>; logPath: string } | { error: CliError } {
   const targets = hostStartTargets({
     cliEntry: process.argv[1] ?? '',
@@ -472,7 +474,9 @@ export function hostSpawnPlanFor(a: {
     profileDir: a.profileDir,
     logPath: targets.logPath,
     version: CLI_VERSION,
-    cli: targets.cli
+    cli: targets.cli,
+    ...(a.env[LAUNCHED_AS] ? { launchedAs: a.env[LAUNCHED_AS] } : {}),
+    ...(a.served ? { served: true as const } : {})
   })
   return { plan, logPath: targets.logPath }
 }

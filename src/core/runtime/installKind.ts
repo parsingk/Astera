@@ -30,6 +30,16 @@ const isManifest = (v: unknown): v is HostManifest => {
   return typeof o === 'object' && o !== null && o.kind === 'host-package' && typeof o.version === 'string' && o.version !== ''
 }
 
+/** The version a manifest names, or null when it is not a Host package's. */
+export function packageVersionOf(text: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return isManifest(parsed) ? parsed.version : null
+  } catch {
+    return null
+  }
+}
+
 /** cliEntry: the running cli.js. The manifest is looked for at <cliEntry>/../../../host-manifest.json (the tree root:
  *  the package ships cli.js at app/out/main/cli.js). */
 export function installOf(a: {
@@ -41,14 +51,7 @@ export function installOf(a: {
   readFile: (p: string) => string | null
 }): InstallInfo {
   const text = a.readFile(path.join(path.dirname(a.cliEntry), '..', '..', '..', HOST_MANIFEST))
-  if (text !== null) {
-    let parsed: unknown = null
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      parsed = null
-    }
-    if (isManifest(parsed)) return { kind: 'host-package', version: parsed.version, node: a.nodeVersion, arch: a.arch }
-  }
+  const version = text === null ? null : packageVersionOf(text)
+  if (version !== null) return { kind: 'host-package', version, node: a.nodeVersion, arch: a.arch }
   return { kind: a.electron ? 'app' : 'source', version: a.version, node: a.nodeVersion, arch: a.arch }
 }
