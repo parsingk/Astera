@@ -10,6 +10,7 @@ import {
   hostStartTargets,
   otherProtocolHost,
   preparedRuntime,
+  retireHost,
   runHostCommand,
   startHostNotice, workloadTokenFor } from './host'
 import { userDataDir } from '../core/orchestration/cliDiscovery'
@@ -298,6 +299,65 @@ describe('runHostCommand — host stop against a real Host', () => {
   })
 })
 
+// Remote status design §7.10: `astera runtime shutdown` asks the Host to leave for a shutdown, which is never refused;
+// `host stop` asks as a person and still is.
+describe('retireHost', () => {
+  const withHost = async (liveCounts: HostServerDeps['liveCounts'], run: (a: { address: string; profileDir: string; env: NodeJS.ProcessEnv; home: string }) => Promise<void>): Promise<void> => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-cli-home-'))
+    try {
+      const env = {} as NodeJS.ProcessEnv
+      const profileDir = userDataDir({ platform: process.platform, env, home })
+      await fs.mkdir(profileDir, { recursive: true })
+      const addr = hostAddress({ profileDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL })
+      const server = await startHostServer({
+        address: addr.address,
+        dirToPrepare: addr.dirToPrepare,
+        version: '9.9.9',
+        idleMs: 60_000,
+        onIdle: () => void server.close(),
+        liveCounts,
+        hostKey: await ensureHostKey(profileDir),
+        log: { write: () => {}, close: () => {} }
+      })
+      try {
+        await run({ address: addr.address, profileDir, env, home })
+      } finally {
+        await server.close().catch(() => {})
+      }
+    } finally {
+      await fs.rm(home, { recursive: true, force: true })
+    }
+  }
+
+  it('a shutdown is not refused while sessions and runs are live, and the Host leaves', async () => {
+    await withHost(
+      () => ({ sessions: 2, runs: 1 }),
+      async ({ address, profileDir, env, home }) => {
+        expect(await retireHost({ address, profileDir, reason: 'shutdown', timeoutMs: 5_000 })).toEqual({ outcome: 'stopped' })
+        expect(failed(await runHostCommand({ cmd: 'host-status', env, platform: process.platform, home }), 'host-status')).toMatchObject({ code: 'HOST_NOT_RUNNING' })
+      }
+    )
+  })
+  it('a person’s stop is still refused with the counts', async () => {
+    await withHost(
+      () => ({ sessions: 2, runs: 1 }),
+      async ({ address, profileDir }) => {
+        expect(await retireHost({ address, profileDir, reason: 'user', timeoutMs: 5_000 })).toEqual({ outcome: 'refused', sessions: 2, runs: 1 })
+      }
+    )
+  })
+  it('no Host answering is absent', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-cli-home-'))
+    try {
+      const profileDir = userDataDir({ platform: process.platform, env: {}, home })
+      const addr = hostAddress({ profileDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL })
+      expect(await retireHost({ address: addr.address, profileDir, reason: 'shutdown', timeoutMs: 1_000 })).toEqual({ outcome: 'absent' })
+    } finally {
+      await fs.rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('runHostCommand — host stop against a Host whose event loop is wedged', () => {
   // 진짜 Host 는 손대지 않는다: handshake 만 답하고 그 뒤로는 아무 말도 하지 않는 raw 소켓 서버로,
   // docs/2026-09-22-host-unresponsive-recovery-design.md 가 적어 둔 동기 호출에 묶여 이벤트 루프가
@@ -336,6 +396,8 @@ describe('runHostCommand — host stop against a Host whose event loop is wedged
         stopTimeoutMs: 50
       })
       expect(failed(result, 'host-stop')).toMatchObject({ code: 'TIMEOUT' })
+      // A shutdown waits no longer for a wedged Host than a stop does
+      expect(await retireHost({ address: addr.address, profileDir, reason: 'shutdown', timeoutMs: 50 })).toEqual({ outcome: 'timeout', waitedMs: 50 })
     } finally {
       server.close()
       await fs.rm(home, { recursive: true, force: true })

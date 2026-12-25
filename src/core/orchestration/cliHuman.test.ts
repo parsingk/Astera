@@ -148,6 +148,17 @@ describe('humanFor', () => {
     expect(text?.split('\n')).toEqual(['remote: off', 'runtime: the identity cannot be read: identity.json is not JSON', 'host: not running'])
   })
 
+  // Remote status design §7.10
+  it('runtime-status of a Runtime that was shut down says so, and what turns it on', () => {
+    const text = humanFor('runtime-status', { enabled: true, shutDown: true, listen: '100.64.0.5', port: 47831, host: 'not running', checks: [] })
+    expect(text?.split('\n')).toEqual([
+      'remote: on, listening on 100.64.0.5:47831',
+      'shut down: nothing connects and the service starts no Host until `astera runtime start`',
+      'host: not running'
+    ])
+    expect(humanFor('runtime-status', { enabled: true, listen: '100.64.0.5', port: 47831, host: 'not running', checks: [] })).not.toContain('shut down')
+  })
+
   it('runtime-status from an older body with no checks keeps the envelope', () => {
     expect(humanFor('runtime-status', { enabled: false, host: 'not running' })).toBeNull()
   })

@@ -564,6 +564,7 @@ astera runtime pair --full-control --name laptop   a one-time pairing string, va
 astera runtime clients                       who is paired
 astera runtime revoke --id <clientId>        unpair one and close its connections now
 astera runtime stop                          stop listening; the Host and its Jobs keep running
+astera runtime shutdown [--force]            turn this Runtime off until the next `runtime start`
 astera runtime serve                         for an OS service: keep a Host running while Remote is on
 ```
 
@@ -571,6 +572,17 @@ astera runtime serve                         for an OS service: keep a Host runn
 certificate kept owner-only under `remote/`), starts a Host if none runs, and waits until the Gateway listens.
 Every later Host start, by the app, `astera host start` or an MCP client, starts the Gateway again while Remote is on,
 and the Host does not leave idle while it is on.
+
+`shutdown` turns the Runtime off where `stop` only closes the door. It marks the Runtime shut down in
+`remote-runtime.json` and asks the Host to leave, so its sessions, runs and terminals end with it. Remote stays on and
+the address and port are kept: `runtime start` clears the mark and brings the Runtime back as it was, and nothing else
+does. Until then no Gateway opens from any Host, a Host started on that computer (by the app, `astera host start` or an
+MCP client) is not held from leaving idle by Remote, and `runtime serve` starts no Host and looks at the settings every
+2 seconds. It is refused in an agent session (5), while the Astera app is open on that computer with or without
+`--force` (6), and without `--force` while anything is still running, saying how many (6). A Host that does not leave
+within 35 seconds is a timeout (7) with the mark already written. `runtime status` says `shutDown: true` and one line
+for it. When the `astera-runtime` service is active and no Host answers, `runtime start` waits up to 20 seconds for the
+service to start the Host, so that it runs inside the unit, and starts one itself only after that.
 
 The pairing string carries a secret code and this machine's fingerprint. Give it to the other machine directly, not
 through a chat or a ticket. The other machine checks the fingerprint before it sends anything, so a different machine
@@ -953,6 +965,7 @@ astera host    start  [--replace]
 
 astera runtime status | stop | clients | serve
 astera runtime start   [--listen <addr>] [--port <n>]
+astera runtime shutdown [--force]
 astera runtime pair    [--full-control | --read-only] [--name <n>]
 astera runtime revoke  --id <clientId>
 

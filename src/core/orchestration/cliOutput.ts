@@ -477,6 +477,12 @@ const STEPS: Record<
             : // `plugins init` refused a folder that holds files: another name or folder fixes it, no command does
               cmd === 'plugins-init'
               ? []
+              : // `runtime shutdown` (remote status design §7.10): refused over the app open on that computer, which no
+                // command closes; else over what runs, which `runtime status` lists (the message names --force)
+                cmd === 'runtime-shutdown'
+                ? details.appAttached === true
+                  ? []
+                  : ['astera runtime status']
               : // A refused repair request (Phase 3 Part 1): its reason says what to do instead. A question in the
                 // way is answered; a task that moved on or lost its folder is fixed by a new Job; one at work is
                 // waited for
@@ -500,6 +506,8 @@ const STEPS: Record<
     // `sessions send --wait` that ran out of time: the turn goes on, and the screen says where it is.
     if (cmd === 'sessions-send' && typeof details.sessionId === 'string')
       return ['astera sessions read --id <sessionId>', 'astera host status']
+    // `runtime shutdown` wrote its mark and the Host did not leave: the Runtime says it is shut down, the Host whether it is there
+    if (cmd === 'runtime-shutdown') return ['astera runtime status', 'astera host status']
     if (cmd !== 'ask' || typeof details.questionId !== 'string') return ['astera host status']
     const resume =
       typeof details.timeoutMs === 'number'

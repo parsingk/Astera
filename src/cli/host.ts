@@ -129,6 +129,48 @@ export function hostStopResult(
   }
 }
 
+export type RetireOutcome =
+  | { outcome: 'absent' }
+  | { outcome: 'stopped' }
+  | { outcome: 'refused'; sessions: number; runs: number }
+  | { outcome: 'timeout'; waitedMs: number }
+  /** Something answers at the address and it is not this profile's Host. */
+  | { outcome: 'impostor' }
+
+/**
+ * Asks this profile's Host to leave and waits for it to. `'user'` is `astera host stop`, refused while the Host holds
+ * sessions or runs; `'shutdown'` is `astera runtime shutdown` (remote status design §7.10), which asked what runs first
+ * and is never refused.
+ *
+ * A `retire` that is honoured gets no reply, only the connection ending, so this races three outcomes:
+ * `retire-refused`, the socket closing on its own, or neither ever arriving because the Host's event loop is wedged
+ * and cannot run the code that would send either one.
+ */
+export async function retireHost(a: { address: string; profileDir: string; reason: 'user' | 'shutdown'; timeoutMs: number }): Promise<RetireOutcome> {
+  const connected = await connectHost({ address: a.address, profileDir: a.profileDir, app: CLI_VERSION, log: logToStderr })
+  if ('error' in connected && connected.error === 'impostor') return { outcome: 'impostor' }
+  if ('error' in connected) return { outcome: 'absent' }
+  const outcome = await new Promise<RetireOutcome>((resolve) => {
+    let offMessage: () => void = () => {}
+    let offClose: () => void = () => {}
+    const settle = (r: RetireOutcome): void => {
+      clearTimeout(timer)
+      offMessage()
+      offClose()
+      resolve(r)
+    }
+    const timer = setTimeout(() => settle({ outcome: 'timeout', waitedMs: a.timeoutMs }), a.timeoutMs)
+    timer.unref?.()
+    offMessage = connected.onMessage((m) => {
+      if (m.t === 'retire-refused') settle({ outcome: 'refused', sessions: m.sessions, runs: m.runs })
+    })
+    offClose = connected.onClose(() => settle({ outcome: 'stopped' }))
+    connected.call({ t: 'retire', reason: a.reason })
+  })
+  connected.close()
+  return outcome
+}
+
 /** This file's own copy of the build-time version. `run.ts` has one too (`CLI_VERSION`) but this file
  *  cannot import it (see the note at the top), so it reads the same injected global directly rather
  *  than going without an identity to hand the Host in `hello.app`. */
@@ -513,33 +555,8 @@ async function runHostCommandNow(a: {
   }
 
   if (a.cmd === 'host-stop') {
-    const connected = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
-    if ('error' in connected && connected.error === 'impostor') return { ok: false, error: impostorError(address, profileDir) }
-    if ('error' in connected) return hostStopResult({ outcome: 'absent' })
-    // A `retire` that is honoured gets no reply, only the connection ending — so this races three
-    // outcomes: `retire-refused`, the socket closing on its own, or neither ever arriving because the
-    // Host's event loop is wedged and cannot run the code that would send either one.
-    const outcome = await new Promise<HostCommandResult>((resolve) => {
-      let offMessage: () => void = () => {}
-      let offClose: () => void = () => {}
-      const settle = (r: HostCommandResult): void => {
-        clearTimeout(timer)
-        offMessage()
-        offClose()
-        resolve(r)
-      }
-      const waitedMs = a.stopTimeoutMs ?? HOST_STOP_WAIT_MS
-      const timer = setTimeout(() => settle(hostStopResult({ outcome: 'timeout', waitedMs })), waitedMs)
-      timer.unref?.()
-      offMessage = connected.onMessage((m) => {
-        if (m.t === 'retire-refused')
-          settle(hostStopResult({ outcome: 'refused', sessions: m.sessions, runs: m.runs }))
-      })
-      offClose = connected.onClose(() => settle(hostStopResult({ outcome: 'stopped' })))
-      connected.call({ t: 'retire', reason: 'user' })
-    })
-    connected.close()
-    return outcome
+    const left = await retireHost({ address, profileDir, reason: 'user', timeoutMs: a.stopTimeoutMs ?? HOST_STOP_WAIT_MS })
+    return left.outcome === 'impostor' ? { ok: false, error: impostorError(address, profileDir) } : hostStopResult(left)
   }
 
   // host-start: a Host that is already there is success, not an error — the person asked for a Host

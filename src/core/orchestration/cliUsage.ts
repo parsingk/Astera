@@ -237,6 +237,12 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: 'turn Remote Runtime off; the Host and its Jobs keep running',
     detail: 'Writes remote-runtime.json and stops the Gateway. Paired controllers stay paired; they cannot connect until it is on again.'
   },
+  'runtime-shutdown': {
+    summary: 'turn this Runtime off until `astera runtime start`: the Host leaves and nothing connects',
+    detail:
+      'For the computer that does the work, when a person turns its Astera off from another one. Marks the Runtime shut down in remote-runtime.json and asks the Host to leave: sessions, runs and terminals end with it, as they do when the Host is stopped. Remote stays on and the address and port are kept, so `astera runtime start` brings it back as it was; until then no Gateway opens and `astera runtime serve` starts no Host. Refused while the Astera app is open on this computer, and, without --force, while anything is still running; it says how many. Not for an agent session.',
+    flags: [{ name: 'force', about: 'shut down while sessions, runs or terminals are still running; they end' }]
+  },
   'runtime-status': { summary: 'whether Remote Runtime is on, the Gateway state, the fingerprint and the paired clients' },
   'runtime-serve': {
     summary: 'keep a Host running while Remote Runtime is on (for an OS service, in the foreground)',

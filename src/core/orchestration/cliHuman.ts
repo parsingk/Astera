@@ -702,6 +702,8 @@ export function humanFor(
       const unsaved = health && Array.isArray(health.unsavedRevocations) ? health.unsavedRevocations.length : 0
       const lines = [
         data.enabled === true ? `remote: on, listening on ${str(data.listen)}:${str(data.port)}` : 'remote: off',
+        // Remote status design §7.10: shut down from another computer
+        ...(data.shutDown === true ? ['shut down: nothing connects and the service starts no Host until `astera runtime start`'] : []),
         ...(typeof data.runtimeId === 'string' ? [`runtime: ${str(data.displayName)} (${data.runtimeId}), fingerprint ${str(data.fingerprint)}`] : []),
         ...(typeof data.identityError === 'string' ? [`runtime: the identity cannot be read: ${data.identityError}`] : []),
         `host: ${str(data.host)}${gateway}`,

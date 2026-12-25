@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { runRuntimeCommand, type RuntimeCommandDeps } from './commands'
+import { SERVICE_WAIT_MS, runRuntimeCommand, type RuntimeCommandDeps } from './commands'
 import type { RemoteSettings } from '../../core/remote/settings'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
 
@@ -32,12 +32,21 @@ const machine = (
     journalRefused?: boolean
     probe?: LocalProbe
     hostExtra?: Record<string, unknown>
+    /** Whether the astera-runtime unit is active. Absent: the machine has no way to ask (the app's Settings screen). */
+    unitActive?: boolean
+    /** The service's Host answers from this many `runtime-status` asks on. */
+    serviceHostAfter?: number
+    /** What the Host does when it is asked to leave for a shutdown. Absent: this caller cannot ask. */
+    retire?: 'stopped' | 'absent' | 'timeout'
+    settings?: Partial<RemoteSettings>
   } = {}
 ) => {
   let defaultsAsked = 0
-  let settings: RemoteSettings = { enabled: false, listen: '127.0.0.1', port: 47831 }
+  let settings: RemoteSettings = { enabled: false, listen: '127.0.0.1', port: 47831, ...o.settings }
   let identity: { runtimeId: string; spkiSha256: string; displayName: string } | null = null
   let hostUp = o.hostUp ?? false
+  let statusAsks = 0
+  let slept = 0
   const order: string[] = []
   const gateway = [...(o.gateway ?? [{ state: 'ready', listen: '127.0.0.1', port: 47831, fingerprint: FP }])]
   const deps: RuntimeCommandDeps = {
@@ -55,6 +64,7 @@ const machine = (
     loadIdentity: async () => identity,
     hostCall: async (cmd, args, co) => {
       order.push(`call:${cmd}${co.start ? ':start' : ''}`)
+      if (cmd === 'runtime-status' && o.serviceHostAfter !== undefined && ++statusAsks >= o.serviceHostAfter) hostUp = true
       if (!hostUp && co.start) hostUp = true
       if (!hostUp) return { down: true }
       if (cmd === 'runtime-reload' || cmd === 'runtime-status')
@@ -65,7 +75,17 @@ const machine = (
       if (cmd === 'clients-revoke') return args.id === 'cli_1' ? { status: 200, body: { revoked: true } } : { status: 404, body: { error: 'unknown client' } }
       return { status: 404, body: { error: 'no' } }
     },
-    sleep: async () => {},
+    sleep: async (ms) => void (slept += ms),
+    ...(o.unitActive === undefined ? {} : { unitActive: async () => (order.push('unit?'), o.unitActive === true) }),
+    ...(o.retire === undefined
+      ? {}
+      : {
+          retire: async (r: { timeoutMs: number }) => {
+            order.push(`retire:${r.timeoutMs}`)
+            if (o.retire === 'stopped') hostUp = false
+            return o.retire as 'stopped' | 'absent' | 'timeout'
+          }
+        }),
     privateAddress: () => o.noPrivate ? null : '192.168.0.7',
     hostname: () => 'desk.local',
     ensureHeadlessSettings: async () => {
@@ -74,7 +94,7 @@ const machine = (
     },
     probe: async () => o.probe ?? wellProbe()
   }
-  return { deps, order, settings: () => settings, hostUp: () => hostUp, defaultsAsked: () => defaultsAsked }
+  return { deps, order, settings: () => settings, hostUp: () => hostUp, defaultsAsked: () => defaultsAsked, slept: () => slept }
 }
 
 describe('astera runtime status checks (Host package design §4)', () => {
@@ -152,7 +172,7 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     const m = machine()
     const r = await runRuntimeCommand('runtime-start', { listen: '100.64.0.5', port: '50000' }, m.deps)
     // The identity first (Phase 3 minor): a start that cannot make one leaves Remote off.
-    expect(m.order.slice(0, 3)).toEqual(['identity:100.64.0.5', 'write:{"enabled":true,"listen":"100.64.0.5","port":50000}', 'call:runtime-reload:start'])
+    expect(m.order.slice(0, 3)).toEqual(['identity:100.64.0.5', 'write:{"enabled":true,"shutDown":false,"listen":"100.64.0.5","port":50000}', 'call:runtime-reload:start'])
     expect(r).toMatchObject({ ok: true, body: { enabled: true, gateway: { state: 'ready' }, fingerprint: FP } })
   })
   it('start waits through starting, and is a failure naming the Gateway’s code when it fails', async () => {
@@ -286,5 +306,146 @@ describe('astera runtime (remote runtime design §2.9)', () => {
     expect(await runRuntimeCommand('runtime-revoke', {}, m.deps)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
     expect(await runRuntimeCommand('runtime-revoke', { id: 'cli_9' }, m.deps)).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
     expect(await runRuntimeCommand('runtime-revoke', { id: 'cli_1' }, m.deps)).toMatchObject({ ok: true, body: { revoked: true } })
+  })
+})
+
+// Remote status design §7.10: a person turns a Runtime's Astera off from another computer. The mark stays until
+// `astera runtime start`; Remote stays enabled and the address and port are untouched.
+describe('astera runtime shutdown (remote status design §7.10)', () => {
+  const NOTHING = { jobs: 0, sessions: 0, held: 0, runs: 0, terminals: 0 }
+  const up = (running: Record<string, unknown> | null = NOTHING, appAttached: boolean | 'unsaid' = false, retire: 'stopped' | 'absent' | 'timeout' = 'stopped') =>
+    machine({ hostUp: true, retire, settings: { enabled: true }, hostExtra: { ...(running === null ? {} : { running }), ...(appAttached === 'unsaid' ? {} : { appAttached }) } })
+  const wrote = (m: { order: string[] }): string[] => m.order.filter((x) => x.startsWith('write:'))
+
+  it('refuses inside an agent session, before it asks or writes anything', async () => {
+    const m = up()
+    expect(await runRuntimeCommand('runtime-shutdown', { force: true }, { ...m.deps, agentSession: true })).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+    expect(m.order).toEqual([])
+  })
+  it('refuses while Astera is open on that computer, --force or not, and writes nothing', async () => {
+    for (const force of [true, false]) {
+      const m = up(NOTHING, true)
+      const r = await runRuntimeCommand('runtime-shutdown', force ? { force: true } : {}, m.deps)
+      expect(r).toMatchObject({ ok: false, error: { code: 'CONFLICT', details: { appAttached: true } } })
+      expect(r.ok ? '' : r.error.message).toBe('the Astera app is open on this computer and would start a Host again; close it there first')
+      expect(m.order).toEqual(['call:runtime-status'])
+      expect(m.settings().shutDown).toBeUndefined()
+    }
+  })
+  it('refuses without --force while something runs, and says how many of each', async () => {
+    const m = up({ jobs: 1, sessions: 2, held: 0, runs: 0, terminals: 3 })
+    const r = await runRuntimeCommand('runtime-shutdown', {}, m.deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'CONFLICT', details: { running: { jobs: 1, sessions: 2, runs: 0, terminals: 3 } } } })
+    expect(r.ok ? '' : r.error.message).toBe('1 job, 2 sessions and 3 terminals are still running; --force ends them and shuts down')
+    expect(wrote(m)).toEqual([])
+    expect(m.order).not.toContain('retire:35000')
+    const one = up({ jobs: 0, sessions: 0, held: 0, runs: 1, terminals: null })
+    const single = await runRuntimeCommand('runtime-shutdown', {}, one.deps)
+    expect(single.ok ? '' : single.error.message).toBe('1 run is still running; --force ends it and shuts down')
+  })
+  it('with --force it writes the mark first, then asks the Host to leave', async () => {
+    const m = up({ jobs: 1, sessions: 2, held: 0, runs: 0, terminals: 3 })
+    expect(await runRuntimeCommand('runtime-shutdown', { force: true }, m.deps)).toEqual({ ok: true, body: { shutDown: true, host: 'stopped' } })
+    expect(m.order).toEqual(['call:runtime-status', 'write:{"shutDown":true}', 'retire:35000'])
+    expect(m.settings()).toMatchObject({ enabled: true, listen: '127.0.0.1', port: 47831, shutDown: true })
+  })
+  it('with nothing running it needs no --force', async () => {
+    const m = up()
+    expect(await runRuntimeCommand('runtime-shutdown', {}, m.deps)).toEqual({ ok: true, body: { shutDown: true, host: 'stopped' } })
+  })
+  it('with no Host answering it writes the mark and asks nobody to leave', async () => {
+    const m = machine({ retire: 'stopped', settings: { enabled: true } })
+    expect(await runRuntimeCommand('runtime-shutdown', {}, m.deps)).toEqual({ ok: true, body: { shutDown: true, host: 'not running' } })
+    expect(m.order).toEqual(['call:runtime-status', 'write:{"shutDown":true}'])
+  })
+  it('a Host that left between the question and the retire is not running', async () => {
+    const m = up(NOTHING, false, 'absent')
+    expect(await runRuntimeCommand('runtime-shutdown', {}, m.deps)).toEqual({ ok: true, body: { shutDown: true, host: 'not running' } })
+  })
+  it('a Host that does not leave in time is a TIMEOUT, with the mark already written', async () => {
+    const m = up(NOTHING, false, 'timeout')
+    const r = await runRuntimeCommand('runtime-shutdown', {}, m.deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'TIMEOUT', details: { shutDown: true } } })
+    expect(m.settings().shutDown).toBe(true)
+  })
+  // A Host from before this release says neither. Nothing is shut down on a guess
+  it('a Host that does not say whether the app is open is not shut down, --force or not', async () => {
+    const m = up(NOTHING, 'unsaid')
+    const r = await runRuntimeCommand('runtime-shutdown', { force: true }, m.deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'FAILED' } })
+    expect(r.ok ? '' : r.error.message).toMatch(/did not say whether the Astera app is open.*astera host stop/)
+    expect(wrote(m)).toEqual([])
+  })
+  it('a Host that does not say what runs needs --force', async () => {
+    const m = up(null)
+    const r = await runRuntimeCommand('runtime-shutdown', {}, m.deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
+    expect(r.ok ? '' : r.error.message).toBe('the Host did not say what is running; --force shuts down whatever runs')
+    expect(wrote(m)).toEqual([])
+    expect(await runRuntimeCommand('runtime-shutdown', { force: true }, up(null).deps)).toMatchObject({ ok: true })
+  })
+  it('a caller that cannot ask a Host to leave changes nothing', async () => {
+    const m = machine({ hostUp: true, settings: { enabled: true }, hostExtra: { running: NOTHING, appAttached: false } })
+    expect(await runRuntimeCommand('runtime-shutdown', {}, m.deps)).toMatchObject({ ok: false, error: { code: 'FAILED' } })
+    expect(wrote(m)).toEqual([])
+  })
+  // A Host the computer's own app started on a shut-down Runtime keeps its Gateway closed: a code made there could
+  // not be redeemed, as with Remote off
+  it('pair makes no code on a shut-down Runtime, and says what turns it on', async () => {
+    const m = machine({ hostUp: true, settings: { enabled: true, shutDown: true } })
+    await m.deps.ensureIdentity('127.0.0.1')
+    const r = await runRuntimeCommand('runtime-pair', {}, m.deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
+    expect(r.ok ? '' : r.error.message).toBe('this Runtime was shut down, so nothing could redeem a code; run `astera runtime start` first')
+    expect(m.order).not.toContain('call:pair-create')
+  })
+  it('status says the Runtime was shut down, with a Host or without, and says nothing otherwise', async () => {
+    const down = machine({ settings: { enabled: true, shutDown: true } })
+    expect(await runRuntimeCommand('runtime-status', {}, down.deps)).toMatchObject({ ok: true, body: { enabled: true, shutDown: true, host: 'not running' } })
+    const running = machine({ hostUp: true, settings: { enabled: true, shutDown: true } })
+    expect(await runRuntimeCommand('runtime-status', {}, running.deps)).toMatchObject({ ok: true, body: { shutDown: true, host: 'running' } })
+    const open = await runRuntimeCommand('runtime-status', {}, machine({ settings: { enabled: true } }).deps)
+    expect(open.ok && 'shutDown' in open.body).toBe(false)
+  })
+})
+
+describe('astera runtime start after a shutdown, and beside the service (remote status design §7.10)', () => {
+  it('clears the mark', async () => {
+    const m = machine({ settings: { enabled: true, shutDown: true } })
+    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true })
+    expect(m.settings().shutDown).toBe(false)
+  })
+  it('with no way to ask about the service it starts a Host at once, as before', async () => {
+    const m = machine()
+    await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(m.order.slice(1, 3)).toEqual(['write:{"enabled":true,"shutDown":false}', 'call:runtime-reload:start'])
+  })
+  it('with the service not active it starts a Host at once', async () => {
+    const m = machine({ unitActive: false })
+    await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(m.order.slice(1, 4)).toEqual(['write:{"enabled":true,"shutDown":false}', 'unit?', 'call:runtime-reload:start'])
+    expect(m.slept()).toBe(0)
+  })
+  // The Host then runs inside the unit, with the unit's PATH, and the service does not race a second one
+  it('with the service active it waits for the service’s Host and starts none itself', async () => {
+    const m = machine({ unitActive: true, serviceHostAfter: 3 })
+    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true, body: { gateway: { state: 'ready' } } })
+    expect(m.order).not.toContain('call:runtime-reload:start')
+    expect(m.order.slice(1)).toEqual(['write:{"enabled":true,"shutDown":false}', 'unit?', 'call:runtime-status', 'call:runtime-status', 'call:runtime-status', 'call:runtime-reload', 'call:journal-reload'])
+    expect(m.slept()).toBe(500)
+  })
+  it('with the service active and a Host already answering it reloads that one without waiting', async () => {
+    const m = machine({ unitActive: true, hostUp: true, settingsCreated: false })
+    await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(m.order.slice(1)).toEqual(['write:{"enabled":true,"shutDown":false}', 'unit?', 'call:runtime-status', 'call:runtime-reload'])
+    expect(m.slept()).toBe(0)
+  })
+  it('with the service active and no Host for 20 s it starts one itself', async () => {
+    const m = machine({ unitActive: true })
+    expect(SERVICE_WAIT_MS).toBe(20_000)
+    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true })
+    expect(m.slept()).toBe(SERVICE_WAIT_MS)
+    expect(m.order.at(-2)).toBe('call:runtime-reload:start')
+    expect(m.order.filter((x) => x === 'call:runtime-status')).toHaveLength(SERVICE_WAIT_MS / 250 + 1)
   })
 })

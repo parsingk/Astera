@@ -169,6 +169,25 @@ describe('cliUsage — 세 층', () => {
   })
 })
 
+// Remote status design §7.10
+describe('runtime shutdown', () => {
+  it('is a runtime command with --force, and says what it leaves and what brings it back', () => {
+    expect(NOUNS.runtime).toContain('shutdown')
+    const u = USAGE['runtime-shutdown']
+    expect(u.flags?.map((f) => f.name)).toEqual(['force'])
+    expect(u.summary).toBe('turn this Runtime off until `astera runtime start`: the Host leaves and nothing connects')
+    expect(u.detail).toContain('--force')
+    expect(u.detail).toContain('astera runtime start')
+  })
+  it('parses with and without --force, and refuses a flag it does not take', () => {
+    expect(parseArgs(['runtime', 'shutdown', '--force'])).toMatchObject({ cmd: 'runtime-shutdown', args: { force: true } })
+    expect(parseArgs(['runtime', 'shutdown'])).toMatchObject({ cmd: 'runtime-shutdown', args: {} })
+    expect(unknownFlagError('runtime-shutdown', ['--force'])).toBeNull()
+    expect(unknownFlagError('runtime-shutdown', ['--now'])).not.toBeNull()
+    expect(spelledCommand('runtime-shutdown')).toBe('runtime shutdown')
+  })
+})
+
 // 텍스트 가드 — docs/cli.md 의 `## Command reference` 블록. ipcConvergenceWiring.test.ts 와 같은
 // 부류다: 두 글이 같은 것을 말하는지는 이 저장소의 어떤 유닛 테스트도 확인하지 못하고, 사람이 읽고
 // 행동하는 것은 문서 쪽이다.

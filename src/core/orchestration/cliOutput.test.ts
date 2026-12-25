@@ -656,6 +656,13 @@ describe('a CONFLICT for runs stop on a finished Run', () => {
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runs-stop' })).toEqual(['astera status'])
     // Phase 2 step 4a: init refused a folder that holds files; no command fixes that, another name or folder does
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'plugins-init' })).toEqual([])
+    // `runtime shutdown` (remote status design §7.10): refused over what runs, the step is to look at it (the message
+    // names --force); refused over the app open on that computer, no command helps; a Host that did not leave is asked
+    // of the Runtime
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown', details: { running: { jobs: 1 } } })).toEqual(['astera runtime status'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown' })).toEqual(['astera runtime status'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown', details: { appAttached: true } })).toEqual([])
+    expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-shutdown', details: { shutDown: true, waitedMs: 35000 } })).toEqual(['astera runtime status', 'astera host status'])
   })
 })
 

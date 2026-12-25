@@ -659,6 +659,7 @@ const NOT_SWITCHED = [
   'projects-add',
   'runtime-start',
   'runtime-stop',
+  'runtime-shutdown',
   'runtime-status',
   'runtime-serve',
   'runtime-pair',

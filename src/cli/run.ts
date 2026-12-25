@@ -23,7 +23,7 @@ import { connectLoopback, loopbackUrl } from '../core/publicContract'
 import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL } from '../core/host/protocol'
 import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
-import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
+import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, retireHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
 import { higgsfieldCommand } from './higgsfield'
 import { agentsCapabilities } from './agentsCapabilities'
 import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
@@ -39,7 +39,7 @@ import { serveMcp } from './mcp/server'
 import { runMcpHttp } from './mcp/http'
 import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
-import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
+import { probeDepsFor, probeLocal, probeService } from '../core/runtime/statusProbe'
 import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
 import { runAccountsEdit } from './accountsEdit'
@@ -897,7 +897,23 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
     hostname: () => os.hostname(),
     agentSession: agentShellOf(a.env),
     ensureHeadlessSettings: () => createHeadlessSettingsIfMissing(path.join(profileDir, 'app-settings.json')),
-    probe: () => probeLocal(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION }))
+    probe: () => probeLocal(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION })),
+    // `runtime shutdown` (remote status design §7.10): the Host is asked to leave for a shutdown, which it never refuses
+    retire: async ({ timeoutMs }) => {
+      const left = await retireHost({ address, profileDir, reason: 'shutdown', timeoutMs })
+      if (left.outcome === 'impostor') return { error: impostorError(address, profileDir) }
+      // Never refused for this reason; a Host that answered so anyway is still there
+      return left.outcome === 'stopped' ? 'stopped' : left.outcome === 'absent' ? 'absent' : 'timeout'
+    },
+    // `runtime start` leaves the Host to an installed, running service
+    unitActive: async () => {
+      try {
+        const { service } = await probeService(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION }))
+        return service.state === 'ok' && service.installed && service.active
+      } catch {
+        return false
+      }
+    }
   }
 }
 

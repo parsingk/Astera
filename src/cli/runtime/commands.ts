@@ -1,4 +1,4 @@
-// `astera runtime start | stop | status | pair | clients | revoke` (and `serve`, in serve.ts, which run.ts dispatches;
+// `astera runtime start | stop | shutdown | status | pair | clients | revoke` (and `serve`, in serve.ts, which run.ts dispatches;
 // named here as 'runtime-serve' only so the agent-context witness finds every runtime command in one file) (remote runtime design §2.9, plan ruling P1): the
 // person's switches for Remote Runtime on this machine. They answer in the CLI process, reading and writing
 // remote-runtime.json and the identity, and ask the Host only what only it knows. Everything a command needs from the
@@ -9,6 +9,7 @@ import type { RemoteSettings } from '../../core/remote/settings'
 import { formatPairing } from '../../core/remote/pairing'
 import { statusChecks, type StatusCheck, type ToolLookup } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
+import { HOST_STOP_WAIT_MS } from '../../core/host/unresponsive'
 
 export interface RuntimeCommandDeps {
   readSettings(): Promise<RemoteSettings>
@@ -35,6 +36,12 @@ export interface RuntimeCommandDeps {
   /** This machine's side of `runtime status`'s checks (headless Host package design §4): never throws. Absent (the
    *  app's Settings screen, which polls status and shows no checks): the answer carries no `install` and `checks`. */
   probe?(): Promise<LocalProbe>
+  /** Asks this profile's Host to leave for a shutdown (remote status design §7.10), which it never refuses, and waits
+   *  for it to. Absent (the app's Settings screen, which does not shut this machine down): `runtime shutdown` is refused. */
+  retire?(o: { timeoutMs: number }): Promise<'stopped' | 'absent' | 'timeout' | { error: CliError }>
+  /** Whether the `astera-runtime` unit is installed and active, so that a start leaves the Host to it. Never throws.
+   *  Absent: a start starts the Host itself, as it always has. */
+  unitActive?(): Promise<boolean>
 }
 
 const isToolLookup = (v: unknown): v is ToolLookup => {
@@ -73,6 +80,28 @@ const agentRefusal = (cmd: string): HostCommandResult => ({
 
 const START_WAIT_MS = 10_000
 const POLL_MS = 250
+/** How long `runtime start` waits for an active service to start the Host before it starts one itself (remote status
+ *  design §7.10). The service looks every 2 s while the Runtime is shut down, and a Host takes a few seconds to answer. */
+export const SERVICE_WAIT_MS = 20_000
+
+/** What `runtime shutdown` counts before it asks for `--force`: the kinds the Host says are running. */
+const RUNNING_KINDS = [
+  ['jobs', 'job'],
+  ['sessions', 'session'],
+  ['runs', 'run'],
+  ['terminals', 'terminal']
+] as const
+
+/** The Host's `running` as counts, or null when it did not say (a Host from before this release, or a read that failed). */
+const runningOf = (v: unknown): Record<(typeof RUNNING_KINDS)[number][0], number> | null => {
+  const o = v as Record<string, unknown> | null
+  if (typeof o !== 'object' || o === null) return null
+  const n = (k: string): number => (typeof o[k] === 'number' && Number.isFinite(o[k]) && (o[k] as number) > 0 ? (o[k] as number) : 0)
+  return { jobs: n('jobs'), sessions: n('sessions'), runs: n('runs'), terminals: n('terminals') }
+}
+
+/** `1 job, 2 sessions and 3 terminals`. */
+const listed = (parts: string[]): string => (parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`)
 
 const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): HostCommandResult => ({
   ok: false,
@@ -94,7 +123,8 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
     case 'runtime-start': {
       // Before anything is written (security audit SEC-10): opening this machine to the network is a person's call.
       if (d.agentSession) return agentRefusal(cmd)
-      const patch: Partial<RemoteSettings> = { enabled: true }
+      // A start is also what brings back a Runtime that was shut down (remote status design §7.10): nothing else clears the mark
+      const patch: Partial<RemoteSettings> = { enabled: true, shutDown: false }
       if (args.listen !== undefined) {
         if (typeof args.listen !== 'string' || args.listen === '') return failure('INVALID_ARGUMENTS', '--listen needs an address')
         patch.listen = args.listen
@@ -112,7 +142,23 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
         // The identity first (Phase 3 minor): a start that cannot make one must not leave Remote on with no key to serve.
         const id = await d.ensureIdentity(patch.listen ?? (await d.readSettings()).listen)
         const s = await d.writeSettings(patch)
-        const reload = await d.hostCall('runtime-reload', {}, { start: true })
+        // **An active service starts the Host, not this command** (design §7.10): then it runs inside the unit, with the
+        // unit's PATH, and the two do not race a start. The service reads the settings just written within seconds;
+        // with no Host after the wait, this starts one as it always has.
+        let viaService = false
+        if ((await d.unitActive?.().catch(() => false)) === true) {
+          for (let waited = 0; ; waited += POLL_MS) {
+            const seen = await d.hostCall('runtime-status', {}, { start: false })
+            if ('error' in seen) return { ok: false, error: seen.error }
+            if (!('down' in seen)) {
+              viaService = true
+              break
+            }
+            if (waited >= SERVICE_WAIT_MS) break
+            await d.sleep(POLL_MS)
+          }
+        }
+        const reload = await d.hostCall('runtime-reload', {}, { start: !viaService })
         if ('error' in reload) return { ok: false, error: reload.error }
         if ('down' in reload) return failure('HOST_NOT_RUNNING', 'a Host could not be started for this profile')
         // A Host that was already running read Job Continuity off at its own start, and runtime-reload reloads only the
@@ -149,13 +195,50 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       const done = answered(r)
       return done.ok ? { ok: true, body: { enabled: s.enabled, host: 'running', ...done.body } } : done
     }
+    case 'runtime-shutdown': {
+      // Before anything is asked or written: turning a Runtime off is a person's call, as turning it on is.
+      if (d.agentSession) return agentRefusal(cmd)
+      if (!d.retire) return failure('FAILED', 'astera runtime shutdown is run from a shell on the computer to shut down')
+      const asked = await d.hostCall('runtime-status', {}, { start: false })
+      if ('error' in asked) return { ok: false, error: asked.error }
+      if (!('down' in asked)) {
+        const status = answered(asked)
+        if (!status.ok) return status
+        // **Not while that computer's own app is open**, --force or not (design §7.10): the app would start a Host again
+        // within seconds, and the person sitting there would lose their sessions to a command run elsewhere.
+        if (status.body.appAttached === true)
+          return failure('CONFLICT', 'the Astera app is open on this computer and would start a Host again; close it there first', { appAttached: true })
+        if (status.body.appAttached !== false)
+          return failure('FAILED', 'the Host did not say whether the Astera app is open on this computer, so nothing was changed; run `astera host stop` first, then `astera runtime shutdown`')
+        if (args.force !== true) {
+          const running = runningOf(status.body.running)
+          if (!running) return failure('CONFLICT', 'the Host did not say what is running; --force shuts down whatever runs')
+          const parts = RUNNING_KINDS.filter(([k]) => running[k] > 0).map(([k, word]) => `${running[k]} ${word}${running[k] === 1 ? '' : 's'}`)
+          const total = RUNNING_KINDS.reduce((sum, [k]) => sum + running[k], 0)
+          if (total > 0)
+            return failure('CONFLICT', `${listed(parts)} ${total === 1 ? 'is' : 'are'} still running; --force ends ${total === 1 ? 'it' : 'them'} and shuts down`, { running })
+        }
+      }
+      // The mark before the retire: the service must find it when its Host leaves, or it starts another.
+      await d.writeSettings({ shutDown: true })
+      if ('down' in asked) return { ok: true, body: { shutDown: true, host: 'not running' } }
+      const left = await d.retire({ timeoutMs: HOST_STOP_WAIT_MS })
+      if (typeof left === 'object') return { ok: false, error: left.error }
+      if (left === 'timeout')
+        return failure(
+          'TIMEOUT',
+          `the Runtime is marked shut down, but its Host did not leave within ${HOST_STOP_WAIT_MS / 1000} s; it may still be running (and possibly stuck)`,
+          { shutDown: true, waitedMs: HOST_STOP_WAIT_MS }
+        )
+      return { ok: true, body: { shutDown: true, host: left === 'stopped' ? 'stopped' : 'not running' } }
+    }
     case 'runtime-status': {
       const s = await d.readSettings()
       const id = await d.loadIdentity().catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
       const identity = id === null ? {} : 'error' in id ? { identityError: id.error } : { runtimeId: id.runtimeId, displayName: id.displayName, fingerprint: id.spkiSha256 }
       const [r, local] = await Promise.all([d.hostCall('runtime-status', {}, { start: false }), d.probe?.() ?? null])
       if ('error' in r) return { ok: false, error: r.error }
-      const base = { enabled: s.enabled, listen: s.listen, port: s.port, ...identity }
+      const base = { enabled: s.enabled, ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.
       if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report(local, null) : {}) } }
       const done = answered(r)
@@ -171,6 +254,8 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       // while Remote is off, is not handed out.
       const s = await d.readSettings()
       if (!s.enabled) return failure('CONFLICT', 'Remote Runtime is off, so nothing could redeem a code; run `astera runtime start` first')
+      // Shut down from another computer (remote status design §7.10): its Gateway is closed whoever started the Host
+      if (s.shutDown === true) return failure('CONFLICT', 'this Runtime was shut down, so nothing could redeem a code; run `astera runtime start` first')
       const id = await d.loadIdentity()
       if (!id) return failure('FAILED', 'this machine has no Runtime identity yet; run `astera runtime start` first')
       const r = await d.hostCall('pair-create', { permission, ...(typeof args.name === 'string' ? { name: args.name } : {}) }, { start: false })
