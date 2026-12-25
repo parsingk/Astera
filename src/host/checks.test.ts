@@ -6,7 +6,7 @@ import fs, { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createHostChecks, createHostChecksForTest, type HostChecks } from './checks'
+import { createHostChecks, createHostChecksForTest, type HostChecks, type HostChecksDeps } from './checks'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { killIfAlive, removeFixture, waitPidsGone } from '../core/testFixtures'
 import type { HostMessage, PtyEntry } from '../core/host/protocol'
@@ -71,6 +71,10 @@ interface RigOpts {
   externalReviewer?: { args: string[] }
   /** HostChecksDeps.loginPath (server runs design §5.12): the login shell's PATH */
   loginPath?: string | null
+  /** The Task is `reviewing` with no reviewer registered: a review start that runs leaves a Gate or a review Dispatch. */
+  reviewing?: boolean
+  /** HostChecksDeps.admission: the Runtime's gate (remote short resources design §5.2). */
+  admission?: HostChecksDeps['admission']
 }
 
 const fakeAgentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'acp', '__fixtures__', 'fakeAgent.mjs')
@@ -138,7 +142,7 @@ async function rig(o: RigOpts = {}) {
       ]
     }
 
-  if (o.externalReviewer) state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, status: 'reviewing' as const } : x)) }
+  if (o.externalReviewer || o.reviewing) state = { ...state, tasks: state.tasks.map((x) => (x.id === taskId ? { ...x, status: 'reviewing' as const } : x)) }
 
   const logs: string[] = []
   const sent: HostMessage[] = []
@@ -209,7 +213,8 @@ async function rig(o: RigOpts = {}) {
     ...(o.checkEnv ? { checkEnv: o.checkEnv } : {}),
     ...(o.checkLaunch ? { checkLaunch: o.checkLaunch } : {}),
     ...(o.accountName ? { accountName: o.accountName } : {}),
-    ...(o.loginPath !== undefined ? { loginPath: { current: () => o.loginPath ?? null } } : {})
+    ...(o.loginPath !== undefined ? { loginPath: { current: () => o.loginPath ?? null } } : {}),
+    ...(o.admission ? { admission: o.admission } : {})
   })
   if (o.onRunExitThrows)
     vi.spyOn(checks._validator, 'onRunExit').mockImplementation(() => {
@@ -264,6 +269,12 @@ async function rig(o: RigOpts = {}) {
       }
     },
     dispatches: () => state.dispatches,
+    /** Whether a review start ran to its end for the rig's Task: it opened a review Dispatch or put the Task to a person. */
+    reviewStartRan: () => state.gates.some((g) => g.taskId === taskId) || state.dispatches.some((x) => x.taskId === taskId && x.review !== undefined),
+    /** Changes the state behind the checks' back, as another flow's commit would. */
+    change: (f: (s: OrchState) => OrchState) => {
+      state = f(state)
+    },
     startWorker: (deps as unknown as { startWorker: ReturnType<typeof vi.fn> }).startWorker,
     task: () => state.tasks.find((x) => x.id === taskId)!,
     opened: (): PtyEntry[] => sent.flatMap((m) => (m.t === 'pty-opened' ? [m.entry] : [])),
@@ -537,6 +548,131 @@ describe('createHostChecks — one start per repair Dispatch', () => {
     // Released when it settles: the fake answers specPath '', so the Dispatch still reads as unstarted.
     h.checks.startRepair({ dispatchId: 'dsp_rep' })
     await vi.waitFor(() => expect(h.startWorker).toHaveBeenCalledTimes(2))
+  })
+})
+
+// Remote short resources design §5.2 (5): on a computer used as a remote a repair's worker and a reviewer wait while
+// the disk or the memory is short. The limit never holds them: they finish a Task that is already counted.
+describe('createHostChecks — the Runtime’s gate', () => {
+  const HOLDS = {
+    memory: { why: 'memory' as const, total: 16, available: 0.5, keepPercent: 5 },
+    disk: { why: 'disk' as const, free: 3, keep: 5 }
+  }
+  const gate = (first: 'memory' | 'disk' | 'limit' | null) => {
+    const box = { hold: first, throws: false }
+    const noted: string[] = []
+    const asked: Array<{ shortageOnly?: boolean } | undefined> = []
+    const admission = {
+      ask: async (o?: { shortageOnly?: boolean }) => {
+        asked.push(o)
+        if (box.throws) throw new Error('statfs failed')
+        if (box.hold === null) return { ok: true as const, room: 6 }
+        if (box.hold === 'limit') return o?.shortageOnly ? { ok: true as const, room: Infinity } : { ok: false as const, hold: { why: 'limit' as const, limit: 1, open: 1 } }
+        return { ok: false as const, hold: HOLDS[box.hold] }
+      },
+      note: (id: string, kind: string) => void noted.push(`+${kind}:${id}`),
+      clear: (id: string) => void noted.push(`-${id}`)
+    }
+    return { box, noted, asked, admission }
+  }
+  const repairOf = (h: { dispatches(): Array<{ id: string; endedAt?: string; specPath: string }> }) => h.dispatches().find((x) => x.id === 'dsp_rep')
+
+  it('a repair under a memory hold starts no worker and keeps its Dispatch open, and retryHeld starts it once the gate admits, exactly once', async () => {
+    const g = gate('memory')
+    const h = await rig({ openRepair: true, admission: () => g.admission })
+    h.checks.startRepair({ dispatchId: 'dsp_rep' })
+    await vi.waitFor(() => expect(g.noted).toEqual([`+check:${h.taskId}`]))
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(repairOf(h)).toMatchObject({ specPath: '' })
+    expect(repairOf(h)?.endedAt).toBeUndefined()
+    expect(h.task().status).toBe('validating')
+    await h.checks.retryHeld()
+    expect(h.startWorker).not.toHaveBeenCalled()
+    g.box.hold = null
+    await Promise.all([h.checks.retryHeld(), h.checks.retryHeld()])
+    await h.checks.retryHeld()
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(g.noted.at(-1)).toBe(`-${h.taskId}`)
+    expect(g.noted.filter((n) => n.startsWith('+')).length).toBe(g.noted.filter((n) => n.startsWith('-')).length)
+  })
+
+  it('says a held repair waits once in the log, not at every retry', async () => {
+    const g = gate('disk')
+    const h = await rig({ openRepair: true, admission: () => g.admission })
+    h.checks.startRepair({ dispatchId: 'dsp_rep' })
+    await vi.waitFor(() => expect(g.noted).toHaveLength(1))
+    await h.checks.retryHeld()
+    await h.checks.retryHeld()
+    expect(h.logs.filter((m) => /dsp_rep.*waits/.test(m))).toHaveLength(1)
+  })
+
+  it('a held repair whose Dispatch was closed meanwhile is dropped, and nothing is noted for it again', async () => {
+    const g = gate('disk')
+    const h = await rig({ openRepair: true, admission: () => g.admission })
+    h.checks.startRepair({ dispatchId: 'dsp_rep' })
+    await vi.waitFor(() => expect(g.noted).toHaveLength(1))
+    h.change((s) => ({ ...s, dispatches: s.dispatches.map((x) => (x.id === 'dsp_rep' ? { ...x, endedAt: NOW, closedBy: 'stop' as const } : x)) }))
+    await h.checks.retryHeld()
+    await h.checks.retryHeld()
+    expect(g.noted).toEqual([`+check:${h.taskId}`, `-${h.taskId}`])
+    expect(h.startWorker).not.toHaveBeenCalled()
+  })
+
+  it('a review under a disk hold opens nothing, its Task counts as being checked, and retryHeld starts it once the gate admits', async () => {
+    const g = gate('disk')
+    const h = await rig({ reviewing: true, admission: () => g.admission })
+    h.checks.startReview({ taskId: h.taskId })
+    await vi.waitFor(() => expect(g.noted).toEqual([`+check:${h.taskId}`]))
+    expect(h.reviewStartRan()).toBe(false)
+    expect(h.checks.checking(h.taskId)).toBe(true)
+    await h.checks.retryHeld()
+    expect(h.reviewStartRan()).toBe(false)
+    expect(h.checks.checking(h.taskId)).toBe(true)
+    g.box.hold = null
+    await h.checks.retryHeld()
+    expect(h.reviewStartRan()).toBe(true)
+    expect(h.checks.checking(h.taskId)).toBe(false)
+    expect(g.noted.at(-1)).toBe(`-${h.taskId}`)
+    const before = h.dispatches().length
+    await h.checks.retryHeld()
+    expect(h.dispatches()).toHaveLength(before)
+  })
+
+  it('a held review whose Task is no longer waiting for one is dropped', async () => {
+    const g = gate('memory')
+    const h = await rig({ reviewing: true, admission: () => g.admission })
+    h.checks.startReview({ taskId: h.taskId })
+    await vi.waitFor(() => expect(g.noted).toHaveLength(1))
+    h.change((s) => ({ ...s, tasks: s.tasks.map((x) => (x.id === h.taskId ? { ...x, status: 'failed' as const } : x)) }))
+    await h.checks.retryHeld()
+    expect(h.checks.checking(h.taskId)).toBe(false)
+    expect(g.noted).toEqual([`+check:${h.taskId}`, `-${h.taskId}`])
+  })
+
+  it('with the limit reached and no shortage both start at once: they are asked about a shortage only', async () => {
+    const g = gate('limit')
+    const h = await rig({ openRepair: true, admission: () => g.admission })
+    h.checks.startRepair({ dispatchId: 'dsp_rep' })
+    await vi.waitFor(() => expect(h.startWorker).toHaveBeenCalledTimes(1))
+    const r = await rig({ reviewing: true, admission: () => g.admission })
+    r.checks.startReview({ taskId: r.taskId })
+    await vi.waitFor(() => expect(r.reviewStartRan()).toBe(true))
+    expect(g.asked.length).toBeGreaterThanOrEqual(2)
+    expect(g.asked.every((o) => o?.shortageOnly === true)).toBe(true)
+    expect(g.noted).toEqual([])
+  })
+
+  it('a gate that throws, and a Host with none, hold nothing back', async () => {
+    const g = gate('disk')
+    g.box.throws = true
+    const h = await rig({ openRepair: true, admission: () => g.admission })
+    h.checks.startRepair({ dispatchId: 'dsp_rep' })
+    await vi.waitFor(() => expect(h.startWorker).toHaveBeenCalledTimes(1))
+    const none = await rig({ openRepair: true, admission: () => null })
+    none.checks.startRepair({ dispatchId: 'dsp_rep' })
+    await vi.waitFor(() => expect(none.startWorker).toHaveBeenCalledTimes(1))
+    await none.checks.retryHeld()
+    expect(none.startWorker).toHaveBeenCalledTimes(1)
   })
 })
 

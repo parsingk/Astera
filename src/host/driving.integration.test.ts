@@ -22,6 +22,9 @@ import { promises as fs, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { composeHostDriving, type HostDrivingWiring } from './drivingWiring'
+import { createHostAdmission } from './admission'
+import { LIMIT_DEFAULTS } from '../core/remote/limits'
+import { GIB } from '../core/remote/overview'
 import { createHostOrch, type HostOrch } from './orch'
 import { PtyRegistry, type RegistryPty } from './registry'
 import { ProcRegistry } from './procRegistry'
@@ -66,6 +69,8 @@ interface RigOpts {
   retireOnFirstFork?: boolean
   /** app-settings.json registers the fake ACP agent (its mode and flags after the fixture's path) as the reviewer chosen. */
   externalReviewer?: { args: string[] }
+  /** A computer used as a remote, whose disk is short while `short` (remote short resources design §5.2). */
+  gate?: { short: boolean }
 }
 
 const fakeAgentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'acp', '__fixtures__', 'fakeAgent.mjs')
@@ -334,9 +339,17 @@ async function rig(o: RigOpts) {
       const pid = Number(cmd.args[cmd.args.indexOf('/pid') + 1])
       const p = ptys.get(pid)
       if (p) setTimeout(() => p.exit(1), 5)
-    }
+    },
+    ...(o.gate ? { admission: () => admission } : {})
   })
   box.wiring = wiring
+  const gate = o.gate
+  const admission = createHostAdmission({
+    remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS } }),
+    disk: async () => ({ free: gate?.short ? 1 * GIB : 100 * GIB }),
+    memory: async () => null,
+    state: () => orchOf().state()
+  })
 
   const orch = createHostOrch({
     profileDir,
@@ -490,6 +503,7 @@ async function rig(o: RigOpts) {
     server,
     profileDir,
     logs,
+    admission,
     jobId,
     repo,
     get runId() {
@@ -621,6 +635,58 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     h.exitRunPty(1)
     const waited = await h.cli('runs-wait', { id: h.runId, timeoutMs: 5_000 })
     expect(waited.body).toMatchObject({ state: 'waiting' })
+  })
+
+  // Remote short resources design §5.2 (5): work already under way is finished, but not onto a full disk
+  it('on a remote whose disk fills during the check, the repair waits with its Dispatch open and nothing fails; it starts at the tick after space is freed', async () => {
+    const gate = { short: false }
+    const h = await rig({ tasks: 1, validate: ['seed:npm:test'], convergence: { maxFixAttempts: 1 }, gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.runPtys()).toHaveLength(1))
+    gate.short = true
+    h.exitRunPty(1)
+    await until(() => expect(h.logs.some((m) => /repair dispatch=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+    expect(h.openGates()).toEqual([])
+    expect(h.repairDispatches()).toEqual([expect.objectContaining({ specPath: '' })])
+    expect(h.repairDispatches()[0].endedAt).toBeUndefined()
+    expect(h.runOutcome()).toBe('running')
+    expect(await h.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [h.runId]: 1 }, n: 1 })
+    // a tick while it is still short asks again and starts nothing
+    await h.wiring.driving.tick()
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+
+    gate.short = false
+    await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    await until(async () => expect(await h.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  it('on a remote whose disk is short when the work is done, the reviewer waits and the Task is not taken for stalled; it starts after space is freed', async () => {
+    const gate = { short: false }
+    const h = await rig({ tasks: 1, review: true, accounts: ['claude', 'codex'], gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    gate.short = true
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.logs.some((m) => /review of task=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+    expect(h.openGates()).toEqual([])
+    expect(h.task(h.onlyTaskId).status).toBe('reviewing')
+    expect(h.wiring.checks.checking(h.onlyTaskId)).toBe(true)
+    expect(await h.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [h.runId]: 1 }, n: 1 })
+
+    gate.short = false
+    await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    expect(h.spawns()[1]).toMatchObject({ provider: 'codex', worktree: 'current' })
+    await h.workerReports(h.spawns()[1], 'succeeded')
+    await until(() => expect(h.runOutcome()).toBe('completed'))
   })
 
   it('review with a second provider, headless', async () => {

@@ -139,7 +139,7 @@ export function createHostDriving(d: {
   acp?: () => Pick<AcpSessionManager, 'record' | 'turnOf'> | null
   worktrees: Pick<HostWorktrees, 'fork' | 'integrate' | 'reap' | 'isRegistered'>
   /** B3: the loop's accounts, login and sync lang come from the checks. */
-  checks: Pick<HostChecks, 'resumeSweep' | 'stopForeignValidations' | 'closeOrphanedExternalReviews' | 'checking' | 'accounts' | 'loginStatus' | 'langNow' | 'lang'>
+  checks: Pick<HostChecks, 'resumeSweep' | 'stopForeignValidations' | 'closeOrphanedExternalReviews' | 'checking' | 'retryHeld' | 'accounts' | 'loginStatus' | 'langNow' | 'lang'>
   /** The handover belt (N1): starts one open repair Dispatch that has no spec yet. */
   startRepair(a: { dispatchId: string }): void
   /** `sessionExitCode` answers the loop's `sessionGone` (limits pass L1), `lastOutput` its nudge's Enter; optional for
@@ -506,6 +506,14 @@ export function createHostDriving(d: {
       if (!mayStart()) return
     }
     await gateLost()
+    // What the Runtime's gate held of work already under way, a repair or a reviewer (remote short resources design
+    // §5.2, 5): asked about again before the loop takes the room for something new. It does nothing when nothing is held
+    try {
+      await d.checks.retryHeld()
+    } catch (err) {
+      log(`asking again about the repairs and reviews the Runtime held failed: ${String(err)}`)
+    }
+    if (!mayStart()) return
     await loop.run()
   }
 

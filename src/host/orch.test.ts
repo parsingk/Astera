@@ -3864,7 +3864,7 @@ describe('Host-local spawn (S2)', () => {
   const noChecks = (): HostChecks => ({
     startValidation: vi.fn(), startReview: vi.fn(), startRepair: vi.fn(), startExternalWork: vi.fn(),
     repairTargetFor: vi.fn(() => null), repairOnce: vi.fn(async () => ({ ok: true as const })), lang: vi.fn(async () => 'en' as const),
-    stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), externalInFlight: vi.fn(() => new Set<string>()), dispose: vi.fn(), checking: vi.fn(() => false), resumeSweep: vi.fn(), langNow: vi.fn(() => 'en' as const),
+    stopValidation: vi.fn(() => false), stopForeignValidations: vi.fn(async () => 0), closeOrphanedExternalReviews: vi.fn(async () => {}), externalInFlight: vi.fn(() => new Set<string>()), dispose: vi.fn(), checking: vi.fn(() => false), retryHeld: vi.fn(async () => {}), resumeSweep: vi.fn(), langNow: vi.fn(() => 'en' as const),
     accounts: vi.fn(async () => []), loginStatus: vi.fn(async () => false), settleHandedOff: vi.fn(async () => {})
   })
   /** R10's fixture: a --validate Task whose Host-spawned worker has just reported, with no app. */

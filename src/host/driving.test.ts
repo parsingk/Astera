@@ -279,6 +279,10 @@ async function rig(o: RigOpts = {}) {
     return foreign.hold ?? Promise.resolve(0)
   })
   const startRepair = vi.fn()
+  /** HostChecks.retryHeld: the repairs and reviews the Runtime's gate held, asked about again. Resolves at once unless a
+   *  test holds it. */
+  const retry = { hold: null as Promise<void> | null }
+  const retryHeld = vi.fn(() => retry.hold ?? Promise.resolve())
   /** HostChecks.checking: the Tasks this Host's checks hold (a queued or running validation, a review
    *  start in flight, or a foreign validation run still alive in its folder). */
   const checkingIds = new Set<string>()
@@ -321,7 +325,7 @@ async function rig(o: RigOpts = {}) {
       },
       isRegistered: (p) => childWorktrees().includes(p)
     },
-    checks: { resumeSweep, stopForeignValidations, closeOrphanedExternalReviews, checking, accounts: async () => [ACCOUNT], loginStatus: async () => true, langNow: () => langNow, lang },
+    checks: { resumeSweep, stopForeignValidations, closeOrphanedExternalReviews, checking, retryHeld, accounts: async () => [ACCOUNT], loginStatus: async () => true, langNow: () => langNow, lang },
     startRepair,
     registry: {
       ...lastOutput,
@@ -421,6 +425,8 @@ async function rig(o: RigOpts = {}) {
     reapHook,
     reports,
     workerStarts: () => starts,
+    retryHeld,
+    retry,
     handled: () => handled,
     settle,
     load: async () => {
@@ -491,6 +497,30 @@ describe('createHostDriving', () => {
     short = false
     await h.tickNow()
     await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+  })
+  // Remote short resources design §5.2 (5): a repair or a reviewer held at the gate is asked about again at each pass
+  it('asks the checks about what the Runtime’s gate held before each pass fills a slot, and not while it does not drive', async () => {
+    let release!: () => void
+    const h = await rig({ readyTasks: 1 })
+    h.retry.hold = new Promise<void>((r) => (release = r))
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await vi.waitFor(() => expect(h.retryHeld).toHaveBeenCalled())
+    await h.settle()
+    // the pass waits for it: a held repair is started before the loop takes the room for something new
+    expect(h.workerStarts()).toBe(0)
+    h.retry.hold = null
+    release()
+    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    const before = h.retryHeld.mock.calls.length
+    await h.tickNow()
+    await vi.waitFor(() => expect(h.retryHeld.mock.calls.length).toBeGreaterThan(before))
+  })
+  it('a retry of what was held that throws costs the pass nothing', async () => {
+    const h = await rig({ readyTasks: 1 })
+    h.retryHeld.mockImplementation(() => Promise.reject(new Error('boom')))
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
+    expect(h.logs.some((m) => /the Runtime held.*boom/.test(m))).toBe(true)
   })
   it('the tick runs the loop too, so a ready Task is picked up with nobody committing (B2)', async () => {
     const h = await rig({ readyTasks: 0 })

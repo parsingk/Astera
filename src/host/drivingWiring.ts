@@ -135,6 +135,9 @@ export function composeHostDriving(a: {
     log,
     now: () => a.now(),
     retiring: () => disposed,
+    // A repair's worker and a reviewer wait at the Runtime's gate for the disk and the memory (remote short resources
+    // design §5.2, 5)
+    ...(a.admission ? { admission: () => a.admission?.() ?? null } : {}),
     lifecycleCiBegin: (args) => a.orch().handle('lifecycle-ci-begin', args),
     handle: (cmd, args) => a.orch().handle(cmd, args),
     // Task K: a check starts without what the Credentials list hides (Q5), and a sandboxed Task's inside its workers'
