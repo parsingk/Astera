@@ -131,6 +131,10 @@ export interface OverviewSampler {
   /** The tightest disk alone, with no CPU reading: what `astera runtime status` and the checks ask. Shared with the
    *  machine reading for as long as a reading is reused; null when it could not be read. */
   disk(): Promise<DiskFigure | null>
+  /** The memory alone, with no CPU reading: what the gate for a Job's work agent asks before a start (remote short
+   *  resources design §5.2). Shared with the machine reading for as long as a reading is reused; null when it could
+   *  not be read. */
+  memory(): Promise<{ total: number; available: number } | null>
   /** Figures per key for the given root pids; null where the platform has no reader or the table could not be read. */
   trees(roots: ReadonlyMap<string, readonly number[]>): Promise<Map<string, TreeFigures> | null>
 }
@@ -175,6 +179,15 @@ export function createOverviewSampler(d: {
     return diskBusy
   }
 
+  let memoryLast: { at: number; memory: { total: number; available: number } } | null = null
+  /** Throws when the reading fails, as the machine reading always has; `memory()` turns that into null. */
+  const readMemory = async (): Promise<{ total: number; available: number }> => {
+    if (memoryLast && d.now() - memoryLast.at < SAMPLE_REUSE_MS) return memoryLast.memory
+    const memory = await d.memory()
+    memoryLast = { at: d.now(), memory }
+    return memory
+  }
+
   const readMachine = async (): Promise<MachineSample> => {
     let from = cpuBefore
     if (!from || d.now() - from.at > SAMPLE_STALE_MS) {
@@ -183,7 +196,7 @@ export function createOverviewSampler(d: {
     }
     const cpus = d.cpus()
     const times = cpuTimesOf(cpus)
-    const [memory, disk] = await Promise.all([d.memory(), readDisk()])
+    const [memory, disk] = await Promise.all([readMemory(), readDisk()])
     const at = d.now()
     cpuBefore = { at, times }
     machineLast = { at, cpu: { percent: cpuPercentBetween(from.times, times), cores: cpus.length }, memory, disk }
@@ -219,6 +232,8 @@ export function createOverviewSampler(d: {
     },
 
     disk: readDisk,
+
+    memory: () => readMemory().catch(() => null),
 
     async trees(roots) {
       const reader = d.reader

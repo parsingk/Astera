@@ -392,3 +392,53 @@ describe('the disk alone', () => {
     expect(await sampler.disk()).toBeNull()
   })
 })
+
+// Remote short resources design §5.2: the gate asks for the memory before every start, so it must cost no CPU reading
+describe('the memory alone', () => {
+  const rig = () => {
+    let clock = 7_000_000
+    let reads = 0
+    let cpuReads = 0
+    const sleeps: number[] = []
+    let fails = false
+    const sampler = createOverviewSampler({
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+        clock += ms
+      },
+      cpus: () => (cpuReads++, [core(400 * cpuReads, 600 * cpuReads)]),
+      memory: async () => {
+        reads++
+        if (fails) throw new Error('no reading')
+        return { total: 100, available: 40 - reads }
+      },
+      disk: async () => ({ free: 5, total: 10, where: 'projects' as const }),
+      reader: null
+    })
+    return { sampler, sleeps, reads: () => reads, cpuReads: () => cpuReads, advance: (ms: number) => { clock += ms }, fail: () => { fails = true } }
+  }
+  it('is read without a CPU reading or a wait', async () => {
+    const r = rig()
+    expect(await r.sampler.memory()).toEqual({ total: 100, available: 39 })
+    expect([r.cpuReads(), r.sleeps.length, r.reads()]).toEqual([0, 0, 1])
+  })
+  it('a reading is reused for two seconds, by the machine reading too', async () => {
+    const r = rig()
+    await r.sampler.memory()
+    r.advance(1_000)
+    expect(await r.sampler.memory()).toEqual({ total: 100, available: 39 })
+    expect((await r.sampler.machine()).memory).toEqual({ total: 100, available: 39 })
+    expect(r.reads()).toBe(1)
+    r.advance(2_500)
+    expect(await r.sampler.memory()).toEqual({ total: 100, available: 38 })
+    expect(r.reads()).toBe(2)
+  })
+  it('a read that fails is no figure, and the next one is tried again', async () => {
+    const r = rig()
+    r.fail()
+    expect(await r.sampler.memory()).toBeNull()
+    expect(await r.sampler.memory()).toBeNull()
+    expect(r.reads()).toBe(2)
+  })
+})

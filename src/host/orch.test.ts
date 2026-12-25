@@ -107,6 +107,39 @@ const orchOver = (over: Partial<Parameters<typeof createHostOrch>[0]> = {}): Ret
   })
 
 describe('createHostOrch', () => {
+  // Remote short resources design §5.2: the gate's figures reach the command layer through this Host's own deps
+  describe('the Runtime’s gate', () => {
+    const GIB = 1024 ** 3
+    /** The seeded Task made placeable: ready, with an account. */
+    const seedReady = async (): Promise<string> => {
+      const { taskId } = await seed()
+      const file = path.join(dir, 'orchestration.json')
+      const state = JSON.parse(await fs.readFile(file, 'utf8')) as { tasks: Array<Record<string, unknown>> }
+      state.tasks = state.tasks.map((t) => (t.id === taskId ? { ...t, status: 'ready', accountIds: ['acc_c'] } : t))
+      await fs.writeFile(file, JSON.stringify(state, null, 2), 'utf8')
+      return taskId
+    }
+    const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+    it('a placement asked for while the disk is short waits, with its code and reason, and the driver is not asked', async () => {
+      const taskId = await seedReady()
+      const dispatchTask = vi.fn(async () => ({ status: 200, body: {} }))
+      const orch = orchOver({ dispatchTask, gateFigures: async () => ({ limits, disk: { free: 3 * GIB }, memory: null }) })
+      const r = await orch.call({ cmd: 'tasks-dispatch', args: { id: taskId }, sessionId: '' })
+      expect(r.status).toBe(409)
+      expect(r.body).toMatchObject({ code: 'RUNTIME_HOLDS_WORK', hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } })
+      expect(dispatchTask).not.toHaveBeenCalled()
+    })
+    it('with room, or with no gate at all, the driver is asked as before', async () => {
+      const taskId = await seedReady()
+      const dispatchTask = vi.fn(async () => ({ status: 200, body: { placed: true } }))
+      const roomy = orchOver({ dispatchTask, gateFigures: async () => ({ limits, disk: { free: 100 * GIB }, memory: null }) })
+      expect((await roomy.call({ cmd: 'tasks-dispatch', args: { id: taskId }, sessionId: '' })).status).toBe(200)
+      const none = orchOver({ dispatchTask })
+      expect((await none.call({ cmd: 'tasks-dispatch', args: { id: taskId }, sessionId: '' })).status).toBe(200)
+      expect(dispatchTask).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('파일에 있던 Job 을 그대로 답한다', async () => {
     const { jobId } = await seed()
     const orch = orchOver()

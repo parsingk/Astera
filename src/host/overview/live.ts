@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import { createDiskReader, createOverviewSampler, parseMeminfo, type OverviewSampler } from './machine'
 import { PS_TIMEOUT_MS, linuxReader, linuxUnits, psReader, type ProcessReader } from './processes'
 import { execTextWithin } from '../workspace/posixProc'
@@ -16,6 +17,21 @@ export const diskOf = (p: string): Promise<{ free: number; total: number } | nul
     (s) => ({ free: s.bavail * s.bsize, total: s.blocks * s.bsize }),
     () => null
   )
+
+/** `p` when it is there, else the nearest folder above it that is: the place to measure the disk a folder not made
+ *  yet will be made on. */
+export async function nearestExisting(p: string): Promise<string> {
+  let at = p
+  for (;;) {
+    const there = await fsp.stat(at).then(
+      () => true,
+      () => false
+    )
+    const up = path.dirname(at)
+    if (there || up === at) return at
+    at = up
+  }
+}
 
 export function liveProcessReader(platform: NodeJS.Platform): ProcessReader | null {
   if (platform === 'linux')
@@ -37,6 +53,10 @@ export function createLiveSampler(a: {
   profileDir: string
   /** The registered projects' folders now. */
   projectRoots(): readonly string[] | Promise<readonly string[]>
+  /** The folder Job worktrees are made under (remote short resources design §5.2): its disk is the one a Job fills,
+   *  and it need not hold a project or the profile. Measured with the projects' disks; a root not made yet is measured
+   *  by the folder above it. Absent or null: a Host that makes no worktrees. */
+  worktreeRoot?(): string | null
 }): OverviewSampler {
   const osMemory = (): { total: number; available: number } => ({ total: os.totalmem(), available: os.freemem() })
   // One reader for the Host's life: it remembers which folders have a read that never came back (design §7.13)
@@ -61,7 +81,11 @@ export function createLiveSampler(a: {
       const text = await fsp.readFile('/proc/meminfo', 'utf8').catch(() => null)
       return (text === null ? null : parseMeminfo(text)) ?? osMemory()
     },
-    disk: async () => disk({ profileDir: a.profileDir, projectRoots: await a.projectRoots() }),
+    disk: async () => {
+      const root = a.worktreeRoot?.() ?? null
+      const roots = await a.projectRoots()
+      return disk({ profileDir: a.profileDir, projectRoots: root === null ? roots : [...roots, await nearestExisting(root)] })
+    },
     reader: liveProcessReader(a.platform)
   })
 }

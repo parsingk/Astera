@@ -88,6 +88,9 @@ export interface HostWorktrees {
   fastForwardRoot(root: string, branch: string): Promise<{ ok: true } | { ok: false; message: string }>
   /** The dispatch loop's child-run reap (Task 12): rule 11 over this Host's sessions. Never throws. */
   reap(worktreePath: string): Promise<boolean>
+  /** The folder new worktrees are made under: the one a person set, else the default under the home folder. The disk
+   *  figure of a Runtime measures it (remote short resources design §5.2). */
+  root(): string
   /** Whether the registry lists this folder, by `isSamePath` — from memory, as the app's loop asks
    *  `core.worktrees.list()`. */
   isRegistered(p: string): boolean
@@ -435,6 +438,7 @@ export function createHostWorktrees(d: HostWorktreesDeps): HostWorktrees {
       }
     },
     reap,
+    root: () => registry.getRoot(),
     isRegistered: (p) => registry.list().some((w) => isSamePath(w.path, p)),
     infoOf: (p) => registry.list().find((w) => isSamePath(w.path, p)) ?? null,
     paths: () => registry.list().map((w) => w.path),

@@ -97,6 +97,7 @@ import { createRunOutputs, projectReadRules } from './runs/serverOutputs'
 import { createMediaProbe, findFfprobe } from './media/probe'
 import { createOverview } from './overview/answer'
 import { createLiveSampler } from './overview/live'
+import { createHostAdmission, type HostAdmission } from './admission'
 import { createSessionStarters } from './overview/starters'
 import { hostChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
 import { overviewRows } from './overview/rows'
@@ -201,6 +202,7 @@ import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
 import { readRemoteSettings, remoteOpen } from '../core/remote/settings'
+import { LIMIT_DEFAULTS, limitsOf, type RuntimeLimits } from '../core/remote/limits'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
 import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
@@ -729,9 +731,13 @@ async function main(): Promise<void> {
     }
   })
   void loginPath.fresh()
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2). Built below, once the sampler
+   *  and the orchestration it reads exist; until then, and on a computer not used as a remote, nothing is held back. */
+  let admission: HostAdmission | null = null
   const wiring = spawner
     ? composeHostDriving({
         profileDir,
+        admission: () => admission,
         loginPath,
         launch,
         platform: process.platform,
@@ -1190,6 +1196,8 @@ async function main(): Promise<void> {
   // link's hello names.
   const remoteStore = openSecretStore({ dir: path.join(profileDir, 'remote'), profileDir })
   let remoteEnabled = false
+  /** What this Runtime holds back for when it runs short (remote short resources design §5.1), as last read. */
+  let runtimeLimits: RuntimeLimits = { ...LIMIT_DEFAULTS }
   let remoteIdentity: RuntimeIdentity | null = null
   const gateway = createGatewaySupervisor({
     settings: async () => {
@@ -1197,6 +1205,7 @@ async function main(): Promise<void> {
       // A Runtime shut down from another computer is closed as one with Remote off is (remote status design §7.10): no
       // Gateway, and Remote does not hold this Host from leaving idle
       remoteEnabled = remoteOpen(s)
+      runtimeLimits = limitsOf(s.limits)
       if (s.enabled) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
       return s
     },
@@ -1620,7 +1629,22 @@ async function main(): Promise<void> {
   // when someone asks. One sampler for the Host's life, so every window that asks within two seconds shares a reading.
   // `orch` is read inside the closures, which run long after it is built below.
   const sessionStarters = createSessionStarters()
-  const overviewSampler = createLiveSampler({ platform: process.platform, profileDir, projectRoots: () => orch.state().projects.map((p) => p.path) })
+  const overviewSampler = createLiveSampler({
+    platform: process.platform,
+    profileDir,
+    projectRoots: () => orch.state().projects.map((p) => p.path),
+    // The disk Job worktrees are made on is the one a Job fills (remote short resources design §5.2). A Host with no
+    // spawner makes none.
+    worktreeRoot: () => (spawner ? worktrees.root() : null)
+  })
+  // Only while other computers may connect (design §3): the figures are the sampler's own, shared with every status
+  // asked within two seconds, and nothing is measured on a timer
+  admission = createHostAdmission({
+    remote: async () => ({ open: remoteEnabled, limits: runtimeLimits }),
+    disk: () => overviewSampler.disk(),
+    memory: () => overviewSampler.memory(),
+    state: () => orch.state()
+  })
   const ffprobeFound = async (): Promise<boolean> => (await findFfprobe({ loginPath, env: process.env, platform: process.platform })) !== null
   const overviewInputs = overviewRowInputs({
     state: () => orch.state(),

@@ -610,6 +610,15 @@ describe('loadWorktreesIfSpawning', () => {
 // Task 12: the four members the Host's dispatch loop takes (integrate, reap, isRegisteredWorktree)
 // and the Host path guard's third list (paths(), B5).
 describe('createHostWorktrees — the loop’s members', () => {
+  // Remote short resources design §5.2: the disk figure of a Runtime measures the disk worktrees are made on
+  it('root() is where new worktrees are made: under the home folder unless a person set another', async () => {
+    const h = rig()
+    expect(h.wt.root()).toBe(path.join(home, 'astera-worktrees'))
+    const made = await h.wt.fork({ repoPath: repo, name: 'where' })
+    // somewhere under it (the repository's own folder sits between)
+    expect(path.relative(h.wt.root(), made).startsWith('..')).toBe(false)
+    expect(path.isAbsolute(path.relative(h.wt.root(), made))).toBe(false)
+  })
   it('paths() lists what fork registered, and isRegistered compares with isSamePath', async () => {
     const h = rig()
     expect(h.wt.paths()).toEqual([])

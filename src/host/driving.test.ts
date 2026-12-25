@@ -110,6 +110,8 @@ interface RigOpts {
   /** Phase 3R: a Host recovery (remote runtime design §2.6); none means the journal is off. */
   recovery?: { owns(): boolean; sweep(why: string): Promise<void>; catchUp(): Promise<void> }
   guard?: LostGateGuard
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), as host/index.ts gives it. */
+  admission?: Parameters<typeof createHostDriving>[0]['admission']
   /** The loop's `acp` and `chat` deps, as host/index.ts gives them: the ACP manager's record and turn, and the chat news door. */
   acp?: ReturnType<NonNullable<Parameters<typeof createHostDriving>[0]['acp']>>
   chat?: Parameters<typeof createHostDriving>[0]['chat']
@@ -334,6 +336,7 @@ async function rig(o: RigOpts = {}) {
     onReport: (r) => reports.push(r),
     ...(o.recovery ? { recovery: o.recovery } : {}),
     ...(o.guard ? { guard: o.guard } : {}),
+    ...(o.admission ? { admission: o.admission } : {}),
     ...(o.refuseGates
       ? { interruptStalled: (st: OrchState) => ({ state: st, interrupted: null, resume: null, stuck: true }) }
       : {}),
@@ -471,6 +474,23 @@ describe('createHostDriving', () => {
     await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' }) // a CLI call loads
     await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
     expect(h.resumeSweep).toHaveBeenCalledWith(expect.stringMatching(/loaded/))
+  })
+  // Remote short resources design §5.2: on a computer used as a remote the loop asks the gate before a start
+  it('starts no work agent while the Runtime’s gate holds, fails nothing, and starts it at the tick after there is room', async () => {
+    let short = true
+    const admission = vi.fn(async () =>
+      short ? { ok: false as const, hold: { why: 'disk' as const, free: 3, keep: 5 } } : { ok: true as const, room: 6 }
+    )
+    const h = await rig({ readyTasks: 1, admission })
+    await h.orch.call({ cmd: 'jobs-list', args: {}, sessionId: '' })
+    await vi.waitFor(() => expect(admission).toHaveBeenCalled())
+    await h.settle()
+    expect(h.workerStarts()).toBe(0)
+    expect(h.orch.state().tasks.map((t) => t.status)).toEqual(['ready'])
+    expect(h.orch.state().gates).toEqual([])
+    short = false
+    await h.tickNow()
+    await vi.waitFor(() => expect(h.workerStarts()).toBe(1))
   })
   it('the tick runs the loop too, so a ready Task is picked up with nobody committing (B2)', async () => {
     const h = await rig({ readyTasks: 0 })

@@ -621,6 +621,10 @@ export function createHostOrch(a: {
   /** The Host's dispatch loop placing one ready Task (`tasks dispatch`), passed through to
    *  `hostOrchDeps`. Absent: the command answers 409. */
   dispatchTask?(taskId: string): Promise<{ status: number; body: unknown }>
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), passed through to
+   *  `hostOrchDeps`: the limits and the two figures, or null while this computer is not used as a remote. Absent:
+   *  nothing is held back. */
+  gateFigures?: OrchServerDeps['gateFigures']
   /** `sessions create` (sessionCreate.ts), passed through to `hostOrchDeps`. Absent: the command
    *  answers 409. */
   createSession?: OrchServerDeps['createSession']
@@ -1074,6 +1078,7 @@ export function createHostOrch(a: {
       chats: a.chats ?? null,
       chatAppAnswers: a.chatAppAnswers,
       ...(a.dispatchTask ? { dispatchTask: a.dispatchTask } : {}),
+      ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
       ...(a.createSession ? { createSession: a.createSession } : {}),
       ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
       ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),

@@ -151,6 +151,9 @@ export function createHostDriving(d: {
   procs?: Pick<ProcRegistry, 'list'>
   /** A chat coordinator's news door (host/chatNewsPort.ts); without it no chat is sent news. */
   chat?: DispatchLoopContext['chat']
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at each start. Absent: the
+   *  loop fills every slot, as a computer that is not used as a remote does. */
+  admission?: DispatchLoopContext['admission']
   specsDir: string
   log(m: string): void
   nowMs(): number
@@ -454,6 +457,7 @@ export function createHostDriving(d: {
         }
       : {}),
     ...(d.chat ? { chat: d.chat } : {}),
+    ...(d.admission ? { admission: d.admission } : {}),
     mayStart,
     log,
     nowMs: () => d.nowMs()

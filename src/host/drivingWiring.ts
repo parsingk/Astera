@@ -36,6 +36,8 @@ import type { PtyRegistry } from './registry'
 import type { ProcRegistry } from './procRegistry'
 import type { HostSpawner } from './spawner'
 import type { HostWorktrees } from './worktrees'
+import type { HostAdmission } from './admission'
+import type { OrchServerDeps } from '../core/orchestration/command'
 import type { LoginPathCache } from '../core/sessions/loginPath'
 
 export interface HostDrivingWiring {
@@ -50,6 +52,9 @@ export interface HostDrivingWiring {
     driverStatus(): { driver: Driver; appAttached: boolean }
     validationStop(runId: string): boolean
     dispatchTask(taskId: string): Promise<{ status: number; body: unknown }>
+    /** The Runtime's gate, for the three commands that start a Job's work agent (remote short resources design
+     *  §5.2). */
+    gateFigures: NonNullable<OrchServerDeps['gateFigures']>
     /** The armed schedules' next fire times, for `jobs-view` (remote runtime design Phase 6). */
     nextFireOf(runId: string): number | null
     /** The Host's own recovery (remote runtime design §2.6): `onDispatchLost` while it owns recovery. */
@@ -90,6 +95,9 @@ export function composeHostDriving(a: {
   /** The Host's Job Journal (remote runtime design §2.6): the recovery reads and writes through it, and recovers
    *  only while it is written. Absent (test rigs): the journal is off, and the lost-worker Gate stands. */
   journal?: Pick<HostJournal, 'reconcilerJournal' | 'writes'>
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at the call: host/index.ts
+   *  builds it after this wiring, from the sampler and the Remote settings. Null or absent: nothing is held back. */
+  admission?(): HostAdmission | null
   /** Test seams, passed through to createHostDriving. */
   every?(ms: number, fn: () => void): () => void
   after?(ms: number, fn: () => void): () => void
@@ -203,6 +211,7 @@ export function composeHostDriving(a: {
     },
     worktrees: a.worktrees,
     checks,
+    admission: async () => (await a.admission?.()?.ask()) ?? { ok: true, room: Infinity },
     startRepair: (x) => checks.startRepair(x),
     registry: a.registry,
     procs: a.procs,
@@ -243,7 +252,8 @@ export function composeHostDriving(a: {
       dispatchTask: (taskId) =>
         disposed
           ? Promise.resolve({ status: 409, body: { error: 'the Host is leaving and places nothing; try again once a Host is up' } })
-          : driving.dispatchOne(taskId)
+          : driving.dispatchOne(taskId),
+      gateFigures: async () => (await a.admission?.()?.figures()) ?? null
     },
     serverHooks: {
       // Isolated here as well as in the server's own `tellAppsChanged` (constraint 14): this runs inside
