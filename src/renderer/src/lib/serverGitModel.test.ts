@@ -33,6 +33,17 @@ describe('writeFailureKind', () => {
     expect(writeFailureKind({ reason: 'identity', output: '' })).toBe('identity')
     expect(writeFailureKind({ reason: 'rejected', output: '! [rejected] main -> main (fetch first)' })).toBe('other')
   })
+  // Remote short resources design §5.6: git's own words for a disk with no room
+  it('reads a full disk from git’s words, whatever else git said and whatever the reason', () => {
+    for (const output of [
+      'error: unable to write file .git/objects/ab/cdef: No space left on device\nfatal: unable to write new index file',
+      'fatal: sha1 file \'.git/objects/pack/tmp_pack_x\' write error: No space left on device',
+      'error: copy-fd: write returned: No space left on device\nfatal: Authentication failed'
+    ])
+      expect(writeFailureKind({ reason: 'failed', output }), output).toBe('disk-full')
+    expect(writeFailureKind({ reason: 'identity', output: 'error: No space left on device' })).toBe('disk-full')
+    expect(writeFailureKind({ reason: 'failed', output: 'error: Disk quota exceeded' })).toBe('disk-full')
+  })
 })
 
 describe('networkButtons', () => {

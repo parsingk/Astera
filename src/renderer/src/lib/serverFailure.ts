@@ -1,11 +1,17 @@
-/** How a server failure reads to the person (remote workspace polish design, M9 and M6): a link out of the project and
- *  an answer this app could not read in our words; any other as the Host said it. */
+/** How a server failure reads to the person (remote workspace polish design, M9 and M6): a link out of the project,
+ *  an answer this app could not read and a write on a full disk in our words; any other as the Host said it. */
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { ServerFailure } from './serverSource'
 
 type T = (key: MessageKey, params?: MessageParams) => string
 
+/** A write the remote's disk had no room for (remote short resources design §5.6): the remote's own code for it, or an
+ *  older remote's general failure whose sentence ends with the system's code for a full disk or a used-up quota. */
+export const isDiskFull = (f: { code: string; message: string }): boolean =>
+  f.code === 'DISK_FULL' || (f.code === 'FILE_FAILED' && /\((ENOSPC|EDQUOT)\)$/.test(f.message.trimEnd()))
+
 export function describeServerFailure(f: ServerFailure, t: T): string {
+  if (isDiskFull(f)) return t('remote.diskFull')
   if (f.code === 'OUTSIDE_ROOT') return t('workspace.server.outsideLink')
   if (f.code === 'BAD_ANSWER') return t('workspace.server.badAnswer')
   return f.message || f.code

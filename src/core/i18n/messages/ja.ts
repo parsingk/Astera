@@ -1002,6 +1002,8 @@ export const ja: Catalog = {
   'workspace.server.method.direct': '直接',
   'workspace.server.outsideLink': 'プロジェクトの外を指すリンクのため開けません',
   'workspace.server.badAnswer': 'サーバーの応答を読み取れませんでした',
+  // A Runtime short of resources (remote short resources design §6): a write the disk has no room for
+  'remote.diskFull': 'リモートのディスクがいっぱいです',
   'workspace.server.menu.open': '開く',
   'workspace.server.menu.download': 'ダウンロード',
   'workspace.server.menu.history': '削除した項目',
@@ -1235,6 +1237,19 @@ export const ja: Catalog = {
   'settings.remote.now.kind.run': '実行',
   'settings.remote.now.kind.terminal': 'ターミナル',
   'settings.remote.now.kind.preview': 'プレビュー',
+  // A Runtime short of resources (remote short resources design §6)
+  'settings.remote.now.waiting': '待っている Job の作業 {n}',
+  'settings.remote.now.kind.waiting': '待機',
+  'settings.remote.now.limits.title': '上限',
+  'settings.remote.now.limits.note': 'Job の作業にだけ適用されます',
+  'settings.remote.now.limits.jobWorkers': '同時に動く Job の作業',
+  'settings.remote.now.limits.freeDisk': '空けておくディスク',
+  'settings.remote.now.limits.freeMemory': '空けておくメモリ',
+  'settings.remote.now.limits.change': '変更',
+  'settings.remote.now.limits.save': '保存',
+  'settings.remote.now.limits.range': '{min} から {max} までの数を入力してください',
+  'settings.remote.now.limits.gb': '{n} GB',
+  'settings.remote.now.limits.percent': '{n}%',
   'settings.remote.now.col.kind': '種類',
   'settings.remote.now.col.name': '名前',
   'settings.remote.now.col.by': '開始元',
@@ -3215,6 +3230,16 @@ export const ja: Catalog = {
   'jobs.stall.gate.notMigrated': '設定の移行がまだ終わっていません。Astera を開いたままにしておくと完了します',
   'jobs.stall.unresponsive': 'Host が応答しないため、Job が進みません。設定の「情報」から Host を再起動できます',
   'jobs.stall.reading': 'Host がまだ設定を読み込んでいるため、Job はまだ進みません',
+  // A Runtime short of resources (remote short resources design §6)
+  'jobs.hold.disk': '{name} のディスクが足りないため、新しい作業を始めません',
+  'jobs.hold.memory': '{name} のメモリが足りないため、新しい作業を始めません',
+  'jobs.hold.disk.here': 'このコンピューターのディスクが足りないため、新しい作業を始めません',
+  'jobs.hold.memory.here': 'このコンピューターのメモリが足りないため、新しい作業を始めません',
+  'jobs.hold.details': '詳細',
+  'jobs.held': '待機 {n}',
+  'jobs.held.why.disk': 'ディスクが足りないため',
+  'jobs.held.why.memory': 'メモリが足りないため',
+  'jobs.held.why.limit': '同時に {n} 個まで動きます',
   // 8 つの状態グリフ(JobIcons.tsx)のツールチップ。サイドバーが状態を言葉で書かなくなったので、
   // これらは常時表示されない — アイコンを初めて見る人が学ぶ場所。pending と blocked は書き分ける:
   // 前者は依存が、後者は人が止めている

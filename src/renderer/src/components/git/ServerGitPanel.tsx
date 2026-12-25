@@ -13,6 +13,7 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { confirmModal } from '../../lib/confirm'
 import { workingLists } from '../../lib/gitPanelModel'
 import { commitBlock, credentialRemote, networkButtons, operationBand, writeFailureKind } from '../../lib/serverGitModel'
+import { isDiskFull } from '../../lib/serverFailure'
 import type { ServerAnswer, ServerChanges, ServerFailure, ServerSource } from '../../lib/serverSource'
 import { subscribeWatch, watchKeyOf } from '../../lib/serverWatch'
 import type { RemoteRoot } from '../../lib/workspaceRoot'
@@ -37,8 +38,9 @@ const ACTION_LABEL: Record<Action, MessageKey> = {
 const NETWORK: ReadonlySet<Action> = new Set(['fetch', 'pull', 'push'])
 
 /** A failed write as the view shows it: no credentials for a remote, no Git identity, a file too large to keep a copy
- *  of, or anything else with git's (or the link's) words. `action` is the label of what was pressed. */
-export type ServerGitFailureShown = { kind: 'credential' | 'identity' | 'tooLarge' | 'other'; action: MessageKey; remote: string; output: string; path?: string }
+ *  of, a full disk on the remote, or anything else with git's (or the link's) words. `action` is the label of what was
+ *  pressed. */
+export type ServerGitFailureShown = { kind: 'credential' | 'identity' | 'tooLarge' | 'diskFull' | 'other'; action: MessageKey; remote: string; output: string; path?: string }
 
 /** A refusal the Host answers for a write the view's buttons had not ruled out yet (the status it drew was older). */
 const REFUSED: Partial<Record<string, MessageKey>> = {
@@ -66,12 +68,15 @@ export function serverGitFailure(
   if (!a.ok) {
     const f: ServerFailure = a.failure
     if (f.code === 'TOO_LARGE') return { kind: 'tooLarge', action: label, remote: '', output: '', path: f.path ?? '' }
+    // The remote's own refusal of a write its disk had no room for (a discard keeps a copy first): the one sentence
+    if (isDiskFull(f)) return { kind: 'diskFull', action: label, remote: '', output: '' }
     const refused = f.code === 'NO_UPSTREAM' ? (action === 'push' ? 'serverGit.off.pushNoUpstream' : 'serverGit.off.pullNoUpstream') : REFUSED[f.code]
     const output = f.offline ? t('workspace.server.picker.offline') : refused !== undefined ? t(refused) : f.message || f.code
     return { kind: 'other', action: label, remote: '', output }
   }
   if (a.value.ok || a.value.reason === 'conflicts') return null
   const kind = writeFailureKind(a.value)
+  if (kind === 'disk-full') return { kind: 'diskFull', action: label, remote: '', output: a.value.output }
   // Only a network write reaches a remote: a credential line from anything else reads as git's own words
   if (kind === 'credential' && NETWORK.has(action) && status !== null)
     return { kind, action: label, remote: credentialRemote(status, action as 'fetch' | 'pull' | 'push', a.value.output), output: a.value.output }
@@ -268,7 +273,9 @@ export function ServerGitFailure({
           ? failure.path
             ? t('serverGit.discard.tooLarge', { file: failure.path })
             : t('serverGit.discard.tooLargeAll')
-          : t('serverGit.fail.other', { action })
+          : failure.kind === 'diskFull'
+            ? t('remote.diskFull')
+            : t('serverGit.fail.other', { action })
   const output = failure.output.trim()
   return (
     <div className="git-write-error server-git-fail" role="alert">

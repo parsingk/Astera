@@ -209,6 +209,14 @@ describe('ServerGitFailure', () => {
     expect(html).toContain('error: Your local changes would be overwritten')
     expect(html).toContain('server-git-link')
   })
+  // Remote short resources design §5.6: one sentence, git's words below, and the terminal to make room from
+  it('a write on a full disk says so in one sentence, with git’s words and the terminal link', () => {
+    const html = draw({ failure: { kind: 'diskFull', action: 'git.commit.button', remote: '', output: 'fatal: unable to write new index file: No space left on device' } })
+    expect(html).toContain('<p class="git-write-error-text">remote.diskFull</p>')
+    expect(html).not.toContain('serverGit.fail.other')
+    expect(html).toContain('No space left on device')
+    expect(buttonOf(html, 'serverGit.terminal')).toContain('server-git-link')
+  })
   it('a file too large to keep a copy of is named', () => {
     const html = draw({ failure: { kind: 'tooLarge', action: 'git.file.discard', remote: '', output: '', path: 'big.bin' } })
     expect(html).toContain(q('serverGit.discard.tooLarge{"file":"big.bin"}'))
@@ -272,6 +280,15 @@ describe('serverGitFailure', () => {
     expect(serverGitFailure('stage', refusal('NOT_A_REPOSITORY'), s, t)).toMatchObject({ output: 'workspace.server.git.notRepo' })
     expect(serverGitFailure('stage', refusal('RUNTIME_PERMISSION_DENIED'), s, t)).toMatchObject({ output: 'serverGit.readOnly' })
     expect(serverGitFailure('stage', { ok: true, value: { ok: true } }, s, t)).toBeNull()
+    // Remote short resources design §5.6: git's own words for a full disk, or the remote's own refusal, are one kind
+    expect(serverGitFailure('commit', failed('failed', 'fatal: unable to write new index file: No space left on device'), s, t)).toEqual({
+      kind: 'diskFull',
+      action: 'git.commit.button',
+      remote: '',
+      output: 'fatal: unable to write new index file: No space left on device'
+    })
+    expect(serverGitFailure('discard', refusal('DISK_FULL'), s, t)).toMatchObject({ kind: 'diskFull', output: '' })
+    expect(serverGitFailure('discard', { ok: false, failure: { status: 409, code: 'FILE_FAILED', message: '"a.txt" could not be read or written (ENOSPC)', offline: false } }, s, t)).toMatchObject({ kind: 'diskFull', output: '' })
   })
 })
 

@@ -6,8 +6,14 @@ import type { ServerGitStatus } from '../../../core/remote/serverGit'
 /** git's words for a remote that asked for credentials the server does not have (prompts are off on the Host). */
 const CREDENTIAL = /could not read Username|Authentication failed|Permission denied \(publickey\)|terminal prompts disabled/i
 
-/** A failed write: no credentials on the server, no Git identity there, or anything else (git's own words shown). */
-export function writeFailureKind(r: { reason: string; output: string }): 'credential' | 'identity' | 'other' {
+/** git's (the system's) words for a disk with no room, or a quota that is used up. */
+const DISK_FULL = /No space left on device|Disk quota exceeded/i
+
+/** A failed write: a full disk on the remote (remote short resources design §5.6), no credentials there, no Git
+ *  identity there, or anything else (git's own words shown). The full disk first: with no room, anything else git
+ *  says after it is a consequence. */
+export function writeFailureKind(r: { reason: string; output: string }): 'disk-full' | 'credential' | 'identity' | 'other' {
+  if (DISK_FULL.test(r.output)) return 'disk-full'
   if (CREDENTIAL.test(r.output)) return 'credential'
   if (r.reason === 'identity') return 'identity'
   return 'other'

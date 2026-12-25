@@ -142,6 +142,18 @@ describe("the words for a Runtime's status", () => {
       'case.memory.holding.line': '새 Job 작업이 기다립니다',
       'case.worktrees.leftover.title': '지워지지 않은 작업 폴더 {n}개',
       'case.worktrees.leftover.line': '원격에서 직접 지워야 합니다',
+      waiting: '기다리는 Job 작업 {n}',
+      'kind.waiting': '대기',
+      'limits.title': '한도',
+      'limits.note': 'Job 작업에만 적용됩니다',
+      'limits.jobWorkers': '동시에 도는 Job 작업',
+      'limits.freeDisk': '남겨 둘 디스크',
+      'limits.freeMemory': '남겨 둘 메모리',
+      'limits.change': '바꾸기',
+      'limits.save': '저장',
+      'limits.range': '{min}에서 {max} 사이의 수를 넣으세요',
+      'limits.gb': '{n} GB',
+      'limits.percent': '{n}%',
       'case.service.noLinger.title': '로그아웃하면 멈춤',
       'case.version.mismatch.line': '실행 중 {running}, 설치된 것 {installed}. 다시 켜야 새 버전이 돕니다'
     }
@@ -163,5 +175,60 @@ describe("the words for a Runtime's status", () => {
     const en = CATALOGS.en.messages as Record<string, string>
     const counted = Object.keys(en).filter((k) => k.startsWith(P) && /\{(n|m)\} [a-z]+s\b/.test(en[k]))
     expect(counted).toEqual([])
+  })
+})
+
+// Remote short resources design §6: what the Jobs screen says while a Runtime holds work back, and the one sentence for a
+// write on a full disk. The Korean is the copy the person approved.
+describe('the words for work a Runtime holds back', () => {
+  const APPROVED: Record<string, string> = {
+    'jobs.hold.disk': '{name} 의 디스크가 모자라 새 작업을 시작하지 않습니다',
+    'jobs.hold.memory': '{name} 의 메모리가 모자라 새 작업을 시작하지 않습니다',
+    'jobs.hold.disk.here': '이 컴퓨터의 디스크가 모자라 새 작업을 시작하지 않습니다',
+    'jobs.hold.memory.here': '이 컴퓨터의 메모리가 모자라 새 작업을 시작하지 않습니다',
+    'jobs.hold.details': '자세히',
+    'jobs.held': '대기 {n}',
+    'jobs.held.why.disk': '디스크가 모자라서',
+    'jobs.held.why.memory': '메모리가 모자라서',
+    'jobs.held.why.limit': '동시에 {n}개까지 돕니다',
+    'remote.diskFull': '원격의 디스크가 가득 찼습니다'
+  }
+  const NOW_KEYS = ['waiting', 'kind.waiting', 'limits.title', 'limits.note', 'limits.jobWorkers', 'limits.freeDisk', 'limits.freeMemory', 'limits.change', 'limits.save', 'limits.range', 'limits.gb', 'limits.percent'].map((k) => `${P}${k}`)
+  const ALL = [...Object.keys(APPROVED), ...NOW_KEYS, 'preview.remote.gaveUp']
+
+  it('keeps the approved Korean', () => {
+    for (const [key, korean] of Object.entries(APPROVED)) expect(ko[key], key).toBe(korean)
+  })
+
+  it('says each of them in every language, with the same holes, and no other language is left in Korean', () => {
+    for (const lang of LANGS) {
+      const m = CATALOGS[lang].messages as Record<string, string | undefined>
+      for (const key of ALL) {
+        expect(m[key], `${lang} ${key}`).toBeTruthy()
+        expect(holes(m[key] ?? ''), `${lang} ${key}`).toEqual(holes(ko[key] ?? ''))
+        // Figures alone (`{n} GB`, `{n}%`) are the same everywhere
+        if (lang !== 'ko' && /[가-힣]/.test(ko[key] ?? '')) expect(m[key], `${lang} ${key}`).not.toBe(ko[key])
+      }
+    }
+  })
+
+  // The person's rules: the other computer is 원격, never 서버, and no sentence has a dash in it
+  it('never says 서버, and has no dash', () => {
+    for (const key of ALL) expect(ko[key] ?? '', key).not.toContain('서버')
+    for (const lang of LANGS) {
+      const m = CATALOGS[lang].messages as Record<string, string | undefined>
+      for (const key of ALL) expect(m[key] ?? '', `${lang} ${key}`).not.toMatch(/[\u2012-\u2015]| - /)
+    }
+  })
+
+  it('has no English count that reads wrong for one', () => {
+    const en = CATALOGS.en.messages as Record<string, string | undefined>
+    expect(ALL.filter((k) => /\{(n|m)\} [a-z]+s\b/.test(en[k] ?? ''))).toEqual([])
+  })
+
+  // The limits block's Cancel is the app's own word for it: no second key
+  it('has no second word for cancel', () => {
+    expect(ko['common.cancel']).toBe('취소')
+    expect(ko[`${P}limits.cancel`]).toBeUndefined()
   })
 })

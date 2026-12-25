@@ -1012,6 +1012,8 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.method.direct': 'Direct',
   'workspace.server.outsideLink': 'This link points outside the project, so it cannot be opened',
   'workspace.server.badAnswer': "Could not read the server's answer",
+  // A Runtime short of resources (remote short resources design §6): a write the disk has no room for
+  'remote.diskFull': 'The remote\'s disk is full',
   'workspace.server.menu.open': 'Open',
   'workspace.server.menu.download': 'Download',
   'workspace.server.menu.history': 'Deleted items',
@@ -1245,6 +1247,19 @@ export const en: Record<keyof typeof ko, string> = {
   'settings.remote.now.kind.run': 'Run',
   'settings.remote.now.kind.terminal': 'Terminal',
   'settings.remote.now.kind.preview': 'Preview',
+  // A Runtime short of resources (remote short resources design §6)
+  'settings.remote.now.waiting': 'Job work waiting: {n}',
+  'settings.remote.now.kind.waiting': 'Waiting',
+  'settings.remote.now.limits.title': 'Limits',
+  'settings.remote.now.limits.note': 'Applies to Job work only',
+  'settings.remote.now.limits.jobWorkers': 'Job work running at once',
+  'settings.remote.now.limits.freeDisk': 'Disk to keep free',
+  'settings.remote.now.limits.freeMemory': 'Memory to keep free',
+  'settings.remote.now.limits.change': 'Change',
+  'settings.remote.now.limits.save': 'Save',
+  'settings.remote.now.limits.range': 'Enter a number from {min} to {max}',
+  'settings.remote.now.limits.gb': '{n} GB',
+  'settings.remote.now.limits.percent': '{n}%',
   'settings.remote.now.col.kind': 'Kind',
   'settings.remote.now.col.name': 'Name',
   'settings.remote.now.col.by': 'Started from',
@@ -3179,6 +3194,16 @@ export const en: Record<keyof typeof ko, string> = {
   'jobs.stall.gate.notMigrated': 'the settings migration has not finished yet. It finishes while Astera is open',
   'jobs.stall.unresponsive': 'The Host is not answering, so Jobs do not move. You can restart it from Settings, Info',
   'jobs.stall.reading': 'The Host is still reading its settings, so Jobs do not move yet',
+  // A Runtime short of resources (remote short resources design §6)
+  'jobs.hold.disk': '{name} is short of disk, so no new work starts',
+  'jobs.hold.memory': '{name} is short of memory, so no new work starts',
+  'jobs.hold.disk.here': 'This computer is short of disk, so no new work starts',
+  'jobs.hold.memory.here': 'This computer is short of memory, so no new work starts',
+  'jobs.hold.details': 'Details',
+  'jobs.held': 'Waiting {n}',
+  'jobs.held.why.disk': 'Short of disk',
+  'jobs.held.why.memory': 'Short of memory',
+  'jobs.held.why.limit': 'Runs up to {n} at once',
   // Tooltips for the eight state glyphs (JobIcons.tsx). The sidebar no longer spells a state out, so
   // these are not on screen all the time — they are where someone meeting the icons learns them.
   // pending and blocked have to read differently: a dependency holds the first, a person the second.

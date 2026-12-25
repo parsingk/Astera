@@ -13,3 +13,20 @@ describe('describeServerFailure', () => {
     expect(describeServerFailure(f('FILE_NOT_FOUND'), t as never)).toBe('FILE_NOT_FOUND')
   })
 })
+
+// Remote short resources design §5.6: a write the disk has no room for reads as one sentence, from a remote that names
+// it by its code and from an older one that only says the system's error
+describe('a write on a full disk', () => {
+  it('reads as the one sentence, by the code or by an older remote’s message', () => {
+    expect(describeServerFailure(f('DISK_FULL', '"a.txt" could not be written: the disk is full (ENOSPC)'), t as never)).toBe('<remote.diskFull>')
+    expect(describeServerFailure(f('DISK_FULL'), t as never)).toBe('<remote.diskFull>')
+    expect(describeServerFailure(f('FILE_FAILED', '"a.txt" could not be read or written (ENOSPC)'), t as never)).toBe('<remote.diskFull>')
+    expect(describeServerFailure(f('FILE_FAILED', '"a.txt" could not be read or written (EDQUOT)'), t as never)).toBe('<remote.diskFull>')
+  })
+  it('leaves every other failed write as the remote said it', () => {
+    expect(describeServerFailure(f('FILE_FAILED', '"a.txt" could not be read or written (EIO)'), t as never)).toBe('"a.txt" could not be read or written (EIO)')
+    expect(describeServerFailure(f('FILE_BUSY', '"ENOSPC.txt" is in use by another program: try again'), t as never)).toBe('"ENOSPC.txt" is in use by another program: try again')
+    // Only the code at the end of the sentence counts: a file may be named anything
+    expect(describeServerFailure(f('FILE_FAILED', '"(ENOSPC)" could not be read or written (EIO)'), t as never)).toBe('"(ENOSPC)" could not be read or written (EIO)')
+  })
+})

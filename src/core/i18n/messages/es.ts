@@ -1006,6 +1006,8 @@ export const es: Catalog = {
   'workspace.server.method.direct': 'Directa',
   'workspace.server.outsideLink': 'Este enlace apunta fuera del proyecto y no se puede abrir',
   'workspace.server.badAnswer': 'No se pudo leer la respuesta del servidor',
+  // A Runtime short of resources (remote short resources design §6): a write the disk has no room for
+  'remote.diskFull': 'El disco del equipo remoto está lleno',
   'workspace.server.menu.open': 'Abrir',
   'workspace.server.menu.download': 'Descargar',
   'workspace.server.menu.history': 'Elementos eliminados',
@@ -1239,6 +1241,19 @@ export const es: Catalog = {
   'settings.remote.now.kind.run': 'Ejecución',
   'settings.remote.now.kind.terminal': 'Terminal',
   'settings.remote.now.kind.preview': 'Vista previa',
+  // A Runtime short of resources (remote short resources design §6)
+  'settings.remote.now.waiting': 'Trabajo de Jobs en espera: {n}',
+  'settings.remote.now.kind.waiting': 'En espera',
+  'settings.remote.now.limits.title': 'Límites',
+  'settings.remote.now.limits.note': 'Solo se aplica al trabajo de los Jobs',
+  'settings.remote.now.limits.jobWorkers': 'Trabajo de Jobs a la vez',
+  'settings.remote.now.limits.freeDisk': 'Disco que se deja libre',
+  'settings.remote.now.limits.freeMemory': 'Memoria que se deja libre',
+  'settings.remote.now.limits.change': 'Cambiar',
+  'settings.remote.now.limits.save': 'Guardar',
+  'settings.remote.now.limits.range': 'Escribe un número entre {min} y {max}',
+  'settings.remote.now.limits.gb': '{n} GB',
+  'settings.remote.now.limits.percent': '{n}%',
   'settings.remote.now.col.kind': 'Tipo',
   'settings.remote.now.col.name': 'Nombre',
   'settings.remote.now.col.by': 'Iniciado desde',
@@ -3236,6 +3251,16 @@ export const es: Catalog = {
   'jobs.stall.gate.notMigrated': 'la migración de la configuración aún no ha terminado. Termina mientras Astera está abierto',
   'jobs.stall.unresponsive': 'El Host no responde, así que los Jobs no avanzan. Puedes reiniciarlo desde Configuración, Información',
   'jobs.stall.reading': 'El Host todavía está leyendo su configuración, así que los Jobs aún no avanzan',
+  // A Runtime short of resources (remote short resources design §6)
+  'jobs.hold.disk': 'A {name} le falta disco, así que no empieza trabajo nuevo',
+  'jobs.hold.memory': 'A {name} le falta memoria, así que no empieza trabajo nuevo',
+  'jobs.hold.disk.here': 'A este equipo le falta disco, así que no empieza trabajo nuevo',
+  'jobs.hold.memory.here': 'A este equipo le falta memoria, así que no empieza trabajo nuevo',
+  'jobs.hold.details': 'Detalles',
+  'jobs.held': 'En espera {n}',
+  'jobs.held.why.disk': 'Falta disco',
+  'jobs.held.why.memory': 'Falta memoria',
+  'jobs.held.why.limit': 'Hasta {n} a la vez',
   // Descripciones emergentes de los ocho glifos de estado (JobIcons.tsx). La barra lateral ya no
   // escribe el estado, así que no están siempre en pantalla: son donde se aprenden los iconos.
   // pending y blocked deben leerse distinto — a la primera la retiene una dependencia, a la otra una persona.
