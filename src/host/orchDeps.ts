@@ -456,6 +456,7 @@ const NOT_FORWARDED = [
   'coordinatorIdle',
   'dispatchTask',
   'createSession',
+  'noteSessionStarter',
   'sessionSandboxed',
   'blockedSessions',
   'journalTimeline',
@@ -611,6 +612,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (CLI spec §14, `sessions create`): the Host's own spawner or chat manager,
   // never the app. It starts a session, so it acts; the wrapper marks it unless nothing started.
   createSession: true,
+  // NOT_FORWARDED as well (remote status design §7.3.1): a note in this Host's memory of where a session it just
+  // started was asked from. It leaves nothing outside the Host, and the session's own start is what is marked.
+  noteSessionStarter: false,
   // NOT_FORWARDED as well (final fix pass, C3): a read of this Host's own registries, whose notes say which sessions run
   // in the sandbox, never the app's. It leaves nothing outside the call.
   sessionSandboxed: false,
@@ -808,6 +812,8 @@ export function hostOrchDeps(a: {
   /** The Host's own session starter (`sessions create`, sessionCreate.ts). Absent: the command
    *  answers 409, as a caller that is not the Host. */
   createSession?: OrchServerDeps['createSession']
+  /** The Host's note of where a started session was asked from (remote status design §7.3.1). Absent: nothing is noted. */
+  noteSessionStarter?: OrchServerDeps['noteSessionStarter']
   /** Whether a session this Host holds runs in its CLI's sandbox (its note's `sandboxed`, final fix pass C3). Absent: no
    *  caller reads as sandboxed. */
   sessionSandboxed?: OrchServerDeps['sessionSandboxed']
@@ -1669,6 +1675,7 @@ export function hostOrchDeps(a: {
     stopCoordinator,
     ...(a.dispatchTask ? { dispatchTask } : {}),
     ...(a.createSession ? { createSession } : {}),
+    ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
     ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),
     ...(a.blockedSessions ? { blockedSessions: a.blockedSessions } : {}),
     ...(a.journalTimeline ? { journalTimeline: a.journalTimeline } : {}),

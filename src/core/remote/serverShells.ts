@@ -46,6 +46,23 @@ export interface ServerShellsPort {
   endAllOf(owner: string): number
 }
 
+/** The Host's server shells across pairings, for a Runtime's overview and stop-all (remote status design §7.3, §7.9).
+ *  Kept apart from the port above, which answers one pairing about its own shells and nothing else. */
+export interface ServerShellsEvery {
+  /** Every pairing's live shells in the order they were opened, with who opened each: the overview shows a
+   *  full-control pairing that a shell runs without letting it read or type into another's. */
+  all(): ServerShellHeld[]
+  /** Stop-all: every shell is ended and forgotten, whoever owns it. How many were alive. */
+  endEvery(): number
+}
+
+export interface ServerShellHeld {
+  id: string
+  owner: string
+  ptyId: string
+  title: string
+}
+
 /** The shell a server terminal starts: on Linux and macOS the server user's login shell (its passwd entry, then $SHELL,
  *  then /bin/sh) as a login shell, so it reads the profile an SSH login would; on Windows what a local terminal starts
  *  there (core/terminal/shell.ts). */

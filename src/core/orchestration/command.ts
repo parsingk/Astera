@@ -83,6 +83,7 @@ import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShell
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
+import { SESSION_BY_HERE } from '../remote/overview'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -987,6 +988,10 @@ export interface OrchServerDeps {
    *  take). **Only the Host injects it.** Rejects with the reason when the start fails; answers the new
    *  session's row as `sessions list` shows it. */
   createSession?(o: SessionCreate): Promise<HostSession>
+  /** Told of every session `sessions create` started and where it was asked from: the pairing's id for a paired
+   *  computer, `SESSION_BY_HERE` for this machine's app, CLI or MCP (remote status design §7.3.1). A Runtime's overview
+   *  reads it to say "started from this PC / another computer / that computer". Only the Host injects it. */
+  noteSessionStarter?(sessionId: string, by: string): void
   /** Whether the session that made a call runs in its CLI's sandbox (its note's `sandboxed`, by the id the call's token
    *  names): what it starts then starts in the sandbox too (final fix pass, C3). Only the Host injects it; absent, no
    *  caller reads as sandboxed. */
@@ -7960,6 +7965,12 @@ export async function handleCommand(
      * COORDINATOR_ONLY 가 아니다 — `sessions send` 와 같은 사용자 결정이다.
      */
     case 'sessions-create': {
+      // Where it was asked from, kept beside the session for a Runtime's overview (remote status design §7.3.1): the
+      // pairing for a paired computer, a person's or an agent's alike, and this machine for everything else
+      const askedFrom = <T extends { id: string }>(made: T): T => {
+        deps.noteSessionStarter?.(made.id, caller.role === 'controller' && caller.principal ? caller.principal.clientId : SESSION_BY_HERE)
+        return made
+      }
       // **Refused to a worker session** (the controller's ruling on review 3, I3): a caller with an open
       // Dispatch. A new session runs on any account, in any folder, and holds no Dispatch, so it would
       // be a process outside the worker's role, free to call every COORDINATOR_ONLY command. A
@@ -8100,20 +8111,22 @@ export async function handleCommand(
         }
         if (terminals) {
           try {
-            return okBody(await terminals.create(firstPrompt !== undefined ? { ...started, initialPrompt: firstPrompt } : started, { callerBoxed }))
+            return okBody(askedFrom(await terminals.create(firstPrompt !== undefined ? { ...started, initialPrompt: firstPrompt } : started, { callerBoxed })))
           } catch (e) {
             return agentTerminalStartRefusal(e)
           }
         }
         try {
           return okBody(
-            await deps.acpSessions!.create(
-              {
-                ...started,
-                ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
-                ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {})
-              },
-              { callerBoxed }
+            askedFrom(
+              await deps.acpSessions!.create(
+                {
+                  ...started,
+                  ...(args.prompt !== undefined ? { prompt: str(args.prompt)! } : {}),
+                  ...(unattendedAcp.value !== undefined ? { unattended: unattendedAcp.value } : {})
+                },
+                { callerBoxed }
+              )
             )
           )
         } catch (e) {
@@ -8205,7 +8218,7 @@ export async function handleCommand(
       const sandbox = callerBoxed
       try {
         return okBody(
-          await deps.createSession({
+          askedFrom(await deps.createSession({
             kind: sessionKind,
             accountId: account,
             cwd,
@@ -8219,7 +8232,7 @@ export async function handleCommand(
             // an agent, or did not say, is an agent's (remote governance design §7.3)
             ...((caller.role === 'controller' && !agentCaller(caller)) || caller.role === 'app' ? {} : { startedBy: 'agent' as const }),
             ...(agentProfileId !== undefined ? { agentProfileId } : {})
-          })
+          }))
         )
       } catch (e) {
         return bad(`could not start the session: ${e instanceof Error ? e.message : String(e)}`)

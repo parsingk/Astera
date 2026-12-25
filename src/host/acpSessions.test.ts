@@ -593,6 +593,17 @@ describe('createAcpSessionManager', () => {
     expect(m.live()).toEqual([])
   })
 
+  it('pidOf() is the agent process of a live session, and nothing for one that ended or is not known', async () => {
+    const { reg } = registered({ turns: [] })
+    const { m, spawns } = managerOf([reg])
+    const { id } = await m.create({ agentId: AGENT_ID, cwd, title: 'Pid one' }, { callerBoxed: false })
+    expect(m.pidOf(id)).toBe(spawns[0].proc.pid)
+    expect(m.pidOf('acp_nope')).toBeNull()
+    await m.stop(id)
+    await until(() => !pidAlive(spawns[0].proc.pid))
+    await until(() => m.pidOf(id) === null)
+  })
+
   it('live() names an untitled session by its folder, as its tab is named', async () => {
     const { reg } = registered({ turns: [] }, 'Open Code')
     const { m } = managerOf([reg])

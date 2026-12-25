@@ -385,3 +385,21 @@ describe('createServerRuns', () => {
     expect((await answer()).runs).toEqual([])
   })
 })
+
+describe('every live server run at once (a Runtime\u2019s overview and stop-all)', () => {
+  it('lists a running run with its pty, its configuration\u2019s name, its start and who started it', async () => {
+    await store([dev])
+    const { firstRunId } = await press('user:dev', 'c7')
+    const live = runs.live()
+    expect(live).toEqual([{ runId: firstRunId, ptyId: registry.list()[0].id, configName: 'dev', startedAt: expect.any(Number), by: 'c7' }])
+  })
+
+  it('lists the runs of every project and leaves out one that has exited', async () => {
+    await store([dev, many])
+    const a = await press('user:dev', 'c1')
+    const b = await press('user:many', 'c2')
+    expect(runs.live().map((r) => r.runId).sort()).toEqual([a.firstRunId, b.firstRunId].sort())
+    ptyOf(a.firstRunId).exit(0)
+    expect(runs.live().map((r) => r.runId)).toEqual([b.firstRunId])
+  })
+})

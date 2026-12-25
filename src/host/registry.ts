@@ -127,6 +127,8 @@ interface Entry {
   id: string
   pty: RegistryPty
   pid: number
+  /** The clock when it was opened (epoch ms). */
+  openedAt: number
   meta: PtyMeta | null
   /** The folder this pty was opened in (`opts.cwd`). The Host's "is this folder in use" reads it
    *  (host S3 ruling R8): only a session's note carries a cwd, and a run or a shell tab in a worktree
@@ -339,10 +341,12 @@ export class PtyRegistry {
       this.deps.log(`pty ${a.id} could not be started: ${String(err)}`)
       return { ok: false, error: String(err) }
     }
+    const openedAt = this.now()
     const entry: Entry = {
       id: a.id,
       pty,
       pid: pty.pid,
+      openedAt,
       meta: a.meta ?? null,
       cwd: a.opts.cwd,
       ring: createPtyRing({ bound: this.scrollback }),
@@ -363,7 +367,6 @@ export class PtyRegistry {
       wanted: new Map()
     }
     this.entries.set(a.id, entry)
-    const openedAt = this.now()
     this.sweepExited()
     pty.onData((d) => {
       // The same shape TerminalManager's own buffer uses: append, then keep the tail. **Only while
@@ -844,6 +847,12 @@ export class PtyRegistry {
 
   list(): PtyEntry[] {
     return [...this.entries.values()].map((e) => ({ id: e.id, pid: e.pid, meta: e.meta, alive: e.alive }))
+  }
+
+  /** When the entry was opened (epoch ms), for a Runtime's overview; null for an id the registry does not hold. Not
+   *  part of `list()`: that answer goes to the app as it is. */
+  openedAt(id: string): number | null {
+    return this.entries.get(id)?.openedAt ?? null
   }
 
   /** Every live entry with the folder it was opened in (`opts.cwd`) and its note. For "is this folder

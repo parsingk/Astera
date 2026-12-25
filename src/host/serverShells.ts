@@ -4,7 +4,7 @@
 // into one is logged.
 import { randomUUID } from 'node:crypto'
 import type { ShellSpawn } from '../core/terminal/shell'
-import { SERVER_SHELLS_PER_PAIRING, type ServerShellRow, type ServerShellsPort } from '../core/remote/serverShells'
+import { SERVER_SHELLS_PER_PAIRING, type ServerShellHeld, type ServerShellRow, type ServerShellsEvery, type ServerShellsPort } from '../core/remote/serverShells'
 import type { PtyRegistry } from './registry'
 
 type Held = { id: string; owner: string; ptyId: string; projectId: string; title: string }
@@ -17,7 +17,7 @@ export function createServerShells(d: {
   env: () => NodeJS.ProcessEnv
   log: (m: string) => void
   newId?: () => string
-}): ServerShellsPort {
+}): ServerShellsPort & ServerShellsEvery {
   const newId = d.newId ?? randomUUID
   /** In the order they were opened. */
   const held = new Map<string, Held>()
@@ -100,6 +100,17 @@ export function createServerShells(d: {
       for (const h of of) endAndForget(h)
       if (of.length > 0) d.log(`server terminals: ${of.length} of a revoked pairing ended`)
       return of.length
+    },
+    all() {
+      const rows: ServerShellHeld[] = []
+      for (const h of held.values()) if (stateOf(h)?.alive === true) rows.push({ id: h.id, owner: h.owner, ptyId: h.ptyId, title: h.title })
+      return rows
+    },
+    endEvery() {
+      const live = [...held.values()].filter((h) => stateOf(h)?.alive === true)
+      for (const h of [...held.values()]) endAndForget(h)
+      if (live.length > 0) d.log(`server terminals: ${live.length} ended by stop-all`)
+      return live.length
     }
   }
 }

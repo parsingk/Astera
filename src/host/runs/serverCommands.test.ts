@@ -45,7 +45,8 @@ async function rig(o: { start?: ServerRuns['start']; appAttached?: boolean; resu
     rootOf: vi.fn((id: string) => roots.get(id) ?? null),
     changed: vi.fn(),
     closing: vi.fn(),
-    setOutputs: vi.fn()
+    setOutputs: vi.fn(),
+    live: vi.fn(() => [])
   } satisfies ServerRuns
   const tests = {
     recordExit: vi.fn(async () => false),

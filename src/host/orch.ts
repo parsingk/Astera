@@ -607,6 +607,9 @@ export function createHostOrch(a: {
   /** `sessions create` (sessionCreate.ts), passed through to `hostOrchDeps`. Absent: the command
    *  answers 409. */
   createSession?: OrchServerDeps['createSession']
+  /** Told where each session `sessions create` started was asked from, for a Runtime's overview (remote status design
+   *  §7.3.1). */
+  noteSessionStarter?: OrchServerDeps['noteSessionStarter']
   /** Whether a session this Host holds runs in its CLI's sandbox (sandboxedSession.ts), passed through to `hostOrchDeps`:
    *  what such a session starts starts in the sandbox too (final fix pass, C3). Absent: no caller reads as sandboxed. */
   sessionSandboxed?: OrchServerDeps['sessionSandboxed']
@@ -1045,6 +1048,7 @@ export function createHostOrch(a: {
       chatAppAnswers: a.chatAppAnswers,
       ...(a.dispatchTask ? { dispatchTask: a.dispatchTask } : {}),
       ...(a.createSession ? { createSession: a.createSession } : {}),
+      ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
       ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),
       ...(a.blockedSessions ? { blockedSessions: a.blockedSessions } : {}),
       ...(a.github ? { github: githubFor(use) } : {}),

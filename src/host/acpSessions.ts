@@ -208,6 +208,9 @@ export interface AcpSessionManager {
    *  the one a person gave it, else its own, else its folder's. */
   live(): Array<{ id: string; cwd: string; title: string }>
   has(id: string): boolean
+  /** The agent process of a session that is alive now, for a Runtime's overview to sum its process tree; null for one
+   *  that is not alive or not known. */
+  pidOf(id: string): number | null
   record(id: string): AcpSessionRecord | undefined
   facts(id: string): AcpFacts | undefined
   /** The commands the agent last offered, as its connection holds them; undefined for an unknown id. */
@@ -1945,6 +1948,10 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     },
     live: () => [...sessions.values()].filter(aliveOf).map((s) => ({ id: s.rec.id, cwd: s.rec.cwd, title: customTitleOf(s.rec) || s.rec.title || defaultSessionTitle(s.rec.cwd) })),
     has: (id) => sessions.has(id),
+    pidOf: (id) => {
+      const s = sessions.get(id)
+      return s !== undefined && aliveOf(s) ? (s.proc?.pid ?? null) : null
+    },
     record: (id) => {
       const s = sessions.get(id)
       return s === undefined ? undefined : structuredClone(s.rec)

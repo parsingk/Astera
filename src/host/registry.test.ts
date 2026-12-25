@@ -1253,3 +1253,16 @@ describe('PtyRegistry size owner', () => {
     expect(h.r.localOwns('p1')).toBe(false)
   })
 })
+
+describe('PtyRegistry: when an entry was opened', () => {
+  it('keeps the clock of its opening, and knows nothing of an id it does not hold', () => {
+    let clock = 1_000
+    const r = new PtyRegistry({ spawn: () => fakePty(), log: () => {}, now: () => clock })
+    r.open({ id: 'a', file: 'sh', args: [], opts })
+    clock = 5_000
+    r.open({ id: 'b', file: 'sh', args: [], opts })
+    expect(r.openedAt('a')).toBe(1_000)
+    expect(r.openedAt('b')).toBe(5_000)
+    expect(r.openedAt('nope')).toBeNull()
+  })
+})

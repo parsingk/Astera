@@ -74,6 +74,15 @@ export interface ServerRunsAnswer {
   launches: ServerLaunch[]
 }
 
+/** A live server run as a Runtime's overview lists it: every project's, with the pairing that started it. */
+export interface ServerRunLive {
+  runId: string
+  ptyId: string
+  configName: string
+  startedAt: number
+  by: string
+}
+
 export interface ServerRuns {
   /** `lang` is the pressing computer's: a refusal and a launch's failure are read there, beside its own words. `append`
    *  goes on the pressed configuration's own command only (a rerun of its failures, server runs design §5.10), and
@@ -88,6 +97,8 @@ export interface ServerRuns {
     onRoot?(runId: string): void
   }): Promise<{ launchId: string; firstRunId: string }>
   stop(runId: string): boolean
+  /** Every run that has not exited and whose pty the registry still holds, across projects and pairings. */
+  live(): ServerRunLive[]
   dismiss(runId: string): boolean
   /** Types into the run as the computer that sent it, as a server shell types. */
   input(runId: string, data: string, by: string): boolean
@@ -376,6 +387,15 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
       if (s === null) return
       outputs.set(runId, o)
       bump(s.projectPath)
+    },
+    live: () => {
+      const out: ServerRunLive[] = []
+      for (const s of runs.listActive()) {
+        const ptyId = ptyIdOf(s.runId)
+        if (ptyId === null) continue
+        out.push({ runId: s.runId, ptyId, configName: s.configName, startedAt: s.startedAt, by: notes.get(s.runId)?.by ?? '' })
+      }
+      return out
     },
     closing: () => {
       leaving = true

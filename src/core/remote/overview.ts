@@ -72,6 +72,10 @@ export interface RuntimeOverview {
   checks?: OverviewCheck[]
 }
 
+/** What the Host keeps as "who asked" for something started on the Runtime itself (its own app, CLI or MCP), beside
+ *  the pairing ids it keeps for the rest. No pairing id reads like it. */
+export const SESSION_BY_HERE = 'here'
+
 export const GIB = 1024 ** 3
 export const OVERVIEW_ROWS_MAX = 200
 

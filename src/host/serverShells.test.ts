@@ -175,3 +175,41 @@ describe('what holds the Host', () => {
     expect(index).toContain('livePtys: () => registry.liveCount()')
   })
 })
+
+describe('every pairing\u2019s server shells at once (a Runtime\u2019s overview and stop-all)', () => {
+  it('lists the live shells of every owner with who opened each', async () => {
+    const r = rig()
+    const a = await opened(await r.open('c1'))
+    const b = await opened(await r.open('c2'))
+    expect(r.shells.all()).toEqual([
+      { id: a.id, owner: 'c1', ptyId: a.ptyId, title: 'repo' },
+      { id: b.id, owner: 'c2', ptyId: b.ptyId, title: 'repo' }
+    ])
+  })
+
+  it('leaves out a shell that has ended', async () => {
+    const r = rig()
+    await opened(await r.open('c1'))
+    const b = await opened(await r.open('c2'))
+    r.ptys[0].exit(0)
+    expect(r.shells.all().map((s) => s.id)).toEqual([b.id])
+  })
+
+  it('ends every shell whoever owns it, says how many, and says in the log that stop-all did it', async () => {
+    const r = rig()
+    await opened(await r.open('c1'))
+    await opened(await r.open('c2'))
+    expect(r.shells.endEvery()).toBe(2)
+    expect(r.ptys.map((p) => p.killed)).toEqual([1, 1])
+    expect(r.shells.all()).toEqual([])
+    expect(r.shells.list('c1')).toEqual([])
+    expect(r.logs.some((l) => l.includes('stop-all'))).toBe(true)
+    expect(r.logs.some((l) => l.includes('revoked'))).toBe(false)
+  })
+
+  it('ends nothing and logs nothing when there is none', () => {
+    const r = rig()
+    expect(r.shells.endEvery()).toBe(0)
+    expect(r.logs).toEqual([])
+  })
+})
