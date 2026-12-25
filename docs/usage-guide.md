@@ -451,6 +451,11 @@ A video or image there opens in a tab and plays from the remote, without being d
 lists the videos and images it made under its console. Any pairing can do this. What is listed, and what `ffprobe` on
 the remote adds, is in [Remote Runtime](remote-runtime.md#play-a-video-or-image-on-the-remote).
 
+The remote's name in the status bar opens a small window with that computer's CPU, memory and disk and what is running
+there, and the bar warns when its disk or memory is nearly gone. Settings › Remote has the same with a row for each
+running thing, and the three ways to step back: disconnect this computer, stop everything there, or turn Astera off
+there. What each one ends is in [Remote Runtime](remote-runtime.md#what-a-runtime-is-doing-now).
+
 ### Test results
 
 Add **Test report** to a configuration that runs tests: the format (JUnit XML or Vitest JSON) and where the run writes

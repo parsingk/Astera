@@ -402,8 +402,83 @@ never read from an argument or an environment variable.
   of it and starts nothing.
 - **Preview.** A web address on the Runtime's own computer, such as a dev server's `localhost:5173`, opens in a
   preview tab here: see [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
+- **Status.** A paired Runtime's **Details** in Settings › Remote opens with what that computer is doing now, and the
+  Runtime's name in the status bar opens the same at a glance: see
+  [What a Runtime is doing now](#what-a-runtime-is-doing-now).
 - **Offline.** When the Runtime cannot be reached, its screens show the last state they read, marked as not current,
   and never as failed. Work on the Runtime goes on.
+
+### What a Runtime is doing now
+
+Two places show it. In Settings › Remote, a paired Runtime's **Details** opens with **Now**: how long Astera has been
+on there, the computer's CPU, memory and disk, a table of what runs there, the Runtime's checks, and three actions.
+While a remote project is the workspace, the Runtime's name in the status bar is a button: it opens a small window with
+the same three meters, how many Jobs, sessions, runs, terminals and previews there are, the busiest of them when one
+uses half a core or more, **Disconnect** and **Details**.
+
+- **The meters.** CPU is the whole computer's, with its core count. Memory is what is used of the total. Disk is what is left on the tightest of the disks that hold Astera's own folder and the registered
+  projects, and the card says which.
+- **The table.** One row for each running Job, session, run and terminal on the Runtime, and for each preview tab this
+  app has open to it: its name, where it was started (this PC, that computer, or another computer, which is never
+  named), how long ago by the Runtime's own clock, and the CPU and memory of its processes. A row's CPU is a share of
+  one core: 100% is one core used in full, and four busy cores read 400%. With a full-control pairing a row has
+  **Stop** (a Job, a session, a run) or **Close** (a terminal you opened, a preview), which asks nothing first, as the
+  same button on its own screen asks nothing. Under the table is what Astera itself and its language servers hold.
+- **Checks.** The checks `astera runtime status` runs on that computer, judged by its Host: how many passed, one block
+  for each that did not, with what it means, and **Check again**. They are read when the section opens and when you
+  ask, not at every refresh.
+- **Refresh.** The section and the window read the Runtime every 5 seconds while they are open and the app's window is
+  shown. The status bar reads it once a minute.
+
+A meter takes the warning colour and then the danger colour by this table. The status bar speaks only at danger, for
+the disk or the memory (the disk first): a red dot beside the name and what is left.
+
+| | warning | danger |
+|---|---|---|
+| disk left | below 20 GiB | below 5 GiB |
+| memory used | 85% or more | 95% or more |
+| CPU of the whole computer | 85% or more | 95% or more |
+
+Where the figures stop:
+
+- A process that left its parent's tree (it went on after its parent ended, or was started through a service manager)
+  is not counted in the row that started it.
+- A Windows Runtime's rows carry no figures: the CPU and memory cells are empty, and the busiest line and the line
+  under the table are not shown. The three meters are there.
+- The GPU is not read.
+- The table lists 200 rows at most; the count beside its title is of all of them.
+- A read-only pairing sees the same without **Stop** and **Close**, and is not told how many terminals there are.
+- A Runtime whose Astera is from before this shows one line saying so in the place of all of it.
+
+### Disconnect, stop everything, turn off
+
+Three actions end three different things. **Disconnect** is in both places; the other two are in Settings › Remote,
+under **Now**.
+
+| | What ends | What goes on | To undo |
+|---|---|---|---|
+| **Disconnect** | Nothing on the Runtime. This computer stops asking it anything: its previews, downloads and playing media end here, and its tabs say Disconnected | Every Job, session, run and terminal there, and the pairing | **Reconnect**, on its row in Settings › Remote, in the status bar's window or on a tab's band; or `astera runtimes reconnect --id <name>` |
+| **Stop all** | Running Jobs (each is paused, as its own Stop pauses it), sessions, runs and terminals on the Runtime, whoever started them. It asks first, with how many of each | Astera there stays on. Scheduled Jobs keep their schedules, language servers stay, and a chat the Runtime's own app holds is left | Nothing to undo: resume a paused Job from its screen and start the rest again |
+| **Turn off Astera** | The Runtime's Host, and with it every session, run and terminal. It asks first | Nothing runs there, and nobody connects from any computer, until it is turned on. With Job Continuity on there, interrupted Jobs resume then | **Turn on** on its row, or `astera runtime start` on that computer |
+
+A read-only pairing has **Disconnect** alone. **Stop all** needs full control. **Turn off Astera** needs full control
+and a pairing made over SSH, as **Turn on** does: the app runs `astera runtime shutdown --force` there over that route.
+While the Astera app is open on that computer it is refused, from the button and from the command, with `--force` or
+without: that app would start a Host again within seconds, and the person sitting there would lose their sessions to a
+button pressed elsewhere.
+
+**Disconnect** asks nothing first, and it lasts: the mark survives a restart of the app and of this computer. While it
+stands, the app, `--runtime`, `astera runtimes ping` and the MCP server on this computer answer `RUNTIME_DISCONNECTED`
+for that Runtime without connecting. From a shell it is `astera runtimes disconnect --id <name>`, and
+`astera runtimes reconnect --id <name>` to undo it; `astera runtimes list` shows the state, and pairing with the
+Runtime again clears the mark too.
+
+**Turn off Astera** is `astera runtime shutdown` on the Runtime. Run in a shell there without `--force`, it refuses
+while anything is running and says how many. It sets `shutDown` in `remote-runtime.json` and asks the Host to leave.
+While the mark is set, `astera runtime serve` starts no Host, and a Host that starts anyway, because someone opened the
+app there or ran `astera host start`, comes up with its Gateway closed, so nobody connects from outside. Remote stays
+enabled and the address and port are kept. Only `astera runtime start` clears the mark, and that is what **Turn on**
+runs; `astera runtime stop` leaves it. `astera runtime status` says the Runtime was shut down.
 
 ## Preview a web address on the remote
 
@@ -797,6 +872,32 @@ Measured on Ubuntu 22.04 with systemd: with linger on, the unit started at boot 
 killed `serve` back (`Restart=on-failure`) and `serve` brought a killed Host back within 20 seconds; a Windows
 controller paired with it listed its project, and each file's diff matched `git diff` on the Runtime, case-only
 renames and Unicode names included.
+
+## When the Runtime sleeps, reboots or the link drops
+
+Work on the Runtime does not depend on this computer: a Job, a session, a run or a terminal there goes on whatever
+happens to the link. What changes is what this computer can see.
+
+- **The link drops** (Wi-Fi, a VPN, this laptop asleep). The app's screens of that Runtime keep the last state they
+  read, marked as not current, and editing waits. While one of its projects or tabs is in view the app asks again every
+  10 seconds, and everything attaches again by itself when the Runtime answers: a terminal shows the output in between,
+  and a chat and a run's console go on from where they were. A change that was on its way is never sent twice
+  ([When an answer is lost](#when-an-answer-is-lost)). After **Disconnect** nothing is asked until you reconnect.
+- **Over SSH.** The `ssh` behind each link to a Runtime is started with `ServerAliveInterval=15` and
+  `ServerAliveCountMax=3`: something crosses the link every 15 seconds, so a router or firewall that drops idle
+  connections does not drop this one, and a link that died without a word is noticed after about 45 seconds and treated
+  as dropped. They are passed on the command line: your own SSH configuration does not need them.
+- **The Runtime sleeps.** A sleeping computer runs nothing: its Jobs, sessions and runs stand still until it wakes, and
+  the controller sees a dropped link meanwhile. Turn sleep off on a computer that is meant to work unattended.
+- **The Runtime reboots.** Everything that was running there ended with it. When the Host is back depends on how the
+  Runtime is kept running ([Keep it running: OS recipes](#keep-it-running-os-recipes)): with the `astera-runtime` unit
+  enabled and `loginctl enable-linger` set, at boot with nobody logged in; without lingering, when its user logs in;
+  with no service, after `astera runtime start` or when the app is opened there. With Job Continuity on there
+  (`astera settings get`), Jobs that were interrupted resume by themselves when the Host is back; with it off they wait
+  for you. Terminals, runs and live terminal sessions do not come back: start them again. A Runtime that was shut down
+  with **Turn off Astera** stays off through a reboot, until `astera runtime start`.
+- **This computer sleeps, or the app closes.** Nothing on the Runtime changes. When the app is back it reads the
+  Runtime's state as it is now, and its tabs attach again.
 
 ## Security
 

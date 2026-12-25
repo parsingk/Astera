@@ -617,6 +617,10 @@ restart of the app and of this computer. `reconnect` clears it and dials nothing
 connects. Pairing again clears it too. Both are a person's commands, refused in an agent session (5), and Disconnect
 and Reconnect in the app do the same.
 
+Disconnecting, stopping everything on a Runtime and turning its Astera off end three different things:
+[remote-runtime.md](remote-runtime.md#disconnect-stop-everything-turn-off) sets them side by side, with how each is
+undone.
+
 `get` reads the Runtime's report: its extensions, agent profiles, permission setting, policy, sandbox, credential
 names, secret store and findings counts. These are names, states and counts; no secret value, path, command line or
 Rule text leaves that computer. `get` keeps the report as the last one read, with when it was read, and compares it with

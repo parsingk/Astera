@@ -1,7 +1,7 @@
 // The Remote Runtime docs say what v1 promises and asks of a person (design §6 Phase 11 acceptance, v1 §31 and §32):
 // each sentence below is one a person acts on, so losing it in an edit is a regression.
 import { describe, it, expect } from 'vitest'
-import { DISK_DANGER_BYTES, DISK_WARN_BYTES, GIB } from './overview'
+import { DISK_DANGER_BYTES, DISK_WARN_BYTES, GIB, USED_DANGER_PERCENT, USED_WARN_PERCENT } from './overview'
 import { REMOTE_ERROR_CODES, exitCodeFor } from '../orchestration/cliOutput'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -339,4 +339,135 @@ describe('the remote error codes in the docs', () => {
   })
   it('troubleshooting says how to reconnect', () =>
     expect(section(read('docs/remote-runtime.md'), '## Troubleshooting')).toMatch(/`RUNTIME_DISCONNECTED`[\s\S]{0,300}`astera runtimes reconnect --id <name>`/))
+})
+
+// Remote status design §7.5 to §7.11 and §10: what the status screens show and where they stop, the three actions side
+// by side, and what happens when the Runtime sleeps, reboots or the link drops
+describe("docs/remote-runtime.md: a Runtime's status, the three actions, and sleep", () => {
+  const doc = read('docs/remote-runtime.md')
+  const app = section(doc, '## Use it from the Astera app')
+  const now = section(doc, '### What a Runtime is doing now')
+  const three = section(doc, '### Disconnect, stop everything, turn off')
+  const sleep = section(doc, '## When the Runtime sleeps, reboots or the link drops')
+  /** The rows of a section's first table, each as its cells. */
+  const tableRows = (text: string): string[][] =>
+    text
+      .split('\n')
+      .filter((l) => l.startsWith('|') && !/^\|[\s|:-]+\|$/.test(l))
+      .slice(1)
+      .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()))
+
+  it('the two status sections sit under Use it from the Astera app, and its list points at them', () => {
+    expect(app).toContain('\n### What a Runtime is doing now\n')
+    expect(app).toContain('\n### Disconnect, stop everything, turn off\n')
+    expect(app.indexOf('### What a Runtime is doing now')).toBeLessThan(app.indexOf('### Disconnect, stop everything, turn off'))
+    expect(app).toMatch(/- \*\*Status\.\*\*[\s\S]{0,400}\(#what-a-runtime-is-doing-now\)/)
+  })
+
+  it('says where the status is seen and what it shows', () => {
+    expect(now).toMatch(/Settings › Remote/)
+    expect(now).toMatch(/status bar/)
+    expect(now).toMatch(/CPU[\s\S]{0,80}memory[\s\S]{0,80}disk/i)
+    for (const kind of ['Job', 'session', 'run', 'terminal', 'preview']) expect(now, kind).toMatch(new RegExp(kind, 'i'))
+    expect(now).toMatch(/every 5 seconds/)
+    expect(now).toMatch(/once a minute/)
+  })
+
+  it('says where the figures stop: a process out of its tree, a Windows Runtime, no GPU', () => {
+    expect(now).toMatch(/left its parent's tree[\s\S]{0,200}not counted/)
+    expect(now).toMatch(/Windows Runtime[\s\S]{0,160}no figures/)
+    expect(now).toMatch(/GPU[\s\S]{0,60}not (?:read|shown)/)
+    expect(now).toMatch(/100%[\s\S]{0,80}one core/)
+  })
+
+  it('gives the thresholds the registry holds, in one table', () => {
+    expect(tableRows(now)).toEqual([
+      [expect.stringMatching(/disk/i), `below ${DISK_WARN_BYTES / GIB} GiB`, `below ${DISK_DANGER_BYTES / GIB} GiB`],
+      [expect.stringMatching(/memory/i), `${USED_WARN_PERCENT}% or more`, `${USED_DANGER_PERCENT}% or more`],
+      [expect.stringMatching(/CPU/), `${USED_WARN_PERCENT}% or more`, `${USED_DANGER_PERCENT}% or more`]
+    ])
+    expect(now).toMatch(/status bar[\s\S]{0,200}danger/)
+  })
+
+  it('names the three actions in one table, each row with what ends, what goes on and its undo', () => {
+    const rows = tableRows(three)
+    expect(rows.map((r) => r[0])).toEqual(['**Disconnect**', '**Stop all**', '**Turn off Astera**'])
+    for (const r of rows) expect(r).toHaveLength(4)
+    expect(rows[0]![3]).toMatch(/\*\*Reconnect\*\*/)
+    expect(rows[1]![3]).toMatch(/[Nn]othing to undo/)
+    expect(rows[2]![3]).toMatch(/`astera runtime start`/)
+    // What each ends
+    expect(rows[0]![1]).toMatch(/[Nn]othing on the Runtime/)
+    expect(rows[1]![1]).toMatch(/Jobs[\s\S]*sessions[\s\S]*runs[\s\S]*terminals/)
+    expect(rows[2]![1]).toMatch(/Host/)
+  })
+
+  it('says who may use each, and when turning off is refused', () => {
+    expect(three).toMatch(/read-only pairing[\s\S]{0,120}Disconnect/)
+    expect(three).toMatch(/full control[\s\S]{0,200}SSH/)
+    expect(three).toMatch(/Astera app is open (?:there|on that computer)[\s\S]{0,200}(?:refused|cannot)/)
+  })
+
+  it('says what the mark is and that only `astera runtime start` clears it', () => {
+    expect(three).toContain('`astera runtime shutdown`')
+    expect(three).toMatch(/`shutDown`[\s\S]{0,80}`remote-runtime\.json`/)
+    expect(three).toMatch(/[Oo]nly `astera runtime start` clears/)
+    expect(three).toMatch(/`astera runtime stop`[\s\S]{0,80}(?:leaves|does not clear)/)
+    expect(three).toMatch(/`astera runtimes disconnect --id <name>`[\s\S]{0,200}`astera runtimes reconnect --id <name>`/)
+    expect(three).toMatch(/survives a restart/)
+  })
+
+  it('the sleep section comes before Security and says what the app does by itself', () => {
+    expect(sleep).not.toBe('')
+    expect(doc.indexOf('\n## When the Runtime sleeps, reboots or the link drops\n')).toBeLessThan(doc.indexOf('\n## Security\n'))
+    expect(doc.indexOf('\n## When the Runtime sleeps, reboots or the link drops\n')).toBeGreaterThan(doc.indexOf('\n## Keep it running: OS recipes\n'))
+    expect(sleep).toMatch(/asks again every\s+10 seconds/)
+    expect(sleep).toMatch(/[Dd]isconnect(?:ed)?[\s\S]{0,160}(?:nothing|never) (?:is )?(?:asked|dialled)/)
+  })
+
+  it('says what a reboot needs and what comes back', () => {
+    expect(sleep).toMatch(/`astera-runtime`[\s\S]{0,200}`loginctl enable-linger`/)
+    expect(sleep).toMatch(/Job Continuity[\s\S]{0,200}resume/)
+    expect(sleep).toMatch(/terminals?[\s\S]{0,160}do(?:es)? not (?:survive|come back)/)
+    expect(sleep).toMatch(/shut down[\s\S]{0,200}`astera runtime start`/)
+  })
+
+  it('every SSH keep-alive option it names is one the app passes', () => {
+    const route = read('src/core/remote/sshRoute.ts')
+    const named = [...sleep.matchAll(/`((?:ServerAlive|ConnectTimeout|TCPKeepAlive)\w*=\w+)`/g)].map((m) => m[1]!)
+    expect(named).toEqual(expect.arrayContaining(['ServerAliveInterval=15', 'ServerAliveCountMax=3']))
+    for (const option of named) expect(route, option).toContain(`'${option}'`)
+    // 15 s three times over: the 45 seconds the section says a dead link takes to be noticed
+    expect(sleep).toMatch(/45 seconds/)
+  })
+})
+
+describe('docs/cli.md: the three commands of the remote status work', () => {
+  const cli = read('docs/cli.md')
+  const remote = section(cli, '### Remote Runtime')
+  it('the Remote Runtime section walks through each', () => {
+    expect(remote).toMatch(/^astera runtime shutdown \[--force\]/m)
+    expect(remote).toMatch(/^astera runtimes disconnect --id \S+/m)
+    expect(remote).toMatch(/^astera runtimes reconnect\s+--id \S+/m)
+    expect(remote).toMatch(/`runtime start` clears the mark[\s\S]{0,80}nothing else\s+does/)
+  })
+  it('the reference block lists each', () => {
+    for (const line of ['astera runtime shutdown [--force]', 'astera runtimes disconnect --id <runtimeId|name>', 'astera runtimes reconnect  --id <runtimeId|name>'])
+      expect(cli.split(`\n${line}`).length - 1, line).toBeGreaterThanOrEqual(1)
+  })
+  it("`runtime status` has its shut-down line beside the ten checks", () => {
+    const at = cli.indexOf('`runtime status` also answers `install`')
+    expect(cli.slice(at, at + 2200)).toMatch(/`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`disk`[\s\S]*`media`[\s\S]*`desk`/)
+    expect(remote).toMatch(/`runtime status` says `shutDown: true` and one line\s+for it/)
+  })
+})
+
+describe('the other pages point at the status sections', () => {
+  it('docs/cli.md sends the three commands to the table that sets them side by side', () =>
+    expect(section(read('docs/cli.md'), '### Remote Runtime')).toMatch(/remote-runtime\.md#disconnect-stop-everything-turn-off/))
+  it("docs/usage-guide.md says where a remote's status is seen, and points at the rest", () => {
+    const part = section(read('docs/usage-guide.md'), '### On a remote computer').replace(/\s+/g, ' ')
+    expect(part).toMatch(/name in the status bar[^.]*CPU, memory and disk/)
+    expect(part).toMatch(/remote-runtime\.md#what-a-runtime-is-doing-now/)
+  })
 })
