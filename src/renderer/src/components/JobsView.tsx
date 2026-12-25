@@ -246,14 +246,7 @@ function RunCardImpl({
             {t('jobs.run.roundStopped')}
           </span>
         )}
-        {/* Work agents of this Run that wait to start because the Runtime holds new work back. In the danger tone with
-            its mark for a shortage of disk or memory; a plain chip when the Runtime runs as many as it is set to. */}
-        {held > 0 && (
-          <span className={heldShort ? 'jobs-ordinal jobs-held is-short' : 'jobs-ordinal jobs-held'} title={heldWhy}>
-            {heldShort && <CircleAlert size={10} aria-hidden />}
-            {t('jobs.held', { n: held })}
-          </span>
-        )}
+        <HeldChip n={held} why={heldWhy} short={heldShort} />
         {run.sharesProjectFolder && (
           <span className="jobs-shared" title={t('jobs.run.sharedFolderHint')}>
             {t('jobs.run.sharedFolder')}
@@ -441,7 +434,23 @@ const fmtNext = (ms: number): string =>
 /** Drawn again only when what it shows changed (audit UI-11): the sidebar's once-a-second tick drew every card. */
 const RunCard = memo(RunCardImpl)
 
-function ScheduleCard({
+/** Work agents that wait to start because the Runtime holds new work back: of a Run, or of every round of a Job that is
+ *  folded. In the danger tone with its mark for a shortage of disk or memory; a plain chip when the Runtime runs as many
+ *  as it is set to. The reason is the pointer's title, and the same words after the count for a screen reader: the chip
+ *  is no stop for the keyboard. */
+function HeldChip({ n, why, short }: { n: number; why?: string; short: boolean }): React.JSX.Element | null {
+  const { t } = useI18n()
+  if (n <= 0) return null
+  return (
+    <span className={short ? 'jobs-ordinal jobs-held is-short' : 'jobs-ordinal jobs-held'} title={why}>
+      {short && <CircleAlert size={10} aria-hidden />}
+      {t('jobs.held', { n })}
+      {why !== undefined && <span className="sr-only"> {why}</span>}
+    </span>
+  )
+}
+
+export function ScheduleCard({
   run,
   open,
   onToggle,
@@ -502,6 +511,9 @@ function ScheduleCard({
             {t('jobs.run.scheduled')}
           </span>
         )}
+        {/* Folded, the rounds and their chips are away: this line says how many of their work agents wait. Open, the
+            rounds say it themselves */}
+        {!open && <HeldChip n={children.reduce((sum, kid) => sum + heldOf(kid), 0)} why={heldWhy} short={heldShort} />}
         {/* **멈추고 싶어지는 순간은 이 줄에서 온다** — 회차가 쌓이는 것도, 워커가 계정 한도를 먹는
             것도 여기서 보인다. 상세 창을 열어야 멈출 수 있다면 정확히 급한 순간에 마찰이 생긴다.
             휴지통이 이미 이 줄에 있으므로(그보다 파괴적이다) 밀도의 문제는 아니고, 오클릭은 확인

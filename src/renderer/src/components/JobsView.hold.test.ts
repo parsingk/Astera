@@ -7,7 +7,7 @@ import path from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { JobsView } from './JobsView'
+import { JobsView, ScheduleCard } from './JobsView'
 import type { JobRow, JobTask, OrchSnapshot } from '../../../core/types'
 import type { Hold } from '../../../core/remote/limits'
 import { ko } from '../../../core/i18n/messages/ko'
@@ -142,6 +142,16 @@ describe('JobsView: the chip on a Job whose work agents wait', () => {
     const c = chip(cards(render({ hold: null, held: { run_a: 1 } }))[0]!)!
     expect(c).toContain('class="jobs-ordinal jobs-held"')
     expect(c).not.toContain('title=')
+    expect(c).not.toContain('sr-only')
+  })
+
+  // Final review, Minor 8: a title is reached by a pointer alone. The chip is not a stop for the keyboard, so the reason
+  // is also in it as text a screen reader says after the count; the count being full has no line at the top to say it
+  it('says the reason after the count for a reader, where the pointer has the title', () => {
+    const limit = cards(render({ hold: LIMIT, held: { run_a: 2 } }))[0]!
+    expect(head(limit)).toContain(`${k('jobs.held', { n: 2 })}<span class="sr-only"> ${k('jobs.held.why.limit', { n: 6 })}</span></span>`)
+    const disk = cards(render({ hold: DISK, held: { run_a: 1 } }))[0]!
+    expect(head(disk)).toContain(`${k('jobs.held', { n: 1 })}<span class="sr-only"> jobs.held.why.disk</span></span>`)
   })
 
   it('a Job row that shows its one Run is looked up by that Run', () => {
@@ -166,6 +176,60 @@ describe('JobsView: the chip on a Job whose work agents wait', () => {
     const kids = html.split('class="jobs-tmpl-kids"')[1]!
     expect(chip(cards(kids)[0]!)).toContain(k('jobs.held', { n: 1 }))
     expect(chip(cards(kids)[1]!)).toBeUndefined()
+  })
+})
+
+// Final review (declined: a folded card): a Job that ran more than once folds its rounds away, and with them the chip
+// of a round that waits. Folded, its own line says how many of its rounds' work agents wait; open, the rounds say it
+describe('ScheduleCard: a Job that ran more than once, folded', () => {
+  const nested = row({
+    id: 'job_n',
+    objective: 'nightly',
+    schedule: { kind: 'interval', minutes: 60 } as JobRow['schedule'],
+    children: [row({ id: 'run_n1', tasks: [task('n1', 'ready')] }), row({ id: 'run_n2', tasks: [task('n2', 'ready')] }), row({ id: 'run_n3' })]
+  })
+  const held: Record<string, number> = { run_n1: 1, run_n2: 2 }
+  const draw = (open: boolean, over: Partial<React.ComponentProps<typeof ScheduleCard>> = {}): string =>
+    renderToStaticMarkup(
+      React.createElement(ScheduleCard, {
+        run: nested,
+        open,
+        onToggle: () => {},
+        collapsed: new Set<string>(),
+        onToggleChild: () => {},
+        nowMs: 0,
+        canOpenSession: () => false,
+        onOpenSession: () => {},
+        onOpenRun: () => {},
+        heldOf: (r: JobRow) => held[r.id] ?? 0,
+        heldWhy: 'why',
+        heldShort: false,
+        ...over
+      })
+    )
+  const ownLine = (html: string): string => html.split('class="jobs-run-head"')[1]!.split('class="jobs-tmpl-kids"')[0]!
+
+  it('says on its own line how many of its rounds\u2019 work agents wait, with the reason', () => {
+    const line = ownLine(draw(false))
+    expect(line).toContain('class="jobs-ordinal jobs-held"')
+    expect(line).toContain('title="why"')
+    expect(line).toContain(`${k('jobs.held', { n: 3 })}<span class="sr-only"> why</span>`)
+  })
+
+  it('in the danger tone with its mark for a shortage', () => {
+    const line = ownLine(draw(false, { heldShort: true }))
+    expect(line).toContain('class="jobs-ordinal jobs-held is-short"')
+    expect(line).toMatch(/<svg[^>]*aria-hidden="true"/)
+  })
+
+  it('open, the rounds say it and its own line does not say it twice', () => {
+    const html = draw(true)
+    expect(ownLine(html)).not.toContain('jobs-held')
+    expect(html.split('class="jobs-tmpl-kids"')[1]).toContain(k('jobs.held', { n: 1 }))
+  })
+
+  it('with no round waiting there is no chip', () => {
+    expect(ownLine(draw(false, { heldOf: () => 0 }))).not.toContain('jobs-held')
   })
 })
 
