@@ -233,6 +233,13 @@ describe('popoverPlace', () => {
     expect(popoverPlace({ left: 2, top: 700, right: 60 }, size, view).left).toBe(8)
     expect(popoverPlace({ left: 100, top: 700, right: 160 }, size, { width: 300, height: 732 }).left).toBe(8)
   })
+  // Real check, finding F: in the small window the line for an older remote broke inside its last word ("없습니" / "다")
+  it('the one line in the meters\u2019 place and the busiest line break between words, and a long token still breaks', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    expect(css).toMatch(/\.remote-now-pop-state \{[^}]*word-break: keep-all;[^}]*overflow-wrap: anywhere;/)
+    expect(css).toMatch(/\.remote-now-pop-busy \{[^}]*word-break: keep-all;[^}]*overflow-wrap: anywhere;/)
+  })
+
   it('in a view too short for it above the anchor, it comes down so that its top stays in the view', () => {
     expect(popoverPlace({ left: 12, top: 288, right: 90 }, size, { width: 1280, height: 320 })).toEqual({ left: 12, bottom: 12 })
     expect(popoverPlace({ left: 12, top: 168, right: 90 }, size, { width: 1280, height: 200 }).bottom).toBe(8)
