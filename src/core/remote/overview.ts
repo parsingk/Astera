@@ -1,0 +1,215 @@
+// What a Runtime is doing now (remote status design §7.1, §7.5): the answer `runtime-overview` gives, the three
+// thresholds the window colours by, and the reader the window puts another computer's answer through. Pure: the Host
+// fills the answer in and the window draws it, so both import this file.
+
+/** The hello capability a Host that answers `runtime-overview` and `runtime-stop-all` offers. */
+export const OVERVIEW_CAPABILITY = 'remote.overview'
+
+export type OverviewRowKind = 'job' | 'session' | 'run' | 'terminal'
+/** The command that ends a row, sent with `{ id }`. */
+export type OverviewStop = 'runs-stop' | 'sessions-stop' | 'consoles-stop' | 'terminals-close'
+/** Who asked for a row, as the caller sees it: never a name or an id of another computer (§7.13). `runtime` is the
+ *  remote itself (its own app or shell), null is not known. */
+export type OverviewBy = 'you' | 'other' | 'runtime' | null
+
+export interface OverviewRow {
+  kind: OverviewRowKind
+  id: string
+  name: string
+  by: OverviewBy
+  /** Milliseconds on the Runtime's clock, to be set against the answer's `at`, never against this computer's clock. */
+  startedAt: number | null
+  /** Percent of one core over the row's process tree, so four busy cores read 400. Null when not measured. */
+  cpu: number | null
+  /** Resident bytes over the row's process tree. Null when not measured. */
+  memory: number | null
+  /** Null when this caller may not end it. */
+  stop: OverviewStop | null
+  /** A chat the remote's own app holds: neither wide action ends it. */
+  held?: 'app'
+}
+
+export type OverviewCheckId = 'disk' | 'agents' | 'service' | 'terminal' | 'settings' | 'accounts' | 'sandbox' | 'version' | 'media'
+
+export interface OverviewCheck {
+  id: OverviewCheckId
+  status: 'ok' | 'warn' | 'fail' | 'skipped'
+  /** Which case it is, for the window to word (§9.3). A code the window has no words for draws the check's name alone. */
+  code?: string
+  params?: Record<string, string | number>
+}
+
+export interface OverviewCounts {
+  jobs: number
+  sessions: number
+  /** How many of `sessions` are chats the remote's own app holds. */
+  held: number
+  runs: number
+  /** Null: not told, to a read-only pairing. */
+  terminals: number | null
+}
+
+export interface RuntimeOverview {
+  /** The Runtime's clock when it answered, in milliseconds. */
+  at: number
+  startedAt: string
+  platform: string
+  cpu: { percent: number | null; cores: number }
+  memory: { total: number; available: number }
+  /** The tightest of the disks that hold the profile folder and the registered projects. */
+  disk: { free: number; total: number; where: 'projects' | 'astera' } | null
+  jobContinuity: boolean
+  /** The remote's own desktop app is attached to this Host. */
+  appAttached: boolean
+  counts: OverviewCounts
+  /** False where rows carry no figures (a Windows Runtime). */
+  rowUsage: boolean
+  rows?: OverviewRow[]
+  /** How many rows were left out past `OVERVIEW_ROWS_MAX`. */
+  more?: number
+  /** The Host and its language servers. */
+  own?: { memory: number | null }
+  checks?: OverviewCheck[]
+}
+
+export const GIB = 1024 ** 3
+export const OVERVIEW_ROWS_MAX = 200
+
+export const DISK_WARN_BYTES = 20 * GIB
+export const DISK_DANGER_BYTES = 5 * GIB
+export const USED_WARN_PERCENT = 85
+export const USED_DANGER_PERCENT = 95
+
+export type Level = 'ok' | 'warn' | 'danger'
+
+const usedLevel = (percent: number): Level => (percent >= USED_DANGER_PERCENT ? 'danger' : percent >= USED_WARN_PERCENT ? 'warn' : 'ok')
+
+export function diskLevel(freeBytes: number): Level {
+  return freeBytes < DISK_DANGER_BYTES ? 'danger' : freeBytes < DISK_WARN_BYTES ? 'warn' : 'ok'
+}
+
+export function memoryLevel(m: { total: number; available: number }): Level {
+  if (!(m.total > 0)) return 'ok'
+  return usedLevel(((m.total - m.available) / m.total) * 100)
+}
+
+export function cpuLevel(percent: number | null): Level {
+  return percent === null ? 'ok' : usedLevel(percent)
+}
+
+/** Whether stop-all and turning off end this row: everything but a chat the remote's own app holds. */
+export function endable(row: OverviewRow): boolean {
+  return row.held !== 'app'
+}
+
+const KINDS: readonly string[] = ['job', 'session', 'run', 'terminal']
+const STOPS: readonly string[] = ['runs-stop', 'sessions-stop', 'consoles-stop', 'terminals-close']
+const BYS: readonly string[] = ['you', 'other', 'runtime']
+const CHECK_IDS: readonly string[] = ['disk', 'agents', 'service', 'terminal', 'settings', 'accounts', 'sandbox', 'version', 'media']
+const STATUSES: readonly string[] = ['ok', 'warn', 'fail', 'skipped']
+
+const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+const amount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+const amountOrNull = (v: unknown): v is number | null => v === null || amount(v)
+
+function rowOf(v: unknown): OverviewRow | null {
+  const b = obj(v)
+  if (!b) return null
+  if (typeof b.kind !== 'string' || !KINDS.includes(b.kind)) return null
+  if (typeof b.id !== 'string' || typeof b.name !== 'string') return null
+  if (b.by !== null && (typeof b.by !== 'string' || !BYS.includes(b.by))) return null
+  if (b.stop !== null && (typeof b.stop !== 'string' || !STOPS.includes(b.stop))) return null
+  if (!amountOrNull(b.startedAt) || !amountOrNull(b.cpu) || !amountOrNull(b.memory)) return null
+  return {
+    kind: b.kind as OverviewRowKind,
+    id: b.id,
+    name: b.name,
+    by: b.by as OverviewBy,
+    startedAt: b.startedAt,
+    cpu: b.cpu,
+    memory: b.memory,
+    stop: b.stop as OverviewStop | null,
+    ...(b.held === 'app' ? { held: 'app' as const } : {})
+  }
+}
+
+function checkOf(v: unknown): OverviewCheck | null {
+  const b = obj(v)
+  if (!b) return null
+  if (typeof b.id !== 'string' || !CHECK_IDS.includes(b.id)) return null
+  if (typeof b.status !== 'string' || !STATUSES.includes(b.status)) return null
+  const params: Record<string, string | number> = {}
+  const given = obj(b.params)
+  if (given) for (const [k, p] of Object.entries(given)) if (typeof p === 'string' || (typeof p === 'number' && Number.isFinite(p))) params[k] = p
+  return {
+    id: b.id as OverviewCheckId,
+    status: b.status as OverviewCheck['status'],
+    ...(typeof b.code === 'string' ? { code: b.code } : {}),
+    ...(given ? { params } : {})
+  }
+}
+
+function listOf<T>(v: unknown, one: (x: unknown) => T | null): T[] | null {
+  if (!Array.isArray(v)) return null
+  const out: T[] = []
+  for (const x of v) {
+    const read = one(x)
+    if (read === null) return null
+    out.push(read)
+  }
+  return out
+}
+
+/** An overview another computer's Astera sent, rebuilt from the fields this version knows: null when a field it needs
+ *  is missing or of another kind, and anything it does not know is left behind. */
+export function parseOverview(body: unknown): RuntimeOverview | null {
+  const b = obj(body)
+  if (!b) return null
+  if (!amount(b.at) || typeof b.startedAt !== 'string' || typeof b.platform !== 'string') return null
+  const cpu = obj(b.cpu)
+  if (!cpu || !amountOrNull(cpu.percent) || !amount(cpu.cores)) return null
+  const memory = obj(b.memory)
+  if (!memory || !amount(memory.total) || !amount(memory.available)) return null
+  let disk: RuntimeOverview['disk'] = null
+  if (b.disk !== null) {
+    const d = obj(b.disk)
+    if (!d || !amount(d.free) || !amount(d.total) || (d.where !== 'projects' && d.where !== 'astera')) return null
+    disk = { free: d.free, total: d.total, where: d.where }
+  }
+  if (typeof b.jobContinuity !== 'boolean' || typeof b.appAttached !== 'boolean' || typeof b.rowUsage !== 'boolean') return null
+  const counts = obj(b.counts)
+  if (!counts || !amount(counts.jobs) || !amount(counts.sessions) || !amount(counts.held) || !amount(counts.runs) || !amountOrNull(counts.terminals)) return null
+
+  const out: RuntimeOverview = {
+    at: b.at,
+    startedAt: b.startedAt,
+    platform: b.platform,
+    cpu: { percent: cpu.percent, cores: cpu.cores },
+    memory: { total: memory.total, available: memory.available },
+    disk,
+    jobContinuity: b.jobContinuity,
+    appAttached: b.appAttached,
+    counts: { jobs: counts.jobs, sessions: counts.sessions, held: counts.held, runs: counts.runs, terminals: counts.terminals },
+    rowUsage: b.rowUsage
+  }
+  if (b.rows !== undefined) {
+    const rows = listOf(b.rows, rowOf)
+    if (!rows) return null
+    out.rows = rows
+  }
+  if (b.more !== undefined) {
+    if (!amount(b.more)) return null
+    out.more = b.more
+  }
+  if (b.own !== undefined) {
+    const own = obj(b.own)
+    if (!own || !amountOrNull(own.memory)) return null
+    out.own = { memory: own.memory }
+  }
+  if (b.checks !== undefined) {
+    const checks = listOf(b.checks, checkOf)
+    if (!checks) return null
+    out.checks = checks
+  }
+  return out
+}
