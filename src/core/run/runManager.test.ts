@@ -395,6 +395,70 @@ describe('RunManager', () => {
       expect(spawned[0].pty.killed).toBe(true)
     })
 
+    // Remote status real check, finding B: hanging up the pty's process alone left what the command had moved to a
+    // group of its own. Where a tree ender is given, it goes first, while the pty's process is there to list from
+    describe('posix stop with a tree ender', () => {
+      const withEnder = () => {
+        const ptys: FakePty[] = []
+        const asked: number[] = []
+        const ender = { settle: (_err?: Error): void => {} }
+        const mgr = new RunManager(
+          () => (ptys.push(new FakePty()), ptys[ptys.length - 1]!),
+          'linux',
+          () => {},
+          () => ({}),
+          'server-run',
+          (pid) => (asked.push(pid), new Promise<void>((resolve, reject) => (ender.settle = (err) => (err ? reject(err) : resolve()))))
+        )
+        return { mgr, ptys, asked, ender }
+      }
+      const turn = async (): Promise<void> => {
+        for (let i = 0; i < 4; i++) await Promise.resolve()
+      }
+
+      it('ends the tree by the pty\u2019s pid first, and hangs the pty up only once that is done', async () => {
+        const { mgr, ptys, asked, ender } = withEnder()
+        const st = mgr.start(startOpts())
+        mgr.stop(st.runId)
+        expect(mgr.get(st.runId)?.status).toBe('stopping')
+        expect(asked).toEqual([999])
+        expect(ptys[0]!.killed).toBe(false)
+        ender.settle()
+        await turn()
+        expect(ptys[0]!.killed).toBe(true)
+        expect(mgr.get(st.runId)).toMatchObject({ status: 'exited', stopped: true })
+      })
+
+      it('a tree that could not be ended still has its pty hung up', async () => {
+        const { mgr, ptys, ender } = withEnder()
+        const st = mgr.start(startOpts())
+        mgr.stop(st.runId)
+        ender.settle(new Error('ps failed'))
+        await turn()
+        expect(ptys[0]!.killed).toBe(true)
+      })
+
+      it('a run that ended while its tree was being ended is not signalled again', async () => {
+        const { mgr, ptys, ender } = withEnder()
+        const st = mgr.start(startOpts())
+        mgr.stop(st.runId)
+        ptys[0]!.exit(0)
+        ender.settle()
+        await turn()
+        expect(ptys[0]!.killed).toBe(false)
+        expect(mgr.get(st.runId)).toMatchObject({ status: 'exited', stopped: true })
+      })
+
+      it('win32 keeps its own tree kill whatever ender it was given', () => {
+        const killed: unknown[] = []
+        const asked: number[] = []
+        const mgr = new RunManager(() => new FakePty(), 'win32', (cmd) => killed.push(cmd), () => ({}), 'run', async (pid) => void asked.push(pid))
+        mgr.stop(mgr.start(startOpts()).runId)
+        expect(killed).toHaveLength(1)
+        expect(asked).toEqual([])
+      })
+    })
+
     // The kill is asynchronous on win32 (taskkill runs as its own process) — until the exit arrives
     // the run is neither running nor exited, and the renderer has to be told so
     it('marks the run stopping and emits it before the exit arrives', () => {

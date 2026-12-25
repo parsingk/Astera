@@ -92,6 +92,7 @@ import { loginShellSpawn, SERVER_SHELL_CAPABILITY } from '../core/remote/serverS
 import { SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY } from '../core/remote/serverRuns'
 import { createServerRuns } from './runs/serverRuns'
 import { createServerTests } from './runs/serverTests'
+import { endRunTree } from './runs/endRun'
 import { createRunOutputs, projectReadRules } from './runs/serverOutputs'
 import { createMediaProbe, findFfprobe } from './media/probe'
 import { createOverview } from './overview/answer'
@@ -1417,6 +1418,7 @@ async function main(): Promise<void> {
   const serverRuns = createServerRuns({
     registry,
     platform: process.platform,
+    endTree: endRunTree,
     env: process.env,
     configsFile: path.join(profileDir, 'run-configs.json'),
     loginPath,

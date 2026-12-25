@@ -134,6 +134,9 @@ interface ServerRunsDeps {
   registry: PtyRegistry
   platform: NodeJS.Platform
   killRunner?: KillRunner
+  /** What a stopped run's processes are ended with off win32 (endRun.ts); without one the pty's process alone is hung
+   *  up. */
+  endTree?: (pid: number) => Promise<void>
   env: NodeJS.ProcessEnv
   configsFile: string
   loginPath: Pick<LoginPathCache, 'fresh' | 'current'>
@@ -151,7 +154,13 @@ export function createServerRuns(d: ServerRunsDeps): ServerRuns {
     d.platform,
     d.killRunner,
     () => withLoginPath(hostWorkerBaseEnv(d.env), d.loginPath.current()),
-    'server-run'
+    'server-run',
+    d.endTree === undefined
+      ? undefined
+      : (pid) =>
+          d.endTree!(pid).catch((err: unknown) => {
+            d.log(`the processes of a stopped run (pid ${pid}) could not all be ended: ${err instanceof Error ? err.message : String(err)}`)
+          })
   )
   /** Who started each run, under which ▶. Kept here rather than read off the pty's note: the registry lets an ended
    *  pty go before this service lets its run go. */

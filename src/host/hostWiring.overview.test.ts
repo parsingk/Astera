@@ -63,3 +63,11 @@ describe('the Host and its overview', () => {
     expect(made).toMatch(/noteSessionStarter: \(id, by\) => sessionStarters\.note\(id, by\)/)
   })
 })
+
+// Remote status real check, finding B: the Host's server runs are stopped with the tree ender
+describe('the Host stops a server run with everything it started', () => {
+  it('hands the server runs the tree ender', () => {
+    expect(src).toContain("import { endRunTree } from './runs/endRun'")
+    expect(src).toMatch(/createServerRuns\(\{[^}]*\n    endTree: endRunTree,/)
+  })
+})

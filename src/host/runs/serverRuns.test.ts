@@ -290,6 +290,26 @@ describe('createServerRuns', () => {
     expect((await next).cursor).not.toBe(first.cursor)
   })
 
+  // Remote status real check, finding B: a stop ends what the run started, not its pty's process alone
+  it('a stop ends the run\u2019s processes through the tree ender it was given, by the pty\u2019s pid', async () => {
+    const asked: number[] = []
+    runs = createServerRuns({
+      registry,
+      platform: 'linux',
+      env: { PATH: '/usr/bin:/bin', HOME: '/home/u' },
+      configsFile,
+      loginPath: { fresh: async () => loginPath, current: () => loginPath },
+      log: () => {},
+      t: (key, params) => t('en', key as never, params),
+      endTree: async (pid) => void asked.push(pid)
+    })
+    await store([dev])
+    const { firstRunId } = await press('user:dev')
+    expect(runs.stop(firstRunId)).toBe(true)
+    expect(asked).toEqual([spawned[0]!.pty.pid])
+    await vi.waitFor(async () => expect((await answer()).runs[0]).toMatchObject({ status: 'exited', stopped: true }))
+  })
+
   it('stops and dismisses a run, and says no for one it does not hold', async () => {
     await store([dev])
     const { firstRunId } = await press('user:dev')

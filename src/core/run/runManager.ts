@@ -75,7 +75,11 @@ export class RunManager {
     private baseEnv: () => NodeJS.ProcessEnv = () => process.env,
     /** The pty kind its runs are noted with: the app's and the Host checks' are `run`; the server's runs for its paired
      *  computers are `server-run` (server runs design §5.2), which no local app takes or adopts. */
-    private ptyKind: 'run' | 'server-run' = 'run'
+    private ptyKind: 'run' | 'server-run' = 'run',
+    /** How a stopped run's processes are ended where there is no tree-kill command (off win32): everything the pty's
+     *  process started, by its pid. Without one a stop hangs up the pty's process alone, which leaves what the command
+     *  moved to a process group of its own. A Runtime's server runs are given one (host/runs/endRun.ts). */
+    private endTree?: (pid: number) => Promise<void>
   ) {}
 
   /** Starts a run. Its seat in the project's list comes from placeNewRun: the earliest finished run of
@@ -310,7 +314,21 @@ export class RunManager {
     this.onStatus?.({ ...live.status })
     const cmd = treeKillCommand(this.platform, live.pty.pid)
     if (cmd) this.killRunner(cmd)
-    else live.pty.kill()
+    else if (this.endTree) {
+      // The tree first, while the pty's process is there to list from: once it is gone its children have another
+      // parent and nothing leads to them. The pty is hung up after, whether the tree could be ended or not, unless the
+      // run has ended meanwhile (its pty is dead then, and its pid may be another process's)
+      const hangUp = (): void => {
+        if (live.status.status === 'stopping') live.pty.kill()
+      }
+      let ending: Promise<void>
+      try {
+        ending = this.endTree(live.pty.pid)
+      } catch (err) {
+        ending = Promise.reject(err)
+      }
+      void ending.then(hangUp, hangUp)
+    } else live.pty.kill()
   }
 
   // write/resize reach the pty **only while running**. Finished runs stay in the map so get/recentOutput
