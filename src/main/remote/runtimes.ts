@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget, type SshTarget } from '../../core/remote/link'
 import type { PreviewGate } from './previewForwards'
-import { factsNoter, registryStamp, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeRegistry } from '../../core/runtimes/registry'
+import { disconnectedMessage, factsNoter, registryStamp, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeRegistry } from '../../core/runtimes/registry'
 import type { HelloFrame } from '../../core/remote/frames'
 import os from 'node:os'
 import { controllerRegistry, editExpected, resolveRuntime, runRuntimesCommand } from '../../cli/runtimes'
@@ -59,6 +59,12 @@ export interface RemoteRuntimes {
   /** Turns a paired server's Astera on over its SSH route (R3 gap 2, "켜기"), then asks it again. Refused, running
    *  nothing, for a pairing without SSH or without full control: it runs a command on the server. */
   start(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
+  /** Disconnects this computer from a Runtime on purpose (remote status design §7.8): marks the pairing, closes and
+   *  forgets its client. From then every lookup of it answers RUNTIME_DISCONNECTED without dialling, until `reconnect`
+   *  or a re-pair. Nothing is said to the Runtime, and nothing there stops. */
+  disconnect(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  /** Clears the mark and asks the Runtime, as `start` answers. */
+  reconnect(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
   /** Edits which of this computer's extensions the person expects there (§6.1), as `astera runtimes expect` does. */
   expect(runtimeId: string, add: string[], remove: string[]): Promise<{ ok: true; expected: string[] } | { ok: false; code: string; message: string }>
   /** Whether a preview's forward may be opened on a Runtime, and how it is reached (remote preview design §7.3): only a
@@ -85,6 +91,9 @@ export function createRemoteRuntimes(a: {
   localExtensions?(): Promise<ReportExtension[]>
   /** Test seam: a command on a server over SSH (sshTransport.ts runOverSsh when left out). */
   runSsh?: SshPairDeps['run']
+  /** A pairing went from connected to disconnected, by `disconnect` here or by a mark another program wrote that this
+   *  one then read (remote status design §7.8). Its client is closed and forgotten by then. Once per disconnect. */
+  onDisconnected?(runtimeId: string): void
 }): RemoteRuntimes {
   const now = a.now ?? Date.now
   // Read per call, never kept: the person may have changed a skill a moment ago
@@ -109,8 +118,30 @@ export function createRemoteRuntimes(a: {
   /** One lookup per Runtime at a time (review I-1): two first calls at once share it, so no second link is opened. */
   const pending = new Map<string, Promise<Found>>()
 
+  /** The pairings this process knows are disconnected (remote status design §7.8), each with its refusal and the
+   *  registry stamp it was read at: while the file is unchanged a lookup answers from here, reading nothing. */
+  const cut = new Map<string, { stamp: string | null; refusal: { code: 'RUNTIME_DISCONNECTED'; message: string } }>()
+  /** A pairing is marked disconnected: whatever client it had is closed and forgotten, and it is said once per
+   *  disconnect, whoever wrote the mark. */
+  const noteCut = (p: Pick<RuntimeProfile, 'runtimeId' | 'name'>, stamp: string | null): { code: 'RUNTIME_DISCONNECTED'; message: string } => {
+    const refusal = { code: 'RUNTIME_DISCONNECTED' as const, message: disconnectedMessage(p.name) }
+    const first = !cut.has(p.runtimeId)
+    cut.set(p.runtimeId, { stamp, refusal })
+    const held = clients.get(p.runtimeId)
+    if (held) {
+      held.client.close()
+      clients.delete(p.runtimeId)
+    }
+    // After the caller's own step settles, as a replaced client is announced: the streams' owner then finds no client
+    if (held || first) setTimeout(() => a.onClientChange?.(p.runtimeId), 0)
+    if (first) setTimeout(() => a.onDisconnected?.(p.runtimeId), 0)
+    return refusal
+  }
+
   const lookup = async (runtimeId: string): Promise<Found> => {
     const stamp = await registryStamp(registryDir)
+    const known = cut.get(runtimeId)
+    if (known && stamp !== null && known.stamp === stamp) return known.refusal
     const held = clients.get(runtimeId)
     if (held && stamp !== null && held.stamp === stamp) return held.client
     const r = await reg()
@@ -123,8 +154,12 @@ export function createRemoteRuntimes(a: {
         clients.delete(runtimeId)
         setTimeout(() => a.onClientChange?.(runtimeId), 0)
       }
+      cut.delete(runtimeId)
       return { code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
     }
+    // Disconnected on purpose, here or by `astera runtimes disconnect`: before any token is read or link opened
+    if (found.disconnected) return noteCut(found, stamp)
+    cut.delete(runtimeId)
     const token = await r.token(found.runtimeId)
     if (token === null) return { code: 'RUNTIME_NOT_FOUND', message: `${found.name} has no token on this machine; pair it again` }
     // The route is part of the pairing: a Runtime paired again over SSH gets a new link (managed SSH design §4).
@@ -229,10 +264,16 @@ export function createRemoteRuntimes(a: {
    *  control. "켜기" and a preview's forward both ask this, so the two cannot come to differ. */
   const sshGate = async (
     runtimeId: string
-  ): Promise<{ ok: true; name: string; ssh: SshTarget } | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY'; message: string }> => {
+  ): Promise<
+    { ok: true; name: string; ssh: SshTarget } | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'; message: string }
+  > => {
     const r = await reg()
     const found = (await r.list()).find((p) => p.runtimeId === runtimeId)
     if (!found) return { ok: false, code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
+    // No ssh runs for a pairing this computer disconnected from (remote status design §7.8)
+    if (found.disconnected) return { ok: false, ...noteCut(found, await registryStamp(registryDir)) }
+    // Seen connected, so a later mark is a new disconnect and is said again
+    cut.delete(runtimeId)
     const ssh = targetOf(found, '', a.profileDir).ssh
     if (!ssh) return { ok: false, code: 'RUNTIME_SSH_ONLY', message: `${found.name} is not reached over SSH` }
     if (found.permission !== 'full-control') return { ok: false, code: 'RUNTIME_READ_ONLY', message: `${found.name} is paired read-only` }
@@ -242,7 +283,14 @@ export function createRemoteRuntimes(a: {
   return {
     list: async () => {
       const r = await reg()
-      return (await r.list()).map((p) => {
+      const profiles = await r.list()
+      // A mark another program wrote is acted on here too: Settings lists the pairings without asking any of them
+      const stamp = profiles.some((p) => p.disconnected) ? await registryStamp(registryDir) : null
+      for (const p of profiles) {
+        if (p.disconnected) noteCut(p, stamp)
+        else cut.delete(p.runtimeId)
+      }
+      return profiles.map((p) => {
         const c = clients.get(p.runtimeId)?.client
         return {
           runtimeId: p.runtimeId,
@@ -266,7 +314,8 @@ export function createRemoteRuntimes(a: {
             capabilities: [...p.facts.capabilities]
           }),
           // The destination only: the remote command and the host key stay in main (§1.1)
-          ...(p.ssh && { ssh: { destination: p.ssh.destination } })
+          ...(p.ssh && { ssh: { destination: p.ssh.destination } }),
+          ...(p.disconnected && { disconnected: true })
         }
       })
     },
@@ -277,6 +326,9 @@ export function createRemoteRuntimes(a: {
       // Null when they cannot be read: the detail then compares nothing and still shows the snapshot (ruling R16-1)
       const local = await localExtensions().catch(() => null)
       if (!o.refresh && fresh(before)) return runtimeDetail({ profile: before, local, here: a.version, answering: null })
+      // Disconnected on purpose: its kept report with why nothing newer is read, and nothing remembered as a failure
+      if (before.disconnected)
+        return runtimeDetail({ profile: before, local, here: a.version, answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(before.name) } })
       const lastRefusal = o.refresh ? null : recentFailure(runtimeId)
       if (lastRefusal) return runtimeDetail({ profile: before, local, here: a.version, answering: null, refusal: lastRefusal })
       const read = await readReport(runtimeId)
@@ -293,7 +345,8 @@ export function createRemoteRuntimes(a: {
     readReports: async () => {
       try {
         for (const p of await (await reg()).list()) {
-          if (fresh(p) || recentFailure(p.runtimeId)) continue
+          // A disconnected one is not asked, and not remembered as having failed either
+          if (p.disconnected || fresh(p) || recentFailure(p.runtimeId)) continue
           await readReport(p.runtimeId).catch(() => undefined)
         }
       } catch {
@@ -338,12 +391,34 @@ export function createRemoteRuntimes(a: {
       await r.remove(runtimeId)
       clients.get(runtimeId)?.client.close()
       clients.delete(runtimeId)
+      cut.delete(runtimeId)
       a.onClientChange?.(runtimeId)
       return { ok: true }
     },
+    disconnect: async (runtimeId) => {
+      const r = await reg()
+      // The mark first, so every lookup from here on reads it
+      const marked = await r.setDisconnected(runtimeId, true)
+      if (!marked) return { ok: false, code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
+      // A lookup that read the registry before the mark may still be opening a link: it is waited for, so that the
+      // client it keeps is the one closed below and none is left behind
+      await pending.get(runtimeId)?.catch(() => undefined)
+      noteCut(marked, await registryStamp(registryDir))
+      return { ok: true }
+    },
+    reconnect: async (runtimeId) => {
+      const r = await reg()
+      if (!(await r.setDisconnected(runtimeId, false))) return { ok: false, code: 'RUNTIME_NOT_FOUND', message: `no paired Runtime has the id ${runtimeId}` }
+      cut.delete(runtimeId)
+      // What it failed at before the disconnect is not what it answers now
+      failed.delete(runtimeId)
+      const c = await client(runtimeId)
+      return 'code' in c ? { ok: false, code: c.code, message: c.message } : { ok: true, ping: await c.ping() }
+    },
     start: async (runtimeId) => {
       const gate = await sshGate(runtimeId)
-      if (!gate.ok) return gate.code === 'RUNTIME_NOT_FOUND' ? gate : { ...gate, message: `${gate.message}; run astera runtime start there` }
+      // Only a pairing that cannot be started from here is told to start it there: a disconnected one says how to reconnect
+      if (!gate.ok) return gate.code === 'RUNTIME_SSH_ONLY' || gate.code === 'RUNTIME_READ_ONLY' ? { ...gate, message: `${gate.message}; run astera runtime start there` } : gate
       const started = await startRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, gate.ssh, { timeoutMs: START_TIMEOUT_MS })
       if (!started.ok) return started
       const c = await client(runtimeId)

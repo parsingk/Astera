@@ -635,3 +635,204 @@ describe('createRemoteRuntimes: who may have a preview opened', () => {
     expect(await r.previewTarget('rt_s')).toMatchObject({ ok: true, offline: true })
   })
 })
+
+// Remote status design §7.8: disconnected on purpose. From the mark on, nothing in the app takes a client or runs ssh
+// for that pairing, and what it had is closed.
+describe('createRemoteRuntimes: a disconnected pairing', () => {
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const tick = (): Promise<void> => new Promise((res) => setTimeout(res, 0))
+  const watched = (over: Partial<Parameters<typeof createRemoteRuntimes>[0]> = {}) => {
+    const o = opener()
+    const changed: string[] = []
+    const disconnected: string[] = []
+    const r = createRemoteRuntimes({
+      profileDir: dir,
+      version: '1.4.8',
+      open: o.open,
+      onClientChange: (id) => void changed.push(id),
+      onDisconnected: (id) => void disconnected.push(id),
+      ...over
+    })
+    return { r, o, changed, disconnected }
+  }
+  const sshPairing = async () =>
+    (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } },
+      'tok-s'
+    )
+
+  it('a lookup answers the code and opens nothing', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const w = watched()
+    expect(await w.r.client('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    expect(await w.r.client('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    expect(w.o.opened).toEqual([])
+  })
+
+  it('disconnect closes the client it had, and a lookup after it opens nothing', async () => {
+    const w = watched()
+    await w.r.client('rt_a')
+    expect(await w.r.disconnect('rt_a')).toEqual({ ok: true })
+    await tick()
+    expect(w.o.closed).toEqual(['tok-a'])
+    expect(w.changed).toEqual(['rt_a'])
+    expect(w.disconnected).toEqual(['rt_a'])
+    expect(await w.r.client('rt_a')).toMatchObject({ code: 'RUNTIME_DISCONNECTED' })
+    await tick()
+    expect(w.o.opened).toHaveLength(1)
+    expect(w.disconnected).toEqual(['rt_a'])
+    expect((await (await controllerRegistry(dir)).list())[0].disconnected).toBe(true)
+  })
+
+  it('disconnect of a pairing nothing was asked of still marks it and says so once', async () => {
+    const w = watched()
+    expect(await w.r.disconnect('rt_a')).toEqual({ ok: true })
+    expect(await w.r.disconnect('rt_a')).toEqual({ ok: true })
+    await tick()
+    expect(w.disconnected).toEqual(['rt_a'])
+    expect(w.o.opened).toEqual([])
+  })
+
+  it('disconnect of an unknown Runtime is not found', async () => {
+    const w = watched()
+    expect(await w.r.disconnect('rt_x')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
+    expect(w.disconnected).toEqual([])
+  })
+
+  // Review focus 3: a lookup already on its way when the person disconnects must not leave a client behind
+  it('a lookup in flight when the person disconnects leaves no open client', async () => {
+    const w = watched()
+    const racing = w.r.client('rt_a')
+    const done = w.r.disconnect('rt_a')
+    await racing
+    await done
+    await tick()
+    expect(w.o.closed).toEqual(w.o.opened.map((t) => t.token))
+    expect(await w.r.client('rt_a')).toMatchObject({ code: 'RUNTIME_DISCONNECTED' })
+    expect(w.o.opened.length).toBeLessThanOrEqual(1)
+  })
+
+  it('a mark another program wrote is noticed at the next lookup: the client is closed and it is said once', async () => {
+    const w = watched()
+    await w.r.client('rt_a')
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    expect(await w.r.client('rt_a')).toMatchObject({ code: 'RUNTIME_DISCONNECTED' })
+    await tick()
+    expect(w.o.closed).toEqual(['tok-a'])
+    expect(w.changed).toEqual(['rt_a'])
+    expect(w.disconnected).toEqual(['rt_a'])
+    expect(await w.r.client('rt_a')).toMatchObject({ code: 'RUNTIME_DISCONNECTED' })
+    await tick()
+    expect(w.disconnected).toEqual(['rt_a'])
+    expect(w.changed).toEqual(['rt_a'])
+  })
+
+  it('and at the next list, when nothing was asked of it meanwhile', async () => {
+    const w = watched()
+    await w.r.client('rt_a')
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    expect(await w.r.list()).toMatchObject([{ runtimeId: 'rt_a', disconnected: true, offline: null }])
+    await tick()
+    expect(w.o.closed).toEqual(['tok-a'])
+    expect(w.disconnected).toEqual(['rt_a'])
+  })
+
+  it('list shows the mark with nothing known of its link, and no mark on a connected one', async () => {
+    await sshPairing()
+    const w = watched()
+    await w.r.client('rt_a')
+    await w.r.client('rt_s')
+    await w.r.disconnect('rt_s')
+    const rows = await w.r.list()
+    expect(rows.find((x) => x.runtimeId === 'rt_s')).toMatchObject({ disconnected: true, offline: null, offlineReason: null })
+    expect(rows.find((x) => x.runtimeId === 'rt_a')).not.toHaveProperty('disconnected')
+    expect(w.o.opened).toHaveLength(2)
+  })
+
+  it('turning it on and opening a preview are refused before any ssh runs', async () => {
+    await sshPairing()
+    const ran: unknown[] = []
+    const w = watched({ runSsh: async (...args) => (ran.push(args), { code: 0, stdout: '{}', stderr: '' }) })
+    await w.r.disconnect('rt_s')
+    const message = 'build-box is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id build-box", or with Reconnect in the app\'s Settings.'
+    expect(await w.r.start('rt_s')).toEqual({ ok: false, code: 'RUNTIME_DISCONNECTED', message })
+    expect(await w.r.previewTarget('rt_s')).toEqual({ ok: false, code: 'RUNTIME_DISCONNECTED', message })
+    expect(ran).toEqual([])
+    expect(w.o.opened).toEqual([])
+  })
+
+  // Connected again by another program, then disconnected again, with no call through a client in between: a preview's
+  // forward was opened meanwhile, so the second disconnect has to be said too
+  it('a second disconnect is said even when only a preview or the list saw it connected in between', async () => {
+    await sshPairing()
+    const w = watched()
+    await w.r.disconnect('rt_s')
+    await (await controllerRegistry(dir)).setDisconnected('rt_s', false)
+    expect(await w.r.previewTarget('rt_s')).toMatchObject({ ok: true })
+    await (await controllerRegistry(dir)).setDisconnected('rt_s', true)
+    expect(await w.r.previewTarget('rt_s')).toMatchObject({ ok: false, code: 'RUNTIME_DISCONNECTED' })
+    await tick()
+    expect(w.disconnected).toEqual(['rt_s', 'rt_s'])
+    await (await controllerRegistry(dir)).setDisconnected('rt_s', false)
+    await w.r.list()
+    await (await controllerRegistry(dir)).setDisconnected('rt_s', true)
+    await w.r.list()
+    await tick()
+    expect(w.disconnected).toEqual(['rt_s', 'rt_s', 'rt_s'])
+  })
+
+  it('reconnect clears the mark and asks the Runtime, as turning it on answers', async () => {
+    const w = watched()
+    await w.r.disconnect('rt_a')
+    const answer = await w.r.reconnect('rt_a')
+    expect(answer).toMatchObject({ ok: true, ping: { ok: true } })
+    expect((await (await controllerRegistry(dir)).list())[0]).not.toHaveProperty('disconnected')
+    expect(w.o.opened).toHaveLength(1)
+    expect(await w.r.list()).toMatchObject([{ runtimeId: 'rt_a', offline: false }])
+    // Connected again, so the next disconnect is said again
+    await w.r.disconnect('rt_a')
+    await tick()
+    expect(w.disconnected).toEqual(['rt_a', 'rt_a'])
+  })
+
+  it('reconnect of an unknown Runtime is not found, and of one that does not answer says so', async () => {
+    const w = watched({
+      open: (): RemoteLink => ({ hello: () => null, call: async () => new RemoteError('RUNTIME_OFFLINE', 'no route'), subscribe: () => () => {}, close: () => {} })
+    })
+    expect(await w.r.reconnect('rt_x')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
+    await w.r.disconnect('rt_a')
+    expect(await w.r.reconnect('rt_a')).toMatchObject({ ok: true, ping: { ok: false, code: 'RUNTIME_OFFLINE' } })
+    expect((await (await controllerRegistry(dir)).list())[0]).not.toHaveProperty('disconnected')
+  })
+
+  it('its report is not read while it is disconnected, and its detail says why', async () => {
+    const calls: string[] = []
+    const w = watched({
+      open: (): RemoteLink => ({ hello: () => null, call: async (cmd) => (calls.push(cmd), { status: 200, body: {} }), subscribe: () => () => {}, close: () => {} }),
+      localExtensions: async () => []
+    })
+    await w.r.disconnect('rt_a')
+    await w.r.readReports()
+    expect(await w.r.detail('rt_a', { refresh: true })).toMatchObject({ refusal: { code: 'RUNTIME_DISCONNECTED' } })
+    expect(calls).toEqual([])
+  })
+
+  it('a disconnected pairing can still be removed', async () => {
+    const w = watched()
+    await w.r.disconnect('rt_a')
+    expect(await w.r.remove('rt_a')).toEqual({ ok: true })
+    expect(await w.r.list()).toEqual([])
+    expect(await w.r.client('rt_a')).toMatchObject({ code: 'RUNTIME_NOT_FOUND' })
+  })
+
+  it('a re-pair clears the mark and the next lookup opens a client', async () => {
+    const w = watched()
+    await w.r.disconnect('rt_a')
+    await (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_a', name: 'Office', address: '10.0.0.2', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'y', lastSeenAt: null },
+      'tok-b'
+    )
+    expect('code' in (await w.r.client('rt_a'))).toBe(false)
+    expect(w.o.opened.map((t) => t.token)).toEqual(['tok-b'])
+  })
+})

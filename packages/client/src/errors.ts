@@ -18,6 +18,7 @@ export const REMOTE_ERROR_CODES = Object.freeze([
   'RUNTIME_BUSY',
   'RUNTIME_PERMISSION_DENIED',
   'RUNTIME_OUTCOME_UNKNOWN',
+  'RUNTIME_DISCONNECTED',
   'REMOTE_TIMEOUT',
   'REMOTE_OPERATION_CONFLICT',
   'REMOTE_REPLY_TOO_LARGE'
@@ -70,6 +71,8 @@ export const EXIT_CODES: Readonly<Record<AsteraErrorCode, number>> = Object.free
   RUNTIME_BUSY: 6,
   RUNTIME_PERMISSION_DENIED: 5,
   RUNTIME_OUTCOME_UNKNOWN: 6,
+  // This computer's own state, not a Runtime that cannot be reached: a script that waits out a 3 must not wait on this
+  RUNTIME_DISCONNECTED: 6,
   REMOTE_TIMEOUT: 7,
   REMOTE_OPERATION_CONFLICT: 6,
   REMOTE_REPLY_TOO_LARGE: 1,

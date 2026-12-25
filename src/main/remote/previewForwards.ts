@@ -14,7 +14,7 @@ import type { PortProbe } from '../net/localPort'
  *  of its link: true when it is known to be down, null when nothing was asked of it yet. */
 export type PreviewGate =
   | { ok: true; name: string; ssh: SshTarget; offline: boolean | null }
-  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY'; message: string }
+  | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'; message: string }
 
 /** A dropped forward's first restart. */
 export const RESTART_FIRST_MS = 2_000
@@ -43,7 +43,7 @@ const NOT_RETRIED: ReadonlyArray<PreviewFailure> = ['ssh-auth', 'ssh-host-key-un
 /** The reasons that are the gate's own refusal rather than ssh's. */
 const REFUSALS: ReadonlySet<string> = new Set(['read-only', 'ssh-only', 'gone'])
 
-const refusalOf = (code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY'): PreviewFailure =>
+const refusalOf = (code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'): PreviewFailure =>
   code === 'RUNTIME_READ_ONLY' ? 'read-only' : code === 'RUNTIME_SSH_ONLY' ? 'ssh-only' : 'gone'
 
 /** The remote's own loopback and nothing else (A2): `localhost`, or a literal 127.x.y.z. */

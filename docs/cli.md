@@ -3325,11 +3325,13 @@ astera: verbose: call jobs-list took 11ms: status 200
 | 10 | A `wait` ended with the Job or run in failure |
 
 A command sent to a paired Runtime (`--runtime`) can also end with one of the remote codes in `error.code`, each
-with the exit of its nearest code above: `RUNTIME_NOT_FOUND` 4, `RUNTIME_OFFLINE` 3, `RUNTIME_AUTH_FAILED` 5,
-`RUNTIME_IDENTITY_CHANGED` 5, `RUNTIME_PROTOCOL_MISMATCH` 9, `RUNTIME_PROJECT_NOT_FOUND` 4,
-`RUNTIME_ACCOUNT_NOT_FOUND` 4, `RUNTIME_CAPABILITY_MISSING` 9, `RUNTIME_BUSY` 6, `RUNTIME_PERMISSION_DENIED` 5,
-`RUNTIME_OUTCOME_UNKNOWN` 6, `REMOTE_TIMEOUT` 7, `REMOTE_OPERATION_CONFLICT` 6 and `REMOTE_REPLY_TOO_LARGE` 1
-([remote-runtime.md](remote-runtime.md#error-codes) says what each means).
+with the exit of its nearest code above: `RUNTIME_NOT_FOUND` 4, `RUNTIME_OFFLINE` 3, `RUNTIME_DISCONNECTED` 6,
+`RUNTIME_AUTH_FAILED` 5, `RUNTIME_IDENTITY_CHANGED` 5, `RUNTIME_PROTOCOL_MISMATCH` 9,
+`RUNTIME_PROJECT_NOT_FOUND` 4, `RUNTIME_ACCOUNT_NOT_FOUND` 4, `RUNTIME_CAPABILITY_MISSING` 9, `RUNTIME_BUSY` 6,
+`RUNTIME_PERMISSION_DENIED` 5, `RUNTIME_OUTCOME_UNKNOWN` 6, `REMOTE_TIMEOUT` 7, `REMOTE_OPERATION_CONFLICT` 6 and
+`REMOTE_REPLY_TOO_LARGE` 1 ([remote-runtime.md](remote-runtime.md#error-codes) says what each means). A Runtime
+this computer disconnected from on purpose is not an offline one: it answers 6, so a script that waits out a 3 does
+not wait on it.
 
 `tasks add`, `jobs run` and `run-start` refuse a check list naming `plugin:<id>` whose plugin is not installed, does
 not offer completion checks, or is disabled, with `PLUGIN_CAPABILITY_MISSING` in `error.code`, exit 6, the message

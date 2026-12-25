@@ -717,7 +717,7 @@ describe('the remote runtime codes', () => {
       RUNTIME_NOT_FOUND: 4, RUNTIME_OFFLINE: 3, RUNTIME_AUTH_FAILED: 5, RUNTIME_IDENTITY_CHANGED: 5,
       RUNTIME_PROTOCOL_MISMATCH: 9, RUNTIME_PROJECT_NOT_FOUND: 4, RUNTIME_ACCOUNT_NOT_FOUND: 4,
       RUNTIME_CAPABILITY_MISSING: 9, RUNTIME_BUSY: 6, RUNTIME_PERMISSION_DENIED: 5, RUNTIME_OUTCOME_UNKNOWN: 6,
-      REMOTE_TIMEOUT: 7, REMOTE_OPERATION_CONFLICT: 6, REMOTE_REPLY_TOO_LARGE: 1
+      REMOTE_TIMEOUT: 7, REMOTE_OPERATION_CONFLICT: 6, REMOTE_REPLY_TOO_LARGE: 1, RUNTIME_DISCONNECTED: 6
     }
     for (const [code, exit] of Object.entries(want)) {
       expect(CLI_ERROR_CODES as readonly string[]).toContain(code)
@@ -730,6 +730,11 @@ describe('the remote runtime codes', () => {
     expect(remoteCodeOf({ code: 'NOPE' })).toBeNull()
     expect(remoteCodeOf('RUNTIME_BUSY')).toBeNull()
     expect(remoteCodeOf(null)).toBeNull()
+  })
+  // Remote status design §7.8: the step is the command that reconnects it, by the name the refusal carries
+  it('a disconnected Runtime says how to reconnect it', () => {
+    expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED', details: { runtime: 'rt_a' } })).toEqual(['astera runtimes reconnect --id rt_a'])
+    expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED' })).toEqual(['astera runtimes list'])
   })
   it('outcome unknown says to list the newest Jobs on that runtime', () => {
     expect(nextStepsFor({ code: 'RUNTIME_OUTCOME_UNKNOWN', details: { runtime: 'rt_a' } })).toEqual(['astera --runtime rt_a jobs list'])

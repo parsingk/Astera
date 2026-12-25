@@ -5,6 +5,7 @@ import path from 'node:path'
 import { openSecretStore } from '../secrets/secretStore'
 import type { ControlPlaneReport } from '../controlPlane/report'
 import {
+  disconnectedMessage,
   factsNoter,
   factsOf,
   listPairedRuntimes,
@@ -203,6 +204,73 @@ describe('facts, snapshot and expected list per Runtime', () => {
     await r.add(p('rt_a'), 'tok')
     await r.setExpected('rt_a', ['skill-b', 'mcp-a', 'skill-b', 'cmd-c', 'mcp-a'])
     expect((await r.list())[0].expected).toEqual(['skill-b', 'mcp-a', 'cmd-c'])
+  })
+
+  // Remote status design §7.8: this computer disconnected from a Runtime on purpose. The mark is the pairing's, in the
+  // file, so it survives a restart and every surface of this computer reads the same one
+  describe('the disconnected mark', () => {
+    it('setDisconnected writes the mark and keeps every other field', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add({ ...p('rt_a'), ssh: { destination: 'box' } }, 'tok')
+      await r.noteFacts('rt_a', facts('T'))
+      await r.setExpected('rt_a', ['skill-b'])
+      const before = (await r.list())[0]
+      expect(await r.setDisconnected('rt_a', true)).toEqual({ ...before, disconnected: true })
+      expect(await r.list()).toEqual([{ ...before, disconnected: true }])
+      expect(await r.token('rt_a')).toBe('tok')
+    })
+    it('clearing it takes the key out of the file', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setDisconnected('rt_a', true)
+      expect(await r.setDisconnected('rt_a', false)).toEqual(p('rt_a'))
+      expect(JSON.parse(await fs.readFile(registryFile(), 'utf8'))).toEqual({ runtimes: [p('rt_a')] })
+    })
+    it('an unknown id answers null and writes nothing', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      const stamp = await registryStamp(path.join(profile, 'runtimes'))
+      expect(await r.setDisconnected('rt_x', true)).toBeNull()
+      expect(await registryStamp(path.join(profile, 'runtimes'))).toBe(stamp)
+    })
+    it('setting it twice writes once', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setDisconnected('rt_a', true)
+      const stamp = await registryStamp(path.join(profile, 'runtimes'))
+      expect(await r.setDisconnected('rt_a', true)).toMatchObject({ disconnected: true })
+      expect(await registryStamp(path.join(profile, 'runtimes'))).toBe(stamp)
+    })
+    it('a re-pair clears it and keeps what the person expects there', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setExpected('rt_a', ['skill-b'])
+      await r.setDisconnected('rt_a', true)
+      await r.add({ ...p('rt_a'), disconnected: true }, 'two')
+      expect(await r.list()).toEqual([{ ...p('rt_a'), expected: ['skill-b'] }])
+    })
+    it('the other writes keep it', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      await r.setDisconnected('rt_a', true)
+      await r.touch('rt_a', 'T2')
+      await r.noteFacts('rt_a', facts('T'))
+      await r.setExpected('rt_a', ['skill-b'])
+      expect((await r.list())[0].disconnected).toBe(true)
+    })
+    it('only true is the mark: a hand-edited value reads as connected', async () => {
+      const r = await openRuntimeRegistry(store())
+      await r.add(p('rt_a'), 'tok')
+      for (const odd of ['yes', 1, null, {}]) {
+        await fs.writeFile(registryFile(), JSON.stringify({ runtimes: [{ ...p('rt_a'), disconnected: odd }] }))
+        expect((await r.list())[0]).not.toHaveProperty('disconnected')
+      }
+    })
+    it('the refusal names the command and the app’s button', () => {
+      expect(disconnectedMessage('build-box')).toBe(
+        'build-box is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id build-box", or with Reconnect in the app\'s Settings.'
+      )
+    })
   })
 
   it('an id with no profile changes nothing in all three', async () => {

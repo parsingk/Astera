@@ -52,6 +52,14 @@ export interface RuntimeProfile {
   /** Reached over SSH (managed SSH design). Null: the file has an `ssh` part that does not read, and such a profile is
    *  never dialled at its address, which is the server's own loopback. */
   ssh?: SshRoute | null
+  /** This computer disconnected from it on purpose (remote status design §7.8): nothing here dials it until it is
+   *  reconnected or paired again. In the file only while it is true. */
+  disconnected?: true
+}
+
+/** What every surface of this computer says when it is asked to reach a disconnected Runtime. */
+export function disconnectedMessage(name: string): string {
+  return `${name} is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id ${name}", or with Reconnect in the app's Settings.`
 }
 
 export interface RuntimeRegistry {
@@ -70,6 +78,9 @@ export interface RuntimeRegistry {
   keepSnapshot(runtimeId: string, s: RuntimeSnapshot): Promise<boolean>
   /** Repeats dropped, first-seen order kept. */
   setExpected(runtimeId: string, ids: string[]): Promise<void>
+  /** Marks a pairing disconnected or connected again, and answers it as it is then; null for an id with no profile.
+   *  Writes only when the mark changes. */
+  setDisconnected(runtimeId: string, on: boolean): Promise<RuntimeProfile | null>
 }
 
 export const factsOf = (h: Pick<HelloFrame, 'asteraVersion' | 'platform' | 'hostProtocol' | 'capabilities'>, readAt: string): RuntimeFacts => ({
@@ -179,7 +190,7 @@ const sshRouteOf = (r: SshRoute): SshRoute => ({
 /** A part that does not read reads as absent, with no migration and no write; the pairing itself is kept. An `ssh` part
  *  that does not read is the exception: it reads as null, since without it the profile would be dialled directly. */
 const profileIn = (r: RuntimeProfile): RuntimeProfile => {
-  const { facts, snapshot, expected, ssh, ...pairing } = r
+  const { facts, snapshot, expected, ssh, disconnected, ...pairing } = r
   const f = factsIn(facts)
   const s = snapshotIn(snapshot)
   const route = ssh === undefined ? undefined : isSshRoute(ssh) ? sshRouteOf(ssh) : null
@@ -188,7 +199,9 @@ const profileIn = (r: RuntimeProfile): RuntimeProfile => {
     ...(f && { facts: f }),
     ...(s && { snapshot: s }),
     ...(isStrings(expected) && { expected }),
-    ...(route !== undefined && { ssh: route })
+    ...(route !== undefined && { ssh: route }),
+    // Only `true` is the mark: a hand-edited "yes" must not cut a person off from their own Runtime
+    ...((disconnected as unknown) === true && { disconnected: true as const })
   }
 }
 
@@ -257,6 +270,8 @@ export async function openRuntimeRegistry(store: SecretStore): Promise<RuntimeRe
         const next: RuntimeProfile = { ...p }
         delete next.facts
         delete next.snapshot
+        // Pairing again is connecting again (remote status design §7.8)
+        delete next.disconnected
         if (held?.expected) next.expected = held.expected
         await writeAll(tx, [...list.filter((r) => r.runtimeId !== p.runtimeId), next])
       })
@@ -299,6 +314,17 @@ export async function openRuntimeRegistry(store: SecretStore): Promise<RuntimeRe
         const list = await readAll(tx)
         if (!list.some((r) => r.runtimeId === id)) return
         await writeAll(tx, list.map((r) => (r.runtimeId === id ? { ...r, expected: [...new Set(ids)] } : r)))
+      }),
+    setDisconnected: (id, on) =>
+      store.withLock(async (tx) => {
+        const list = await readAll(tx)
+        const held = list.find((r) => r.runtimeId === id)
+        if (!held) return null
+        if ((held.disconnected === true) === on) return held
+        const { disconnected: _was, ...rest } = held
+        const next: RuntimeProfile = on ? { ...rest, disconnected: true } : rest
+        await writeAll(tx, list.map((r) => (r.runtimeId === id ? next : r)))
+        return next
       }),
     token: async (id) => {
       const text = await store.read(tokenFile(id))

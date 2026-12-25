@@ -839,6 +839,7 @@ const MEANING: Record<CliErrorCode, string> = {
   RUN_FAILED: 'a wait ended with the Job or run in failure',
   RUNTIME_NOT_FOUND: 'no paired Runtime has that id or name (--runtime)',
   RUNTIME_OFFLINE: 'the paired Runtime could not be reached',
+  RUNTIME_DISCONNECTED: 'this computer disconnected from that Runtime on purpose; nothing is dialled until a person reconnects it',
   RUNTIME_AUTH_FAILED: 'the Runtime no longer knows this controller: it was revoked, or never paired',
   RUNTIME_IDENTITY_CHANGED: "the Runtime's key is not the one this controller pinned at pairing",
   RUNTIME_PROTOCOL_MISMATCH: 'the Runtime speaks another remote protocol; update the older side',

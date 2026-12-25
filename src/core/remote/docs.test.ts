@@ -2,6 +2,7 @@
 // each sentence below is one a person acts on, so losing it in an edit is a regression.
 import { describe, it, expect } from 'vitest'
 import { DISK_DANGER_BYTES, DISK_WARN_BYTES, GIB } from './overview'
+import { REMOTE_ERROR_CODES, exitCodeFor } from '../orchestration/cliOutput'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -318,4 +319,24 @@ describe('docs/remote-runtime.md: Security says what a log may hold of a termina
   it('says a remote terminal and a remote run are never logged', () => {
     expect(part).toMatch(/remote\s+terminal's screen and a remote run's output are never logged/)
   })
+})
+
+// Remote status design §7.8 added a code; nothing held the two tables to the list, so a new code could ship unnamed
+describe('the remote error codes in the docs', () => {
+  const table = section(read('docs/remote-runtime.md'), '## Error codes')
+  const exits = section(read('docs/cli.md'), '## Exit codes')
+  it('docs/remote-runtime.md names every remote code, each row with the exit the code has', () => {
+    for (const code of REMOTE_ERROR_CODES) {
+      expect(table, code).toContain(`\`${code}\``)
+      const row = table.match(new RegExp(`^\\| \`${code}\` \\| (\\d+) \\|`, 'm'))
+      // The three reserved names have no row: the paragraph under the table names them
+      if (row) expect(Number(row[1]), code).toBe(exitCodeFor(code))
+    }
+    expect(table).toMatch(/^\| `RUNTIME_DISCONNECTED` \| 6 \| this computer disconnected from the Runtime on purpose/m)
+  })
+  it('docs/cli.md gives every remote code its exit', () => {
+    for (const code of REMOTE_ERROR_CODES) expect(exits.replace(/\s+/g, ' '), code).toContain(`\`${code}\` ${exitCodeFor(code)}`)
+  })
+  it('troubleshooting says how to reconnect', () =>
+    expect(section(read('docs/remote-runtime.md'), '## Troubleshooting')).toMatch(/`RUNTIME_DISCONNECTED`[\s\S]{0,300}`astera runtimes reconnect --id <name>`/))
 })

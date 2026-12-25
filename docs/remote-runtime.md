@@ -900,6 +900,9 @@ list the newest Jobs or runs on that Runtime before trying again.
 - **`RUNTIME_OFFLINE`.** Check that the Runtime machine is on and reachable at that address (`ping`, your VPN's
   status), and that `astera runtime status` there says the Gateway listens. A Runtime listening on `127.0.0.1` is not
   reachable from another machine: start it with `--listen` on its LAN or VPN address.
+- **`RUNTIME_DISCONNECTED`.** You disconnected this computer from that Runtime. Nothing is wrong there and nothing
+  is dialled: reconnect it with `astera runtimes reconnect --id <name>`, or with Reconnect on its row in the app's
+  Settings.
 - **`RUNTIME_IDENTITY_CHANGED`.** The machine at that address is not the one you paired, or its profile was replaced.
   If you trust the change, remove the Runtime and pair again with a new string.
 - **`RUNTIME_AUTH_FAILED`.** The Runtime revoked this controller, or its profile lost the pairing. Pair again.
@@ -922,6 +925,7 @@ list the newest Jobs or runs on that Runtime before trying again.
 |---|---|---|
 | `RUNTIME_NOT_FOUND` | 4 | no paired Runtime has that id or name, or a name matches two; for a remote terminal, the pty is not on the Runtime any more |
 | `RUNTIME_OFFLINE` | 3 | the Runtime could not be reached |
+| `RUNTIME_DISCONNECTED` | 6 | this computer disconnected from the Runtime on purpose; nothing dials it until it is reconnected |
 | `RUNTIME_AUTH_FAILED` | 5 | the Runtime does not know this controller: revoked, or never paired |
 | `RUNTIME_IDENTITY_CHANGED` | 5 | the Runtime's key is not the one pinned at pairing |
 | `RUNTIME_PROTOCOL_MISMATCH` | 9 | the two machines speak different remote protocols; update the older |

@@ -397,6 +397,8 @@ const STEPS: Record<
   INVALID_ARGUMENTS: (cmd) => [usageCommandFor(cmd)],
   RUNTIME_NOT_FOUND: () => ['astera runtimes list'],
   RUNTIME_OFFLINE: () => ['astera runtimes list'],
+  // Disconnected on this computer on purpose (remote status design §7.8): the command that connects it again
+  RUNTIME_DISCONNECTED: (_cmd, details) => [typeof details.runtime === 'string' ? `astera runtimes reconnect --id ${details.runtime}` : 'astera runtimes list'],
   // Paired again from the Runtime's own screen: `astera runtime pair` there, `astera runtimes add` here.
   RUNTIME_AUTH_FAILED: () => ['astera runtimes add --pair <string>'],
   RUNTIME_IDENTITY_CHANGED: () => ['astera runtimes add --pair <string>'],
