@@ -423,7 +423,10 @@ uses half a core or more, **Disconnect** and **Details**.
   named), how long ago by the Runtime's own clock, and the CPU and memory of its processes. A row's CPU is a share of
   one core: 100% is one core used in full, and four busy cores read 400%. With a full-control pairing a row has
   **Stop** (a Job, a session, a run) or **Close** (a terminal you opened, a preview), which asks nothing first, as the
-  same button on its own screen asks nothing. Under the table is what Astera itself and its language servers hold.
+  same button on its own screen asks nothing. Under the table is what Astera itself and its language servers hold,
+  and, when a Job's work agents wait to start there, how many and why.
+- **Limits.** What the Runtime keeps free and how many Job work agents it runs at once, with **Change** on each for a
+  full-control pairing: see [When a Runtime runs short](#when-a-runtime-runs-short).
 - **Checks.** The checks `astera runtime status` runs on that computer, judged by its Host: how many passed, one block
   for each that did not, with what it means, and **Check again**. They are read when the section opens and when you
   ask, not at every refresh.
@@ -439,6 +442,9 @@ the disk or the memory (the disk first): a red dot beside the name and what is l
 | memory used | 85% or more | 95% or more |
 | CPU of the whole computer | 85% or more | 95% or more |
 
+The disk and the memory turn to danger where that Runtime starts to hold new Job work back, which is this table's
+line until its limits are changed ([When a Runtime runs short](#when-a-runtime-runs-short)).
+
 Where the figures stop:
 
 - A process that left its parent's tree (it went on after its parent ended, or was started through a service manager)
@@ -449,6 +455,72 @@ Where the figures stop:
 - The table lists 200 rows at most; the count beside its title is of all of them.
 - A read-only pairing sees the same without **Stop** and **Close**, and is not told how many terminals there are.
 - A Runtime whose Astera is from before this shows one line saying so in the place of all of it.
+
+### When a Runtime runs short
+
+A computer used as a Runtime keeps some room for itself. When its disk or its memory falls under what it keeps, or it
+already runs as many of the Jobs' work agents as it is set to, a Job's next work agent waits to start. Nothing has
+failed: the Task stays ready, no worktree is made for it, and it starts by itself once there is room, within about 15
+seconds or at once when another work agent ends. This holds only while Remote is on for that computer; an Astera that
+is not used as a Runtime measures nothing and holds nothing.
+
+| limit | flag | default | range |
+|---|---|---|---|
+| Job work agents at once | `--job-workers` | 6 | 1 to 32 |
+| disk to keep free | `--free-disk` | 5 GiB | 0 to 1000 |
+| memory to keep free | `--free-memory` | 5% | 0 to 50 |
+
+- **What waits.** Work agents that Jobs start: a Task's first start, the restart of one that ended with no report, a
+  repair after a failed check, and a reviewer. The count of work agents never holds a repair or a reviewer, which
+  finish a Task that is already counted; a short disk or memory holds them too. What you started yourself (a session,
+  a run, a terminal, a preview) is never held and never counted.
+- **Who gets the room.** With more Jobs waiting than there is room for, each free place goes to the Job that has the
+  fewest work agents open, so a large Job does not keep a small one waiting until it ends.
+- **A limit of `0`.** For the disk or the memory, `0` means the Runtime never waits for that reason.
+- **Where it shows.** In the Jobs view of that Runtime: a line at the top while its disk or memory is short, with the
+  figure and **Details**, and **Waiting 2** on each Job with work agents held, whose tooltip says why. A Job's count of
+  Tasks that can start leaves the held ones out. The count of work agents being full draws no line at the top: that is
+  the Runtime working as it is set. In Settings › Remote, **Now** says how many wait and why under the table, and the
+  small window from the status bar counts them beside what runs. The Runtime's own app shows the same line and counts
+  in its Jobs view, as "this computer" and with no **Details**.
+- **Colours.** A meter turns to danger exactly where the Runtime holds work back: the disk under what it keeps, the
+  memory under the share it keeps. With a limit of `0` the usual danger line stays.
+- **Changing them.** In **Now**, **Limits** lists the three values. A full-control pairing has **Change** on each row:
+  it takes a whole number in the range, and the Runtime uses it at once. A read-only pairing sees the values. An agent
+  session or an MCP client cannot change them and is refused. On the Runtime's own computer, `astera runtime limits`
+  prints them with what waits now, and `astera runtime limits --job-workers 4` (or `--free-disk`, `--free-memory`)
+  changes them; a running Host takes them at once. They are kept in `remote-runtime.json` in the profile, where a
+  value that is not a whole number in its range reads as its default and never closes the Runtime.
+- **Checks.** Under the kept amount the `disk` check fails with `disk.holding` in place of `disk.critical`, and a new
+  check, `memory`, fails with `memory.holding`; both say that new Job work waits. Another new check, `worktrees`,
+  warns when work folders could not be removed (below).
+
+What a short Runtime does to work that is already running:
+
+- **A work agent that fails there.** Failures are counted as before: a Task still has its three tries, so one that
+  fills the disk by itself does not run for ever. Each further try waits for room first, so the tries are not spent in
+  a few seconds. When a work agent ends failed, or ends without reporting, while the disk has under 100 MiB left or
+  the memory is under the kept share, the Task's record says so with the figure.
+- **Your own save or commit.** A write the disk has no room for is refused with `DISK_FULL`, the window says that the
+  remote's disk is full, and the file is left as it was. A commit, a pull or a discard that git could not write says
+  the same. A terminal and a run still start on a full disk, since starting them writes nothing; a program that then
+  runs out of space says so in its own output.
+- **A work folder that will not go.** A Runtime removes a Job's worktree when the work is done. One that cannot be
+  removed is tried again with longer waits, and after six rounds at the longest wait the Runtime stops trying. The
+  `worktrees` check then lists up to five of those folders: remove them there by hand. **Check again** and
+  `astera runtime status` give each one more try first, and a folder that is gone is forgotten.
+- **A preview that keeps dropping** also stops being restarted, after about ten minutes:
+  [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
+
+Memory on a Mac counts what the system would give back (free, speculative and inactive pages, from `vm_stat`), so
+file cache does not make a Mac read as short.
+
+Across versions:
+
+- **An older app, a newer Runtime.** Work still waits there. The older app does not say why: its Jobs view shows ready
+  Tasks that do not start, and the red disk or memory meter is the hint. The two new checks are not sent to it.
+- **A newer app, an older Runtime.** Nothing waits there, so there is no **Limits**, no waiting line and no line at
+  the top of Jobs. A save refused for lack of space still shows the full-disk sentence.
 
 ### Disconnect, stop everything, turn off
 

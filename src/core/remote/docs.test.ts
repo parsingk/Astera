@@ -2,6 +2,7 @@
 // each sentence below is one a person acts on, so losing it in an edit is a regression.
 import { describe, it, expect } from 'vitest'
 import { DISK_DANGER_BYTES, DISK_WARN_BYTES, GIB, USED_DANGER_PERCENT, USED_WARN_PERCENT } from './overview'
+import { LIMIT_DEFAULTS, LIMIT_RANGES } from './limits'
 import { REMOTE_ERROR_CODES, exitCodeFor } from '../orchestration/cliOutput'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -487,5 +488,117 @@ describe('the other pages point at the status sections', () => {
     const part = section(read('docs/usage-guide.md'), '### On a remote computer').replace(/\s+/g, ' ')
     expect(part).toMatch(/name in the status bar[^.]*CPU, memory and disk/)
     expect(part).toMatch(/remote-runtime\.md#what-a-runtime-is-doing-now/)
+  })
+})
+
+// Short resources design §5 and §7: what a Runtime holds back when it runs short, the three limits, who changes them and
+// where, and what ends instead of being tried for ever. A person sets these numbers by what the page says they do.
+describe('docs/remote-runtime.md: when a Runtime runs short', () => {
+  const doc = read('docs/remote-runtime.md')
+  const app = section(doc, '## Use it from the Astera app')
+  const now = section(doc, '### What a Runtime is doing now')
+  const short = section(doc, '### When a Runtime runs short')
+  const rows = (text: string): string[][] =>
+    text
+      .split('\n')
+      .filter((l) => l.startsWith('|') && !/^\|[\s|:-]+\|$/.test(l))
+      .slice(1)
+      .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()))
+
+  it('the section sits under Use it from the Astera app, between the status and the three actions', () => {
+    expect(app).toContain('\n### When a Runtime runs short\n')
+    expect(app.indexOf('### What a Runtime is doing now')).toBeLessThan(app.indexOf('### When a Runtime runs short'))
+    expect(app.indexOf('### When a Runtime runs short')).toBeLessThan(app.indexOf('### Disconnect, stop everything, turn off'))
+  })
+
+  it('gives each limit its flag, its default and its range as the constants have them, in one table', () => {
+    const range = (key: keyof typeof LIMIT_RANGES): string => `${LIMIT_RANGES[key][0]} to ${LIMIT_RANGES[key][1]}`
+    expect(rows(short)).toEqual([
+      [expect.stringMatching(/work agents[^|]*at once/i), '`--job-workers`', String(LIMIT_DEFAULTS.jobWorkers), range('jobWorkers')],
+      [expect.stringMatching(/disk/i), '`--free-disk`', `${LIMIT_DEFAULTS.freeDiskGb} GiB`, range('freeDiskGb')],
+      [expect.stringMatching(/memory/i), '`--free-memory`', `${LIMIT_DEFAULTS.freeMemoryPercent}%`, range('freeMemoryPercent')]
+    ])
+  })
+
+  it('says what waits and what never does', () => {
+    expect(short).toMatch(/waits? to start[\s\S]{0,200}starts by itself/)
+    expect(short).toMatch(/nothing\s+(?:has\s+)?failed|not\s+a\s+failure/i)
+    expect(short).toMatch(/started yourself[\s\S]{0,200}never (?:held|counted)/)
+    expect(short).toMatch(/only while Remote is on|only (?:on|to) a computer[^.]*Remote (?:is )?on/i)
+    expect(short).toMatch(/fewest/)
+    expect(short).toMatch(/`?0`?[^.]*never waits/)
+  })
+
+  it('says where the limits are changed and by whom', () => {
+    expect(short).toMatch(/`astera runtime limits`/)
+    expect(short).toMatch(/\*\*Limits\*\*/)
+    expect(short).toMatch(/full-control pairing[\s\S]{0,160}\*\*Change\*\*/)
+    expect(short).toMatch(/read-only pairing[\s\S]{0,120}values/)
+    expect(short).toMatch(/agent[\s\S]{0,80}(?:refused|cannot)/)
+    expect(short).toMatch(/at once|right away/)
+  })
+
+  it('says where it shows: the line at the top of Jobs, the count on a Job, the line under the table', () => {
+    expect(short).toMatch(/top of[^.]*Jobs/i)
+    expect(short).toMatch(/\*\*Waiting\*\*|waiting \d|"Waiting/i)
+    expect(short).toMatch(/under the table/)
+    expect(short).toMatch(/status bar/)
+    expect(short).toMatch(/this computer/)
+  })
+
+  it('says the danger colour starts where the Runtime keeps its room, and the status section points here', () => {
+    expect(short).toMatch(/danger[\s\S]{0,200}(?:keeps|kept)/)
+    expect(now).toMatch(/\(#when-a-runtime-runs-short\)/)
+  })
+
+  it('names the two new checks and the code a disk under the kept amount fails with', () => {
+    expect(short).toMatch(/`disk\.holding`/)
+    expect(short).toMatch(/`memory`/)
+    expect(short).toMatch(/`worktrees`/)
+  })
+
+  it('says what ends instead of being tried for ever: a work folder after six rounds, a preview after its restarts', () => {
+    expect(short).toMatch(/six/)
+    expect(short).toMatch(/remove (?:it|them) (?:there )?by hand|by hand/)
+    const preview = section(doc, '## Preview a web address on the remote')
+    expect(preview).toMatch(/twenty times in a row[\s\S]{0,200}stopped reconnecting/)
+    expect(short).toMatch(/\(#preview-a-web-address-on-the-remote\)/)
+  })
+
+  it('says what a save or a commit on a full disk shows, and that the file is left as it was', () => {
+    expect(short).toMatch(/`DISK_FULL`/)
+    expect(short).toMatch(/left as it was|keeps what it had/)
+    expect(short).toMatch(/terminal[\s\S]{0,120}still (?:start|open)/)
+    expect(short).toMatch(/three tries/)
+  })
+
+  it('says what an older app and an older Runtime show', () => {
+    expect(short).toMatch(/older app[\s\S]{0,260}(?:do not start|does not start|not start)/i)
+    expect(short).toMatch(/older Runtime|Runtime whose Astera is from before/i)
+  })
+
+  it('says how memory is read on a Mac', () => {
+    expect(short).toMatch(/Mac[\s\S]{0,200}(?:cache|inactive)/i)
+  })
+})
+
+describe('the other pages say where the limits are', () => {
+  it('docs/cli.md walks through `runtime limits`: its three flags, what no flag prints, and who may run it', () => {
+    const cli = read('docs/cli.md')
+    const para = cli.split('\n\n').find((p) => p.startsWith('`limits`')) ?? ''
+    expect(para).toMatch(/--job-workers/)
+    expect(para).toMatch(/--free-disk/)
+    expect(para).toMatch(/--free-memory/)
+    expect(para).toMatch(/With\s+no\s+flag/)
+    expect(para).toMatch(/waiting now/)
+    expect(para).toMatch(new RegExp(`${LIMIT_RANGES.jobWorkers[0]} to ${LIMIT_RANGES.jobWorkers[1]}`))
+    expect(para).toMatch(/refused\s+in\s+an\s+agent\s+session/)
+    expect(para).toMatch(/\(remote-runtime\.md#when-a-runtime-runs-short\)/)
+  })
+
+  it('docs/usage-guide.md says a Job can wait on a remote that runs short, and points at the rest', () => {
+    const guide = section(read('docs/usage-guide.md'), '### On a remote computer')
+    expect(guide).toMatch(/wait/)
+    expect(guide).toMatch(/\(remote-runtime\.md#when-a-runtime-runs-short\)/)
   })
 })

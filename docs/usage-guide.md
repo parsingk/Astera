@@ -456,6 +456,11 @@ there, and the bar warns when its disk or memory is nearly gone. Settings › Re
 running thing, and the three ways to step back: disconnect this computer, stop everything there, or turn Astera off
 there. What each one ends is in [Remote Runtime](remote-runtime.md#what-a-runtime-is-doing-now).
 
+A Job there can wait: when the remote's disk or memory runs short, or it already runs as many work agents as it is set
+to, a Job's next work agent starts by itself once there is room, and the Jobs view says how many wait and why. What you
+start yourself is never held. The three limits and how to change them are in
+[Remote Runtime](remote-runtime.md#when-a-runtime-runs-short).
+
 ### Test results
 
 Add **Test report** to a configuration that runs tests: the format (JUnit XML or Vitest JSON) and where the run writes

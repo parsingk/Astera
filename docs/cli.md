@@ -585,6 +585,16 @@ within 35 seconds is a timeout (7) with the mark already written. `runtime statu
 for it. When the `astera-runtime` service is active and no Host answers, `runtime start` waits up to 20 seconds for the
 service to start the Host, so that it runs inside the unit, and starts one itself only after that.
 
+`limits` shows or changes what this Runtime keeps for itself: `--job-workers <n>` is how many of the Jobs' work agents
+run at once (1 to 32, 6 by default), `--free-disk <gb>` how much disk it keeps free (0 to 1000 GiB, 5 by default) and
+`--free-memory <percent>` how much memory it keeps available (0 to 50, 5 by default). Under any of them a Job's next
+work agent waits to start and starts by itself when there is room; `0` for the disk or the memory never waits. With no
+flag it prints the three values, `waiting now` with how many wait and why when a Host answers, and whether Remote is
+on, since the limits apply only then. With a flag it writes `remote-runtime.json`, a running Host takes the change at
+once, and the output says whether one did. A value out of its range is a usage error (2) naming the flag and the
+range, and a change is refused in an agent session (5). What waits, what never does and where the app shows it:
+[When a Runtime runs short](remote-runtime.md#when-a-runtime-runs-short).
+
 The pairing string carries a secret code and this machine's fingerprint. Give it to the other machine directly, not
 through a chat or a ticket. The other machine checks the fingerprint before it sends anything, so a different machine
 answering at that address is refused. Five wrong codes burn the code.
