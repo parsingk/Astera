@@ -150,6 +150,14 @@ export function limitInRange(key: LimitKey, n: number): boolean {
   return Number.isSafeInteger(n) && n >= min && n <= max
 }
 
+/** The unit a limit's value is said in ("GB", "%"), read out of the value's own text so no language needs a second
+ *  key; null for a plain count. */
+export function limitUnit(key: LimitKey, t: T): string | null {
+  if (key === 'jobWorkers') return null
+  const unit = t(key === 'freeDiskGb' ? 'settings.remote.now.limits.gb' : 'settings.remote.now.limits.percent', { n: '' }).trim()
+  return unit === '' ? null : unit
+}
+
 /** What every ask for the overview carries beside what it asks for: what this version reads, so a newer Runtime sends
  *  the checks this window has words for (§7). */
 export function overviewAsk(args: { rows?: boolean; checks?: boolean }): { rows?: boolean; checks?: boolean; reads: number } {

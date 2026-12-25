@@ -1644,10 +1644,14 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-now-limits { border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
 .remote-now-limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; padding: 8px 12px; font-size: 13px; color: var(--text); }
 .remote-now-limit-row + .remote-now-limit-row { border-top: 1px solid var(--line-soft); }
+/* Settings stacks every form it holds (`.modal form`); the row being changed lies along the line as the others do */
+.remote-now-limits form.remote-now-limit-row { flex-direction: row; gap: 8px 10px; }
+.remote-now-limit-unit { margin-left: -4px; font-family: var(--mono); font-size: 13px; color: var(--text-dim); }
 .remote-now-limit-name, .remote-now-limit-row > label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
 .remote-now-limit-value { font-family: var(--mono); font-size: 13px; }
 .remote-now-limit-edit { width: 76px; min-height: 30px; box-sizing: border-box; padding: 3px 8px; border: 1px solid var(--accent);
   border-radius: var(--radius); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 13px; text-align: right; }
+.remote-now-limit-edit::-webkit-inner-spin-button { appearance: none; }
 .remote-now-limit-edit:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 .remote-now-limit-edit[aria-invalid='true'] { border-color: var(--danger); }
 .remote-now-limit-edit:disabled { opacity: 0.5; }

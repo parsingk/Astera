@@ -26,6 +26,7 @@ import {
   holdIsShort,
   holdReason,
   limitInRange,
+  limitUnit,
   limitValue,
   overviewAsk,
   sizeText,
@@ -124,6 +125,8 @@ function Limits(p: {
     if (was.current !== null && open === null) changers.current[was.current]?.focus()
     was.current = open
   }, [open])
+  /** The field of the row being changed: a save refused for its range hands the focus back to it. */
+  const field = useRef<HTMLInputElement | null>(null)
   return (
     <div className="remote-now-block">
       <div className="remote-now-head">
@@ -134,6 +137,8 @@ function Limits(p: {
         {LIMIT_ROWS.map(({ key, label }) => {
           const name = t(label)
           if (p.edit !== null && open === key) {
+            const edit = p.edit
+            const unit = limitUnit(key, t)
             const [min, max] = LIMIT_RANGES[key]
             const fieldId = `${id}-${key}`
             const rangeId = `${fieldId}-range`
@@ -142,13 +147,20 @@ function Limits(p: {
                 key={key}
                 className="remote-now-limit-row is-edit"
                 noValidate
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape' || p.saving) return
+                  e.preventDefault()
+                  p.onCancel()
+                }}
                 onSubmit={(e) => {
                   e.preventDefault()
+                  if (limitValue(key, edit.text) === null) field.current?.focus()
                   p.onSave()
                 }}
               >
                 <label htmlFor={fieldId}>{name}</label>
                 <input
+                  ref={field}
                   id={fieldId}
                   className="remote-now-limit-edit"
                   type="number"
@@ -156,20 +168,26 @@ function Limits(p: {
                   min={min}
                   max={max}
                   step={1}
-                  value={p.edit.text}
+                  value={edit.text}
                   disabled={p.saving}
                   autoFocus
-                  aria-invalid={p.edit.invalid ? true : undefined}
-                  aria-describedby={p.edit.invalid ? rangeId : undefined}
+                  aria-label={unit === null ? undefined : `${name} ${unit}`}
+                  aria-invalid={edit.invalid ? true : undefined}
+                  aria-describedby={edit.invalid ? rangeId : undefined}
                   onChange={(e) => p.onText(e.target.value)}
                 />
+                {unit !== null && (
+                  <span className="remote-now-limit-unit" aria-hidden="true">
+                    {unit}
+                  </span>
+                )}
                 <button type="submit" className="remote-now-row-act is-primary" disabled={p.off}>
                   {t('settings.remote.now.limits.save')}
                 </button>
                 <button type="button" className="remote-now-row-act" disabled={p.saving} onClick={p.onCancel}>
                   {t('common.cancel')}
                 </button>
-                {p.edit.invalid && (
+                {edit.invalid && (
                   <span id={rangeId} className="remote-now-limit-range" role="alert">
                     {t('settings.remote.now.limits.range', { min, max })}
                   </span>

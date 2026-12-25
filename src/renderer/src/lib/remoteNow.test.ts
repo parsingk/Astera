@@ -19,6 +19,7 @@ import {
   gbText,
   holdReason,
   kindCounts,
+  limitUnit,
   limitValue,
   overviewAsk,
   nowStateOf,
@@ -657,5 +658,21 @@ describe('the small window and the root in front', () => {
   })
   it('a closed one stays closed', () => {
     expect(nowWindowFor(null, 'rt_a')).toBeNull()
+  })
+})
+
+describe('limitUnit', () => {
+  it('is what the value text leaves once the number is taken out, in every language', async () => {
+    const { ko } = await import('../../../core/i18n/messages/ko')
+    const { en } = await import('../../../core/i18n/messages/en')
+    const { ja } = await import('../../../core/i18n/messages/ja')
+    const { es } = await import('../../../core/i18n/messages/es')
+    for (const messages of [ko, en, ja, es] as Array<Record<string, string | undefined>>) {
+      const say = (key: string, p?: Record<string, string | number>): string =>
+        String(messages[key] ?? '').replace(/\{(\w+)\}/g, (_, name: string) => String(p?.[name] ?? ''))
+      expect(limitUnit('freeDiskGb', say)).toBe('GB')
+      expect(limitUnit('freeMemoryPercent', say)).toBe('%')
+      expect(limitUnit('jobWorkers', say)).toBeNull()
+    }
   })
 })

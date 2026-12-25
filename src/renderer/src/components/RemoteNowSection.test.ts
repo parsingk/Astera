@@ -433,6 +433,47 @@ describe('RemoteNowView: what waits and the limits (short resources design §5.5
     expect(field('freeMemoryPercent', 2)).toContain('max="50"')
   })
 
+  // Real check 12-26: in the Settings window every form is stacked (`.modal form`), which broke the open row into a
+  // tall column. The row's own rule is the more specific one and lays it along the line again.
+  it('the row being changed stays one line inside the Settings window', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    expect(css).toMatch(/\.modal form\s*\{[^}]*flex-direction:\s*column/)
+    expect(css).toMatch(/\.remote-now-limits form\.remote-now-limit-row\s*\{[^}]*flex-direction:\s*row;[^}]*gap:\s*8px 10px/)
+  })
+
+  it('the field of a limit with a unit says the unit after it, and the count of work agents has none', () => {
+    const open = (key: 'jobWorkers' | 'freeDiskGb' | 'freeMemoryPercent', n: number): string =>
+      limitRows(draw({ state: ready({ limits: LIMITS }), limitEdit: { key, text: '7', invalid: false } }))[n]!
+    const gb = k('settings.remote.now.limits.gb', { n: '' })
+    const percent = k('settings.remote.now.limits.percent', { n: '' })
+    expect(open('freeDiskGb', 1)).toContain(`/><span class="remote-now-limit-unit" aria-hidden="true">${gb}</span>`)
+    expect(open('freeMemoryPercent', 2)).toContain(`/><span class="remote-now-limit-unit" aria-hidden="true">${percent}</span>`)
+    expect(open('jobWorkers', 0)).not.toContain('remote-now-limit-unit')
+    // A reader hears the unit with the field's name
+    expect(open('freeDiskGb', 1).match(/<input[^>]*>/)![0]).toContain(`aria-label="settings.remote.now.limits.freeDisk ${gb}"`)
+    expect(open('jobWorkers', 0).match(/<input[^>]*>/)![0]).not.toContain('aria-label')
+  })
+
+  // Real check 12-26: Escape with the focus on 저장 or 취소 closed the whole Settings window and dropped what was typed.
+  // The open row takes its own Escape (marked handled, which is what the window's own Escape looks at) and closes alone.
+  it('Escape anywhere in the row being changed closes that row and not the Settings window', () => {
+    const src = readFileSync(path.join(__dirname, 'RemoteNowSection.tsx'), 'utf8')
+    expect(src).toMatch(/onKeyDown=\{\(e\) => \{\s*if \(e\.key !== 'Escape' \|\| p\.saving\) return\s*e\.preventDefault\(\)\s*p\.onCancel\(\)\s*\}\}/)
+  })
+
+  // Real check 12-26: the browser's own white stepper covered the number in a field this narrow
+  it('the field draws no stepper over its number', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    expect(css).toMatch(/\.remote-now-limit-edit::-webkit-inner-spin-button\s*\{[^}]*appearance:\s*none/)
+  })
+
+  // Real check 12-26: 저장 pressed with the pointer on a value out of range left the focus on the button
+  it('a save that is refused for its range puts the focus back in the field', () => {
+    const src = readFileSync(path.join(__dirname, 'RemoteNowSection.tsx'), 'utf8')
+    expect(src).toMatch(/onSubmit=\{\(e\) => \{\s*e\.preventDefault\(\)\s*if \(limitValue\(key, edit\.text\) === null\) field\.current\?\.focus\(\)\s*p\.onSave\(\)/)
+    expect(src).toMatch(/<input\s+ref=\{field\}/)
+  })
+
   it('a value out of range says the range under the field, tied to it for a reader', () => {
     const row = limitRows(draw({ state: ready({ limits: LIMITS }), limitEdit: { key: 'freeMemoryPercent', text: '80', invalid: true } }))[2]!
     const range = row.match(/<span[^>]*id="([^"]+)"[^>]*class="remote-now-limit-range"[^>]*>|<span[^>]*class="remote-now-limit-range"[^>]*id="([^"]+)"[^>]*>/)
