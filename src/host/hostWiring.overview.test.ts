@@ -17,13 +17,21 @@ describe('the Host and its overview', () => {
     expect(src).toMatch(/createLiveSampler\(\{ platform: process\.platform, profileDir, projectRoots: \(\) => orch\.state\(\)\.projects\.map\(\(p\) => p\.path\) \}\)/)
   })
   it('gathers the rows from its own registries, runs, terminals and language servers', () => {
-    const rows = src.slice(src.indexOf('rowInputs: overviewRowInputs({'), src.indexOf('jobContinuity: async () =>'))
+    const rows = src.slice(src.indexOf('const overviewInputs = overviewRowInputs({'), src.indexOf('const overview = createOverview({'))
     for (const part of ['sessions: () => hostSessions.listSessions()', 'acp: acpSessions', 'ptys: registry', 'procs,', 'starters: sessionStarters', 'chats: rollingWiring?.chats ?? null', 'serverRuns,', 'serverShells,', 'lsp: lspManager'])
       expect(rows, part).toContain(part)
   })
   it('judges the checks with its own disk reading and the ffprobe the outputs strip uses', () => {
     expect(src).toMatch(/const ffprobeFound = async \(\): Promise<boolean> => \(await findFfprobe\(\{ loginPath, env: process\.env, platform: process\.platform \}\)\) !== null/)
-    expect(src).toMatch(/checks: hostChecks\(\{[\s\S]{0,300}runningVersion: hostVersion,\s*disk: async \(\) => \(await overviewSampler\.machine\(\)\)\.disk,\s*ffprobe: ffprobeFound/)
+    expect(src).toMatch(/checks: hostChecks\(\{[\s\S]{0,300}runningVersion: hostVersion,\s*disk: \(\) => overviewSampler\.disk\(\),\s*ffprobe: ffprobeFound/)
+  })
+  // Final review I1 and M9: `astera runtime status` reads the disk alone and counts what runs from the registries,
+  // with no CPU reading and no process table
+  it('answers the status command without a machine reading', () => {
+    expect(src).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\) \}\)/)
+    expect(src).toMatch(/running: async \(\) => overviewRows\(\{ \.\.\.\(await overviewInputs\(\)\), caller: \{ clientId: null, permission: 'full-control' \} \}\)\.counts/)
+    expect(src).toMatch(/rowInputs: overviewInputs,/)
+    expect(src).not.toMatch(/overviewSampler\.machine\(\)/)
   })
   // Design §7.9: stop-all goes through this Host's own doors, so a run is stopped as `runs-stop` stops it (over a
   // worker's hold, which only the Host's own caller may clear) and a session as `sessions-stop` ends it
@@ -51,7 +59,7 @@ describe('the Host and its overview', () => {
   it('hands the orchestration server the overview, the status facts and the note of who asked for a session', () => {
     const made = src.slice(src.indexOf('const orch = createHostOrch({'))
     expect(made).toMatch(/^const orch = createHostOrch\(\{\s*profileDir,\s*overview,/)
-    expect(made).toMatch(/statusFacts: async \(\) => \(\{ disk: \(await overviewSampler\.machine\(\)\)\.disk, ffprobe: await ffprobeFound\(\) \}\)/)
+    expect(made).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\) \}\)/)
     expect(made).toMatch(/noteSessionStarter: \(id, by\) => sessionStarters\.note\(id, by\)/)
   })
 })

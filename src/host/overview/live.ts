@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import os from 'node:os'
-import { createOverviewSampler, parseMeminfo, tightestDisk, type OverviewSampler } from './machine'
+import { createDiskReader, createOverviewSampler, parseMeminfo, type OverviewSampler } from './machine'
 import { linuxReader, psReader, type ProcessReader } from './processes'
 
 /** The free and whole size of the disk `p` is on, in bytes, as an unprivileged process may use it (`bavail`, what `df`
@@ -37,6 +37,19 @@ export function createLiveSampler(a: {
   projectRoots(): readonly string[] | Promise<readonly string[]>
 }): OverviewSampler {
   const osMemory = (): { total: number; available: number } => ({ total: os.totalmem(), available: os.freemem() })
+  // One reader for the Host's life: it remembers which folders have a read that never came back (design §7.13)
+  const disk = createDiskReader({
+    dev: (p) =>
+      fsp.stat(p).then(
+        (s) => s.dev,
+        () => null
+      ),
+    statfs: diskOf,
+    wait: (ms) =>
+      new Promise((r) => {
+        setTimeout(r, ms).unref()
+      })
+  })
   return createOverviewSampler({
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -46,13 +59,7 @@ export function createLiveSampler(a: {
       const text = await fsp.readFile('/proc/meminfo', 'utf8').catch(() => null)
       return (text === null ? null : parseMeminfo(text)) ?? osMemory()
     },
-    disk: async () =>
-      tightestDisk({
-        profileDir: a.profileDir,
-        projectRoots: await a.projectRoots(),
-        dev: (p) => fsp.stat(p).then((s) => s.dev, () => null),
-        statfs: diskOf
-      }),
+    disk: async () => disk({ profileDir: a.profileDir, projectRoots: await a.projectRoots() }),
     reader: liveProcessReader(a.platform)
   })
 }

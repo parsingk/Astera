@@ -47,6 +47,7 @@ const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jo
   let checksAsked = 0
   const sampler: OverviewSampler = {
     machine: async () => MACHINE,
+    disk: async () => MACHINE.disk,
     trees: async (roots) => {
       asked.push(new Map(roots))
       if (o.trees === 'none') return null

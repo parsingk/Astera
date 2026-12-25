@@ -6589,19 +6589,21 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
   // refuses while the machine's own app is attached
   it('runtime-status says what runs here and whether this machine’s own app is attached', async () => {
     const counts = { jobs: 1, sessions: 2, held: 0, runs: 0, terminals: 3 }
-    const asks: unknown[] = []
+    // Final review I1 and M9: the counts need no reading of the machine, so the whole overview is not asked for them
+    let overviews = 0
     const orch = orchOver({
       gateway: gateway().dep,
       hasApp: () => true,
-      overview: async (ask) => (asks.push(ask), { counts } as never)
+      running: async () => counts,
+      overview: async () => (overviews++, { counts: { jobs: 9, sessions: 9, held: 9, runs: 9, terminals: 9 } } as never)
     })
     const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
     expect(s.body).toMatchObject({ running: counts, appAttached: true })
-    expect(asks).toEqual([{ rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } }])
+    expect(overviews).toBe(0)
     const bare = await orchOver({ gateway: gateway().dep, hasApp: () => false }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
     expect(bare.body).not.toHaveProperty('running')
     expect(bare.body).toMatchObject({ appAttached: false })
-    const broken = await orchOver({ gateway: gateway().dep, overview: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    const broken = await orchOver({ gateway: gateway().dep, running: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
     expect(broken.status).toBe(200)
     expect(broken.body).not.toHaveProperty('running')
   })

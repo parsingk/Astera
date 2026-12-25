@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { SAMPLE_GAP_MS, SAMPLE_REUSE_MS, SAMPLE_STALE_MS, cpuPercentBetween, cpuTimesOf, createOverviewSampler, parseMeminfo, tightestDisk } from './machine'
+import {
+  DISK_READ_BOUND_MS,
+  DISK_READS_WAITING,
+  SAMPLE_GAP_MS,
+  SAMPLE_REUSE_MS,
+  SAMPLE_STALE_MS,
+  cpuPercentBetween,
+  cpuTimesOf,
+  createDiskReader,
+  createOverviewSampler,
+  parseMeminfo,
+  tightestDisk
+} from './machine'
 import type { ProcSample, ProcessReader } from './processes'
 
 const core = (user: number, idle: number, sys = 0, nice = 0, irq = 0) => ({ times: { user, nice, sys, idle, irq } })
@@ -219,5 +231,164 @@ describe('the sampler', () => {
     expect(await r.sampler.trees(new Map([['a', [10]]]))).toBeNull()
     r.advance(3_000)
     expect((await r.sampler.trees(new Map([['a', [10]]])))?.get('a')).toEqual({ cpu: 20, memory: 100 })
+  })
+})
+
+// Final review I1: a registered project on a disk that stopped answering (a hard NFS mount whose server is gone) must
+// not hang the overview, `astera runtime status` or the shutdown that asks it. A read is given two seconds, a folder
+// whose read has not come back is not asked again, and no more than two project folders may be waited for, each
+// holding one of the four threads Node reads files with.
+describe('a disk read that may never come back', () => {
+  const rig = (o: { hung?: string[]; devs: Record<string, number> }) => {
+    const hung = new Set(o.hung ?? [])
+    const asked: string[] = []
+    const back: Array<() => void> = []
+    const bounds: Array<() => void> = []
+    const waits: number[] = []
+    const call = <T>(key: string, value: T): Promise<T> => {
+      asked.push(key)
+      return hung.has(key) ? new Promise<T>((r) => back.push(() => r(value))) : Promise.resolve(value)
+    }
+    const read = createDiskReader({
+      dev: (p) => call(`dev ${p}`, o.devs[p] ?? null),
+      statfs: (p) => call(`fs ${p}`, p.startsWith('/nfs') ? { free: 1, total: 10 } : p.startsWith('/big') ? { free: 5, total: 10 } : { free: 9, total: 10 }),
+      wait: (ms) => {
+        waits.push(ms)
+        return new Promise<void>((r) => bounds.push(r))
+      }
+    })
+    /** Lets every bound that is still waited for pass, as two seconds would, until the read ends. A read that answers
+     *  has answered by then: the bounds pass only after everything that could run has run. */
+    const through = async <T>(running: Promise<T>): Promise<T> => {
+      let done = false
+      void running.finally(() => {
+        done = true
+      })
+      for (let i = 0; i < 50 && !done; i++) {
+        await new Promise((r) => setTimeout(r, 0))
+        bounds.splice(0).forEach((r) => r())
+      }
+      return running
+    }
+    return { read, asked, waits, through, comeBack: () => back.splice(0).forEach((r) => r()), mend: (key: string) => hung.delete(key) }
+  }
+
+  it('says its bound and how many reads may wait', () => {
+    expect([DISK_READ_BOUND_MS, DISK_READS_WAITING]).toEqual([2_000, 2])
+  })
+
+  it('reads as the tightest disk does when every folder answers', async () => {
+    const r = rig({ devs: { '/p': 1, '/big/a': 2, '/big/b': 2 } })
+    expect(await r.through(r.read({ profileDir: '/p', projectRoots: ['/big/a', '/big/b'] }))).toEqual({ free: 5, total: 10, where: 'projects' })
+    expect(r.asked).toEqual(['dev /p', 'dev /big/a', 'dev /big/b', 'fs /p', 'fs /big/a'])
+  })
+
+  it('a folder that never answers is given two seconds, then left out, and the rest is still read', async () => {
+    const r = rig({ devs: { '/p': 1, '/nfs/a': 2, '/big/a': 3 }, hung: ['dev /nfs/a'] })
+    expect(await r.through(r.read({ profileDir: '/p', projectRoots: ['/nfs/a', '/big/a'] }))).toEqual({ free: 5, total: 10, where: 'projects' })
+    expect(r.waits.length).toBeGreaterThan(0)
+    expect(r.waits.every((ms) => ms === DISK_READ_BOUND_MS)).toBe(true)
+    expect(r.asked).toEqual(['dev /p', 'dev /nfs/a', 'dev /big/a', 'fs /p', 'fs /big/a'])
+  })
+
+  it('a folder whose read has not come back is not asked again, and is asked again once it has', async () => {
+    const r = rig({ devs: { '/p': 1, '/nfs/a': 2 }, hung: ['dev /nfs/a'] })
+    const ask = { profileDir: '/p', projectRoots: ['/nfs/a'] }
+    expect(await r.through(r.read(ask))).toEqual({ free: 9, total: 10, where: 'astera' })
+    await r.through(r.read(ask))
+    await r.through(r.read(ask))
+    expect(r.asked.filter((a) => a === 'dev /nfs/a')).toHaveLength(1)
+    r.mend('dev /nfs/a')
+    r.comeBack()
+    await new Promise((res) => setTimeout(res, 0))
+    expect(await r.through(r.read(ask))).toEqual({ free: 1, total: 10, where: 'projects' })
+    expect(r.asked.filter((a) => a === 'dev /nfs/a')).toHaveLength(2)
+  })
+
+  it('a disk whose size never comes back is left out the same way, and its folder is asked nothing meanwhile', async () => {
+    const r = rig({ devs: { '/p': 1, '/nfs/a': 2 }, hung: ['fs /nfs/a'] })
+    const ask = { profileDir: '/p', projectRoots: ['/nfs/a'] }
+    expect(await r.through(r.read(ask))).toEqual({ free: 9, total: 10, where: 'astera' })
+    expect(await r.through(r.read(ask))).toEqual({ free: 9, total: 10, where: 'astera' })
+    expect(r.asked.filter((a) => a.endsWith(' /nfs/a'))).toEqual(['dev /nfs/a', 'fs /nfs/a'])
+  })
+
+  it('no more than two project folders are waited for at once, and the profile folder is asked all the same', async () => {
+    const r = rig({ devs: { '/p': 1, '/m1/a': 2, '/m2/a': 3, '/m3/a': 4, '/big/a': 5 }, hung: ['dev /m1/a', 'dev /m2/a', 'dev /m3/a'] })
+    const ask = { profileDir: '/p', projectRoots: ['/m1/a', '/m2/a', '/m3/a', '/big/a'] }
+    expect(await r.through(r.read(ask))).toEqual({ free: 9, total: 10, where: 'astera' })
+    // A third folder could hold a third thread: neither it nor any folder after it is asked while two are out
+    expect(r.asked).toEqual(['dev /p', 'dev /m1/a', 'dev /m2/a', 'fs /p'])
+    expect(await r.through(r.read(ask))).toEqual({ free: 9, total: 10, where: 'astera' })
+    expect(r.asked.filter((a) => a === 'dev /m3/a' || a === 'dev /big/a')).toHaveLength(0)
+    expect(r.asked.filter((a) => a === 'fs /p')).toHaveLength(2)
+  })
+
+  it('a read that throws is a disk that could not be read', async () => {
+    const read = createDiskReader({
+      dev: async () => {
+        throw new Error('EIO')
+      },
+      statfs: async () => {
+        throw new Error('EIO')
+      },
+      wait: () => new Promise<void>(() => {})
+    })
+    expect(await read({ profileDir: '/p', projectRoots: ['/a'] })).toBeNull()
+  })
+})
+
+describe('the disk alone', () => {
+  it('is read without a CPU reading, and shared with the machine reading for two seconds', async () => {
+    let clock = 5_000_000
+    let disks = 0
+    let cpuReads = 0
+    const sleeps: number[] = []
+    const sampler = createOverviewSampler({
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+        clock += ms
+      },
+      cpus: () => (cpuReads++, [core(400 * cpuReads, 600 * cpuReads)]),
+      memory: async () => ({ total: 100, available: 40 }),
+      disk: async () => (disks++, { free: 5, total: 10, where: 'projects' as const }),
+      reader: null
+    })
+    expect(await sampler.disk()).toEqual({ free: 5, total: 10, where: 'projects' })
+    expect([cpuReads, sleeps.length, disks]).toEqual([0, 0, 1])
+    // The machine reading inside those two seconds takes the same disk figure, with no second read
+    clock += 1_000
+    expect((await sampler.machine()).disk).toEqual({ free: 5, total: 10, where: 'projects' })
+    expect(disks).toBe(1)
+    clock += 2_500
+    await sampler.disk()
+    expect(disks).toBe(2)
+  })
+  it('two callers at once share one read', async () => {
+    let disks = 0
+    const sampler = createOverviewSampler({
+      now: () => 1,
+      sleep: async () => {},
+      cpus: () => [core(1, 1)],
+      memory: async () => ({ total: 1, available: 1 }),
+      disk: async () => (disks++, { free: 5, total: 10, where: 'astera' as const }),
+      reader: null
+    })
+    const [a, b] = await Promise.all([sampler.disk(), sampler.disk()])
+    expect([a, b, disks]).toEqual([{ free: 5, total: 10, where: 'astera' }, { free: 5, total: 10, where: 'astera' }, 1])
+  })
+  it('a read that fails is no figure', async () => {
+    const sampler = createOverviewSampler({
+      now: () => 1,
+      sleep: async () => {},
+      cpus: () => [core(1, 1)],
+      memory: async () => ({ total: 1, available: 1 }),
+      disk: async () => {
+        throw new Error('EIO')
+      },
+      reader: null
+    })
+    expect(await sampler.disk()).toBeNull()
   })
 })

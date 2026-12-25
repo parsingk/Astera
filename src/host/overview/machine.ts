@@ -74,6 +74,44 @@ export async function tightestDisk(d: {
   return tightest
 }
 
+/** How long one read of a folder's disk is waited for. A disk that stopped answering (a hard NFS mount whose server is
+ *  gone) never answers at all, and the status of a Runtime is what a person asks for when it misbehaves. */
+export const DISK_READ_BOUND_MS = 2_000
+/** How many project folders may be waited for past their bound. Each holds one of the four threads Node reads files
+ *  with until its disk answers, so a third is not asked while two are out. */
+export const DISK_READS_WAITING = 2
+
+/** The tightest disk, read so that a folder that never answers costs two seconds once and nothing after: its read is
+ *  left out when the bound passes, and the folder is asked nothing more until that read comes back. No more than
+ *  `DISK_READS_WAITING` project folders are waited for at once; the folders after them are left out meanwhile. The
+ *  profile folder is asked all the same: Astera writes there, so a Host whose profile disk is gone is past saving. */
+export function createDiskReader(d: {
+  dev(p: string): Promise<number | null>
+  statfs(p: string): Promise<{ free: number; total: number } | null>
+  /** Ends after `ms`; nothing waits on it once its read came back. */
+  wait(ms: number): Promise<void>
+}): (ask: { profileDir: string; projectRoots: readonly string[] }) => Promise<DiskFigure | null> {
+  /** The folders with a read that has not come back. */
+  const out = new Set<string>()
+  const bounded = <T>(path: string, always: boolean, read: (p: string) => Promise<T | null>): Promise<T | null> => {
+    if (out.has(path)) return Promise.resolve(null)
+    if (!always && out.size >= DISK_READS_WAITING) return Promise.resolve(null)
+    out.add(path)
+    const answer = Promise.resolve()
+      .then(() => read(path))
+      .catch(() => null)
+      .finally(() => out.delete(path))
+    return Promise.race([answer, d.wait(DISK_READ_BOUND_MS).then(() => null)])
+  }
+  return (ask) =>
+    tightestDisk({
+      profileDir: ask.profileDir,
+      projectRoots: ask.projectRoots,
+      dev: (p) => bounded(p, p === ask.profileDir, d.dev),
+      statfs: (p) => bounded(p, p === ask.profileDir, d.statfs)
+    })
+}
+
 export interface MachineSample {
   /** The clock when the reading was finished, in milliseconds. */
   at: number
@@ -90,6 +128,9 @@ export interface TreeFigures {
 
 export interface OverviewSampler {
   machine(): Promise<MachineSample>
+  /** The tightest disk alone, with no CPU reading: what `astera runtime status` and the checks ask. Shared with the
+   *  machine reading for as long as a reading is reused; null when it could not be read. */
+  disk(): Promise<DiskFigure | null>
   /** Figures per key for the given root pids; null where the platform has no reader or the table could not be read. */
   trees(roots: ReadonlyMap<string, readonly number[]>): Promise<Map<string, TreeFigures> | null>
 }
@@ -116,6 +157,23 @@ export function createOverviewSampler(d: {
   let cpuBefore: { at: number; times: CpuTimes } | null = null
   let machineLast: MachineSample | null = null
   let machineBusy: Promise<MachineSample> | null = null
+  let diskLast: { at: number; disk: DiskFigure | null } | null = null
+  let diskBusy: Promise<DiskFigure | null> | null = null
+
+  const readDisk = (): Promise<DiskFigure | null> => {
+    if (diskLast && d.now() - diskLast.at < SAMPLE_REUSE_MS) return Promise.resolve(diskLast.disk)
+    diskBusy ??= Promise.resolve()
+      .then(() => d.disk())
+      .catch(() => null)
+      .then((disk) => {
+        diskLast = { at: d.now(), disk }
+        return disk
+      })
+      .finally(() => {
+        diskBusy = null
+      })
+    return diskBusy
+  }
 
   const readMachine = async (): Promise<MachineSample> => {
     let from = cpuBefore
@@ -125,7 +183,7 @@ export function createOverviewSampler(d: {
     }
     const cpus = d.cpus()
     const times = cpuTimesOf(cpus)
-    const [memory, disk] = await Promise.all([d.memory(), d.disk().catch(() => null)])
+    const [memory, disk] = await Promise.all([d.memory(), readDisk()])
     const at = d.now()
     cpuBefore = { at, times }
     machineLast = { at, cpu: { percent: cpuPercentBetween(from.times, times), cores: cpus.length }, memory, disk }
@@ -159,6 +217,8 @@ export function createOverviewSampler(d: {
       })
       return machineBusy
     },
+
+    disk: readDisk,
 
     async trees(roots) {
       const reader = d.reader

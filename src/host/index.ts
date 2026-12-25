@@ -98,6 +98,7 @@ import { createOverview } from './overview/answer'
 import { createLiveSampler } from './overview/live'
 import { createSessionStarters } from './overview/starters'
 import { hostChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
+import { overviewRows } from './overview/rows'
 import { stopAll } from './overview/stopAll'
 import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
 import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
@@ -1619,31 +1620,32 @@ async function main(): Promise<void> {
   const sessionStarters = createSessionStarters()
   const overviewSampler = createLiveSampler({ platform: process.platform, profileDir, projectRoots: () => orch.state().projects.map((p) => p.path) })
   const ffprobeFound = async (): Promise<boolean> => (await findFfprobe({ loginPath, env: process.env, platform: process.platform })) !== null
+  const overviewInputs = overviewRowInputs({
+    state: () => orch.state(),
+    sessions: () => hostSessions.listSessions(),
+    acp: acpSessions,
+    ptys: registry,
+    procs,
+    starters: sessionStarters,
+    hostStartedAt: () => server.startedAt,
+    chats: rollingWiring?.chats ?? null,
+    serverRuns,
+    serverShells,
+    lsp: lspManager
+  })
   const overview = createOverview({
     now: () => Date.now(),
     hostStartedAt: () => server.startedAt,
     platform: process.platform,
     sampler: overviewSampler,
-    rowInputs: overviewRowInputs({
-      state: () => orch.state(),
-      sessions: () => hostSessions.listSessions(),
-      acp: acpSessions,
-      ptys: registry,
-      procs,
-      starters: sessionStarters,
-      hostStartedAt: () => server.startedAt,
-      chats: rollingWiring?.chats ?? null,
-      serverRuns,
-      serverShells,
-      lsp: lspManager
-    }),
+    rowInputs: overviewInputs,
     jobContinuity: async () => (await readContinuitySettings(path.join(profileDir, 'app-settings.json'))).enabled,
     hasApp: () => server.hasApp(),
     ownRss: () => process.memoryUsage().rss,
     checks: hostChecks({
       probe: () => probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion })),
       runningVersion: hostVersion,
-      disk: async () => (await overviewSampler.machine()).disk,
+      disk: () => overviewSampler.disk(),
       ffprobe: ffprobeFound
     })
   })
@@ -1666,8 +1668,11 @@ async function main(): Promise<void> {
         })
       ),
     // The disk and media checks of `astera runtime status` (design §7.4): the registered projects live in this Host's
-    // state, and it is this Host's PATH ffprobe is run from
-    statusFacts: async () => ({ disk: (await overviewSampler.machine()).disk, ffprobe: await ffprobeFound() }),
+    // state, and it is this Host's PATH ffprobe is run from. The disk alone: no CPU reading is taken for a status
+    statusFacts: async () => ({ disk: await overviewSampler.disk(), ffprobe: await ffprobeFound() }),
+    // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
+    // shutdown` asks this of a Runtime that may be misbehaving
+    running: async () => overviewRows({ ...(await overviewInputs()), caller: { clientId: null, permission: 'full-control' } }).counts,
     noteSessionStarter: (id, by) => sessionStarters.note(id, by),
     runReports: { finished: (id) => runReportPoster?.finished(id) },
     useRecorder,

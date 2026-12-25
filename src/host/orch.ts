@@ -49,7 +49,7 @@ import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
 import type { GatewayState } from '../core/remote/gatewayState'
 import type { ToolLookup } from '../core/runtime/statusChecks'
-import type { RuntimeOverview } from '../core/remote/overview'
+import type { OverviewCounts, RuntimeOverview } from '../core/remote/overview'
 import type { OverviewAsk } from './overview/answer'
 import type { StopAllResult, StopAllTally } from './overview/stopAll'
 import type { ControllerRegistry } from './controllers'
@@ -755,9 +755,12 @@ export function createHostOrch(a: {
    *  machine's app and CLI and for a controller that counts as a person. Absent: it answers 501. */
   controlPlaneReport?: () => Promise<ControlPlaneReport>
   /** A Runtime's overview (remote status design §7.1): `runtime-overview`, above the receipt line, for this machine's
-   *  app and CLI and for a controller that counts as a person; and what runs here, for the local `runtime-status`.
-   *  Absent: `runtime-overview` answers 501 and `runtime-status` says nothing of what runs. */
+   *  app and CLI and for a controller that counts as a person. Absent: `runtime-overview` answers 501. */
   overview?: (ask: OverviewAsk) => Promise<RuntimeOverview>
+  /** What runs here, for the local `runtime-status` (design §7.9): counted from the registries, with no reading of the
+   *  machine, so a status asked of a Runtime whose disk stopped answering still says it. Absent: `runtime-status`
+   *  says nothing of what runs. */
+  running?: () => Promise<OverviewCounts>
   /** Stop-all on this Runtime (remote status design §7.9): `runtime-stop-all`, below the receipt line, for a person on a
    *  paired computer with full control. Absent: it answers 501. */
   stopAll?: () => Promise<StopAllResult>
@@ -2394,10 +2397,7 @@ export function createHostOrch(a: {
           const facts = cmd === 'runtime-status' && a.statusFacts ? await a.statusFacts().catch(() => null) : null
           // What runs here, for `astera runtime shutdown` to say before it turns the Runtime off (remote status design
           // §7.9). A read that fails says nothing, as above
-          const running =
-            cmd === 'runtime-status' && a.overview
-              ? await a.overview({ rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } }).then((o) => o.counts, () => null)
-              : null
+          const running = cmd === 'runtime-status' && a.running ? await a.running().catch(() => null) : null
           return {
             status: 200,
             body: {
