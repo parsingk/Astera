@@ -1964,6 +1964,25 @@ describe('createHostDriving — worktrees left behind on a Runtime', () => {
     await vi.waitFor(() => expect(h.driving.leftover()).toEqual([]))
   })
 
+  // Final review, Minor 4: a pass that arrives while the retry holds the loop runs nothing. As after a placement on
+  // request, it runs when the retry lets go, and not at the next commit or tick
+  it('a pass that arrived while the retry held the loop runs once the retry ends', async () => {
+    const h = await givenUp()
+    let release: ((gone: boolean) => void) | null = null
+    h.reapHook.answer = () => new Promise<boolean>((resolve) => (release = resolve))
+    const asked = h.driving.retryLeftover()
+    await vi.waitFor(() => expect(release).not.toBeNull())
+    const before = h.workerStarts()
+    await h.addReadyTaskBehindTheHostsBack()
+    await h.tickNow()
+    await h.settle()
+    expect(h.workerStarts()).toBe(before)
+    h.reapHook.answer = async () => true
+    release!(true)
+    await asked
+    await vi.waitFor(() => expect(h.workerStarts()).toBe(before + 1))
+  })
+
   it('a quick retry answers without waiting out the ten seconds, and cancels its timer', async () => {
     const h = await givenUp()
     h.reapHook.answer = async () => true

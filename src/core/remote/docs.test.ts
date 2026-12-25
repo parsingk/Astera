@@ -582,6 +582,36 @@ describe('docs/remote-runtime.md: when a Runtime runs short', () => {
   })
 })
 
+// Final review: what the fix pass changed in what a person or a script is told
+describe('the pages say what the final review changed', () => {
+  const remote = (): string => read('docs/remote-runtime.md')
+  const cli = (): string => read('docs/cli.md')
+
+  it('a held start is told apart from a conflict by its code, on both pages', () => {
+    expect(remote()).toMatch(/`details\.code`\s+`RUNTIME_HOLDS_WORK`/)
+    expect(remote()).toMatch(/`details\.hold`/)
+    expect(cli()).toMatch(/`RUNTIME_HOLDS_WORK`/)
+  })
+
+  it('which disk is measured, and that one that answers no size or does not answer is left out', () => {
+    const text = remote()
+    expect(text).toMatch(/the\s+one\s+with\s+the\s+least\s+free\s+space/)
+    expect(text).toMatch(/Job\s+worktrees\s+are\s+made/)
+    expect(text).toMatch(/answers\s+no\s+size/)
+    expect(text).toMatch(/never\s+holds\s+work\s+back/)
+  })
+
+  it('only a person asking for the checks gives a left-behind work folder one more try', () => {
+    expect(remote()).toMatch(/\*\*Check again\*\* and\s+`astera runtime status` give each one more try first/)
+    expect(remote()).toMatch(/nothing\s+else\s+that\s+reads\s+the\s+status\s+does/)
+  })
+
+  it('a change of limits a running Host could not be told about fails and says the limits were saved', () => {
+    expect(cli()).toMatch(/could\s+not\s+be\s+told/)
+    expect(cli()).toMatch(/says\s+the\s+limits\s+were\s+saved/)
+  })
+})
+
 describe('the other pages say where the limits are', () => {
   it('docs/cli.md walks through `runtime limits`: its three flags, what no flag prints, and who may run it', () => {
     const cli = read('docs/cli.md')

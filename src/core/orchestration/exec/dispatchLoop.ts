@@ -1243,6 +1243,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     } finally {
       scheduling = false
       wakeIdle()
+      // As after a placement on request: a pass that arrived while this held the loop ran nothing; it runs now.
+      if (scheduleAgain) void runScheduler().catch((e) => log(`scheduler: the pass after a retry of left-behind worktrees failed: ${String(e)}`))
     }
   }
 

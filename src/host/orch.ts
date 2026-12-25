@@ -350,6 +350,14 @@ const heldAmong = (rows: readonly JobRow[], held: Record<string, number>): Recor
 }
 
 /** The left-behind worktrees after one more try at each. A retry that fails costs nothing: the list is read as it is. */
+const leftoverListed = (l: { list(): string[] }): string[] | null => {
+  try {
+    return l.list()
+  } catch {
+    return null
+  }
+}
+
 const leftoverNow = async (l: { retry(): Promise<void>; list(): string[] }): Promise<string[] | null> => {
   try {
     await l.retry().catch(() => {})
@@ -2473,8 +2481,11 @@ export function createHostOrch(a: {
           // The limits and what waits now (remote short resources design §5.5), each left out when it cannot be told
           const limits = cmd === 'runtime-status' && a.runtimeLimits ? await a.runtimeLimits().catch(() => null) : null
           const waits = cmd === 'runtime-status' && a.holdNow ? await a.holdNow().catch(() => null) : null
-          // A person asked for the status: each worktree the Runtime gave up on gets one more removal first (§5.10)
-          const leftover = cmd === 'runtime-status' && a.leftover ? await leftoverNow(a.leftover) : null
+          // The worktrees the Runtime gave up on. Each gets one more removal first only when the ask says a person
+          // wants the checks (`astera runtime status`, §5.8, §5.10): this command is also asked by a pairing screen
+          // every few seconds, by a start's wait and by every SSH connect, and none of those is a person asking
+          const leftover =
+            cmd === 'runtime-status' && a.leftover ? (args.retryLeftover === true ? await leftoverNow(a.leftover) : leftoverListed(a.leftover)) : null
           return {
             status: 200,
             body: {

@@ -592,7 +592,10 @@ work agent waits to start and starts by itself when there is room; `0` for the d
 flag it prints the three values, `waiting now` with how many wait and why when a Host answers, and whether Remote is
 on, since the limits apply only then. With a flag it writes `remote-runtime.json`, a running Host takes the change at
 once, and the output says whether one did. A value out of its range is a usage error (2) naming the flag and the
-range, and a change is refused in an agent session (5). What waits, what never does and where the app shows it:
+range, and a change is refused in an agent session (5). When the file was written and a running Host could not be told,
+the command fails and says the limits were saved: that Host goes on with its earlier limits until the command is run
+again or it restarts. A start this Runtime holds back answers `CONFLICT` with `details.code` `RUNTIME_HOLDS_WORK`. What
+waits, what never does and where the app shows it:
 [When a Runtime runs short](remote-runtime.md#when-a-runtime-runs-short).
 
 The pairing string carries a secret code and this machine's fingerprint. Give it to the other machine directly, not

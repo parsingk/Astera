@@ -48,6 +48,7 @@ const machine = (
   let statusAsks = 0
   let slept = 0
   const order: string[] = []
+  const asks: Array<{ cmd: string; args: Record<string, unknown> }> = []
   const gateway = [...(o.gateway ?? [{ state: 'ready', listen: '127.0.0.1', port: 47831, fingerprint: FP }])]
   const deps: RuntimeCommandDeps = {
     readSettings: async () => settings,
@@ -64,6 +65,7 @@ const machine = (
     loadIdentity: async () => identity,
     hostCall: async (cmd, args, co) => {
       order.push(`call:${cmd}${co.start ? ':start' : ''}`)
+      asks.push({ cmd, args })
       if (cmd === 'runtime-status' && o.serviceHostAfter !== undefined && ++statusAsks >= o.serviceHostAfter) hostUp = true
       if (!hostUp && co.start) hostUp = true
       if (!hostUp) return { down: true }
@@ -94,7 +96,7 @@ const machine = (
     },
     probe: async () => o.probe ?? wellProbe()
   }
-  return { deps, order, settings: () => settings, hostUp: () => hostUp, defaultsAsked: () => defaultsAsked, slept: () => slept }
+  return { deps, order, asks, settings: () => settings, hostUp: () => hostUp, defaultsAsked: () => defaultsAsked, slept: () => slept }
 }
 
 describe('astera runtime status checks (Host package design §4)', () => {
@@ -549,10 +551,47 @@ describe('astera runtime limits', () => {
     expect(m.order.filter((o) => o.startsWith('write'))).toEqual([])
   })
 
-  it('a Host that cannot be asked is an error for a change, and costs a read nothing', async () => {
+  // Final review, Minor 7: the file is written before the Host is asked. A change that then cannot reach the Host is
+  // still an error (the Host goes on with its earlier limits), and the error says the limits were saved
+  it('a Host that cannot be asked is an error for a change that says the limits were saved, and costs a read nothing', async () => {
     const m = machine()
     const broken = { ...m.deps, hostCall: async () => ({ error: { code: 'FAILED' as const, message: 'the pipe broke' } }) }
     expect(await runRuntimeCommand('runtime-limits', {}, broken)).toMatchObject({ ok: true, body: { limits: { jobWorkers: 6 } } })
-    expect(await runRuntimeCommand('runtime-limits', { jobWorkers: 4 }, broken)).toMatchObject({ ok: false, error: { message: 'the pipe broke' } })
+    const r = await runRuntimeCommand('runtime-limits', { jobWorkers: 4 }, broken)
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: 'FAILED', details: { saved: true, limits: { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 } } }
+    })
+    expect(r.ok ? '' : r.error.message).toBe(
+      'the limits were saved, and the running Host could not be told (the pipe broke); it goes on with its earlier limits until `astera runtime limits` is run again or it restarts'
+    )
+    expect(m.order.filter((o) => o.startsWith('write'))).toHaveLength(1)
+  })
+
+  it('a Host that refuses the reload is told the same way', async () => {
+    const m = machine({ hostUp: true })
+    const refusing = { ...m.deps, hostCall: async () => ({ status: 500, body: { error: 'could not read the settings' } }) }
+    const r = await runRuntimeCommand('runtime-limits', { freeDisk: 9 }, refusing)
+    expect(r).toMatchObject({ ok: false, error: { details: { saved: true, limits: { freeDiskGb: 9 } } } })
+    expect(r.ok ? '' : r.error.message).toMatch(/^the limits were saved, and the running Host could not be told \(could not read the settings\); it goes on with/)
+  })
+})
+
+// Final review, Minor 3: `astera runtime status` is a person asking for the checks, so it alone asks the Host to try
+// the worktrees it gave up on once more; the other callers of the same Host command do not
+describe('who asks the Host to try its given-up worktrees again', () => {
+  it('`astera runtime status` does', async () => {
+    const m = machine({ hostUp: true })
+    await runRuntimeCommand('runtime-status', {}, m.deps)
+    expect(m.asks.filter((a) => a.cmd === 'runtime-status')).toEqual([{ cmd: 'runtime-status', args: { retryLeftover: true } }])
+  })
+
+  it('reading the limits, and a start’s wait for the Host, do not', async () => {
+    const m = machine({ hostUp: true, settings: { enabled: true } })
+    await runRuntimeCommand('runtime-limits', {}, m.deps)
+    await runRuntimeCommand('runtime-start', {}, m.deps)
+    const status = m.asks.filter((a) => a.cmd === 'runtime-status')
+    expect(status.length).toBeGreaterThan(0)
+    for (const a of status) expect(a.args).not.toHaveProperty('retryLeftover')
   })
 })

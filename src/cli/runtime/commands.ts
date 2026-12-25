@@ -240,11 +240,21 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       const s = await d.writeSettings({ limits: merged })
       // A running Host reads the file again now (and wakes its loop); none is started for a change of limits
       const r = await d.hostCall('runtime-reload', {}, { start: false })
-      if ('error' in r) return { ok: false, error: r.error }
       const body = { limits: limitsOf(s.limits), enabled: s.enabled }
+      // The file is written by now. A Host that could not be told goes on with its earlier limits, which is an error
+      // for a change, and the error says what did happen
+      const untold = (e: CliError): HostCommandResult => ({
+        ok: false,
+        error: {
+          code: e.code,
+          message: `the limits were saved, and the running Host could not be told (${e.message}); it goes on with its earlier limits until \`astera runtime limits\` is run again or it restarts`,
+          details: { ...e.details, saved: true, limits: body.limits }
+        }
+      })
+      if ('error' in r) return untold(r.error)
       if ('down' in r) return { ok: true, body: { ...body, host: 'not running' } }
       const done = answered(r)
-      return done.ok ? { ok: true, body: { ...body, host: 'running' } } : done
+      return done.ok ? { ok: true, body: { ...body, host: 'running' } } : untold(done.error)
     }
     case 'runtime-stop': {
       const s = await d.writeSettings({ enabled: false })
@@ -295,7 +305,8 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       const s = await d.readSettings()
       const id = await d.loadIdentity().catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
       const identity = id === null ? {} : 'error' in id ? { identityError: id.error } : { runtimeId: id.runtimeId, displayName: id.displayName, fingerprint: id.spkiSha256 }
-      const [r, local] = await Promise.all([d.hostCall('runtime-status', {}, { start: false }), d.probe?.() ?? null])
+      // A person asked for the checks: the Host tries the worktrees it gave up removing once more (design §5.8)
+      const [r, local] = await Promise.all([d.hostCall('runtime-status', { retryLeftover: true }, { start: false }), d.probe?.() ?? null])
       if ('error' in r) return { ok: false, error: r.error }
       const base = { enabled: s.enabled, ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.

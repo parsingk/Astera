@@ -277,16 +277,17 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
   const heldRepairs = new Map<string, string>()
   /** The reviews held at the gate, by Task. Nothing is opened for one, so `checking` answers for it. */
   const heldReviews = new Set<string>()
-  /** What was already said to wait, so a hold that lasts is one line in the log and not one a tick. */
-  const saidWaiting = new Set<string>()
+  /** What was already said to wait, and for which reason: a hold that lasts is one line in the log and not one a
+   *  tick, and one whose reason changes (the disk, then the memory) says the reason it is held for now. */
+  const saidWaiting = new Map<string, Hold['why']>()
   const noteHeld = (key: string, taskId: string, hold: Hold): void => {
     try {
       d.admission?.()?.note(taskId, 'check')
     } catch (err) {
       log(`the Runtime's gate could not be told task=${taskId} waits: ${String(err)}`)
     }
-    if (saidWaiting.has(key)) return
-    saidWaiting.add(key)
+    if (saidWaiting.get(key) === hold.why) return
+    saidWaiting.set(key, hold.why)
     log(`${key} waits for the Runtime (${hold.why}: ${holdFigure(hold)}) — nothing failed, it starts by itself`)
   }
   const unnote = (taskId: string): void => {

@@ -70,7 +70,7 @@ interface RigOpts {
   /** app-settings.json registers the fake ACP agent (its mode and flags after the fixture's path) as the reviewer chosen. */
   externalReviewer?: { args: string[] }
   /** A computer used as a remote, whose disk is short while `short` (remote short resources design §5.2). */
-  gate?: { short: boolean }
+  gate?: { short: boolean; memoryShort?: boolean }
 }
 
 const fakeAgentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'acp', '__fixtures__', 'fakeAgent.mjs')
@@ -347,7 +347,7 @@ async function rig(o: RigOpts) {
   const admission = createHostAdmission({
     remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS } }),
     disk: async () => ({ free: gate?.short ? 1 * GIB : 100 * GIB }),
-    memory: async () => null,
+    memory: async () => (gate?.memoryShort ? { total: 16 * GIB, available: 0.1 * GIB } : null),
     state: () => orchOf().state()
   })
 
@@ -664,6 +664,36 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     await h.wiring.driving.tick()
     await until(() => expect(h.spawns()).toHaveLength(2))
     await until(async () => expect(await h.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  // Final review (declined: the log): a wait is one line while its reason lasts, and the reason it is held for now is
+  // what someone reading the log needs. A repair held for the disk and then for the memory says both, each once
+  it('a held repair says its wait once for each reason: the disk, then the memory when that is what holds it', async () => {
+    const gate: { short: boolean; memoryShort?: boolean } = { short: false }
+    const h = await rig({ tasks: 1, validate: ['seed:npm:test'], convergence: { maxFixAttempts: 1 }, gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.runPtys()).toHaveLength(1))
+    gate.short = true
+    h.exitRunPty(1)
+    const said = (why: string): number => h.logs.filter((m) => new RegExp(`repair dispatch=\\S+ waits for the Runtime \\(${why}`).test(m)).length
+    await until(() => expect(said('disk')).toBe(1))
+    await h.wiring.driving.tick()
+    await h.settle()
+    expect(said('disk')).toBe(1)
+    gate.short = false
+    gate.memoryShort = true
+    await h.wiring.driving.tick()
+    await until(() => expect(said('memory')).toBe(1))
+    await h.wiring.driving.tick()
+    await h.settle()
+    expect(said('memory')).toBe(1)
+    expect(said('disk')).toBe(1)
+    expect(h.spawns()).toHaveLength(1)
+    gate.memoryShort = false
+    await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
   })
 
   it('on a remote whose disk is short when the work is done, the reviewer waits and the Task is not taken for stalled; it starts after space is freed', async () => {

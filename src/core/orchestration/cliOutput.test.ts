@@ -777,6 +777,18 @@ describe('refusalDetailsOf: a files command refusal', () => {
   it('passes a full disk’s code', () => {
     expect(refusalDetailsOf({ error: '"a.txt" could not be written: the disk is full (ENOSPC)', code: 'DISK_FULL' })).toEqual({ code: 'DISK_FULL' })
   })
+
+  // Final review, Minor 6: a start the Runtime holds back is a wait, not a conflict to resolve. A script or a
+  // coordinator tells the two apart by the code, and reads the figures without parsing the sentence
+  it('a start a Runtime holds back names its code and the hold', () => {
+    const limit = { why: 'limit', limit: 6, open: 6 }
+    expect(refusalDetailsOf({ error: 'this Runtime runs 6 …', code: 'RUNTIME_HOLDS_WORK', hold: limit })).toEqual({ code: 'RUNTIME_HOLDS_WORK', hold: limit })
+    const disk = { why: 'disk', free: 3 * 1024 ** 3, keep: 5 * 1024 ** 3 }
+    expect(refusalDetailsOf({ error: 'this Runtime is short of disk …', code: 'RUNTIME_HOLDS_WORK', hold: disk })).toEqual({ code: 'RUNTIME_HOLDS_WORK', hold: disk })
+    // A hold this version cannot read: the code alone
+    expect(refusalDetailsOf({ error: '…', code: 'RUNTIME_HOLDS_WORK', hold: { why: 'weather' } })).toEqual({ code: 'RUNTIME_HOLDS_WORK' })
+    expect(refusalDetailsOf({ error: '…', code: 'RUNTIME_HOLDS_WORK' })).toEqual({ code: 'RUNTIME_HOLDS_WORK' })
+  })
   it('still drops a code no rule passes', () => {
     expect(refusalDetailsOf({ error: 'x', code: 'SOMETHING_ELSE', current: 'abc', ids: ['a'] })).toBeUndefined()
   })

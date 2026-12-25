@@ -470,10 +470,18 @@ is not used as a Runtime measures nothing and holds nothing.
 | disk to keep free | `--free-disk` | 5 GiB | 0 to 1000 |
 | memory to keep free | `--free-memory` | 5% | 0 to 50 |
 
+- **Which disk.** The disks that hold Astera's own folder, each registered project and the folder Job worktrees are made
+  under are each read, and the one with the least free space is the figure. So one project on a small disk holds every
+  Job's work on that Runtime. A disk that answers no size, or that does not answer within a few seconds, is left out,
+  and a figure that cannot be read never holds work back.
+
 - **What waits.** Work agents that Jobs start: a Task's first start, the restart of one that ended with no report, a
   repair after a failed check, and a reviewer. The count of work agents never holds a repair or a reviewer, which
   finish a Task that is already counted; a short disk or memory holds them too. What you started yourself (a session,
   a run, a terminal, a preview) is never held and never counted.
+- **On the command line.** A start that is held (`astera worker start`, `astera tasks dispatch`) answers `CONFLICT`
+  with `details.code` `RUNTIME_HOLDS_WORK` and the figures in `details.hold` (`why` is `disk`, `memory` or `limit`), so
+  a script or a coordinator tells a wait from a conflict without reading the sentence.
 - **Who gets the room.** With more Jobs waiting than there is room for, each free place goes to the Job that has the
   fewest work agents open, so a large Job does not keep a small one waiting until it ends.
 - **A limit of `0`.** For the disk or the memory, `0` means the Runtime never waits for that reason.
@@ -508,7 +516,8 @@ What a short Runtime does to work that is already running:
 - **A work folder that will not go.** A Runtime removes a Job's worktree when the work is done. One that cannot be
   removed is tried again with longer waits, and after six rounds at the longest wait the Runtime stops trying. The
   `worktrees` check then lists up to five of those folders: remove them there by hand. **Check again** and
-  `astera runtime status` give each one more try first, and a folder that is gone is forgotten.
+  `astera runtime status` give each one more try first, and a folder that is gone is forgotten; nothing else that reads
+  the status does.
 - **A preview that keeps dropping** also stops being restarted, after about ten minutes:
   [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
 

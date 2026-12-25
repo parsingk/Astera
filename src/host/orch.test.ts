@@ -6774,16 +6774,27 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
     const full = await orchOver({
       gateway: gateway().dep,
       leftover: { retry: async () => void order.push('retry'), list: () => (order.push('list'), ['/w/a', '/w/b']) }
-    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    }).call({ cmd: 'runtime-status', args: { retryLeftover: true }, sessionId: '', from })
     expect(full.body).toMatchObject({ leftover: ['/w/a', '/w/b'] })
     expect(order).toEqual(['retry', 'list'])
+    // Final review, Minor 3: the status is also asked by a pairing screen every three seconds, by `runtime start`'s wait
+    // and by every SSH connect. Only an ask that says a person wants the checks tries the removals again (§5.8)
+    order.length = 0
+    for (const args of [{}, { retryLeftover: false }, { retryLeftover: 'yes' }]) {
+      const quiet = await orchOver({
+        gateway: gateway().dep,
+        leftover: { retry: async () => void order.push('retry'), list: () => (order.push('list'), ['/w/a']) }
+      }).call({ cmd: 'runtime-status', args, sessionId: '', from })
+      expect(quiet.body).toMatchObject({ leftover: ['/w/a'] })
+    }
+    expect(order).toEqual(['list', 'list', 'list'])
     const none = await orchOver({ gateway: gateway().dep, leftover: { retry: async () => {}, list: () => [] } }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
     expect(none.body).toMatchObject({ leftover: [] })
     expect((await orchOver({ gateway: gateway().dep }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })).body).not.toHaveProperty('leftover')
     const broken = await orchOver({
       gateway: gateway().dep,
       leftover: { retry: async () => Promise.reject(new Error('EIO')), list: () => ['/w/a'] }
-    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    }).call({ cmd: 'runtime-status', args: { retryLeftover: true }, sessionId: '', from })
     expect(broken.body).toMatchObject({ leftover: ['/w/a'] })
     const reload = await orchOver({ gateway: gateway().dep, leftover: { retry: async () => void order.push('reload'), list: () => ['/w/a'] } }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
     expect(reload.body).not.toHaveProperty('leftover')

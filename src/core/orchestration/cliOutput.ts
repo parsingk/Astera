@@ -7,6 +7,7 @@
 // **봉투를 서버가 아니라 CLI 가 씌운다.** 서버의 `{status, body}` 는 렌더러도 그대로 받는다
 // (ipc.ts 의 orch.command) — 서버에서 씌우면 화면 쪽 호출자 전부가 한 겹을 벗겨야 한다. 계약은
 // CLI 가 내보내는 것에 대한 것이므로 그 경계에서 씌우는 것이 맞다.
+import { HOLDS_WORK, holdOf } from '../remote/limits'
 import { isLaunchRefusalCode, LAUNCH_REFUSAL_STATUS } from '../agents/launchGate'
 import { launchRefusalNextSteps } from '../agents/trustView'
 import { blockedAdvice } from './blockedScreen'
@@ -101,6 +102,13 @@ export function refusalDetailsOf(body: unknown): Record<string, unknown> | undef
     out.code = code
     if (Array.isArray(sessions)) out.sessions = sessions
     if (Array.isArray(busy)) out.busy = busy
+  }
+  // Remote short resources design §5.2: a start the Runtime holds back is a wait, not a conflict to resolve. It names
+  // its code and the figures, so a script or a coordinator tells the two apart without reading the sentence
+  if (code === HOLDS_WORK) {
+    out.code = code
+    const hold = holdOf((body as Record<string, unknown>).hold)
+    if (hold !== null) out.hold = hold
   }
   // Remote files design, Refusals: a files command names its own code, a revision conflict the revision the file has now,
   // and a name more than one project has the ids to choose from
