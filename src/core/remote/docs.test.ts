@@ -606,6 +606,13 @@ describe('the pages say what the final review changed', () => {
     expect(remote()).toMatch(/nothing\s+else\s+that\s+reads\s+the\s+status\s+does/)
   })
 
+  it('a Runtime restarted while work waits finds it as it was: it waits again or starts, and nothing is asked', () => {
+    const text = remote()
+    expect(text).toMatch(/\*\*A Runtime restarted while work waits\.\*\*/)
+    expect(text).toMatch(/waits\s+again\s+or\s+starts/)
+    expect(text).toMatch(/A\s+wait\s+is\s+not\s+written\s+down/)
+  })
+
   it('a change of limits a running Host could not be told about fails and says the limits were saved', () => {
     expect(cli()).toMatch(/could\s+not\s+be\s+told/)
     expect(cli()).toMatch(/says\s+the\s+limits\s+were\s+saved/)

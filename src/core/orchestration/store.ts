@@ -131,7 +131,8 @@ export function interruptedResumes(
   const rereview: string[] = []
   let stuck = 0
   for (const t of s.tasks) {
-    const r = interruptStalledTask(s, { taskId: t.id }, now)
+    // A review that never started is started here outside a convergence Run too (`unstartedReview`)
+    const r = interruptStalledTask(s, { taskId: t.id, unstartedReview: 'resume' }, now)
     if (r.resume !== 'validation' && r.resume !== 'review') continue
     // 회차 게이트는 세 소비자가 나눠 쓰는 하나다(state.ts 의 runGatedForTask) — 이 목록에는
     // runId 가 없어 받는 쪽이 다시 판정할 길이 없으므로, 원천에서 거른다.
@@ -476,7 +477,7 @@ export class OrchestrationStore {
     // things to change the next time either half moves. What stays here is which Tasks to ask
     // about and what to count, which is this boot's business and not the rule's.
     for (const t of st.tasks) {
-      const r = interruptStalledTask(withGates, { taskId: t.id }, now)
+      const r = interruptStalledTask(withGates, { taskId: t.id, unstartedReview: 'resume' }, now)
       // resume 은 위 interruptedResumes 가 이미 판정하고 세었다 — 여기서 다시 보면 두 벌이 된다.
       if (r.resume !== null) continue
       if (r.stuck) {

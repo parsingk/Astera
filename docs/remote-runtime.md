@@ -518,6 +518,9 @@ What a short Runtime does to work that is already running:
   `worktrees` check then lists up to five of those folders: remove them there by hand. **Check again** and
   `astera runtime status` give each one more try first, and a folder that is gone is forgotten; nothing else that reads
   the status does.
+- **A Runtime restarted while work waits.** A wait is not written down. After a restart each Task is found as it was:
+  a Task that had not started, a repair or a review that had not begun waits again or starts, and nothing is asked of
+  you for it.
 - **A preview that keeps dropping** also stops being restarted, after about ten minutes:
   [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
 

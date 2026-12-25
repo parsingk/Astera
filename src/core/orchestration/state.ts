@@ -2102,7 +2102,16 @@ export function gateOrFail(s: OrchState, taskId: string, question: string, now: 
  *  evidence that the work was wrong. */
 export function interruptStalledTask(
   s: OrchState,
-  a: { taskId: string },
+  a: {
+    taskId: string
+    /** What a review that never started is owed, outside a convergence Run. The work ended and no reviewer was opened
+     *  after it: the start was held at a Runtime's gate (remote short resources design §5.2, where nothing of a hold
+     *  is persisted), or the process went away between the two steps. No reviewer was lost, so there is nothing to
+     *  decide: with `'resume'` the answer is `resume: 'review'`, as a convergence Run's is. The load and the resume
+     *  sweep say so, since a start follows theirs. A live Host that finds nothing checking the Task does not, and
+     *  asks a person as before: there the start already failed to happen. */
+    unstartedReview?: 'resume'
+  },
   now: string
 ): {
   state: OrchState
@@ -2122,6 +2131,8 @@ export function interruptStalledTask(
   // 건드리지 않는다 — 다시 돌리는 것은 이 함수를 부른 쪽의 일이다.
   if (policyOf(s, task) !== null)
     return { state: s, interrupted: null, resume: task.status === 'validating' ? 'validation' : 'review', stuck: false }
+  if (a.unstartedReview === 'resume' && task.status === 'reviewing' && reviewNeverStarted(s, task.id))
+    return { state: s, interrupted: null, resume: 'review', stuck: false }
   // 검토는 질문을 손으로 쓰지 않고 blockForReview 에 맡긴다 — 그 질문에는 "끝난 일을 버리지 않고
   // 이 Task 를 닫으려면 task-update --status completed" 라는 탈출구가 붙어 있고, reviewing Task
   // 에는 그것이 꼭 필요하다: 구현이 끝나고 검증까지 통과했을 수 있는 일인데 resolveGate 는 Task 를
@@ -2143,6 +2154,14 @@ export function interruptStalledTask(
     resume: null,
     stuck: false
   }
+}
+
+/** Whether the review this Task waits in has had no reviewer: its newest Dispatch is its work, ended succeeded. A
+ *  reviewer that did start is the newest Dispatch itself (`review`), whatever became of it. */
+function reviewNeverStarted(s: OrchState, taskId: string): boolean {
+  let last: Dispatch | undefined
+  for (const d of s.dispatches) if (d.taskId === taskId) last = d
+  return last !== undefined && last.review !== true && last.outcome === 'succeeded'
 }
 
 /** The restart cleanup's whole rule, applied to one Dispatch.

@@ -53,7 +53,7 @@ interface Spawn {
 type FakePty = RegistryPty & { exit(code: number): void }
 
 /** The profile both Hosts share: a repo, accounts, and app-settings.json. */
-async function profile(settings: Record<string, unknown>) {
+async function profile(settings: Record<string, unknown>, o: { reviewer?: boolean } = {}) {
   const profileDir = await tempDir('astera-hostrecovery-profile-')
   const home = await tempDir('astera-hostrecovery-home-')
   const repo = await makeRepo('astera-hostrecovery-repo-')
@@ -69,7 +69,15 @@ async function profile(settings: Record<string, unknown>) {
   await fs.mkdir(configDir, { recursive: true })
   await fs.writeFile(path.join(configDir, '.credentials.json'), '{}')
   const account = { id: 'acc_1', label: 'acc_1', configDir, color: '#888', createdAt: '2026-10-08T00:00:00.000Z', provider: 'claude' as Provider }
-  await fs.writeFile(path.join(profileDir, 'accounts.json'), JSON.stringify({ accounts: [account] }))
+  // A reviewer is another vendor's account (a review is never the author's own)
+  const others: Array<typeof account> = []
+  if (o.reviewer) {
+    const dir = path.join(home, 'cfg', 'acc_2')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'auth.json'), '{}')
+    others.push({ id: 'acc_2', label: 'acc_2', configDir: dir, color: '#888', createdAt: '2026-10-08T00:00:00.000Z', provider: 'codex' as Provider })
+  }
+  await fs.writeFile(path.join(profileDir, 'accounts.json'), JSON.stringify({ accounts: [account, ...others] }))
   return { profileDir, home, repo, accountId: account.id }
 }
 
@@ -329,12 +337,31 @@ const journalRows = (profileDir: string, runId: string) => {
 }
 
 /** A Job with one Task, run by the first Host until its worker is started; that Host is then killed. */
-async function lostWorker(o: { settings?: Record<string, unknown>; validate?: string[]; convergence?: boolean; coordinator?: boolean; tasks?: number } = {}) {
-  const p = await profile({ jobContinuityEnabled: true, ...o.settings })
+async function lostWorker(
+  o: {
+    settings?: Record<string, unknown>
+    validate?: string[]
+    convergence?: boolean
+    coordinator?: boolean
+    tasks?: number
+    /** The first Host is a computer used as a remote, short of disk while `short`. */
+    gate?: { short: boolean }
+    /** The Task asks for a review, and the profile has another vendor's account to give it. */
+    review?: boolean
+  } = {}
+) {
+  const p = await profile({ jobContinuityEnabled: true, ...o.settings }, { reviewer: o.review === true })
   const server = { app: false, keeps: new Set<string>() }
-  const first = await boot(p, '2026-10-08T01:00:00.000Z', server)
+  const first = await boot(p, '2026-10-08T01:00:00.000Z', server, o.gate)
   const job = await first.ok('jobs-create', { objective: 'the rig', cwd: p.repo, concurrency: 1, ...(o.convergence ? { convergence: true, maxFixAttempts: 1 } : {}) })
-  const task = await first.ok('tasks-add', { job: job.id, title: 'task 1', spec: 'do it', account: p.accountId, ...(o.validate ? { validate: o.validate.join(',') } : {}) })
+  const task = await first.ok('tasks-add', {
+    job: job.id,
+    title: 'task 1',
+    spec: 'do it',
+    account: p.accountId,
+    ...(o.validate ? { validate: o.validate.join(',') } : {}),
+    ...(o.review ? { review: true } : {})
+  })
   for (let i = 2; i <= (o.tasks ?? 1); i++) await first.ok('tasks-add', { job: job.id, title: `task ${i}`, spec: 'do it too', account: p.accountId })
   await first.ok('jobs-run', { id: job.id, ...(o.coordinator ? { coordinator: p.accountId } : {}) })
   await until(() => expect(first.spawns()).toHaveLength(1))
@@ -401,6 +428,77 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
     await until(() => expect(second.spawns()).toHaveLength(1))
     expect(second.spawns()[0].taskId).toBe(taskId)
     await until(async () => expect(await second.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  // Final review, Minor 10 (Review Focus 4): what was held at the gate when the Host went away. Nothing of a hold is
+  // persisted, so the restarted Host finds an open repair Dispatch that never started, or a Task under review with no
+  // reviewer. Still short, it starts neither and fails neither; each starts once there is room
+  it('a repair held for the disk when the Host goes away: the restarted Host, still short, starts and fails nothing; the repair starts once space is freed', async () => {
+    const before = { short: false }
+    const { p, server, first, taskId } = await lostWorker({ validate: ['seed:npm:test'], convergence: true, gate: before })
+    await first.workerReports(first.spawns()[0], 'succeeded')
+    await until(() => expect(first.runPtys()).toHaveLength(1))
+    before.short = true
+    first.exitRunPty(1)
+    await until(() => expect(first.logs.some((m) => /repair dispatch=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await first.settle()
+    expect(first.spawns()).toHaveLength(1)
+    // the failed check is the one failure counted so far; the restart must add none
+    const failuresBefore = first.state().tasks.find((x) => x.id === taskId)!.consecutiveFailures
+    first.kill()
+
+    const gate = { short: true }
+    const second = await boot(p, '2026-10-08T02:00:00.000Z', server, gate)
+    await second.cli('jobs-list', {})
+    await second.settle()
+    await second.wiring.driving.tick()
+    await second.settle()
+    expect(second.spawns()).toHaveLength(0)
+    const held = second.state()
+    expect(held.gates.filter((g) => g.status === 'open')).toEqual([])
+    const t = held.tasks.find((x) => x.id === taskId)!
+    expect(['failed', 'blocked']).not.toContain(t.status)
+    expect(t.consecutiveFailures).toBe(failuresBefore)
+    expect(await second.admission.now()).toMatchObject({ hold: { why: 'disk' }, n: 1 })
+
+    gate.short = false
+    await second.wiring.driving.tick()
+    await until(() => expect(second.spawns()).toHaveLength(1))
+    const again = second.spawns()[0]
+    expect(again.taskId).toBe(taskId)
+    expect(second.state().dispatches.find((x) => x.id === again.dispatchId)?.repair).toBeDefined()
+    expect(again.specFileContent).toBeDefined()
+    await until(async () => expect(await second.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  it('a review held for the disk when the Host goes away: the restarted Host, still short, starts no reviewer and the Task stays under review; the reviewer starts once space is freed', async () => {
+    const before = { short: false }
+    const { p, server, first, taskId } = await lostWorker({ review: true, gate: before })
+    before.short = true
+    await first.workerReports(first.spawns()[0], 'succeeded')
+    await until(() => expect(first.logs.some((m) => /review of task=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await first.settle()
+    expect(first.spawns()).toHaveLength(1)
+    first.kill()
+
+    const gate = { short: true }
+    const second = await boot(p, '2026-10-08T02:00:00.000Z', server, gate)
+    await second.cli('jobs-list', {})
+    await until(() => expect(second.logs.some((m) => /review of task=\S+ waits for the Runtime \(disk/.test(m))).toBe(true))
+    await second.settle()
+    expect(second.spawns()).toHaveLength(0)
+    const held = second.state()
+    expect(held.gates.filter((g) => g.status === 'open')).toEqual([])
+    expect(held.tasks.find((x) => x.id === taskId)?.status).toBe('reviewing')
+    expect(await second.admission.now()).toMatchObject({ hold: { why: 'disk' }, n: 1 })
+
+    gate.short = false
+    await second.wiring.driving.tick()
+    await until(() => expect(second.spawns()).toHaveLength(1))
+    const reviewer = second.spawns()[0]
+    expect(reviewer.taskId).toBe(taskId)
+    expect(second.state().dispatches.find((x) => x.id === reviewer.dispatchId)).toMatchObject({ review: true, provider: 'codex' })
+    expect(second.state().gates.filter((g) => g.status === 'open')).toEqual([])
   })
 
   // Final review C1: with a ready Task waiting, the scheduler must not take the lost worker's slot first.

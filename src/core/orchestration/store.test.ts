@@ -921,6 +921,36 @@ describe('OrchestrationStore', () => {
     expect(store.get().gates).toHaveLength(0)
   })
 
+  // Remote short resources, final review: outside a convergence Run too, a review that never started is not a
+  // question. Its work ended and no reviewer was opened (held at a Runtime's gate when the Host went away), so the
+  // load lists it to be started; a review whose reviewer did start is still the Gate above
+  it('a review that never started is listed to be started, with no Gate, outside a convergence Run too', async () => {
+    const file = path.join(dir, 'orchestration.json')
+    const s: OrchState = stateFromLegacy({
+      runs: [{ id: 'run_1', objective: 'o', cwd: 'D:/p', createdAt: NOW }],
+      tasks: [
+        {
+          id: 'tsk_r', runId: 'run_1', title: 't', spec: 's', deps: [], status: 'reviewing',
+          reviewRequested: true, consecutiveFailures: 0, createdAt: NOW, updatedAt: NOW
+        }
+      ],
+      dispatches: [
+        {
+          id: 'dsp_r', taskId: 'tsk_r', provider: 'codex', accountId: 'acc1', sessionId: 'sess_r',
+          cwd: 'D:/wt', specPath: 'D:/p/orch/specs/r.md', startedAt: NOW, endedAt: NOW,
+          outcome: 'succeeded', workerState: 'ready', retained: false
+        }
+      ]
+    })
+    await fs.writeFile(file, JSON.stringify(s), 'utf8')
+    const store = new OrchestrationStore(file)
+    const loaded = await store.load({ aliveSessionIds: new Set() })
+    expect(loaded.staleReviews).toBe(0)
+    expect(loaded.rereview).toEqual(['tsk_r'])
+    expect(store.get().gates).toHaveLength(0)
+    expect(store.get().tasks[0].status).toBe('reviewing')
+  })
+
   // interruptStalledTask 는 convergence Run 에서 Dispatch 를 전혀 보지 않으므로, 구현 Dispatch 가
   // 없는(예: 손으로 고친 파일) validating Task 는 revalidate 에도 안 실리고 Gate 도 안 열린다 — 아무도
   // 모르게 멈춘다. stuckInterruptions 는 정확히 이런 "묻지도 못하고 세지도 못한 채 멈췄다"를 들리게
