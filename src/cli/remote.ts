@@ -1,5 +1,5 @@
 // `astera --runtime <id|name> ...` (remote runtime design §2.8, §3.4, §3.9, X1-14): a command sent to a paired Runtime
-// through the controller link instead of this machine's Host. Four refusals come before anything else, in this
+// through the controller link instead of this machine's Host. Five refusals come before anything else, in this
 // order, and none of them reads a file of this profile:
 //
 // 1. a command the Runtime does not offer at all (its target is not "yes"): RUNTIME_CAPABILITY_MISSING. This is what
@@ -9,7 +9,8 @@
 //    filled in for it (D8.3);
 // 3. a change asked from a sandboxed session, or one whose sandbox this machine's Host cannot vouch for: PERMISSION_DENIED
 //    (remote governance design §7.4). The one that asks this machine's Host, and only from inside an agent session;
-// 4. a Runtime nobody paired: RUNTIME_NOT_FOUND.
+// 4. a Runtime nobody paired: RUNTIME_NOT_FOUND;
+// 5. a Runtime this computer disconnected from on purpose: RUNTIME_DISCONNECTED (remote status design §7.8).
 //
 // Arguments go as typed: a path names a folder on the Runtime, so nothing here resolves it against this machine.
 import { remoteFileCommand, remoteMutation, remoteTarget } from '../core/remote/targets'
@@ -17,7 +18,7 @@ import { sandboxedRemoteFileRefusal, sandboxedRemoteRefusal, sandboxedSshRefusal
 import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget } from '../core/remote/link'
 import { RemoteError } from '../core/remote/client'
 import { bodyCodeOf, codeForStatus, messageFrom, refusalDetailsOf, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
-import { factsNoter, seenRecorder, type RuntimeRegistry } from '../core/runtimes/registry'
+import { disconnectedMessage, factsNoter, seenRecorder, type RuntimeRegistry } from '../core/runtimes/registry'
 import type { ClientInfo, HelloFrame } from '../core/remote/frames'
 import { spelledCommand } from '../core/orchestration/cliUsage'
 import { DEFAULT_WAIT_TIMEOUT_MS } from '../core/orchestration/types'
@@ -110,6 +111,8 @@ export async function answerRemote(a: {
   const registry = await (a.deps?.registry ?? (() => controllerRegistry(a.profileDir)))()
   const found = resolveRuntime(await registry.list(), a.runtime)
   if ('code' in found) return { error: { code: found.code, message: found.message } }
+  // Remote status design §7.8: this computer disconnected from it on purpose, so nothing is dialled, for a read neither
+  if (found.disconnected) return { error: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found.name), details: { runtime: found.runtimeId } } }
   // Managed SSH design §4a: refused before ssh runs, a read too
   if (found.ssh !== undefined && (await sandboxed()) === true)
     return { error: { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { runtime: found.runtimeId, reason: 'sandboxed' } } }

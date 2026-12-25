@@ -182,6 +182,8 @@ const NOT_SWITCHED = [
   'runtimes-get',
   'runtimes-ping',
   'runtimes-expect',
+  'runtimes-disconnect',
+  'runtimes-reconnect',
   'settings-get',
   'settings-set',
   'accounts-add',

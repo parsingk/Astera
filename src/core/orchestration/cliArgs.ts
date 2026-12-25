@@ -217,7 +217,7 @@ export const NOUNS = {
   // **The paired Runtimes of this machine** (remote runtime design §4.4): answered in the CLI process from
   // <profile>/runtimes (cli/runtimes.ts). `add` pairs, `remove` forgets without revoking. `get` and `ping` ask the
   // Runtime itself, and `expect` edits what this machine expects there (remote governance design §10.2).
-  runtimes: ['add', 'list', 'remove', 'get', 'ping', 'expect'],
+  runtimes: ['add', 'list', 'remove', 'get', 'ping', 'expect', 'disconnect', 'reconnect'],
   // **A Runtime the app never ran** (headless runtime design §2): answered in the CLI process from the profile's
   // app-settings.json (cli/settings.ts). `set` is refused while the app is attached and in an agent session.
   settings: ['get', 'set'],

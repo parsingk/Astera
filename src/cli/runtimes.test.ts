@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { resolveRuntime, runRuntimesCommand, controllerRegistry, type RuntimesDeps } from './runtimes'
+import { resolveRuntime, runRuntimesCommand, controllerRegistry, type RuntimesDeps, shown } from './runtimes'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
 import { formatPairing } from '../core/remote/pairing'
 import { SNAPSHOT_TOO_LARGE, type RuntimeProfile } from '../core/runtimes/registry'
@@ -509,6 +509,115 @@ describe('astera runtimes get, ping and expect (remote governance design §10.2,
       await runRuntimesCommand('runtimes-ping', { id: 'rt_a' }, getDeps(r, { agent }))
       expect(r.opened.map((o) => o.client)).toEqual([0, 1].map(() => ({ name: 'astera cli', version: '1.5.0', surface: 'cli', agent: said })))
     }
+  })
+})
+
+// Remote status design §7.8: this computer leaves a Runtime on purpose, and comes back, from its own shell
+describe('astera runtimes disconnect and reconnect (remote status design §7.8)', SLOW_IO, () => {
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const person = (over: Partial<RuntimesDeps> = {}) => {
+    const opened: unknown[] = []
+    const fake = (): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+    const d = deps({ agent: false, link: (t) => (opened.push(t), fake()), localExtensions: async () => [], ...over }).d
+    return { d, opened }
+  }
+  const pair = async (over: Partial<RuntimeProfile> = {}) => {
+    const reg = await controllerRegistry(dir)
+    await reg.add(profile(over), 'tok-a')
+    return reg
+  }
+
+  it('disconnect marks the pairing, by name or by id, and answers it as it is then', async () => {
+    const reg = await pair()
+    const h = person()
+    expect(await runRuntimesCommand('runtimes-disconnect', { id: 'office' }, h.d)).toEqual({ ok: true, body: { ...shown(profile()), disconnected: true } })
+    expect((await reg.list())[0].disconnected).toBe(true)
+    // Again, and by id: the same answer, nothing more written
+    expect(await runRuntimesCommand('runtimes-disconnect', { id: 'rt_a' }, h.d)).toMatchObject({ ok: true, body: { runtimeId: 'rt_a', disconnected: true } })
+    expect(h.opened).toEqual([])
+  })
+
+  it('reconnect clears the mark and dials nothing itself', async () => {
+    const reg = await pair()
+    await reg.setDisconnected('rt_a', true)
+    const h = person()
+    const r = await runRuntimesCommand('runtimes-reconnect', { id: 'Office' }, h.d)
+    expect(r).toEqual({ ok: true, body: shown(profile()) })
+    expect((await reg.list())[0]).not.toHaveProperty('disconnected')
+    expect(h.opened).toEqual([])
+    // One that is connected already: the same answer
+    expect(await runRuntimesCommand('runtimes-reconnect', { id: 'rt_a' }, h.d)).toEqual({ ok: true, body: shown(profile()) })
+  })
+
+  it('both need --id, and an unknown name is not found', async () => {
+    await pair()
+    const h = person()
+    for (const verb of ['disconnect', 'reconnect']) {
+      expect(await runRuntimesCommand(`runtimes-${verb}`, {}, h.d), verb).toEqual({
+        ok: false,
+        error: { code: 'INVALID_ARGUMENTS', message: `runtimes ${verb} needs --id <runtimeId|name>` }
+      })
+      expect(await runRuntimesCommand(`runtimes-${verb}`, { id: 'nope' }, h.d), verb).toMatchObject({ ok: false, error: { code: 'RUNTIME_NOT_FOUND' } })
+    }
+  })
+
+  // The person's choice of what this computer reaches is not an agent's to make or to undo
+  it('both are refused to an agent session, and to a caller that does not say, writing nothing', async () => {
+    const reg = await pair()
+    for (const over of [{ agent: true }, { agent: undefined }] as Partial<RuntimesDeps>[]) {
+      const d = person(over).d
+      expect(await runRuntimesCommand('runtimes-disconnect', { id: 'Office' }, d)).toMatchObject({
+        ok: false,
+        error: { code: 'PERMISSION_DENIED', message: expect.stringContaining('not an agent session') }
+      })
+      expect((await reg.list())[0]).not.toHaveProperty('disconnected')
+    }
+    await reg.setDisconnected('rt_a', true)
+    for (const over of [{ agent: true }, { agent: undefined }] as Partial<RuntimesDeps>[]) {
+      expect(await runRuntimesCommand('runtimes-reconnect', { id: 'Office' }, person(over).d)).toMatchObject({
+        ok: false,
+        error: { code: 'PERMISSION_DENIED', message: expect.stringContaining('not an agent session') }
+      })
+      expect((await reg.list())[0].disconnected).toBe(true)
+    }
+  })
+
+  it('list shows the state, for the disconnected one only', async () => {
+    const reg = await pair()
+    await reg.add(profile({ runtimeId: 'rt_b', name: 'Lab' }), 'tok-b')
+    await reg.setDisconnected('rt_b', true)
+    const listed = await runRuntimesCommand('runtimes-list', {}, person().d)
+    expect(listed).toEqual({ ok: true, body: [shown(profile()), { ...shown(profile({ runtimeId: 'rt_b', name: 'Lab' })), disconnected: true }] })
+  })
+
+  it('ping of a disconnected Runtime is refused with the code and how to reconnect, opening nothing', async () => {
+    const reg = await pair()
+    await reg.setDisconnected('rt_a', true)
+    const h = person()
+    expect(await runRuntimesCommand('runtimes-ping', { id: 'Office' }, h.d)).toEqual({
+      ok: false,
+      error: { code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } }
+    })
+    expect(h.opened).toEqual([])
+  })
+
+  it('get of a disconnected Runtime answers what was last kept and says why nothing newer was read, opening nothing', async () => {
+    const reg = await pair({ lastSeenAt: '2026-10-07T00:00:00.000Z' })
+    await reg.setDisconnected('rt_a', true)
+    const h = person()
+    const r = await runRuntimesCommand('runtimes-get', { id: 'Office' }, h.d)
+    expect(r).toMatchObject({ ok: true, body: { runtimeId: 'rt_a', answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: MESSAGE } } })
+    expect(h.opened).toEqual([])
+  })
+
+  it('the rest that dials nothing goes on: the expected list is read, and the pairing can be removed', async () => {
+    const reg = await pair()
+    await reg.setExpected('rt_a', ['skill-a'])
+    await reg.setDisconnected('rt_a', true)
+    const h = person({ localExtensions: async () => [{ id: 'skill-a', kind: 'skill', name: 'skill-a', enabled: true, providers: ['claude'] }] })
+    expect(await runRuntimesCommand('runtimes-expect', { id: 'Office' }, h.d)).toEqual({ ok: true, body: { runtimeId: 'rt_a', expected: ['skill-a'] } })
+    expect(await runRuntimesCommand('runtimes-remove', { id: 'Office' }, h.d)).toMatchObject({ ok: true, body: { removed: 'rt_a' } })
+    expect(await reg.list()).toEqual([])
   })
 })
 

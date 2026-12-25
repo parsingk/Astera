@@ -672,6 +672,8 @@ const NOT_SWITCHED = [
   'runtimes-get',
   'runtimes-ping',
   'runtimes-expect',
+  'runtimes-disconnect',
+  'runtimes-reconnect',
   // A Runtime no app runs (headless runtime design §2), answered in the CLI process from the profile (src/cli/settings.ts).
   'settings-get',
   'settings-set',

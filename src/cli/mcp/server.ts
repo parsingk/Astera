@@ -482,7 +482,9 @@ async function runtimeTool(runtimes: McpRuntimes | undefined, t: ToolDef, input:
     port: r.port,
     permission: r.permission,
     ...(r.facts && { asteraVersion: r.facts.asteraVersion, platform: r.facts.platform }),
-    lastSeenAt: r.lastSeenAt
+    lastSeenAt: r.lastSeenAt,
+    // Disconnected on this machine on purpose (remote status design §7.8): a tool sent there is refused, so it is said
+    ...(r.disconnected && { disconnected: true })
   }))
   if (t.name === 'list_runtimes') {
     const data = { runtimes: shown }

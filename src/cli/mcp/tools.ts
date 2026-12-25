@@ -1143,7 +1143,7 @@ const LISTED_TOOLS: ToolDef[] = [
     readOnly: true,
     cmd: 'runtimes-list',
     description:
-      'The other machines this one is paired with (`astera runtimes add`): runtimeId, name, address, port, permission (read-only or full-control), lastSeenAt (when this machine last reached it, or null), and asteraVersion and platform as that Runtime last said them (absent until this machine has reached it). Pass a runtimeId to another tool to run it there.',
+      'The other machines this one is paired with (`astera runtimes add`): runtimeId, name, address, port, permission (read-only or full-control), lastSeenAt (when this machine last reached it, or null), and asteraVersion and platform as that Runtime last said them (absent until this machine has reached it). disconnected is true for a Runtime the person disconnected this machine from: a tool sent there answers RUNTIME_DISCONNECTED until they reconnect it, which only they can do. Pass a runtimeId to another tool to run it there.',
     inputSchema: {},
     args: () => ({})
   },

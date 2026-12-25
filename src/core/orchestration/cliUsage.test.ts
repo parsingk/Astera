@@ -944,3 +944,23 @@ describe('cliUsage — runtimes add --ssh', () => {
     expect(USAGE['runtimes-add'].detail).toContain('no port')
   })
 })
+
+// Remote status design §7.8
+describe('runtimes disconnect and reconnect', () => {
+  it('are runtimes commands taking the Runtime as --id, and say what each leaves', () => {
+    expect(NOUNS.runtimes).toEqual(['add', 'list', 'remove', 'get', 'ping', 'expect', 'disconnect', 'reconnect'])
+    for (const verb of ['disconnect', 'reconnect'] as const) {
+      const u = USAGE[`runtimes-${verb}`]
+      expect(u.flags?.map((f) => f.name), verb).toEqual(['id'])
+      expect(u.flags?.[0].required, verb).toBe(true)
+      expect(parseArgs(['runtimes', verb, '--id', 'Office']), verb).toMatchObject({ cmd: `runtimes-${verb}`, args: { id: 'Office' } })
+      expect(unknownFlagError(`runtimes-${verb}`, ['--id', 'x']), verb).toBeNull()
+      expect(unknownFlagError(`runtimes-${verb}`, ['--force']), verb).not.toBeNull()
+      expect(spelledCommand(`runtimes-${verb}`), verb).toBe(`runtimes ${verb}`)
+    }
+    expect(USAGE['runtimes-disconnect'].summary).toBe('stop this machine reaching a paired Runtime until `runtimes reconnect`; nothing on the Runtime stops')
+    expect(USAGE['runtimes-reconnect'].summary).toBe('let this machine reach a Runtime it was disconnected from again')
+    expect(USAGE['runtimes-disconnect'].detail).toContain('RUNTIME_DISCONNECTED')
+    expect(USAGE['runtimes-disconnect'].detail).toContain('agent session')
+  })
+})

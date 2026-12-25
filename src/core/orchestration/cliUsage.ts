@@ -314,6 +314,17 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'Exits 0 whether it answers or not. A Runtime that no longer accepts this pairing, a different computer at that address, or two Astera versions that cannot talk to each other is an error, as for `runtimes get`.',
     flags: [ID('<runtimeId|name>', 'the Runtime to ask (from `runtimes list`)')]
   },
+  'runtimes-disconnect': {
+    summary: 'stop this machine reaching a paired Runtime until `runtimes reconnect`; nothing on the Runtime stops',
+    detail:
+      'Marks the pairing disconnected on this machine. From then the app, `--runtime`, `runtimes ping` and the MCP server answer RUNTIME_DISCONNECTED for it without dialling, and the app ends its preview forwards and downloads. Jobs, sessions and terminals on the Runtime go on, and the pairing stays there. The mark survives a restart; `runtimes reconnect`, Reconnect in the app, or pairing again clears it. Refused in an agent session.',
+    flags: [ID('<runtimeId|name>', 'the Runtime to disconnect from (from `runtimes list`)')]
+  },
+  'runtimes-reconnect': {
+    summary: 'let this machine reach a Runtime it was disconnected from again',
+    detail: 'Clears the mark `runtimes disconnect` set and dials nothing itself: the next command, or the app, connects. Refused in an agent session.',
+    flags: [ID('<runtimeId|name>', 'the Runtime to reconnect (from `runtimes list`)')]
+  },
   'runtimes-expect': {
     summary: "which of this computer's extensions should be on a paired Runtime too",
     detail:

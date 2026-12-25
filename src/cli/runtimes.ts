@@ -9,7 +9,7 @@
 // sandboxed-session gate on `--runtime` changes (§7.4) does not apply to it (ruling R14-1). Nothing installs there.
 import path from 'node:path'
 import { openSecretStore } from '../core/secrets/secretStore'
-import { factsNoter, openRuntimeRegistry, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeProfile, type RuntimeRegistry, type SshRoute } from '../core/runtimes/registry'
+import { disconnectedMessage, factsNoter, openRuntimeRegistry, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeProfile, type RuntimeRegistry, type SshRoute } from '../core/runtimes/registry'
 import { parsePairing } from '../core/remote/pairing'
 import { GATEWAY_PROTOCOL, type ClientInfo, type HelloFrame } from '../core/remote/frames'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
@@ -138,7 +138,9 @@ export const shown = (p: RuntimeProfile): Record<string, unknown> => ({
   permission: p.permission,
   createdAt: p.createdAt,
   lastSeenAt: p.lastSeenAt,
-  ...(p.ssh !== undefined && { ssh: p.ssh })
+  ...(p.ssh !== undefined && { ssh: p.ssh }),
+  // This computer disconnected from it on purpose (remote status design §7.8); absent when connected
+  ...(p.disconnected && { disconnected: true })
 })
 
 /** What a pairing that was redeemed but not kept leaves on the Runtime, and how to clear it. */
@@ -283,6 +285,8 @@ async function withLink<T extends object>(
   f: (link: RemoteLink, reached: () => Promise<void>) => Promise<T>,
   o: { reconnectForMs?: number } = {}
 ): Promise<T | Result> {
+  // Remote status design §7.8: nothing dials a Runtime this computer disconnected from, a ping neither
+  if (p.disconnected) return failure('RUNTIME_DISCONNECTED', disconnectedMessage(p.name), { runtime: p.runtimeId })
   const token = await reg.token(p.runtimeId)
   if (token === null) return failure('RUNTIME_NOT_FOUND', `${p.name} has no token on this machine; pair it again with \`astera runtimes add\``)
   const target: RemoteTarget = targetOf(p, token, d.profileDir)
@@ -307,6 +311,13 @@ async function get(args: Record<string, unknown>, d: RuntimesDeps): Promise<Resu
   if (isResult(p)) return p
   const local = await localOf(d)
   if (isResult(local)) return local
+  // Disconnected on purpose: the report last kept, with why nothing newer was read, as an offline Runtime answers its
+  // snapshot. Nothing is dialled
+  if (p.disconnected)
+    return {
+      ok: true,
+      body: runtimeDetail({ profile: p, local, here: d.version, answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(p.name) } })
+    }
   const read = await withLink(d, reg, p, async (link, reached) => {
     // Any reply counts as an answer, a refusal too: only a link failure means the Runtime did not answer
     let answered = false
@@ -366,6 +377,21 @@ async function ping(args: Record<string, unknown>, d: RuntimesDeps): Promise<Res
     }
   }, { reconnectForMs: PING_RECONNECT_FOR_MS })
   return isResult(body) ? body : { ok: true, body }
+}
+
+/** `runtimes disconnect` and `reconnect` (remote status design §7.8): the mark on the pairing, set or cleared. Neither
+ *  dials: the app, the next command or the MCP server connects once the mark is gone. What this computer reaches is the
+ *  person's choice, so an agent session neither makes it nor undoes it; absent means an agent, as at sign-in. */
+async function setConnected(verb: 'disconnect' | 'reconnect', args: Record<string, unknown>, d: RuntimesDeps): Promise<Result> {
+  if (d.agent !== false)
+    return failure('PERMISSION_DENIED', `runtimes ${verb} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)`)
+  const reg = await d.registry()
+  const p = await named(verb, args, reg)
+  if (isResult(p)) return p
+  const now = await reg.setDisconnected(p.runtimeId, verb === 'disconnect')
+  // Removed by another program between the two reads
+  if (now === null) return failure('RUNTIME_NOT_FOUND', `no paired Runtime is called ${p.name} any more; \`astera runtimes list\` names them`)
+  return { ok: true, body: shown(now) }
 }
 
 /** `--add a,b`: the ids, trimmed, empty ones left out; null for a flag given with no value. */
@@ -440,6 +466,10 @@ export async function runRuntimesCommand(cmd: string, args: Record<string, unkno
       return ping(args, d)
     case 'runtimes-expect':
       return expectIds(args, d)
+    case 'runtimes-disconnect':
+      return setConnected('disconnect', args, d)
+    case 'runtimes-reconnect':
+      return setConnected('reconnect', args, d)
     default:
       return failure('INVALID_ARGUMENTS', `unknown runtimes command ${cmd}`)
   }

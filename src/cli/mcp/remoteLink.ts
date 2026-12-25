@@ -17,7 +17,7 @@ import { mcpSessionsOf } from '../../core/settings/mcpSessions'
 import { mcpGithubWriteOf } from '../../core/settings/mcpGithubWrite'
 import { readAppSettingsObject } from '../../core/settings/settingsObject'
 import type { McpClient } from '../../core/continuity/actor'
-import { factsNoter, registryStamp, seenRecorder, type RuntimeProfile, type RuntimeRegistry } from '../../core/runtimes/registry'
+import { disconnectedMessage, factsNoter, registryStamp, seenRecorder, type RuntimeProfile, type RuntimeRegistry } from '../../core/runtimes/registry'
 import type { ClientInfo, HelloFrame } from '../../core/remote/frames'
 import { controllerRegistry, resolveRuntime } from '../runtimes'
 import type { HostLink, LinkFailure } from './hostLink'
@@ -101,10 +101,22 @@ export function openMcpRuntimes(a: {
     linkFor: async (key) => {
       const stamp = await registryStamp(path.join(a.profileDir, 'runtimes'))
       const r = await reg()
-      const list = stamp !== null && known?.stamp === stamp ? known.list : await r.list()
+      const kept0 = stamp !== null && known?.stamp === stamp ? known.list : null
+      const list = kept0 ?? (await r.list())
       known = stamp === null ? null : { stamp, list }
+      // A server that lives long may hold a link when the person disconnects or removes its Runtime (remote status
+      // design §7.8): when the registry is read anew, each held link of a pairing now disconnected or gone is closed
+      if (kept0 === null)
+        for (const [id, l] of [...links]) {
+          const p = list.find((x) => x.runtimeId === id)
+          if (p && !p.disconnected) continue
+          l.link.close()
+          links.delete(id)
+        }
       const found = resolveRuntime(list, key)
       if ('code' in found) return { code: found.code, message: found.message }
+      // Disconnected on this computer on purpose: refused before anything is opened, whoever asks
+      if (found.disconnected) return { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found.name) }
       // Managed SSH design §4a: a sandboxed session, or a server with no session (ruling R13-4), is refused before ssh runs
       if (found.ssh !== undefined && (a.noSession === true || (await a.sandboxed?.()) === true))
         return { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { reason: 'sandboxed' } }

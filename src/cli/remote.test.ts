@@ -361,3 +361,28 @@ describe('answerRemote and --retry', () => {
     expect(h.calls.find((c) => c.cmd === 'jobs-create')?.o).toMatchObject({ request: 'req-1', retry: true })
   })
 })
+
+// Remote status design §7.8: a Runtime this computer disconnected from is not dialled by a command either
+describe('--runtime and a disconnected Runtime', () => {
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  it('a read and a change are refused with the code and how to reconnect, before any link opens', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const h = deps()
+    for (const [cmd, args] of [['jobs-list', {}], ['jobs-run', { id: 'j1' }], ['runs-follow', { id: 'r1' }]] as const) {
+      const r = await ask(cmd, args, h.d, 'Office')
+      expect(r, cmd).toEqual({ error: { code: 'RUNTIME_DISCONNECTED', message: MESSAGE, details: { runtime: 'rt_a' } } })
+    }
+    expect(h.targets).toEqual([])
+    expect(h.calls).toEqual([])
+    // The step names the Runtime the refusal carries
+    expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED', cmd: 'jobs-list', details: { runtime: 'rt_a' } })).toEqual(['astera runtimes reconnect --id rt_a'])
+  })
+  it('once reconnected the same command is sent', async () => {
+    const reg = await controllerRegistry(dir)
+    await reg.setDisconnected('rt_a', true)
+    await reg.setDisconnected('rt_a', false)
+    const h = deps()
+    expect(await ask('jobs-list', {}, h.d)).toMatchObject({ status: 200 })
+    expect(h.calls.map((c) => c.cmd)).toEqual(['jobs-list'])
+  })
+})

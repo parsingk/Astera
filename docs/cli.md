@@ -604,7 +604,18 @@ On the controller, the machine that paired with it:
 astera runtimes ping   --id office                  does it answer now, and with which Astera and OS
 astera runtimes get    --id office                  its setup, read now and compared with this computer
 astera runtimes expect --id office --add skill-a    expect this computer's skill-a there too
+astera runtimes disconnect --id office              stop reaching it from this computer; nothing there stops
+astera runtimes reconnect  --id office              reach it again
 ```
+
+`disconnect` marks the pairing on this computer and dials nothing. From then the app, `astera --runtime office ...`,
+`runtimes ping` and the MCP server answer `RUNTIME_DISCONNECTED` (exit 6) for it without connecting, and the app ends
+its preview forwards and downloads; `runtimes get` shows the last report kept, with that code as the reason nothing newer
+was read, and exits 0. Jobs, sessions and terminals on the Runtime go on, and the pairing stays there: this is not
+`runtimes remove`, and it revokes nothing. `runtimes list` shows `disconnected: true` for it. The mark survives a
+restart of the app and of this computer. `reconnect` clears it and dials nothing itself: the next command, or the app,
+connects. Pairing again clears it too. Both are a person's commands, refused in an agent session (5), and Disconnect
+and Reconnect in the app do the same.
 
 `get` reads the Runtime's report: its extensions, agent profiles, permission setting, policy, sandbox, credential
 names, secret store and findings counts. These are names, states and counts; no secret value, path, command line or
@@ -978,6 +989,8 @@ astera runtimes remove --id <runtimeId|name>
 astera runtimes get    --id <runtimeId|name>
 astera runtimes ping   --id <runtimeId|name>
 astera runtimes expect --id <runtimeId|name> [--add <ids>] [--remove <ids>]
+astera runtimes disconnect --id <runtimeId|name>
+astera runtimes reconnect  --id <runtimeId|name>
 
 astera plugins list
 astera plugins get     --id <pluginId>

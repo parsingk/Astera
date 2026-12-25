@@ -501,3 +501,55 @@ describe('openMcpRuntimes, a sandboxed session and an SSH Runtime (managed SSH d
     expect(opened).toHaveLength(1)
   })
 })
+
+// Remote status design §7.8: the MCP server is this computer too, and a long-lived one may hold a link when the person
+// disconnects
+describe('openMcpRuntimes and a disconnected Runtime', () => {
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const rig = () => {
+    const opened: RemoteTarget[] = []
+    const closed: string[] = []
+    const fake = (t: RemoteTarget): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => void closed.push(t.runtimeId) })
+    const r = openMcpRuntimes({ profileDir: dir, version: '1.4.8', client: () => undefined, open: (t) => (opened.push(t), fake(t)) })
+    return { r, opened, closed }
+  }
+  it('linkFor answers the code and how to reconnect, and opens nothing', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const h = rig()
+    expect(await h.r.linkFor('Office')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    expect(await h.r.linkFor('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    expect(h.opened).toEqual([])
+  })
+  it('a link it held is closed when the Runtime is found disconnected, and a new one is opened after a reconnect', async () => {
+    const reg = await controllerRegistry(dir)
+    const h = rig()
+    await h.r.linkFor('rt_a')
+    await reg.setDisconnected('rt_a', true)
+    expect(await h.r.linkFor('rt_a')).toMatchObject({ code: 'RUNTIME_DISCONNECTED' })
+    expect(h.closed).toEqual(['rt_a'])
+    await reg.setDisconnected('rt_a', false)
+    expect(await h.r.linkFor('rt_a')).not.toHaveProperty('code')
+    expect(h.opened).toHaveLength(2)
+  })
+  it('a held link of a disconnected Runtime is closed at the next call to any Runtime', async () => {
+    const reg = await controllerRegistry(dir)
+    await reg.add({ runtimeId: 'rt_b', name: 'Lab', address: '10.0.0.3', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null }, 'tok-b')
+    const h = rig()
+    await h.r.linkFor('rt_a')
+    await h.r.linkFor('rt_b')
+    await reg.setDisconnected('rt_a', true)
+    expect(await h.r.linkFor('rt_b')).not.toHaveProperty('code')
+    expect(h.closed).toEqual(['rt_a'])
+  })
+  it('list_runtimes and get_runtime say which Runtime is disconnected', async () => {
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    const client = await connected(recording().link, rig().r)
+    const listed = (await client.callTool({ name: 'list_runtimes', arguments: {} })).structuredContent as { runtimes: Array<Record<string, unknown>> }
+    const one = (await client.callTool({ name: 'get_runtime', arguments: { runtimeId: 'rt_a' } })).structuredContent as Record<string, unknown>
+    expect(listed.runtimes[0]).toMatchObject({ runtimeId: 'rt_a', disconnected: true })
+    expect(one).toMatchObject({ runtimeId: 'rt_a', disconnected: true })
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', false)
+    const again = (await client.callTool({ name: 'list_runtimes', arguments: {} })).structuredContent as { runtimes: Array<Record<string, unknown>> }
+    expect(again.runtimes[0]).not.toHaveProperty('disconnected')
+  })
+})
