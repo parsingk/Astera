@@ -1,0 +1,231 @@
+// What "지금" draws (remote status design §7.6, §7.7, §7.9, §7.10): the words and figures the status window and the
+// settings section work out from one `runtime-overview` answer, and the loop that reads it. Pure but for the loop, whose
+// clock and reads are handed in, so the two screens draw the same thing from the same answer.
+import type { MessageKey } from '../../../core/i18n'
+import {
+  OVERVIEW_CASE_CODES,
+  diskLevel,
+  endable,
+  gbFigure,
+  memoryLevel,
+  parseOverview,
+  type OverviewBy,
+  type OverviewCheck,
+  type OverviewCheckId,
+  type OverviewRow,
+  type OverviewRowKind,
+  type RuntimeOverview
+} from '../../../core/remote/overview'
+
+type T = (key: MessageKey, params?: Record<string, string | number>) => string
+
+/** How often an open status window or settings section reads (§7.6, §7.7). */
+export const NOW_POLL_MS = 5_000
+/** How often the status bar reads for its warning while nothing is open (§7.12). */
+export const BAR_POLL_MS = 60_000
+/** The CPU a row needs, in percent of one core, to be named as the busiest (§7.6). */
+export const BUSY_FROM = 50
+/** How often a paused loop looks whether it may read again: the window was hidden, and reads at once when it is shown. */
+const PAUSED_LOOK_MS = 500
+
+const MIN = 60_000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+
+/** A length of time in the person's words: under a minute, minutes, hours, days. With two units the smaller one is said
+ *  when it is not zero ("3시간 12분"), with one it never is. Cut, not rounded: 59 s is under a minute. */
+export function spanText(ms: number, t: T, units: 1 | 2): string {
+  const span = Number.isFinite(ms) && ms > 0 ? ms : 0
+  if (span < MIN) return t('settings.remote.now.span.under')
+  if (span < HOUR) return t('settings.remote.now.span.min', { n: Math.floor(span / MIN) })
+  if (span < DAY) {
+    const n = Math.floor(span / HOUR)
+    const m = Math.floor((span % HOUR) / MIN)
+    return units === 2 && m > 0 ? t('settings.remote.now.span.hourMin', { n, m }) : t('settings.remote.now.span.hour', { n })
+  }
+  const n = Math.floor(span / DAY)
+  const m = Math.floor((span % DAY) / HOUR)
+  return units === 2 && m > 0 ? t('settings.remote.now.span.dayHour', { n, m }) : t('settings.remote.now.span.day', { n })
+}
+
+/** Bytes as the GB figure beside "GB": one decimal below 10 GiB, whole from 10 (core `gbFigure`, which cuts). */
+export function gbText(bytes: number): string {
+  const gb = gbFigure(bytes)
+  return gb >= 10 ? String(gb) : gb.toFixed(1)
+}
+
+/** How long a row has run, by the remote's own clock: the answer's time less the row's start, both the remote's. This
+ *  computer's clock is never read, so two clocks apart do not make a row a day old or not yet begun. */
+export function elapsedMs(o: { at: number }, startedAt: number | null): number | null {
+  return startedAt === null ? null : Math.max(0, o.at - startedAt)
+}
+
+/** The row with the highest CPU, when that is `BUSY_FROM` or more; the first of equals. */
+export function busiestRow(rows: readonly OverviewRow[]): OverviewRow | null {
+  let top: OverviewRow | null = null
+  for (const r of rows) if (r.cpu !== null && r.cpu >= BUSY_FROM && (top === null || r.cpu > (top.cpu as number))) top = r
+  return top
+}
+
+/** What is running, a count per kind in the order the screens say them, a kind with none left out. `previews` is this
+ *  app's own forwards to the remote, which the remote does not count. */
+export function kindCounts(o: RuntimeOverview, previews: number): Array<{ kind: OverviewRowKind | 'preview'; n: number }> {
+  const all: Array<{ kind: OverviewRowKind | 'preview'; n: number | null }> = [
+    { kind: 'job', n: o.counts.jobs },
+    { kind: 'session', n: o.counts.sessions },
+    { kind: 'run', n: o.counts.runs },
+    { kind: 'terminal', n: o.counts.terminals },
+    { kind: 'preview', n: previews }
+  ]
+  return all.flatMap((c) => (c.n !== null && c.n > 0 ? [{ kind: c.kind, n: c.n }] : []))
+}
+
+/** "시작한 곳": this PC, that computer, or another computer, which is never named (§7.13). Nothing when not known. */
+export function byWord(by: OverviewBy, t: T): string {
+  return by === 'you' ? t('settings.remote.now.by.you') : by === 'runtime' ? t('settings.remote.now.by.runtime') : by === 'other' ? t('serverRun.byOther') : ''
+}
+
+/** What a row's `stop` command is sent with: the id, for all four. */
+export function stopArgs(row: OverviewRow): Record<string, unknown> {
+  return { id: row.id }
+}
+
+/** What the wide actions end, from the counts: everything but the chats the remote's own app holds. */
+const ending = (o: RuntimeOverview): Array<{ kind: OverviewRowKind; n: number }> => [
+  { kind: 'job', n: o.counts.jobs },
+  { kind: 'session', n: Math.max(0, o.counts.sessions - o.counts.held) },
+  { kind: 'run', n: o.counts.runs },
+  { kind: 'terminal', n: o.counts.terminals ?? 0 }
+]
+const sum = (parts: ReadonlyArray<{ n: number }>): number => parts.reduce((n, p) => n + p.n, 0)
+
+export interface StopAllAsk {
+  parts: Array<{ kind: OverviewRowKind; n: number }>
+  total: number
+  /** How many of the listed rows that end were started by another computer or by the remote itself. */
+  others: number
+}
+
+/** What 모두 멈추기 asks first (§7.9): the counts by kind, and how many are not this computer's. */
+export function stopAllAsk(o: RuntimeOverview): StopAllAsk {
+  const parts = ending(o)
+  return {
+    parts: parts.filter((p) => p.n > 0),
+    total: sum(parts),
+    others: (o.rows ?? []).filter((r) => endable(r) && (r.by === 'other' || r.by === 'runtime')).length
+  }
+}
+
+/** What Astera 끄기 asks first (§7.10): how many things end, and of Jobs, when there is one, whether they go on once it is
+ *  turned on again (the remote's Job Continuity setting). */
+export function turnOffAsk(o: RuntimeOverview): { total: number; jobs: 'resume' | 'lost' | null } {
+  return { total: sum(ending(o)), jobs: o.counts.jobs > 0 ? (o.jobContinuity ? 'resume' : 'lost') : null }
+}
+
+/** 점검 at a glance (§7.7): the counts by status, a skipped check counted nowhere, the names of those that passed in the
+ *  order they came, and the ones to show a block for. */
+export function checkSummary(checks: readonly OverviewCheck[]): { ok: number; warn: number; fail: number; passed: OverviewCheckId[]; open: OverviewCheck[] } {
+  const of = (status: OverviewCheck['status']): OverviewCheck[] => checks.filter((c) => c.status === status)
+  return {
+    ok: of('ok').length,
+    warn: of('warn').length,
+    fail: of('fail').length,
+    passed: of('ok').map((c) => c.id),
+    open: checks.filter((c) => c.status === 'warn' || c.status === 'fail')
+  }
+}
+
+/** A check's title and line (§9.3), for a case the app has words for. Null for any other code, which a newer remote may
+ *  send, and for none: the check then shows its name and status alone (§7.4). Only a code on the list makes a key. */
+export function caseKeys(c: OverviewCheck): { title: MessageKey; line: MessageKey } | null {
+  if (c.code === undefined || !OVERVIEW_CASE_CODES.includes(c.code)) return null
+  return { title: `settings.remote.now.case.${c.code}.title` as MessageKey, line: `settings.remote.now.case.${c.code}.line` as MessageKey }
+}
+
+/** What the status bar says beside the remote's name (§7.12): only a danger, the disk before the memory, with what is
+ *  left. A warning waits for the window to be opened. */
+export function barWarning(o: RuntimeOverview): { key: 'settings.remote.now.bar.disk' | 'settings.remote.now.bar.memory'; free: string } | null {
+  if (o.disk !== null && diskLevel(o.disk.free) === 'danger') return { key: 'settings.remote.now.bar.disk', free: gbText(o.disk.free) }
+  if (memoryLevel(o.memory) === 'danger') return { key: 'settings.remote.now.bar.memory', free: gbText(o.memory.available) }
+  return null
+}
+
+/** What a screen shows of the remote's status: still reading, a remote whose Astera is too old to say (§7.11), a read
+ *  that failed, or the answer. */
+export type NowState = { phase: 'reading' } | { phase: 'older' } | { phase: 'failed'; code: string; message: string } | { phase: 'ready'; overview: RuntimeOverview }
+
+/** One `runtime-overview` reply as a state. The checks are read only now and then (§7.7), so an answer without them keeps
+ *  those of `kept`, the last answer shown. An answer this app cannot read has failed: never an empty, healthy remote. */
+export function nowStateOf(answer: { status: number; body: unknown }, kept?: RuntimeOverview): NowState {
+  const body = typeof answer.body === 'object' && answer.body !== null ? (answer.body as Record<string, unknown>) : {}
+  const code = typeof body.code === 'string' ? body.code : ''
+  if (answer.status === 200) {
+    const overview = parseOverview(answer.body)
+    if (overview === null) return { phase: 'failed', code: '', message: '' }
+    return { phase: 'ready', overview: overview.checks === undefined && kept?.checks !== undefined ? { ...overview, checks: kept.checks } : overview }
+  }
+  if (answer.status === 501 && code === 'RUNTIME_CAPABILITY_MISSING') return { phase: 'older' }
+  return { phase: 'failed', code, message: typeof body.error === 'string' ? body.error : '' }
+}
+
+/** Reads the overview now and then every `everyMs`, one read at a time, resting while `paused()` (the window hidden) and
+ *  reading at once when it no longer is. `start` reads what it is given (the checks too, when a detail opens); the turns
+ *  after it read the rows alone, or not even those for the status bar. `again` reads now (다시 점검, after a row's action)
+ *  and the turns go on from there: one timer, never two. A read that throws is a failed state, and the loop goes on. */
+export function createNowLoop(d: {
+  read(args: { rows?: boolean; checks?: boolean }): Promise<{ status: number; body: unknown }>
+  onState(s: NowState): void
+  sleep(ms: number): Promise<void>
+  paused(): boolean
+  everyMs: number
+}): { start(first: { rows: boolean; checks: boolean }): void; again(args: { rows: boolean; checks: boolean }): Promise<void>; stop(): void } {
+  let stopped = false
+  /** The chain of turns that is current: one started before the last `start` or `again` ends when it next wakes. */
+  let chain = 0
+  /** The read asked last: an answer to an older one is dropped, so the screen never steps back. */
+  let asked = 0
+  let kept: RuntimeOverview | undefined
+  let rows = true
+
+  const read = async (args: { rows?: boolean; checks?: boolean }): Promise<void> => {
+    const mine = ++asked
+    const answer = await d.read(args).catch((err: unknown) => ({ status: 0, body: { error: err instanceof Error ? err.message : String(err) } }))
+    if (stopped || mine !== asked) return
+    const state = nowStateOf(answer, kept)
+    if (state.phase === 'ready') kept = state.overview
+    d.onState(state)
+  }
+  /** Waits out a pause. False when the loop stopped or another chain took over meanwhile. */
+  const shown = async (mine: number): Promise<boolean> => {
+    while (!stopped && mine === chain && d.paused()) await d.sleep(PAUSED_LOOK_MS)
+    return !stopped && mine === chain
+  }
+  const turns = async (mine: number): Promise<void> => {
+    for (;;) {
+      await d.sleep(d.everyMs)
+      if (stopped || mine !== chain || !(await shown(mine))) return
+      await read({ rows })
+      if (stopped || mine !== chain) return
+    }
+  }
+  return {
+    start(first) {
+      rows = first.rows
+      const mine = ++chain
+      void (async () => {
+        if (!(await shown(mine))) return
+        await read(first)
+        if (!stopped && mine === chain) void turns(mine)
+      })()
+    },
+    async again(args) {
+      rows = args.rows
+      const mine = ++chain
+      await read(args)
+      if (!stopped && mine === chain) void turns(mine)
+    },
+    stop() {
+      stopped = true
+    }
+  }
+}

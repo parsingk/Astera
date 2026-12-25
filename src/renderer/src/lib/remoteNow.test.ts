@@ -1,0 +1,424 @@
+// Remote status design §7.6, §7.7, §7.9, §7.10: what the status window and the settings section draw, worked out from one
+// `runtime-overview` answer, and the loop that reads it.
+import { describe, expect, it, vi } from 'vitest'
+import { GIB, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
+import {
+  BAR_POLL_MS,
+  BUSY_FROM,
+  NOW_POLL_MS,
+  barWarning,
+  busiestRow,
+  byWord,
+  caseKeys,
+  checkSummary,
+  createNowLoop,
+  elapsedMs,
+  gbText,
+  kindCounts,
+  nowStateOf,
+  spanText,
+  stopAllAsk,
+  stopArgs,
+  turnOffAsk,
+  type NowState
+} from './remoteNow'
+
+const t = (key: string, p?: Record<string, string | number>): string => (p ? `${key}${JSON.stringify(p)}` : key)
+const MIN = 60_000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+
+const overview = (over: Partial<RuntimeOverview> = {}): RuntimeOverview => ({
+  at: 1_000_000,
+  startedAt: '2026-12-25T00:00:00.000Z',
+  platform: 'linux',
+  cpu: { percent: 12, cores: 8 },
+  memory: { total: 32 * GIB, available: 20 * GIB },
+  disk: { free: 100 * GIB, total: 500 * GIB, where: 'projects' },
+  jobContinuity: true,
+  appAttached: false,
+  counts: { jobs: 0, sessions: 0, held: 0, runs: 0, terminals: 0 },
+  rowUsage: true,
+  ...over
+})
+const row = (over: Partial<OverviewRow> = {}): OverviewRow => ({ kind: 'session', id: 's1', name: 'one', by: 'you', startedAt: null, cpu: null, memory: null, stop: 'sessions-stop', ...over })
+
+describe('the paces', () => {
+  it('are five seconds for an open window and a minute for the status bar', () => {
+    expect([NOW_POLL_MS, BAR_POLL_MS, BUSY_FROM]).toEqual([5_000, 60_000, 50])
+  })
+})
+
+describe('spanText', () => {
+  it('says under a minute, then minutes', () => {
+    expect(spanText(59_000, t, 2)).toBe('settings.remote.now.span.under')
+    expect(spanText(0, t, 1)).toBe('settings.remote.now.span.under')
+    expect(spanText(47 * MIN + 30_000, t, 2)).toBe('settings.remote.now.span.min{"n":47}')
+  })
+  it('hours with the minutes when two units are asked for and there are any', () => {
+    expect(spanText(3 * HOUR, t, 2)).toBe('settings.remote.now.span.hour{"n":3}')
+    expect(spanText(3 * HOUR + 12 * MIN, t, 2)).toBe('settings.remote.now.span.hourMin{"n":3,"m":12}')
+    expect(spanText(3 * HOUR + 12 * MIN, t, 1)).toBe('settings.remote.now.span.hour{"n":3}')
+  })
+  it('days with the hours likewise', () => {
+    expect(spanText(2 * DAY + 5 * HOUR, t, 2)).toBe('settings.remote.now.span.dayHour{"n":2,"m":5}')
+    expect(spanText(2 * DAY + 5 * HOUR, t, 1)).toBe('settings.remote.now.span.day{"n":2}')
+    expect(spanText(2 * DAY, t, 2)).toBe('settings.remote.now.span.day{"n":2}')
+  })
+  it('a span that is not a time reads as under a minute, never NaN', () => {
+    expect(spanText(-5, t, 2)).toBe('settings.remote.now.span.under')
+    expect(spanText(Number.NaN, t, 2)).toBe('settings.remote.now.span.under')
+  })
+})
+
+describe('gbText', () => {
+  it('one decimal below 10 GiB, whole from 10, cut and never rounded up', () => {
+    expect(gbText(7.44 * GIB)).toBe('7.4')
+    expect(gbText(56.4 * GIB)).toBe('56')
+    expect(gbText(0)).toBe('0.0')
+    expect(gbText(4.99 * GIB)).toBe('4.9')
+    expect(gbText(10 * GIB)).toBe('10')
+  })
+})
+
+// Review focus 5: the remote's clock, never this computer's
+describe('elapsedMs', () => {
+  it("is the remote's clock: the answer's time less the row's start, whatever this computer's clock says", () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(9_999_999_999)
+    expect(elapsedMs({ at: 10_000 }, 4_000)).toBe(6_000)
+    now.mockReturnValue(0)
+    expect(elapsedMs({ at: 10_000 }, 4_000)).toBe(6_000)
+    now.mockRestore()
+  })
+  it('a start after the answer is no time at all, and no start is not known', () => {
+    expect(elapsedMs({ at: 10_000 }, 12_000)).toBe(0)
+    expect(elapsedMs({ at: 10_000 }, null)).toBeNull()
+  })
+})
+
+describe('busiestRow', () => {
+  it('is the row with the highest CPU, when that is 50 or more', () => {
+    const rows = [row({ id: 'a', cpu: 20 }), row({ id: 'b', cpu: 140 }), row({ id: 'c', cpu: 60 }), row({ id: 'd', cpu: null })]
+    expect(busiestRow(rows)?.id).toBe('b')
+    expect(busiestRow([row({ id: 'a', cpu: 50 })])?.id).toBe('a')
+  })
+  it('is nobody when all are below 50 or not measured', () => {
+    expect(busiestRow([row({ cpu: 49.9 }), row({ cpu: 0 })])).toBeNull()
+    expect(busiestRow([row({ cpu: null })])).toBeNull()
+    expect(busiestRow([])).toBeNull()
+  })
+})
+
+describe('kindCounts', () => {
+  it('leaves out a kind with none and terminals that were not told, with previews last', () => {
+    expect(kindCounts(overview({ counts: { jobs: 2, sessions: 3, held: 1, runs: 0, terminals: null } }), 1)).toEqual([
+      { kind: 'job', n: 2 },
+      { kind: 'session', n: 3 },
+      { kind: 'preview', n: 1 }
+    ])
+    expect(kindCounts(overview({ counts: { jobs: 0, sessions: 0, held: 0, runs: 4, terminals: 2 } }), 0)).toEqual([
+      { kind: 'run', n: 4 },
+      { kind: 'terminal', n: 2 }
+    ])
+    expect(kindCounts(overview(), 0)).toEqual([])
+  })
+})
+
+describe('byWord', () => {
+  it('names this PC, that computer or another computer, never one by name, and nothing when not known', () => {
+    expect(byWord('you', t)).toBe('settings.remote.now.by.you')
+    expect(byWord('runtime', t)).toBe('settings.remote.now.by.runtime')
+    expect(byWord('other', t)).toBe('serverRun.byOther')
+    expect(byWord(null, t)).toBe('')
+  })
+})
+
+describe('stopArgs', () => {
+  it('is the id alone for each of the four commands', () => {
+    for (const kind of ['job', 'session', 'run', 'terminal'] as const) expect(stopArgs(row({ kind, id: `${kind}_1` }))).toEqual({ id: `${kind}_1` })
+  })
+})
+
+describe('stopAllAsk', () => {
+  it('counts what ends by kind, a chat the remote\'s own app holds not among them', () => {
+    const o = overview({ counts: { jobs: 2, sessions: 3, held: 2, runs: 2, terminals: 1 } })
+    expect(stopAllAsk(o)).toEqual({
+      parts: [
+        { kind: 'job', n: 2 },
+        { kind: 'session', n: 1 },
+        { kind: 'run', n: 2 },
+        { kind: 'terminal', n: 1 }
+      ],
+      total: 6,
+      others: 0
+    })
+  })
+  it('leaves a kind at zero out, and terminals that were not told count as none', () => {
+    expect(stopAllAsk(overview({ counts: { jobs: 0, sessions: 2, held: 2, runs: 1, terminals: null } }))).toEqual({ parts: [{ kind: 'run', n: 1 }], total: 1, others: 0 })
+    expect(stopAllAsk(overview())).toEqual({ parts: [], total: 0, others: 0 })
+  })
+  it('says how many of the listed rows another computer or the remote itself started', () => {
+    const rows = [
+      row({ id: 'a', by: 'other' }),
+      row({ id: 'b', by: 'runtime' }),
+      row({ id: 'c', by: 'other', kind: 'run', stop: 'consoles-stop' }),
+      row({ id: 'd', by: 'you' }),
+      row({ id: 'e', by: null }),
+      // Held by the remote's own app: not ended, so not counted
+      row({ id: 'f', by: 'runtime', held: 'app' })
+    ]
+    expect(stopAllAsk(overview({ counts: { jobs: 0, sessions: 5, held: 1, runs: 1, terminals: 0 }, rows })).others).toBe(3)
+  })
+})
+
+describe('turnOffAsk', () => {
+  it('says how many things end, and of Jobs whether they go on when it is turned on again', () => {
+    expect(turnOffAsk(overview({ counts: { jobs: 0, sessions: 2, held: 1, runs: 1, terminals: 1 } }))).toEqual({ total: 3, jobs: null })
+    expect(turnOffAsk(overview({ counts: { jobs: 1, sessions: 0, held: 0, runs: 0, terminals: 0 }, jobContinuity: true }))).toEqual({ total: 1, jobs: 'resume' })
+    expect(turnOffAsk(overview({ counts: { jobs: 1, sessions: 0, held: 0, runs: 0, terminals: 0 }, jobContinuity: false }))).toEqual({ total: 1, jobs: 'lost' })
+  })
+})
+
+describe('checkSummary', () => {
+  const checks: OverviewCheck[] = [
+    { id: 'disk', status: 'warn', code: 'disk.low', params: { free: '12' } },
+    { id: 'agents', status: 'ok' },
+    { id: 'service', status: 'skipped' },
+    { id: 'terminal', status: 'ok' },
+    { id: 'sandbox', status: 'fail', code: 'sandbox.missing' },
+    { id: 'media', status: 'ok' }
+  ]
+  it('counts by status with a skipped check nowhere, the passed ones in the order they came, and the rest open', () => {
+    expect(checkSummary(checks)).toEqual({ ok: 3, warn: 1, fail: 1, passed: ['agents', 'terminal', 'media'], open: [checks[0], checks[4]] })
+    expect(checkSummary([])).toEqual({ ok: 0, warn: 0, fail: 0, passed: [], open: [] })
+  })
+})
+
+describe('caseKeys', () => {
+  it("are a case's title and line", () => {
+    expect(caseKeys({ id: 'disk', status: 'warn', code: 'disk.low' })).toEqual({ title: 'settings.remote.now.case.disk.low.title', line: 'settings.remote.now.case.disk.low.line' })
+    expect(caseKeys({ id: 'media', status: 'warn', code: 'media.noFfprobe' })).toEqual({
+      title: 'settings.remote.now.case.media.noFfprobe.title',
+      line: 'settings.remote.now.case.media.noFfprobe.line'
+    })
+  })
+  it('are none for a code the app has no words for, or no code: the check then shows its name and status alone', () => {
+    expect(caseKeys({ id: 'agents', status: 'warn', code: 'agents.hidden' })).toBeNull()
+    expect(caseKeys({ id: 'agents', status: 'warn', code: 'agents.fromTheFuture' })).toBeNull()
+    expect(caseKeys({ id: 'agents', status: 'fail' })).toBeNull()
+    // Never a key built from what another computer sent
+    expect(caseKeys({ id: 'agents', status: 'warn', code: '__proto__' })).toBeNull()
+  })
+})
+
+describe('barWarning', () => {
+  const tight = { total: 100 * GIB, available: 4 * GIB } // 96 % used
+  it('is the disk when it is in danger, whatever the memory says', () => {
+    expect(barWarning(overview({ disk: { free: 3 * GIB, total: 100 * GIB, where: 'astera' }, memory: tight }))).toEqual({ key: 'settings.remote.now.bar.disk', free: '3.0' })
+  })
+  it('is the memory when only that is in danger, with what is left of it', () => {
+    expect(barWarning(overview({ memory: tight }))).toEqual({ key: 'settings.remote.now.bar.memory', free: '4.0' })
+  })
+  it('is nothing at a warning, which the open window shows and the status bar does not', () => {
+    expect(barWarning(overview({ disk: { free: 12 * GIB, total: 100 * GIB, where: 'projects' } }))).toBeNull()
+    expect(barWarning(overview({ memory: { total: 100 * GIB, available: 10 * GIB } }))).toBeNull()
+    expect(barWarning(overview())).toBeNull()
+  })
+  it("is the memory's verdict alone when no disk was read", () => {
+    expect(barWarning(overview({ disk: null }))).toBeNull()
+    expect(barWarning(overview({ disk: null, memory: tight }))).toEqual({ key: 'settings.remote.now.bar.memory', free: '4.0' })
+  })
+})
+
+describe('nowStateOf', () => {
+  it('a good answer is ready', () => {
+    const o = overview({ rows: [row()] })
+    expect(nowStateOf({ status: 200, body: o })).toEqual({ phase: 'ready', overview: o })
+  })
+  it('an answer this app cannot read has failed, never an empty remote', () => {
+    expect(nowStateOf({ status: 200, body: { at: 'yesterday' } })).toMatchObject({ phase: 'failed' })
+    expect(nowStateOf({ status: 200, body: null })).toMatchObject({ phase: 'failed' })
+  })
+  it("a remote whose Astera does not have the command is older, and nothing else is", () => {
+    expect(nowStateOf({ status: 501, body: { error: 'update it', code: 'RUNTIME_CAPABILITY_MISSING' } })).toEqual({ phase: 'older' })
+    expect(nowStateOf({ status: 501, body: { error: 'x', code: 'SOMETHING_ELSE' } })).toMatchObject({ phase: 'failed', code: 'SOMETHING_ELSE' })
+  })
+  it("a failure carries the body's code and words", () => {
+    expect(nowStateOf({ status: 503, body: { error: 'the Runtime does not answer', code: 'RUNTIME_OFFLINE' } })).toEqual({
+      phase: 'failed',
+      code: 'RUNTIME_OFFLINE',
+      message: 'the Runtime does not answer'
+    })
+    expect(nowStateOf({ status: 500, body: 'boom' })).toEqual({ phase: 'failed', code: '', message: '' })
+  })
+  it('keeps the checks it had when the new answer brings none, and takes new ones when it does', () => {
+    const checks: OverviewCheck[] = [{ id: 'disk', status: 'ok' }]
+    const kept = overview({ checks })
+    const next = overview({ at: 2_000_000 })
+    expect(nowStateOf({ status: 200, body: next }, kept)).toEqual({ phase: 'ready', overview: { ...next, checks } })
+    const fresh: OverviewCheck[] = [{ id: 'disk', status: 'warn', code: 'disk.low' }]
+    expect(nowStateOf({ status: 200, body: { ...next, checks: fresh } }, kept)).toEqual({ phase: 'ready', overview: { ...next, checks: fresh } })
+    expect(nowStateOf({ status: 200, body: next })).toEqual({ phase: 'ready', overview: next })
+  })
+})
+
+describe('createNowLoop', () => {
+  /** A loop over a clock that moves only when the test says so. */
+  function rig(o: { paused?: () => boolean } = {}) {
+    const sleeps: Array<{ ms: number; wake: () => void }> = []
+    const asked: Array<{ rows?: boolean; checks?: boolean }> = []
+    const answers: Array<(a: { status: number; body: unknown }) => void> = []
+    const states: NowState[] = []
+    const loop = createNowLoop({
+      read: (args) => {
+        asked.push(args)
+        return new Promise((resolve) => answers.push(resolve))
+      },
+      onState: (s) => states.push(s),
+      sleep: (ms) => new Promise<void>((resolve) => sleeps.push({ ms, wake: resolve })),
+      paused: o.paused ?? (() => false),
+      everyMs: 5_000
+    })
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+    }
+    /** Answers the oldest unanswered read. */
+    const answer = async (body: unknown = overview(), status = 200): Promise<void> => {
+      answers.shift()!({ status, body })
+      await settle()
+    }
+    /** Lets the oldest sleep end. */
+    const wake = async (): Promise<void> => {
+      sleeps.shift()!.wake()
+      await settle()
+    }
+    return { loop, sleeps, asked, answers, states, answer, wake, settle }
+  }
+
+  it('reads once with rows and checks, then every five seconds with rows alone', async () => {
+    const r = rig()
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    expect(r.asked).toEqual([{ rows: true, checks: true }])
+    expect(r.sleeps).toHaveLength(0)
+    await r.answer(overview({ checks: [{ id: 'disk', status: 'ok' }] }))
+    expect(r.states).toHaveLength(1)
+    expect(r.sleeps.map((s) => s.ms)).toEqual([5_000])
+    await r.wake()
+    expect(r.asked).toEqual([{ rows: true, checks: true }, { rows: true }])
+    await r.answer(overview({ at: 2 }))
+    // The checks read at the start are still shown
+    expect(r.states[1]).toMatchObject({ phase: 'ready', overview: { at: 2, checks: [{ id: 'disk', status: 'ok' }] } })
+    expect(r.sleeps.map((s) => s.ms)).toEqual([5_000])
+    r.loop.stop()
+  })
+  it('the status bar reads without rows, turn after turn', async () => {
+    const r = rig()
+    r.loop.start({ rows: false, checks: false })
+    await r.settle()
+    await r.answer()
+    await r.wake()
+    expect(r.asked).toEqual([{ rows: false, checks: false }, { rows: false }])
+    r.loop.stop()
+  })
+  it('reads nothing while paused, and reads at once when it is not any more', async () => {
+    let paused = false
+    const r = rig({ paused: () => paused })
+    r.loop.start({ rows: true, checks: false })
+    await r.settle()
+    await r.answer()
+    paused = true
+    await r.wake()
+    // Its turn came while paused: nothing asked, and it looks again shortly
+    expect(r.asked).toHaveLength(1)
+    expect(r.sleeps).toHaveLength(1)
+    expect(r.sleeps[0].ms).toBeLessThan(5_000)
+    await r.wake()
+    expect(r.asked).toHaveLength(1)
+    paused = false
+    await r.wake()
+    // Not another five seconds first
+    expect(r.asked).toHaveLength(2)
+    r.loop.stop()
+  })
+  it('a start while paused waits too', async () => {
+    let paused = true
+    const r = rig({ paused: () => paused })
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    expect(r.asked).toHaveLength(0)
+    paused = false
+    await r.wake()
+    expect(r.asked).toEqual([{ rows: true, checks: true }])
+    r.loop.stop()
+  })
+  it('stop ends it: a late answer is not reported and nothing is read again', async () => {
+    const r = rig()
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    r.loop.stop()
+    await r.answer()
+    expect(r.states).toHaveLength(0)
+    expect(r.sleeps).toHaveLength(0)
+    expect(r.asked).toHaveLength(1)
+  })
+  it('again reads now, and one timer goes on after it, not two', async () => {
+    const r = rig()
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    await r.answer()
+    expect(r.sleeps).toHaveLength(1)
+    const done = r.loop.again({ rows: true, checks: true })
+    await r.settle()
+    expect(r.asked).toHaveLength(2)
+    expect(r.asked[1]).toEqual({ rows: true, checks: true })
+    await r.answer(overview({ at: 7 }))
+    await done
+    expect(r.states).toHaveLength(2)
+    // The sleep from before `again` wakes and reads nothing; the one after it is the timer now
+    expect(r.sleeps).toHaveLength(2)
+    await r.wake()
+    expect(r.asked).toHaveLength(2)
+    expect(r.sleeps).toHaveLength(1)
+    await r.wake()
+    expect(r.asked).toHaveLength(3)
+    expect(r.asked[2]).toEqual({ rows: true })
+    r.loop.stop()
+  })
+  it('an answer older than the one already shown is dropped', async () => {
+    const r = rig()
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    const done = r.loop.again({ rows: true, checks: true })
+    await r.settle()
+    expect(r.answers).toHaveLength(2)
+    // The second read answers first
+    r.answers.pop()!({ status: 200, body: overview({ at: 22 }) })
+    await done
+    await r.answer(overview({ at: 11 }))
+    expect(r.states.map((s) => (s.phase === 'ready' ? s.overview.at : s.phase))).toEqual([22])
+    r.loop.stop()
+  })
+  it('a read that throws is a failure, and the loop goes on', async () => {
+    const sleeps: Array<() => void> = []
+    const states: NowState[] = []
+    let n = 0
+    const loop = createNowLoop({
+      read: async () => {
+        n++
+        throw new Error('ipc gone')
+      },
+      onState: (s) => states.push(s),
+      sleep: () => new Promise<void>((resolve) => sleeps.push(resolve)),
+      paused: () => false,
+      everyMs: 5_000
+    })
+    loop.start({ rows: true, checks: true })
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(states).toEqual([{ phase: 'failed', code: '', message: 'ipc gone' }])
+    sleeps.shift()!()
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(n).toBe(2)
+    loop.stop()
+  })
+})

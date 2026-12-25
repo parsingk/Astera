@@ -79,6 +79,32 @@ export const SESSION_BY_HERE = 'here'
  *  no note at all, which the Runtime's own app opened, is not taken for one. */
 export const SESSION_BY_NOBODY = ''
 
+/** The cases the app has words for (remote status design §9.3), in that table's order, which is also the order a check
+ *  with two cases at once picks by. A check (core/runtime/statusChecks.ts) may send a code outside it (`agents.hidden`: a tool the Host finds and
+ *  an installed unit would not); the app then shows the check's name and its status alone (§7.4). */
+export const OVERVIEW_CASE_CODES: readonly string[] = [
+  'disk.low',
+  'disk.critical',
+  'agents.absent',
+  'service.notInstalled',
+  'service.notEnabled',
+  'service.noLinger',
+  'service.notActive',
+  'terminal.unloadable',
+  'settings.missing',
+  'settings.unreadable',
+  'settings.skip',
+  'settings.continuityOff',
+  'accounts.unreadable',
+  'accounts.none',
+  'accounts.folderMissing',
+  'accounts.open',
+  'sandbox.missing',
+  'sandbox.userns',
+  'version.mismatch',
+  'media.noFfprobe'
+]
+
 export const GIB = 1024 ** 3
 export const OVERVIEW_ROWS_MAX = 200
 

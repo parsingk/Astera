@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { CATALOGS, LANGS } from './index'
-import { OVERVIEW_CASE_CODES } from '../runtime/statusChecks'
+import { OVERVIEW_CASE_CODES } from '../remote/overview'
 
 const P = 'settings.remote.now.'
 const ko = CATALOGS.ko.messages as Record<string, string | undefined>
@@ -49,7 +49,9 @@ describe("the words for a Runtime's status", () => {
   // (design §7.4), which is decided for one case only: a tool the Host finds and an installed service would not
   it('every case a check sends has words, but the one left to the check’s name', () => {
     const source = readFileSync(path.join(process.cwd(), 'src/core/runtime/statusChecks.ts'), 'utf8')
-    const checks = source.slice(0, source.indexOf('export const OVERVIEW_CASE_CODES'))
+    // The list itself lives in core/remote/overview.ts, which the window reads too: nothing here but the checks
+    expect(source).not.toContain('OVERVIEW_CASE_CODES')
+    const checks = source
     const sent = [...new Set([...checks.matchAll(/'((?:disk|agents|service|terminal|settings|accounts|sandbox|version|media)\.[a-zA-Z]+)'/g)].map((m) => m[1]))]
     expect(sent.filter((c) => !OVERVIEW_CASE_CODES.includes(c))).toEqual(['agents.hidden'])
     expect(OVERVIEW_CASE_CODES.filter((c) => !sent.includes(c))).toEqual([])
