@@ -50,8 +50,12 @@ export function remoteChipTitle(r: RemoteTabPart, t: (key: MessageKey, p?: Messa
 /** What a paired Runtime is missing for a preview (§7.3), said at once without asking main: the SSH route first, as
  *  main says it. null when it may have one, and for a Runtime the list has not brought yet: main is asked, and its
  *  refusal is worded by `refusalKey`. */
-export function gateNotice(r: { permission: string; ssh?: unknown } | undefined): 'preview.remote.readOnly' | 'preview.remote.sshOnly' | null {
+export function gateNotice(
+  r: { permission: string; ssh?: unknown; disconnected?: boolean } | undefined
+): 'preview.remote.readOnly' | 'preview.remote.sshOnly' | 'preview.remote.gone' | null {
   if (r === undefined) return null
+  // Disconnected on this computer on purpose (remote status design §7.8): said first, as main says it
+  if (r.disconnected === true) return 'preview.remote.gone'
   if (r.ssh === undefined || r.ssh === null) return 'preview.remote.sshOnly'
   return r.permission === 'full-control' ? null : 'preview.remote.readOnly'
 }
@@ -64,7 +68,7 @@ export function gateNotice(r: { permission: string; ssh?: unknown } | undefined)
 export function refusalNotice(code: string, url: string): { key: MessageKey; params?: MessageParams } {
   if (code === 'RUNTIME_READ_ONLY') return { key: 'preview.remote.readOnly' }
   if (code === 'RUNTIME_SSH_ONLY') return { key: 'preview.remote.sshOnly' }
-  if (code === 'RUNTIME_NOT_FOUND') return { key: 'preview.remote.gone' }
+  if (code === 'RUNTIME_NOT_FOUND' || code === 'RUNTIME_DISCONNECTED') return { key: 'preview.remote.gone' }
   if (code !== 'BAD_TARGET') return { key: failureTitleKey('ssh-network') }
   let detail = url
   try {
@@ -78,6 +82,7 @@ export function refusalNotice(code: string, url: string): { key: MessageKey; par
 /** Main's refusal as the failure a tab without a forward then shows. A call that failed for no reason main gave is
  *  worth another try, so it reads as the one failure that has Retry. */
 export function refusedAs(code: string): PreviewFailure {
+  if (code === 'RUNTIME_DISCONNECTED') return 'disconnected'
   return code === 'RUNTIME_READ_ONLY' ? 'read-only' : code === 'RUNTIME_SSH_ONLY' ? 'ssh-only' : code === 'RUNTIME_NOT_FOUND' || code === 'BAD_TARGET' ? 'gone' : 'ssh-network'
 }
 
@@ -85,6 +90,8 @@ const FAILURE_TITLES: Record<PreviewFailure, MessageKey> = {
   'read-only': 'preview.remote.readOnly',
   'ssh-only': 'preview.remote.sshOnly',
   gone: 'preview.remote.gone',
+  // The same words: the remote is not connected, here because the person disconnected it
+  disconnected: 'preview.remote.gone',
   'ssh-auth': 'settings.remote.connect.fail.ssh-auth.title',
   'ssh-host-key-unknown': 'settings.remote.connect.hostKey.unknownTitle',
   'ssh-host-key-changed': 'settings.remote.connect.hostKey.changedTitle',
@@ -96,7 +103,7 @@ const FAILURE_TITLES: Record<PreviewFailure, MessageKey> = {
 export const failureTitleKey = (reason: PreviewFailure): MessageKey => FAILURE_TITLES[reason]
 
 /** The reasons Retry cannot change: the pairing itself may not have a preview. */
-const NOT_RETRIABLE: readonly PreviewFailure[] = ['read-only', 'ssh-only', 'gone']
+const NOT_RETRIABLE: readonly PreviewFailure[] = ['read-only', 'ssh-only', 'gone', 'disconnected']
 
 /** An anchor's href when it names the remote's own loopback, else null: what a remote chat hands to the remote
  *  preview. Every such address, also one no forward can lead to (a sign-in in it, a port no listener has): left to the
@@ -237,7 +244,7 @@ export function strayHome(tab: BrowserTab): string | null {
 export function standingRefusals<T extends Readonly<Record<string, PreviewFailure>>>(
   refusals: T,
   tabs: readonly BrowserTab[],
-  paired: ReadonlyArray<{ runtimeId: string; permission: string; ssh?: unknown }>
+  paired: ReadonlyArray<{ runtimeId: string; permission: string; ssh?: unknown; disconnected?: boolean }>
 ): T | Record<string, PreviewFailure> {
   const lifted = Object.keys(refusals).filter((id) => {
     if (!NOT_RETRIABLE.includes(refusals[id])) return false

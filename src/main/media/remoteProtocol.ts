@@ -91,6 +91,8 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
       // The player let the request go meanwhile: nothing more is asked for it
       if (req.signal?.aborted) return status(503)
     }
+    // Disconnected on this computer on purpose (remote status design §7.8): not reached, which is not "no such file"
+    if (codeOf(look) === 'RUNTIME_DISCONNECTED') return status(503)
     const stat = look.status === 200 ? (look.body as { identity?: unknown; size?: unknown } | null) : null
     if (!stat || typeof stat.identity !== 'string' || typeof stat.size !== 'number' || !Number.isSafeInteger(stat.size) || stat.size < 0) return status(404)
     const size = stat.size

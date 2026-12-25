@@ -714,6 +714,8 @@ const api = {
     remove: invoke('remote.remove'),
     ping: invoke('remote.ping'),
     startServer: invoke('remote.startServer'),
+    disconnect: invoke('remote.disconnect'),
+    reconnect: invoke('remote.reconnect'),
     preview: {
       open: invoke('remote.preview.open'),
       release: invoke('remote.preview.release'),

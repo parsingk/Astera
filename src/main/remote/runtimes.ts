@@ -412,6 +412,8 @@ export function createRemoteRuntimes(a: {
       cut.delete(runtimeId)
       // What it failed at before the disconnect is not what it answers now
       failed.delete(runtimeId)
+      // What stopped for the disconnect and is still someone's (a preview's forward) asks again, as after a re-pair
+      setTimeout(() => a.onClientChange?.(runtimeId), 0)
       const c = await client(runtimeId)
       return 'code' in c ? { ok: false, code: c.code, message: c.message } : { ok: true, ping: await c.ping() }
     },

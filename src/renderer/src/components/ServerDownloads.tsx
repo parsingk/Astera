@@ -83,6 +83,8 @@ const REASON_KEY: Record<
   busy: 'workspace.server.download.busy',
   changed: 'workspace.server.download.changed',
   offline: 'workspace.server.download.offline',
+  // Ended because the person disconnected its remote (remote status design §7.8): the remote is not connected
+  RUNTIME_DISCONNECTED: 'workspace.server.download.offline',
   failed: 'workspace.server.download.failed'
 }
 

@@ -309,6 +309,27 @@ describe('createRemoteMedia', () => {
     expect(waits).toHaveLength(20)
   })
 
+  // Remote status design §7.8, review focus 3: a read that was waiting out an offline spell when the person disconnected
+  it('a media read in flight ends when its Runtime was disconnected: no wait, no further call', async () => {
+    const waits: number[] = []
+    const sleep = async (ms: number): Promise<void> => void waits.push(ms)
+    const disconnected: Answer = { status: 503, body: { code: 'RUNTIME_DISCONNECTED', error: 'disconnected on this computer' } }
+    const { call, calls } = fakeRemote(data, { fail: (n) => (n === 2 ? offline : n >= 3 ? disconnected : null) })
+    await expect(body(await createRemoteMedia({ call, pieceBytes: 600, sleep }).handle(get()))).rejects.toThrow(/RUNTIME_DISCONNECTED/)
+    expect(waits).toEqual([3000])
+    expect(calls).toHaveLength(3)
+  })
+  it('a first look at a disconnected Runtime is answered at once, having asked once', async () => {
+    const waits: number[] = []
+    const sleep = async (ms: number): Promise<void> => void waits.push(ms)
+    const disconnected: Answer = { status: 503, body: { code: 'RUNTIME_DISCONNECTED', error: 'disconnected on this computer' } }
+    const { call, calls } = fakeRemote(data, { fail: () => disconnected })
+    const res = await createRemoteMedia({ call, sleep }).handle(get())
+    expect(res.status).toBe(503)
+    expect(waits).toEqual([])
+    expect(calls).toHaveLength(1)
+  })
+
   it('a second offline spell is timed from its own start', async () => {
     let t = 0
     const sleep = async (ms: number): Promise<void> => void (t += ms)

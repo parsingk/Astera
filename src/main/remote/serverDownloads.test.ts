@@ -158,3 +158,42 @@ describe('serverDownloads', () => {
     expect(ipc).toContain('defaultPath: p')
   })
 })
+
+// Remote status design §7.8, review focus 3: a download retries an offline remote for five minutes, so a disconnect ends
+// it there and then
+describe('serverDownloads: a Runtime this computer disconnected from', () => {
+  it('a download in flight ends with RUNTIME_DISCONNECTED, its part file gone', async () => {
+    const h = harness({ hold: true })
+    const r = (await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'a.bin' })) as { id: string }
+    await until(() => existsSync(partPathOf(join(dir, 'notes.txt'))) && h.calls.length > 0)
+    h.d.cancelRuntime('rt')
+    h.release()
+    await until(() => h.rows[h.rows.length - 1]?.state !== 'running')
+    expect(h.rows[h.rows.length - 1]).toMatchObject({ id: r.id, state: 'failed', reason: 'RUNTIME_DISCONNECTED' })
+    expect(existsSync(partPathOf(join(dir, 'notes.txt')))).toBe(false)
+    expect(existsSync(join(dir, 'notes.txt'))).toBe(false)
+    const asked = h.calls.length
+    await new Promise((res) => setTimeout(res, 50))
+    expect(h.calls).toHaveLength(asked)
+  })
+  it('a download of another Runtime goes on', async () => {
+    const h = harness({ hold: true })
+    const r = (await h.d.download({ runtimeId: 'rt_b', projectId: 'p1', rel: 'a.bin' })) as { id: string }
+    await until(() => h.calls.length > 0)
+    h.d.cancelRuntime('rt_a')
+    h.release()
+    await until(() => h.rows[h.rows.length - 1]?.state !== 'running')
+    expect(h.rows[h.rows.length - 1]).toMatchObject({ id: r.id, state: 'done' })
+    expect(readFileSync(join(dir, 'notes.txt'))).toEqual(h.file)
+  })
+  it('a person’s own cancel still reads as cancelled', async () => {
+    const h = harness({ hold: true })
+    const r = (await h.d.download({ runtimeId: 'rt', projectId: 'p1', rel: 'a.bin' })) as { id: string }
+    await until(() => h.calls.length > 0)
+    h.d.cancel(r.id)
+    h.d.cancelRuntime('rt_other')
+    h.release()
+    await until(() => h.rows[h.rows.length - 1]?.state !== 'running')
+    expect(h.rows[h.rows.length - 1]).toMatchObject({ id: r.id, state: 'cancelled' })
+  })
+})

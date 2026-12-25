@@ -1018,7 +1018,17 @@ export interface RemoteRuntimeInfo {
  *  is no longer one a preview may be opened on (paired read-only, not reached over SSH, or gone), or ssh failed for a
  *  reason waiting does not cure. Every other ssh failure is a drop, which is retried. The ssh reasons are named here
  *  rather than taken from sshRoute.ts's SshReason: this file is the renderer's too, and that one is Node's. */
-export type PreviewFailure = 'read-only' | 'ssh-only' | 'gone' | 'ssh-auth' | 'ssh-host-key-unknown' | 'ssh-host-key-changed' | 'ssh-missing' | 'ssh-network'
+export type PreviewFailure =
+  | 'read-only'
+  | 'ssh-only'
+  | 'gone'
+  // This computer disconnected from the Runtime on purpose (remote status design §7.8): it starts again when reconnected
+  | 'disconnected'
+  | 'ssh-auth'
+  | 'ssh-host-key-unknown'
+  | 'ssh-host-key-changed'
+  | 'ssh-missing'
+  | 'ssh-network'
 
 /** A remote preview's forward, as its tabs see it (remote preview design §7.4): `connecting` before ssh listens for the
  *  first time; `up` while it does, `blocked` once the server's sshd refused a connection through it; `dropped` while
@@ -2929,6 +2939,11 @@ export interface RemoteApi {
   /** Turns a paired server's Astera on over its SSH route, then asks it again (R3 gap 2). Refused, running nothing, for
    *  a pairing without SSH (`RUNTIME_SSH_ONLY`) or without full control (`RUNTIME_READ_ONLY`). */
   startServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
+  /** Disconnects this computer from a Runtime on purpose (remote status design §7.8): nothing here dials it until
+   *  `reconnect`, its preview forwards and downloads end, and its tabs are told. Nothing on the Runtime stops. */
+  disconnect(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  /** Connects again and asks the Runtime, as `startServer` answers. */
+  reconnect(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
   /** A web address on a Runtime's own loopback, shown through one ssh forward per port (remote preview design §7.3,
    *  §7.4). Only a full-control Runtime reached over SSH gets one. `tabId` is the tab that uses the forward: it lasts
    *  until its last tab releases it. */

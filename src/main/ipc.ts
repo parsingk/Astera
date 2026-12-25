@@ -5471,6 +5471,12 @@ export function registerIpc(
       // A preview's forward rides the pairing's SSH route and its permission: it asks again (remote preview design §7.4)
       previewForwards?.runtimeChanged(runtimeId)
       void forgetRemotePreview(runtimeId)
+    },
+    // Disconnected on purpose (remote status design §7.8): what rides the pairing ends now, before any timer of its own
+    // could dial. Its streams were reported gone by the client change above; a media read ends at its next call.
+    onDisconnected: (runtimeId) => {
+      previewForwards?.stopRuntime(runtimeId)
+      serverDownloads.cancelRuntime(runtimeId)
     }
   })
   remoteStreams = createRemoteStreams({ clientOf: (runtimeId) => remoteRuntimes.client(runtimeId), send })
@@ -5868,6 +5874,13 @@ export function registerIpc(
     if (typeof runtimeId !== 'string') return { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
     return remoteRuntimes.start(runtimeId)
   })
+  // Remote status design §7.8: this computer leaves a Runtime on purpose and comes back; nothing on the Runtime stops
+  ipcMain.handle('remote.disconnect', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteRuntimes.disconnect(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
+  ipcMain.handle('remote.reconnect', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteRuntimes.reconnect(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
   ipcMain.handle('remote.projects', async (_e, runtimeId: unknown) => {
     if (typeof runtimeId !== 'string') return null
     const c = await remoteRuntimes.client(runtimeId)

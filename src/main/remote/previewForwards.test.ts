@@ -902,3 +902,124 @@ describe('stopAll', () => {
     expect(h.emitted).toHaveLength(said)
   })
 })
+
+// Remote status design §7.8: this computer disconnected from the Runtime on purpose. Its forwards end at once, none
+// is started again by a timer or by an answer from before the disconnect, and they come back when it is reconnected.
+describe('a Runtime this computer disconnected from (remote status design §7.8)', () => {
+  const CUT: PreviewGate = { ok: false, code: 'RUNTIME_DISCONNECTED', message: 'build-box is disconnected on this computer.' }
+
+  it('stopRuntime ends its forwards at once and says why, and leaves another Runtime alone', async () => {
+    const h = harness()
+    const a = await up(h)
+    const b = await up(h, 'tab-2', 3000)
+    const c = await up(h, 'tab-3', 5173, 'rt_2')
+    h.emitted.length = 0
+    h.reg.stopRuntime('rt_1')
+    expect(h.starts.map((s) => s.fwd.closed)).toEqual([true, true, false])
+    expect(h.emitted).toEqual([
+      { forwardId: a.forwardId, local: a.local, state: { kind: 'failed', reason: 'disconnected' } },
+      { forwardId: b.forwardId, local: b.local, state: { kind: 'failed', reason: 'disconnected' } }
+    ])
+    // Nothing of it may be loaded or moved to; the other Runtime's page is as it was
+    expect(h.reg.frames('rt_1')).toEqual([])
+    expect(h.reg.ports('rt_1')).toEqual([])
+    expect(h.reg.join({ runtimeId: 'rt_1', local: a.local, user: 'tab-9' })).toEqual({ ok: false })
+    expect(h.reg.ports('rt_2')).toEqual([{ local: c.local, port: 5173 }])
+  })
+
+  // Review focus 3: what was already under way when the person disconnected
+  it('a forward is not restarted: not one waiting for its turn, not one being started', async () => {
+    const h = harness()
+    await up(h)
+    h.starts[0].fwd.end(sshErr('ssh-network'))
+    await advance(100)
+    expect(h.last().state).toEqual({ kind: 'dropped' })
+    h.setReady(false)
+    await h.open('tab-2', 3000)
+    await advance(100)
+    const asked = h.gateAsks.length
+    h.reg.stopRuntime('rt_1')
+    await advance(600_000)
+    expect(h.starts).toHaveLength(2)
+    expect(h.starts[1].fwd.closed).toBe(true)
+    expect(h.gateAsks).toHaveLength(asked)
+    expect(h.states().slice(-2)).toEqual(['failed:disconnected', 'failed:disconnected'])
+  })
+
+  it('an open whose gate answered before the disconnect starts no ssh', async () => {
+    const h = harness({ gateMs: 50 })
+    const opening = h.open('tab-1')
+    await advance(10)
+    h.reg.stopRuntime('rt_1')
+    await advance(200)
+    expect(await opening).toMatchObject({ ok: false, code: 'RUNTIME_DISCONNECTED' })
+    expect(h.starts).toEqual([])
+    expect(h.reg.size()).toBe(0)
+  })
+
+  it('a second tab that was joining a forward when the Runtime was disconnected starts no ssh either', async () => {
+    const h = harness({ gateMs: 50 })
+    const first = h.open('tab-1')
+    await advance(200)
+    expect((await first).ok).toBe(true)
+    const joining = h.open('tab-2')
+    await advance(10)
+    h.reg.stopRuntime('rt_1')
+    await advance(200)
+    expect(await joining).toMatchObject({ ok: false, code: 'RUNTIME_DISCONNECTED' })
+    expect(h.starts).toHaveLength(1)
+  })
+
+  it('a change of the Runtime asked about before the disconnect starts nothing after it', async () => {
+    const h = harness({ gateMs: 50 })
+    const opening = h.open('tab-1')
+    await advance(200)
+    await opening
+    // Paired again on another route: the gate is asked, and its answer is from before the disconnect
+    h.gates.rt_1 = { ...OK, ssh: { ...SSH, destination: 'other-box' } }
+    h.reg.runtimeChanged('rt_1')
+    await advance(10)
+    h.reg.stopRuntime('rt_1')
+    await advance(600_000)
+    expect(h.starts).toHaveLength(1)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'disconnected' })
+  })
+
+  it('open, Retry and a changed Runtime say disconnected when the gate does, and run no ssh', async () => {
+    const h = harness()
+    const a = await up(h)
+    h.gates.rt_1 = CUT
+    expect(await h.open('tab-2', 3000)).toEqual({ ok: false, code: 'RUNTIME_DISCONNECTED', message: 'build-box is disconnected on this computer.' })
+    h.reg.runtimeChanged('rt_1')
+    await advance(50)
+    expect(h.starts[0].fwd.closed).toBe(true)
+    expect(h.last()).toEqual({ forwardId: a.forwardId, local: a.local, state: { kind: 'failed', reason: 'disconnected' } })
+    h.emitted.length = 0
+    h.reg.retry(a.forwardId)
+    await advance(50)
+    expect(h.last().state).toEqual({ kind: 'failed', reason: 'disconnected' })
+    await advance(600_000)
+    expect(h.starts).toHaveLength(1)
+  })
+
+  it('comes back by itself when the Runtime is reconnected', async () => {
+    const h = harness()
+    const a = await up(h)
+    h.gates.rt_1 = CUT
+    h.reg.stopRuntime('rt_1')
+    await advance(50)
+    h.gates.rt_1 = OK
+    h.reg.runtimeChanged('rt_1')
+    await advance(200)
+    expect(h.starts).toHaveLength(2)
+    expect(h.last()).toEqual({ forwardId: a.forwardId, local: a.local, state: { kind: 'up', blocked: false } })
+  })
+
+  it('a tab closed while it is disconnected lets its forward go as before', async () => {
+    const h = harness()
+    const a = await up(h)
+    h.reg.stopRuntime('rt_1')
+    h.reg.release(a.forwardId, 'tab-1')
+    expect(h.reg.size()).toBe(0)
+  })
+})

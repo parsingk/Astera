@@ -43,6 +43,9 @@ export type ServerDownloads = {
   download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
   cancel(id: string): void
   cancelAll(): void
+  /** This computer disconnected from a Runtime (remote status design §7.8): each of its running downloads ends now, as
+   *  failed for that reason, its part file removed as a cancel removes it. */
+  cancelRuntime(runtimeId: string): void
   reveal(id: string): void
 }
 
@@ -54,7 +57,8 @@ export function createServerDownloads(d: {
   send(row: DownloadRow): void
   reveal(path: string): void
 }): ServerDownloads {
-  const running = new Map<string, { ac: AbortController; dest: string }>()
+  /** `why`: the reason a download was ended for, when it was not the person's own cancel. */
+  const running = new Map<string, { ac: AbortController; dest: string; runtimeId: string; why?: string }>()
   // One download per destination (final review I1): the same name on a disk that ignores case is the same file
   const destKey = (p: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p)
   const busy = (dest: string): boolean => [...running.values()].some((r) => destKey(r.dest) === destKey(dest))
@@ -75,7 +79,7 @@ export function createServerDownloads(d: {
         return { id }
       }
       const ac = new AbortController()
-      running.set(id, { ac, dest })
+      running.set(id, { ac, dest, runtimeId: a.runtimeId })
       row({})
       // A part file no running download writes is one a crash left: the app runs once, so it is replaced
       await rm(partPathOf(dest), { force: true }).catch(() => {})
@@ -95,11 +99,13 @@ export function createServerDownloads(d: {
         sleep: (ms) => abortableSleep(ms, ac.signal),
         now: () => Date.now()
       }).then((r) => {
+        const why = running.get(id)?.why
         running.delete(id)
         if (r.ok) {
           finished.set(id, dest)
           row({ done: r.size, total: r.size, state: 'done', dest })
-        } else row({ state: r.reason === 'cancelled' ? 'cancelled' : 'failed', reason: r.reason, ...(r.message ? { message: r.message } : {}) })
+        } else if (why !== undefined) row({ state: 'failed', reason: why })
+        else row({ state: r.reason === 'cancelled' ? 'cancelled' : 'failed', reason: r.reason, ...(r.message ? { message: r.message } : {}) })
       })
       return { id }
     },
@@ -116,6 +122,14 @@ export function createServerDownloads(d: {
         } catch {
           /* the loop removes it if it still can */
         }
+      }
+    },
+    cancelRuntime(runtimeId) {
+      for (const r of running.values()) {
+        // One the person cancelled a moment ago stays theirs
+        if (r.runtimeId !== runtimeId || r.ac.signal.aborted) continue
+        r.why = 'RUNTIME_DISCONNECTED'
+        r.ac.abort()
       }
     },
     reveal(id) {

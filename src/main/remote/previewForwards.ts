@@ -41,10 +41,10 @@ const OLD_CHILD_MS = 1_000
 const NOT_RETRIED: ReadonlyArray<PreviewFailure> = ['ssh-auth', 'ssh-host-key-unknown', 'ssh-host-key-changed', 'ssh-missing']
 
 /** The reasons that are the gate's own refusal rather than ssh's. */
-const REFUSALS: ReadonlySet<string> = new Set(['read-only', 'ssh-only', 'gone'])
+const REFUSALS: ReadonlySet<string> = new Set(['read-only', 'ssh-only', 'gone', 'disconnected'])
 
 const refusalOf = (code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'): PreviewFailure =>
-  code === 'RUNTIME_READ_ONLY' ? 'read-only' : code === 'RUNTIME_SSH_ONLY' ? 'ssh-only' : 'gone'
+  code === 'RUNTIME_READ_ONLY' ? 'read-only' : code === 'RUNTIME_SSH_ONLY' ? 'ssh-only' : code === 'RUNTIME_DISCONNECTED' ? 'disconnected' : 'gone'
 
 /** The remote's own loopback and nothing else (A2): `localhost`, or a literal 127.x.y.z. */
 const validTarget = (target: unknown): target is string =>
@@ -114,8 +114,12 @@ export function createPreviewForwards(deps: {
   releaseUser(user: string): void
   /** A person's Retry: a failed, blocked or waiting forward starts at once, outside the pacing. */
   retry(forwardId: string): void
-  /** The Runtime was paired again, changed or removed: each of its forwards asks the gate again. */
+  /** The Runtime was paired again, changed, removed or reconnected: each of its forwards asks the gate again. */
   runtimeChanged(runtimeId: string): void
+  /** This computer disconnected from the Runtime (remote status design §7.8): each of its forwards ends now, with the
+   *  failure `disconnected`, and nothing asked of the gate before this moment starts one. They stay their tabs', and
+   *  `runtimeChanged` starts them again once the gate passes. */
+  stopRuntime(runtimeId: string): void
   /** The forwards a page of this Runtime may be on now, each as its local port and the remote port it is: those that
    *  are up or being started again. */
   ports(runtimeId: string): Array<{ local: number; port: number }>
@@ -146,6 +150,10 @@ export function createPreviewForwards(deps: {
   /** Counts stopAll: an open that was waiting when everything stopped belongs to a window that is gone. */
   let stops = 0
   const STOPPED = { ok: false, code: 'STOPPED', message: 'the window that asked was closed or loaded again' } as const
+  /** How many times each Runtime was disconnected: a gate's answer from before a disconnect is not acted on after it. */
+  const cuts = new Map<string, number>()
+  const cutsOf = (runtimeId: string): number => cuts.get(runtimeId) ?? 0
+  const CUT = { ok: false, code: 'RUNTIME_DISCONNECTED', message: 'this computer disconnected from the Runtime while the preview was being opened' } as const
   const NO_PORT = { ok: false, code: 'NO_LOCAL_PORT', message: 'this computer has no free port to show the page on' } as const
 
   const emit = (e: Entry): void => deps.emit({ forwardId: e.id, local: e.local, state: e.state })
@@ -356,10 +364,13 @@ export function createPreviewForwards(deps: {
       if (!validTarget(a.target) || !validPort(a.port))
         return { ok: false, code: 'BAD_TARGET', message: 'a preview forwards to a port of the remote computer’s own loopback' }
       const at = stops
+      const cutAt = cutsOf(a.runtimeId)
       const gate = await deps.gate(a.runtimeId)
       // Everything was stopped while the gate was asked: the window that asked is gone, and a forward made now would
       // be nobody's
       if (stops !== at) return STOPPED
+      // Disconnected while the gate was asked: its answer is from before
+      if (cutsOf(a.runtimeId) !== cutAt) return CUT
       if (!gate.ok) return gate
       const key = forwardKey(a.runtimeId, { target: a.target, port: a.port })
       const held = entries.get(key)
@@ -367,8 +378,8 @@ export function createPreviewForwards(deps: {
         held.users.add(a.user)
         await held.picked
         if (!alive(held)) return held.noPort ? NO_PORT : STOPPED
-        // A person's click does not wait in line behind restarts
-        if (held.state.kind !== 'up' && wantsStart(held)) revive(held, gate)
+        // A person's click does not wait in line behind restarts; never on an answer from before a disconnect
+        if (cutsOf(a.runtimeId) === cutAt && held.state.kind !== 'up' && wantsStart(held)) revive(held, gate)
         return { ok: true, forwardId: held.id, local: held.local, ipv6: held.ipv6, state: held.state }
       }
       const e: Entry = {
@@ -410,7 +421,8 @@ export function createPreviewForwards(deps: {
       await e.picked
       // No port for it; or stopped, or its only tab closed, while its port was picked
       if (!alive(e)) return e.noPort ? NO_PORT : STOPPED
-      void begin(e, gate.ssh, false)
+      // Disconnected while its port was picked: it is the tab's, failed as its Runtime's others are, and not started
+      if (cutsOf(a.runtimeId) === cutAt) void begin(e, gate.ssh, false)
       return { ok: true, forwardId: e.id, local: e.local, ipv6: e.ipv6, state: e.state }
     },
     release: (forwardId, user) => {
@@ -429,10 +441,15 @@ export function createPreviewForwards(deps: {
         if (alive(e) && e.run === run && wantsStart(e)) revive(e, gate)
       })
     },
+    stopRuntime: (runtimeId) => {
+      cuts.set(runtimeId, cutsOf(runtimeId) + 1)
+      for (const e of [...byId.values()].filter((x) => x.runtimeId === runtimeId)) fail(e, 'disconnected')
+    },
     runtimeChanged: (runtimeId) => {
+      const cutAt = cutsOf(runtimeId)
       for (const e of [...byId.values()].filter((x) => x.runtimeId === runtimeId))
         void deps.gate(runtimeId).then((gate) => {
-          if (!alive(e)) return
+          if (!alive(e) || cutsOf(runtimeId) !== cutAt) return
           if (!gate.ok) return fail(e, refusalOf(gate.code))
           // It stopped for the gate's refusal and passes again (paired again with full control): nothing else starts it
           const refused = e.state.kind === 'failed' && REFUSALS.has(e.state.reason)
@@ -459,6 +476,7 @@ export function createPreviewForwards(deps: {
       entries.clear()
       byId.clear()
       lines.clear()
+      cuts.clear()
     },
     size: () => byId.size
   }

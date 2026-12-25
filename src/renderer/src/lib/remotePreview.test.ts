@@ -110,6 +110,12 @@ describe('the gate, said at once (§7.3)', () => {
     // As main says it: the route first
     expect(gateNotice({ permission: 'read-only' })).toBe('preview.remote.sshOnly')
   })
+  // Remote status design §7.8: disconnected on purpose comes before what the pairing is missing, as main says it
+  it('says a disconnected Runtime is not connected, whatever else it has', () => {
+    expect(gateNotice({ permission: 'full-control', ssh: { destination: 'build-box' }, disconnected: true })).toBe('preview.remote.gone')
+    expect(gateNotice({ permission: 'read-only', disconnected: true })).toBe('preview.remote.gone')
+    expect(gateNotice({ permission: 'full-control', ssh: { destination: 'build-box' }, disconnected: false })).toBeNull()
+  })
   // Review Focus 4: the list of Runtimes has not arrived yet
   it('says nothing about a Runtime it does not know: main is asked', () => {
     expect(gateNotice(undefined)).toBeNull()
@@ -119,6 +125,7 @@ describe('the gate, said at once (§7.3)', () => {
     expect(refusalNotice('RUNTIME_READ_ONLY', u)).toEqual({ key: 'preview.remote.readOnly' })
     expect(refusalNotice('RUNTIME_SSH_ONLY', u)).toEqual({ key: 'preview.remote.sshOnly' })
     expect(refusalNotice('RUNTIME_NOT_FOUND', u)).toEqual({ key: 'preview.remote.gone' })
+    expect(refusalNotice('RUNTIME_DISCONNECTED', u)).toEqual({ key: 'preview.remote.gone' })
   })
   // Final review 10: neither is a Runtime that is no longer paired
   it('does not say the Runtime is gone for a call that failed, or for an address that cannot be opened', () => {
@@ -178,7 +185,9 @@ describe('remoteViewOf (§7.6)', () => {
   it('a failure has its reason’s title, and Retry unless the Runtime itself may not be previewed', () => {
     expect(view({ kind: 'failed', reason: 'ssh-auth' })).toEqual({ kind: 'failed', titleKey: 'settings.remote.connect.fail.ssh-auth.title', retry: true })
     expect(view({ kind: 'failed', reason: 'ssh-network' }, { pageShown: true })).toMatchObject({ kind: 'failed', retry: true })
-    for (const reason of ['read-only', 'ssh-only', 'gone'] as const) expect(view({ kind: 'failed', reason })).toMatchObject({ kind: 'failed', retry: false })
+    for (const reason of ['read-only', 'ssh-only', 'gone', 'disconnected'] as const) expect(view({ kind: 'failed', reason })).toMatchObject({ kind: 'failed', retry: false })
+    // Retry asks the gate, which refuses until the person reconnects: the words are the ones a Runtime not connected has
+    expect(view({ kind: 'failed', reason: 'disconnected' })).toEqual({ kind: 'failed', titleKey: 'preview.remote.gone', retry: false })
   })
 })
 
@@ -335,6 +344,7 @@ describe('a tab and its forward', () => {
     expect(refusedAs('RUNTIME_SSH_ONLY')).toBe('ssh-only')
     expect(refusedAs('RUNTIME_NOT_FOUND')).toBe('gone')
     expect(refusedAs('BAD_TARGET')).toBe('gone')
+    expect(refusedAs('RUNTIME_DISCONNECTED')).toBe('disconnected')
     // The call itself failed: worth another try
     expect(refusedAs('FAILED')).toBe('ssh-network')
   })
@@ -517,6 +527,11 @@ describe('refusals once the paired list was read again (final review 17)', () =>
   it('drops what the gate refused when the Runtime now has what a preview needs, so the tab asks again', () => {
     const was = { b1: 'read-only', b2: 'ssh-only', b3: 'gone' } as const
     expect(standingRefusals(was, tabs, [full])).toEqual({ b2: 'ssh-only' })
+  })
+  it('a tab refused for a disconnect asks again once the list shows the Runtime connected, and not before', () => {
+    const was = { b1: 'disconnected' } as const
+    expect(standingRefusals(was, tabs, [{ ...full, disconnected: true }])).toBe(was)
+    expect(standingRefusals(was, tabs, [full])).toEqual({})
   })
   it('keeps the same object when nothing changed: a Runtime still read-only, one the list does not have, a failure of ssh', () => {
     const was = { b1: 'read-only', b2: 'gone', b3: 'ssh-auth' } as const

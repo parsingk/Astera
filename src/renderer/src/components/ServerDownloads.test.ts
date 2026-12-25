@@ -90,6 +90,8 @@ describe('a download that ends with no strip on screen', () => {
     expect(downloadEndKey(row({ state: 'done' }))).toBe('workspace.server.download.done')
     expect(downloadEndKey(row({ state: 'failed', reason: 'offline' }))).toBe('workspace.server.download.offline')
     expect(downloadEndKey(row({ state: 'failed', reason: 'changed' }))).toBe('workspace.server.download.changed')
+    // Ended by a disconnect (remote status design §7.8): the remote is not connected, which the offline line says
+    expect(downloadEndKey(row({ state: 'failed', reason: 'RUNTIME_DISCONNECTED' }))).toBe('workspace.server.download.offline')
     expect(downloadEndKey(row({ state: 'failed', reason: 'busy' }))).toBe('workspace.server.download.busy')
     expect(downloadEndKey(row({ state: 'failed' }))).toBe('workspace.server.download.failed')
     expect(downloadEndKey(row({ state: 'failed', reason: 'who-knows' }))).toBe('workspace.server.download.failed')

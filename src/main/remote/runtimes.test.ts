@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { promises as fs } from 'node:fs'
+import { promises as fs, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRemoteRuntimes } from './runtimes'
@@ -793,6 +793,21 @@ describe('createRemoteRuntimes: a disconnected pairing', () => {
     await w.r.disconnect('rt_a')
     await tick()
     expect(w.disconnected).toEqual(['rt_a', 'rt_a'])
+  })
+
+  // What stopped for the disconnect (a preview's forward) starts again by the path a re-pair takes
+  it('reconnect says the Runtime changed, once, after the mark is gone', async () => {
+    const w = watched()
+    await w.r.disconnect('rt_a')
+    await tick()
+    expect(w.changed).toEqual(['rt_a'])
+    // Read where it is said, without the store's lock: the file as it is at that moment
+    const marks: unknown[] = []
+    const markNow = (): boolean => (JSON.parse(readFileSync(path.join(dir, 'runtimes', 'runtimes.json'), 'utf8')) as { runtimes: Array<{ disconnected?: boolean }> }).runtimes[0].disconnected === true
+    const w2 = watched({ onClientChange: (id) => void marks.push([id, markNow()]) })
+    await w2.r.reconnect('rt_a')
+    await tick()
+    expect(marks).toEqual([['rt_a', false]])
   })
 
   it('reconnect of an unknown Runtime is not found, and of one that does not answer says so', async () => {
