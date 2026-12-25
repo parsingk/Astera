@@ -478,7 +478,8 @@ is not used as a Runtime measures nothing and holds nothing.
 - **What waits.** Work agents that Jobs start: a Task's first start, the restart of one that ended with no report, a
   repair after a failed check, and a reviewer. The count of work agents never holds a repair or a reviewer, which
   finish a Task that is already counted; a short disk or memory holds them too. What you started yourself (a session,
-  a run, a terminal, a preview) is never held and never counted.
+  a run, a terminal, a preview) is never held and never counted. One more repair that you ask for at the question a
+  Task stopped at starts at once too, and is counted as a work agent while it runs.
 - **On the command line.** A start that is held (`astera worker start`, `astera tasks dispatch`) answers `CONFLICT`
   with `details.code` `RUNTIME_HOLDS_WORK` and the figures in `details.hold` (`why` is `disk`, `memory` or `limit`), so
   a script or a coordinator tells a wait from a conflict without reading the sentence.
@@ -520,7 +521,8 @@ What a short Runtime does to work that is already running:
   the status does.
 - **A Runtime restarted while work waits.** A wait is not written down. After a restart each Task is found as it was:
   a Task that had not started, a repair or a review that had not begun waits again or starts, and nothing is asked of
-  you for it.
+  you for it. A work agent that was running when the Runtime stopped is started again through the same wait; when
+  another work agent starts in that same moment, the Runtime can run one more than its limit until one of them ends.
 - **A preview that keeps dropping** also stops being restarted, after about ten minutes:
   [Preview a web address on the remote](#preview-a-web-address-on-the-remote).
 

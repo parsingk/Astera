@@ -611,6 +611,12 @@ describe('the pages say what the final review changed', () => {
     expect(text).toMatch(/\*\*A Runtime restarted while work waits\.\*\*/)
     expect(text).toMatch(/waits\s+again\s+or\s+starts/)
     expect(text).toMatch(/A\s+wait\s+is\s+not\s+written\s+down/)
+    // Final review (declined: a recovery beside a start): said, since the limit is passed by one there
+    expect(text).toMatch(/one\s+more\s+than\s+its\s+limit\s+until\s+one\s+of\s+them\s+ends/)
+  })
+
+  it('one more repair a person asks for is not held, and is counted while it runs', () => {
+    expect(remote()).toMatch(/One\s+more\s+repair\s+that\s+you\s+ask\s+for[^.]*starts\s+at\s+once\s+too,\s+and\s+is\s+counted\s+as\s+a\s+work\s+agent/)
   })
 
   it('a change of limits a running Host could not be told about fails and says the limits were saved', () => {
