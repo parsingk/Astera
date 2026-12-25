@@ -21,6 +21,7 @@ import {
   stopAllAsk,
   stopArgs,
   turnOffAsk,
+  watchBarWarning,
   type NowState
 } from './remoteNow'
 
@@ -438,5 +439,96 @@ describe('createNowLoop', () => {
     for (let i = 0; i < 10; i++) await Promise.resolve()
     expect(n).toBe(2)
     loop.stop()
+  })
+})
+
+// §7.12: the status bar's own read, once a minute while a remote project is the root
+describe('watchBarWarning', () => {
+  const answer = (over: Partial<RuntimeOverview> = {}): { status: number; body: unknown } => ({ status: 200, body: overview(over) })
+  const setup = (first: { status: number; body: unknown } | Error = answer()) => {
+    vi.useFakeTimers()
+    const state = { hidden: false, next: first as { status: number; body: unknown } | Error }
+    const read = vi.fn(async () => {
+      if (state.next instanceof Error) throw state.next
+      return state.next
+    })
+    const seen: unknown[] = []
+    const stop = watchBarWarning({ read, onWarning: (w) => void seen.push(w), hidden: () => state.hidden, everyMs: BAR_POLL_MS })
+    return { state, read, seen, stop }
+  }
+  const flush = async (): Promise<void> => {
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('reads at once and then once a minute, saying what it found each time', async () => {
+    const { state, read, seen, stop } = setup(answer({ disk: { free: 3 * GIB, total: 100 * GIB, where: 'projects' } }))
+    await flush()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([{ key: 'settings.remote.now.bar.disk', free: '3.0' }])
+    state.next = answer()
+    await vi.advanceTimersByTimeAsync(BAR_POLL_MS - 1)
+    expect(read).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(seen).toEqual([{ key: 'settings.remote.now.bar.disk', free: '3.0' }, null])
+    stop()
+    vi.useRealTimers()
+  })
+
+  it('does not read while the window is hidden', async () => {
+    const { state, read, stop } = setup()
+    state.hidden = true
+    await flush()
+    await vi.advanceTimersByTimeAsync(3 * BAR_POLL_MS)
+    expect(read).toHaveBeenCalledTimes(1)
+    state.hidden = false
+    await vi.advanceTimersByTimeAsync(BAR_POLL_MS)
+    expect(read).toHaveBeenCalledTimes(2)
+    stop()
+    vi.useRealTimers()
+  })
+
+  it('a read that fails or throws leaves what was said standing', async () => {
+    const { state, seen, stop } = setup(answer({ memory: { total: 16 * GIB, available: 0.4 * GIB } }))
+    await flush()
+    expect(seen).toEqual([{ key: 'settings.remote.now.bar.memory', free: '0.4' }])
+    state.next = { status: 504, body: { code: 'REMOTE_TIMEOUT', error: 'slow' } }
+    await vi.advanceTimersByTimeAsync(BAR_POLL_MS)
+    state.next = new Error('main is gone')
+    await vi.advanceTimersByTimeAsync(BAR_POLL_MS)
+    expect(seen).toHaveLength(1)
+    stop()
+    vi.useRealTimers()
+  })
+
+  it('a remote too old to say has no warning', async () => {
+    const { seen, stop } = setup({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    await flush()
+    expect(seen).toEqual([null])
+    stop()
+    vi.useRealTimers()
+  })
+
+  it('asks for neither rows nor checks', async () => {
+    const { read, stop } = setup()
+    await flush()
+    expect(read).toHaveBeenCalledWith()
+    stop()
+    vi.useRealTimers()
+  })
+
+  it('once stopped it reads no more, and an answer on its way is dropped', async () => {
+    vi.useFakeTimers()
+    let give = (_: { status: number; body: unknown }): void => {}
+    const read = vi.fn(() => new Promise<{ status: number; body: unknown }>((resolve) => (give = resolve)))
+    const seen: unknown[] = []
+    const stop = watchBarWarning({ read, onWarning: (w) => void seen.push(w), hidden: () => false, everyMs: BAR_POLL_MS })
+    await vi.advanceTimersByTimeAsync(0)
+    stop()
+    give(answer({ disk: { free: 1 * GIB, total: 100 * GIB, where: 'projects' } }))
+    await vi.advanceTimersByTimeAsync(5 * BAR_POLL_MS)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([])
+    vi.useRealTimers()
   })
 })

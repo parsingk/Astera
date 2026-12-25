@@ -153,7 +153,8 @@ export function caseKeys(c: OverviewCheck): { title: MessageKey; line: MessageKe
 
 /** What the status bar says beside the remote's name (§7.12): only a danger, the disk before the memory, with what is
  *  left. A warning waits for the window to be opened. */
-export function barWarning(o: RuntimeOverview): { key: 'settings.remote.now.bar.disk' | 'settings.remote.now.bar.memory'; free: string } | null {
+export type BarWarning = { key: 'settings.remote.now.bar.disk' | 'settings.remote.now.bar.memory'; free: string }
+export function barWarning(o: RuntimeOverview): BarWarning | null {
   if (o.disk !== null && diskLevel(o.disk.free) === 'danger') return { key: 'settings.remote.now.bar.disk', free: gbText(o.disk.free) }
   if (memoryLevel(o.memory) === 'danger') return { key: 'settings.remote.now.bar.memory', free: gbText(o.memory.available) }
   return null
@@ -236,5 +237,38 @@ export function createNowLoop(d: {
     stop() {
       stopped = true
     }
+  }
+}
+
+/** The status bar's own read (§7.12): at once and then every `everyMs`, with neither rows nor checks, never while the
+ *  window is hidden and never two at a time. Each answer says the warning it holds, or none; a read that failed says
+ *  nothing, so what the bar shows stands until the Runtime answers again. Returns what stops it. */
+export function watchBarWarning(d: {
+  read(): Promise<{ status: number; body: unknown }>
+  onWarning(w: BarWarning | null): void
+  hidden(): boolean
+  everyMs: number
+}): () => void {
+  let stopped = false
+  let reading = false
+  const look = async (): Promise<void> => {
+    if (stopped || reading || d.hidden()) return
+    reading = true
+    try {
+      const state = nowStateOf(await d.read())
+      if (stopped) return
+      if (state.phase === 'ready') d.onWarning(barWarning(state.overview))
+      else if (state.phase === 'older') d.onWarning(null)
+    } catch {
+      // main was not reached: the next turn asks again
+    } finally {
+      reading = false
+    }
+  }
+  void look()
+  const timer = setInterval(() => void look(), d.everyMs)
+  return () => {
+    stopped = true
+    clearInterval(timer)
   }
 }

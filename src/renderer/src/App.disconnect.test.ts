@@ -79,7 +79,9 @@ describe("the workspace's band and status bar", () => {
     const bar = between(app, '<div className="statusbar">', 'settings.remote.connect.readOnly')
     expect(bar).toContain("parts.state === 'disconnected'")
     expect(bar).toContain("'settings.remote.now.disconnected.state'")
-    expect(bar).toContain("parts.state === 'disconnected' ? 'server-dot' :")
+    // The dot's colour is the parts' own word for it (serverDotClass, held in lib/serverStatus.test.ts): grey there
+    expect(bar).toContain('<span className={serverDotClass(parts)} aria-hidden="true" />')
+    expect(read('./lib/serverStatus.ts')).toMatch(/if \(parts\.state === 'disconnected'\) return 'server-dot'\n/)
   })
   it('a new terminal on it is off with that word, not "cannot be reached"', () => {
     expect(between(app, 'const workspaceShellOff = ', 'const workspaceShellPlace')).toContain("if (shellServerLink.disconnected) return t('settings.remote.now.disconnected.state')")
@@ -147,5 +149,47 @@ describe("an answer that carries the disconnect's code", () => {
     expect(hook).toMatch(/for \(const id of still\) if \(!serverLinkOf\(id\)\.disconnected\) void restore\(id\)/)
     // And it is looked at when its link comes back even before App read a paired list of its own
     expect(hook).toContain('...tabsRef.current.map((t) => t.runtimeId), ...pendingRef.current])')
+  })
+})
+
+// Remote status design §7.6, §7.12: the status bar's Runtime name opens the small window, and the bar reads the Runtime
+// once a minute for its warning
+describe("the status bar's Runtime item", () => {
+  const bar = between(app, '<div className="statusbar">', '<GitStatusItem repo={projectRepo}')
+  it('is a button that says it opens a dialog and whether that is open', () => {
+    expect(bar).toMatch(/<button\s[\s\S]{0,400}className="status-item server-status status-remote-now"[\s\S]{0,400}aria-haspopup="dialog"\s+aria-expanded=\{remoteNowOpen\}/)
+    expect(bar).not.toMatch(/<span className="status-item server-status"/)
+  })
+  it('pressed again it closes the window', () => {
+    expect(bar).toMatch(/onClick=\{\(e\) => \{?\s*const anchor = e\.currentTarget\.getBoundingClientRect\(\)\s*setRemoteNow\(\(cur\) => \(cur !== null && cur\.runtimeId === runtimeId \? null : \{ runtimeId, anchor \}\)\)/)
+  })
+  it('draws its dot and its warning from the parts, the warning after the link state in the danger colour', () => {
+    expect(bar).toContain('<span className={serverDotClass(parts)} aria-hidden="true" />')
+    expect(bar).toMatch(/\{parts\.warning !== undefined && <span className="status-item status-remote-danger">\{t\(parts\.warning\.key, \{ free: parts\.warning\.free \}\)\}<\/span>\}/)
+    expect(bar.indexOf('parts.warning !== undefined')).toBeGreaterThan(bar.indexOf("'workspace.server.status.lastRead'"))
+    expect(bar.indexOf('parts.warning !== undefined')).toBeLessThan(bar.indexOf("'settings.remote.connect.readOnly'"))
+  })
+  it('the window is for the Runtime that is the root, with its previews counted, and closes with focus back on the button', () => {
+    expect(bar).toMatch(/\{remoteNowOpen && info !== undefined && \(\s*<RemoteNowPopover/)
+    expect(bar).toContain('previews={browserTabs.filter((b) => b.remote?.runtimeId === runtimeId).length}')
+    expect(bar).toMatch(/onClose=\{\(\) => \{\s*setRemoteNow\(null\)\s*remoteNowButton\.current\?\.focus\(\)/)
+  })
+  it('자세히 opens Settings on that Runtime and closes the window', () => {
+    expect(bar).toMatch(/onDetails=\{\(\) => \{\s*setRemoteNow\(null\)\s*setRuntimeFocus\(runtimeId\)\s*setSettingsTab\('remote'\)\s*setShowSettings\(true\)/)
+  })
+})
+
+describe("the status bar's one-minute read", () => {
+  it('runs only for a remote root whose link is usable and whose Astera has the overview', () => {
+    expect(app).toContain('const barUsable = linkUsable(workspaceServerLink)')
+    expect(app).toMatch(/const barCapable = [^\n]*capabilities\?\.includes\(OVERVIEW_CAPABILITY\) === true/)
+    const effect = between(app, 'const barCapable = ', '}, [barRuntime, barUsable, barCapable])')
+    expect(effect).toMatch(/setBarWarning\(null\)\s*if \(barRuntime === null \|\| !barUsable \|\| !barCapable\) return\s*return watchBarWarning\(\{/)
+    expect(effect).toContain("read: () => remoteCall(barRuntime, 'runtime-overview', {}),")
+    expect(effect).toContain('everyMs: BAR_POLL_MS')
+    expect(effect).toContain('hidden: () => document.hidden')
+  })
+  it('what it found reaches the parts', () => {
+    expect(app).toMatch(/serverStatusParts\(\{[\s\S]{0,400}warning: barWarning\s*\}\)/)
   })
 })

@@ -142,7 +142,10 @@ import {
   type WorkspaceRoot
 } from './lib/workspaceRoot'
 import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
-import { serverStatusParts } from './lib/serverStatus'
+import { serverDotClass, serverStatusParts } from './lib/serverStatus'
+import { BAR_POLL_MS, watchBarWarning, type BarWarning } from './lib/remoteNow'
+import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
+import { RemoteNowPopover } from './components/RemoteNowPopover'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
 import { dropKeys } from './lib/dropKeys'
 import { draftOf, forgetDraft, forgetDrafts, keepDraft } from './components/conversation/drafts'
@@ -4494,6 +4497,25 @@ export default function App(): React.JSX.Element {
   /** The workspace server's link, for the banner and the status bar (remote workspace screens design §2.8). While it is
    *  down the Runtime is asked every 10 s, so "다시 연결하는 중" is what happens: a link comes back only by an answer. */
   const workspaceServerLink = useServerLink(workspaceServerRoot?.runtimeId ?? null)
+  // The status bar's warning (remote status design §7.12): while a remote project is the root, its link is usable and
+  // its Astera has the overview, the Runtime is read once a minute for a disk or a memory nearly gone
+  const [barWarning, setBarWarning] = useState<BarWarning | null>(null)
+  const barRuntime = workspaceServerRoot?.runtimeId ?? null
+  const barUsable = linkUsable(workspaceServerLink)
+  const barCapable = pairedRuntimes.find((r) => r.runtimeId === barRuntime)?.capabilities?.includes(OVERVIEW_CAPABILITY) === true
+  useEffect(() => {
+    setBarWarning(null)
+    if (barRuntime === null || !barUsable || !barCapable) return
+    return watchBarWarning({
+      read: () => remoteCall(barRuntime, 'runtime-overview', {}),
+      onWarning: setBarWarning,
+      hidden: () => document.hidden,
+      everyMs: BAR_POLL_MS
+    })
+  }, [barRuntime, barUsable, barCapable])
+  /** The small window over the status bar's Runtime name (§7.6): which Runtime it is open for and where its button was. */
+  const [remoteNow, setRemoteNow] = useState<{ runtimeId: string; anchor: DOMRect } | null>(null)
+  const remoteNowButton = useRef<HTMLButtonElement | null>(null)
   const workspaceServerDown = workspaceServerRoot !== null && workspaceServerLink.down
   /** Terminals on paired servers, in the bottom panel after the Kubernetes shells (server terminal design 1.3). */
   const serverShells = useServerShells({
@@ -9715,21 +9737,53 @@ export default function App(): React.JSX.Element {
         {workspaceServerRoot !== null ? (
           // A server project as the workspace root: the server line in the Git item's place (remote workspace screens §2.8)
           (() => {
-            const info = pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId)
+            const runtimeId = workspaceServerRoot.runtimeId
+            const info = pairedRuntimes.find((r) => r.runtimeId === runtimeId)
             const parts = serverStatusParts({
               runtimeName: workspaceServerRoot.runtimeName,
               ssh: info?.ssh !== undefined,
               link: workspaceServerLink,
               permission: info?.permission ?? 'read-only',
               branch: workspaceServerBranch,
-              now: new Date()
+              now: new Date(),
+              warning: barWarning
             })
+            const remoteNowOpen = remoteNow !== null && remoteNow.runtimeId === runtimeId
             return (
               <>
-                <span className="status-item server-status" title={workspaceServerRoot.path}>
-                  <span className={parts.state === 'disconnected' ? 'server-dot' : `server-dot is-${parts.state === 'host-off' ? 'down' : parts.state}`} aria-hidden="true" />
+                {/* The Runtime's name opens the small window over it (remote status design §7.6), and closes it */}
+                <button
+                  type="button"
+                  ref={remoteNowButton}
+                  className="status-item server-status status-remote-now"
+                  title={workspaceServerRoot.path}
+                  aria-haspopup="dialog"
+                  aria-expanded={remoteNowOpen}
+                  onClick={(e) => {
+                    const anchor = e.currentTarget.getBoundingClientRect()
+                    setRemoteNow((cur) => (cur !== null && cur.runtimeId === runtimeId ? null : { runtimeId, anchor }))
+                  }}
+                >
+                  <span className={serverDotClass(parts)} aria-hidden="true" />
                   {parts.name}
-                </span>
+                </button>
+                {remoteNowOpen && info !== undefined && (
+                  <RemoteNowPopover
+                    runtime={info}
+                    anchor={remoteNow.anchor}
+                    previews={browserTabs.filter((b) => b.remote?.runtimeId === runtimeId).length}
+                    onClose={() => {
+                      setRemoteNow(null)
+                      remoteNowButton.current?.focus()
+                    }}
+                    onDetails={() => {
+                      setRemoteNow(null)
+                      setRuntimeFocus(runtimeId)
+                      setSettingsTab('remote')
+                      setShowSettings(true)
+                    }}
+                  />
+                )}
                 <span className="status-item">{t(parts.method === 'ssh' ? 'workspace.server.method.ssh' : 'workspace.server.method.direct')}</span>
                 <span className="status-item">
                   {t(
@@ -9743,6 +9797,8 @@ export default function App(): React.JSX.Element {
                   )}
                   {parts.lastRead !== null && ` · ${t('workspace.server.status.lastRead', { time: parts.lastRead })}`}
                 </span>
+                {/* Its disk or its memory nearly gone (§7.12), in the danger colour */}
+                {parts.warning !== undefined && <span className="status-item status-remote-danger">{t(parts.warning.key, { free: parts.warning.free })}</span>}
                 <span className="status-item">{t(parts.permission === 'read-only' ? 'settings.remote.connect.readOnly' : 'settings.remote.connect.fullControl')}</span>
                 {parts.branch !== null && <span className="status-item">{parts.branch}</span>}
               </>
