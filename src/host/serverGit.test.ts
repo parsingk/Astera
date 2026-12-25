@@ -373,6 +373,27 @@ describe('server Git', { timeout: 90_000 }, () => {
     for (const e of envs) expect(e).toMatchObject({ GIT_ASKPASS: '', SSH_ASKPASS: '' })
   })
 
+  // Remote short resources, final review (declined: git in another language): the app reads git's words for a full
+  // disk and for missing credentials, and those words follow the remote's language. Only the language of messages is
+  // set: the character set a hook's tools read stays the remote's own
+  it('runs git with its messages untranslated, so a full disk reads the same on a remote in any language', async () => {
+    const envs: Array<Record<string, string> | undefined> = []
+    const run = async (args: string[], o?: { env?: Record<string, string> }): Promise<GitResult> => {
+      envs.push(o?.env)
+      if (args.includes('--show-toplevel')) return { ok: true, stdout: 'C:/repo\n\n', stderr: '' }
+      return { ok: true, stdout: '', stderr: '' }
+    }
+    const port = createServerGit({ history: history().port, run })
+    await port.fetch('C:/repo')
+    await port.status('C:/repo')
+    expect(envs.length).toBeGreaterThan(1)
+    for (const e of envs) {
+      expect(e).toMatchObject({ LANGUAGE: 'C', LC_MESSAGES: 'C' })
+      expect(e).not.toHaveProperty('LC_ALL')
+      expect(e).not.toHaveProperty('LANG')
+    }
+  })
+
   it('runs one write at a time per repository', async () => {
     const order: string[] = []
     const run = async (args: string[]): Promise<GitResult> => {

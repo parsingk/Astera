@@ -30,9 +30,14 @@ type Place = { top: string; prefix: string }
  *  nobody watches and hold the write queue. An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS for git. */
 const NO_ASKPASS = { GIT_ASKPASS: '', SSH_ASKPASS: '' }
 
+/** git's own messages, and the system's it repeats, untranslated: the app reads them for a full disk and for missing
+ *  credentials (`serverGitModel.ts`), and they would follow the remote's language. Only the language of messages:
+ *  `LANGUAGE` outranks `LC_ALL` for it, and neither changes the character set a hook's tools read. */
+const PLAIN_WORDS = { LANGUAGE: 'C', LC_MESSAGES: 'C' }
+
 export function createServerGit(d: { history: () => Promise<History>; run?: Run; tooLargeBytes?: number; budgetBytes?: number }): ServerGitPort {
   const base: Run = d.run ?? git
-  const run: Run = (args, o) => base(args, { ...o, env: { ...o?.env, ...NO_ASKPASS } })
+  const run: Run = (args, o) => base(args, { ...o, env: { ...o?.env, ...NO_ASKPASS, ...PLAIN_WORDS } })
   const tooLarge = d.tooLargeBytes ?? TOO_LARGE_BYTES
   /** What one discard's copies may hold together: the store keeps this much per project and evicts the oldest past it,
    *  which would be this discard's own first copies. */
