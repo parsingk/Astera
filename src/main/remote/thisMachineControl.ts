@@ -26,6 +26,10 @@ export function createThisMachineControl(d: ThisMachineDeps) {
   const deps: RuntimeCommandDeps = {
     readSettings: d.readSettings,
     writeSettings: d.writeSettings,
+    // Settings turns this computer on and off and pairs it; the limits are changed with `astera runtime limits`
+    writeLimits: async () => {
+      throw new Error('the limits of this computer are changed with astera runtime limits')
+    },
     ensureIdentity: d.ensureIdentity,
     loadIdentity: d.loadIdentity,
     // The app keeps its own Host running, so there is no Host to start here: one that does not answer is down.

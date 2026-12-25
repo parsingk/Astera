@@ -55,7 +55,7 @@ import { remoteTarget } from '../core/remote/targets'
 import { connectRuntime } from '../core/remote/client'
 import { runServe, type ServeDeps } from './runtime/serve'
 import { readValidHold } from '../core/remote/updateHold'
-import { readRemoteSettings, writeRemoteSettings } from '../core/remote/settings'
+import { readRemoteSettings, writeLimits, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
 import { openSecretStore } from '../core/secrets/secretStore'
 import { mcpStatus } from './mcp/status'
@@ -869,6 +869,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
   return {
     readSettings: () => readRemoteSettings(profileDir),
     writeSettings: (p) => writeRemoteSettings(profileDir, p),
+    writeLimits: (p) => writeLimits(profileDir, p),
     ensureIdentity: (san) => loadOrCreateIdentity(store(), { displayName: os.hostname(), ...(san === '0.0.0.0' || san === '::' ? {} : { san }) }),
     loadIdentity: () => loadIdentity(store()),
     hostCall: async (cmd, args, o) => {

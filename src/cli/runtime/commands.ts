@@ -8,7 +8,7 @@ import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput
 import type { RemoteSettings } from '../../core/remote/settings'
 import { formatPairing } from '../../core/remote/pairing'
 import { limitsRead } from '../../core/remote/overview'
-import { LIMIT_KEYS, LIMIT_RANGES, holdOf, limitsOf, limitsProblem, limitsSet, type RuntimeLimits } from '../../core/remote/limits'
+import { LIMIT_KEYS, LIMIT_RANGES, holdOf, limitsOf, limitsProblem, type RuntimeLimits } from '../../core/remote/limits'
 import { statusChecks, type StatusCheck, type ToolLookup } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
 import { HOST_STOP_WAIT_MS } from '../../core/host/unresponsive'
@@ -16,6 +16,9 @@ import { HOST_STOP_WAIT_MS } from '../../core/host/unresponsive'
 export interface RuntimeCommandDeps {
   readSettings(): Promise<RemoteSettings>
   writeSettings(patch: Partial<RemoteSettings>): Promise<RemoteSettings>
+  /** Changes some of the limits and answers all three: the merge with what was set and the write are one step under
+   *  the file's lock (`writeLimits`), so a limit another computer changed in the same moment is kept. */
+  writeLimits(patch: Partial<RuntimeLimits>): Promise<RuntimeLimits>
   /** Makes the identity on the first start (its certificate names `san`), or answers the one there. */
   ensureIdentity(san: string): Promise<{ runtimeId: string; spkiSha256: string; displayName: string }>
   loadIdentity(): Promise<{ runtimeId: string; spkiSha256: string; displayName: string } | null>
@@ -236,11 +239,10 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       if (d.agentSession) return agentRefusal(cmd)
       // Read first, so a file that cannot be read is refused and not replaced: a replacement starts from Remote off
       const current = await d.readSettings()
-      const merged = { ...limitsSet(current.limits), ...given }
-      const s = await d.writeSettings({ limits: merged })
+      const limits = await d.writeLimits(given)
       // A running Host reads the file again now (and wakes its loop); none is started for a change of limits
       const r = await d.hostCall('runtime-reload', {}, { start: false })
-      const body = { limits: limitsOf(s.limits), enabled: s.enabled }
+      const body = { limits, enabled: current.enabled }
       // The file is written by now. A Host that could not be told goes on with its earlier limits, which is an error
       // for a change, and the error says what did happen
       const untold = (e: CliError): HostCommandResult => ({

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { SERVICE_WAIT_MS, runRuntimeCommand, type RuntimeCommandDeps } from './commands'
 import type { RemoteSettings } from '../../core/remote/settings'
+import { limitsOf, limitsSet } from '../../core/remote/limits'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
 
 const FP = 'F'.repeat(43)
@@ -56,6 +57,11 @@ const machine = (
       order.push(`write:${JSON.stringify(p)}`)
       settings = { ...settings, ...p }
       return settings
+    },
+    writeLimits: async (p) => {
+      order.push(`write-limits:${JSON.stringify(p)}`)
+      settings = { ...settings, limits: { ...limitsSet(settings.limits), ...p } }
+      return limitsOf(settings.limits)
     },
     ensureIdentity: async (san) => {
       order.push(`identity:${san}`)
@@ -513,13 +519,15 @@ describe('astera runtime limits', () => {
     const m = machine({ hostUp: true, settings: { limits: { freeDiskGb: 9 } } })
     const r = await runRuntimeCommand('runtime-limits', { jobWorkers: 4, freeMemory: 0 }, m.deps)
     expect(r).toEqual({ ok: true, body: { limits: { jobWorkers: 4, freeDiskGb: 9, freeMemoryPercent: 0 }, enabled: false, host: 'running' } })
-    expect(m.order).toEqual(['write:{"limits":{"freeDiskGb":9,"jobWorkers":4,"freeMemoryPercent":0}}', 'call:runtime-reload'])
+    // Only what was named is sent: the merge with what was set before is the one locked step that also writes (final
+    // review, two writers), so a limit another computer changed in the same moment is not written over
+    expect(m.order).toEqual(['write-limits:{"jobWorkers":4,"freeMemoryPercent":0}', 'call:runtime-reload'])
     const down = machine()
     expect(await runRuntimeCommand('runtime-limits', { freeDisk: 10 }, down.deps)).toEqual({
       ok: true,
       body: { limits: { jobWorkers: 6, freeDiskGb: 10, freeMemoryPercent: 5 }, enabled: false, host: 'not running' }
     })
-    expect(down.order).toEqual(['write:{"limits":{"freeDiskGb":10}}', 'call:runtime-reload'])
+    expect(down.order).toEqual(['write-limits:{"freeDiskGb":10}', 'call:runtime-reload'])
     expect(down.hostUp()).toBe(false)
   })
 

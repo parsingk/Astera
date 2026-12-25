@@ -4,6 +4,7 @@
 import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
+import { takeFileLock } from '../fileLock'
 import { limitsOf, limitsProblem, limitsSet, type RuntimeLimits } from './limits'
 
 export interface RemoteSettings {
@@ -70,8 +71,29 @@ export async function readRemoteSettings(profileDir: string): Promise<RemoteSett
   return s
 }
 
+/** One change of the file at a time, across processes. The command line, the app's own settings and the Host (a limit
+ *  changed from another computer) each read the file and write it whole, so two at the same moment would leave only
+ *  the later one's picture of it. The lock is beside the file, is released however the change ends, and one a
+ *  process died holding is taken over (`fileLock.ts`). */
+async function changing<T>(profileDir: string, change: () => Promise<T>): Promise<T> {
+  // A profile never started has no folder yet: `runtime stop` there still says Remote is off
+  await fs.mkdir(profileDir, { recursive: true })
+  const file = path.join(profileDir, FILE)
+  const release = await takeFileLock({ lockFile: `${file}.lock`, guardFile: `${file}.lock-break` })
+  try {
+    return await change()
+  } finally {
+    await release()
+  }
+}
+
 /** Merges `patch` over what is there and writes the result whole, through a temp file and a rename. */
-export async function writeRemoteSettings(profileDir: string, patch: Partial<RemoteSettings>): Promise<RemoteSettings> {
+export function writeRemoteSettings(profileDir: string, patch: Partial<RemoteSettings>): Promise<RemoteSettings> {
+  return changing(profileDir, () => writeHeld(profileDir, patch))
+}
+
+/** The write itself, for a caller that holds the file's lock. */
+async function writeHeld(profileDir: string, patch: Partial<RemoteSettings>): Promise<RemoteSettings> {
   const current = await readRemoteSettings(profileDir).catch((e: unknown) => {
     // A broken file is replaced by a write: writing is how a person repairs it.
     if (e instanceof RemoteSettingsUnreadable) return { ...REMOTE_DEFAULTS }
@@ -82,8 +104,6 @@ export async function writeRemoteSettings(profileDir: string, patch: Partial<Rem
   if (why) throw new Error(why)
   const file = path.join(profileDir, FILE)
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-  // A profile never started has no folder yet: `runtime stop` there still says Remote is off
-  await fs.mkdir(profileDir, { recursive: true })
   await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   await fs.rename(tmp, file)
   return next
@@ -97,8 +117,11 @@ export async function writeRemoteSettings(profileDir: string, patch: Partial<Rem
 export async function writeLimits(profileDir: string, patch: Partial<RuntimeLimits>): Promise<RuntimeLimits> {
   const why = limitsProblem(patch)
   if (why) throw new Error(why)
-  const current = await readRemoteSettings(profileDir)
-  const limits = { ...limitsSet(current.limits), ...limitsSet(patch) }
-  await writeRemoteSettings(profileDir, { limits })
-  return limitsOf(limits)
+  // The read and the write are one step under the lock: a limit changed by another process in between is kept
+  return changing(profileDir, async () => {
+    const current = await readRemoteSettings(profileDir)
+    const limits = { ...limitsSet(current.limits), ...limitsSet(patch) }
+    await writeHeld(profileDir, { limits })
+    return limitsOf(limits)
+  })
 }

@@ -136,3 +136,31 @@ describe("a Runtime's limits in remote-runtime.json (remote short resources desi
     await expect(fs.readdir(profile)).resolves.toEqual([])
   })
 })
+
+// Remote short resources, final review (declined: two writers): the command line, the app's own settings and the Host
+// (a limit changed from another computer) each change this file by reading it and writing it whole. One at a time,
+// across processes, so a change made at the same moment as another is not written over
+describe('two changes of remote-runtime.json at the same moment', () => {
+  it('limits changed at once all land', async () => {
+    await writeRemoteSettings(profile, { enabled: true })
+    await Promise.all([writeLimits(profile, { jobWorkers: 3 }), writeLimits(profile, { freeDiskGb: 9 }), writeLimits(profile, { freeMemoryPercent: 20 })])
+    const s = await readRemoteSettings(profile)
+    expect(limitsOf(s.limits)).toEqual({ jobWorkers: 3, freeDiskGb: 9, freeMemoryPercent: 20 })
+    expect(s.enabled).toBe(true)
+  })
+
+  it('a limit changed while Remote is turned off keeps both changes', async () => {
+    await writeRemoteSettings(profile, { enabled: true })
+    await Promise.all([writeRemoteSettings(profile, { enabled: false }), writeLimits(profile, { jobWorkers: 2 }), writeRemoteSettings(profile, { port: 5000 })])
+    const s = await readRemoteSettings(profile)
+    expect(s).toMatchObject({ enabled: false, port: 5000 })
+    expect(limitsOf(s.limits).jobWorkers).toBe(2)
+  })
+
+  it('leaves no lock behind, after a change and after a refusal', async () => {
+    await writeLimits(profile, { jobWorkers: 4 })
+    await expect(writeLimits(profile, { jobWorkers: 99 })).rejects.toThrow()
+    await expect(writeRemoteSettings(profile, { port: 0 })).rejects.toThrow()
+    expect((await fs.readdir(profile)).filter((n) => n !== 'remote-runtime.json')).toEqual([])
+  })
+})
