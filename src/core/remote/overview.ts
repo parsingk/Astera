@@ -140,6 +140,12 @@ export function gbFigure(bytes: number): number {
   return gb >= 10 ? Math.floor(gb) : Math.floor(gb * 10) / 10
 }
 
+/** Bytes as a GB figure to one decimal at every size, cut like `gbFigure`. For memory that runs short, where the
+ *  whole-GB figure of a large machine would hide the few hundred MB that matter. */
+export function gbTenths(bytes: number): number {
+  return Math.floor((Math.max(0, bytes) / GIB) * 10) / 10
+}
+
 export const DISK_WARN_BYTES = 20 * GIB
 export const DISK_DANGER_BYTES = 5 * GIB
 export const USED_WARN_PERCENT = 85

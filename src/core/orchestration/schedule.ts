@@ -115,6 +115,12 @@ export function slotsToFill(s: OrchState): Slot[] {
   return slots
 }
 
+/** How many work agents are open across every Run: each Dispatch with no outcome and no end, a reviewer's and a
+ *  repair's included. What a Runtime's limit is counted against (remote short resources design §5.2). */
+export function openWorkCount(s: OrchState): number {
+  return s.dispatches.filter((d) => !d.outcome && !d.endedAt).length
+}
+
 /** `slotsToFill`, within the room a computer used as a remote gives across all its Jobs (remote short resources design
  *  §5.2). `room`: how many more work agents may start now; `Infinity` where nothing is counted. `skip`: Tasks left out
  *  before choosing (the loop's "already tried this round").

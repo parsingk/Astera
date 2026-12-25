@@ -84,6 +84,8 @@ import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
 import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
+import { HOLDS_WORK, admit, type GateFigures, type Hold } from '../remote/limits'
+import { holdSentence } from '../remote/holdText'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -156,7 +158,7 @@ import { isTerminal as taskFinished, outcomeOf, progressOf } from './view'
 import type { SessionBlock } from './blockedScreen'
 import { runningRunCount, withoutSupersededLifecycle } from './running'
 import { FINISHED_RUN_GRACE_MS } from './exec/dispatchLoop'
-import { appDriven } from './schedule'
+import { appDriven, openWorkCount } from './schedule'
 import type { JobEvent, McpAccess, SandboxKind, SessionUsage, WorktreeInfo } from '../types'
 import { ghFailureSentence, type GhFailed, type GhRunner } from '../github/gh'
 import { ciRunHead, failedLogTail, readPrChecks, rerunFailed } from '../github/checks'
@@ -983,6 +985,13 @@ export interface OrchServerDeps {
    *  (exec/dispatchLoop.ts `dispatchOne`), through the slot the loop fills. **Only the Host injects it**,
    *  and answers 409 itself when it does not drive. Absent, the command answers 409. */
   dispatchTask?(taskId: string): Promise<Reply>
+  /** What this computer holds a Job's work agent back for (remote short resources design §5.2): its limits and the
+   *  disk and memory it measured. **Only a Host injects it**, and it answers null unless the computer is used as a
+   *  remote. `worker-start`, `tasks-dispatch` and `external-work-start` read it **before the state**, then decide in
+   *  the turn that reads the state and opens the Dispatch, counting the open work agents themselves: two starts at
+   *  once cannot both take the last place. A held start answers 409 `RUNTIME_HOLDS_WORK` with the reason. Absent, or
+   *  null, every start is admitted. */
+  gateFigures?(): Promise<GateFigures | null>
   /** Starts an agent session for `sessions create` (CLI spec §14): a terminal one through the Host's
    *  spawner (the path its workers take), a chat one through the Host's chat manager (the path its rolls
    *  take). **Only the Host injects it.** Rejects with the reason when the start fails; answers the new
@@ -1228,6 +1237,20 @@ const coded = (status: number, msg: string, code: string, details?: Record<strin
   status,
   body: { error: msg, code, ...(details ? { details } : {}) }
 })
+
+/** A start the Runtime holds back (remote short resources design §5.2). `code` and `hold` sit at the top of the
+ *  body, where the dispatch loop and a pairing's window read them, and there is no `retry`: that mark is a leaving
+ *  Host's, which ends the loop's whole round. */
+const held = (hold: Hold): Reply => ({ status: 409, body: { error: holdSentence(hold), code: HOLDS_WORK, hold } })
+/** The commands that start a Job's work agent, and so wait at the Runtime's gate. */
+const HELD_AT_GATE: ReadonlySet<string> = new Set(['worker-start', 'tasks-dispatch', 'external-work-start'])
+/** The gate's answer over `s` as it is in this turn: the wait to answer, or null when the start may go on.
+ *  Synchronous on purpose. The figures were read before the state; the open work agents are counted here. */
+function heldBack(figures: GateFigures | null, s: OrchState): Reply | null {
+  if (!figures) return null
+  const answer = admit({ ...figures, open: openWorkCount(s) })
+  return answer.ok ? null : held(answer.hold)
+}
 
 /** A lifecycle Task is carried by Astera (GitHub lifecycle §3.3): no worker is started on it by request. */
 const LIFECYCLE_NO_WORKER = 'Astera carries this Task through GitHub itself; it has no worker'
@@ -3832,6 +3855,12 @@ export async function handleCommand(
     const named = outside instanceof Promise ? await outside : outside
     if (named !== null) return outsideSandbox(named)
   }
+  // **What this Runtime holds a Job's work agent back for, before the state too** (remote short resources design
+  // §5.2): the figures are a disk and a memory read in the Host. Only they are read here. The decision is made further
+  // down, in the turn that reads the state and opens the Dispatch, so a start that waited on the read decides over the
+  // state as it then is. Awaited only by the three commands that start a work agent, and only where a Host gave the
+  // read, so every other command reads the state in the same turn as before.
+  const gateFigures = HELD_AT_GATE.has(cmd) && deps.gateFigures ? await deps.gateFigures() : null
   const now = deps.now?.() ?? new Date().toISOString()
   const s = deps.getState()
 
@@ -5535,6 +5564,9 @@ export async function handleCommand(
       if (latest.dispatches.some((d) => d.taskId === id && !d.outcome && !d.endedAt)) return conflict(`task ${id} already has an open Dispatch`)
       const run = latest.runs.find((r) => r.id === task.runId)
       if (!run) return conflict(`task ${id} is not in a run`)
+      // An external agent's work is a Job's work agent like any other: it waits at the Runtime's gate
+      const waits = heldBack(gateFigures, latest)
+      if (waits) return waits
       const cwd = runRootOf(run, latest.jobs.find((j) => j.id === run.jobId))
       const sessionId = `${EXTERNAL_REVIEW_SESSION_PREFIX}work-${randomBytes(4).toString('hex')}`
       const opened = openDispatch(latest, { taskId: id, provider: 'claude', accountId: '', sessionId, cwd, specPath: '' }, now)
@@ -6120,6 +6152,9 @@ export async function handleCommand(
       if (openHere >= limit)
         return conflict(`run ${run.id} is at its concurrency limit: ${openHere} of ${limit} workers are open`)
       if (!deps.dispatchTask) return conflict('placing a task on request is done by the Astera Host, and this caller is not one')
+      // Said here, with its code and reason, before the driver is asked: the driver would only answer "not placed"
+      const waits = heldBack(gateFigures, s)
+      if (waits) return waits
       return deps.dispatchTask(id)
     }
     // **One Task and its attempts** (MCP design §3b). Not public: the MCP get_task tool reads it.
@@ -6412,6 +6447,11 @@ export async function handleCommand(
         return conflict(
           `run ${run.id} is at its concurrency limit: ${openHere} of ${limit} dispatches are open`
         )
+      // The Runtime's own gate, after the Run's: a Run at its limit is told the nearer reason. This is the one place
+      // every caller passes (the loop, a coordinator, a person's CLI), so it is the gate that counts; the loop's own
+      // look before it only saves the worktree it would have made. A retry waits like a first start.
+      const waits = heldBack(gateFigures, s)
+      if (waits) return waits
 
 
       // **`--worktree` 를 생략한 호출은 "이 Run 이 일하는 자리" 를 뜻한다** — 그것은 Run 이

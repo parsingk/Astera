@@ -59,8 +59,20 @@ export type Hold =
   | { why: 'memory'; total: number; available: number; keepPercent: number }
   | { why: 'limit'; limit: number; open: number }
 
+/** The code of the 409 a start that was held back answers: a wait, which the dispatch loop reads as "not now" and
+ *  never as a failure or as a Host that is leaving. The reason travels beside it as `hold`. */
+export const HOLDS_WORK = 'RUNTIME_HOLDS_WORK'
+
 /** `room`: how many more work agents may start now. `Infinity` where no limit is counted. */
 export type Admission = { ok: true; room: number } | { ok: false; hold: Hold }
+
+/** What a Host measured for the gate: its limits, and the disk and memory figures as it last read them (bytes).
+ *  Null for a figure it could not read. */
+export interface GateFigures {
+  limits: RuntimeLimits
+  disk: { free: number } | null
+  memory: { total: number; available: number } | null
+}
 
 /** The share of memory that is available, in percent, or null when the figure says nothing. */
 const availablePercent = (m: { total: number; available: number }): number | null =>
@@ -70,13 +82,7 @@ const availablePercent = (m: { total: number; available: number }): number | nul
  *  are the ones a person must do something about. A figure that could not be read never holds work back.
  *  `open` is every work agent already running (or being started). `shortageOnly`: a repair or a reviewer of work
  *  already under way, which waits for disk and memory but is not counted against the limit. */
-export function admit(a: {
-  limits: RuntimeLimits
-  disk: { free: number } | null
-  memory: { total: number; available: number } | null
-  open: number
-  shortageOnly?: boolean
-}): Admission {
+export function admit(a: GateFigures & { open: number; shortageOnly?: boolean }): Admission {
   const { limits } = a
   const keep = limits.freeDiskGb * GIB
   if (a.disk !== null && limits.freeDiskGb > 0 && Number.isFinite(a.disk.free) && a.disk.free < keep)

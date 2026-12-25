@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GIB, OVERVIEW_CAPABILITY, OVERVIEW_READS, OVERVIEW_ROWS_MAX, cpuLevel, diskLevel, endable, memoryLevel, parseOverview, type OverviewRow, type RuntimeOverview } from './overview'
 import { LIMIT_DEFAULTS, type RuntimeLimits } from './limits'
-import { gbFigure } from './overview'
+import { gbFigure, gbTenths } from './overview'
 
 const row = (over: Partial<OverviewRow> = {}): OverviewRow => ({ kind: 'session', id: 's1', name: 'a session', by: 'you', startedAt: 1_000, cpu: 12, memory: 2048, stop: 'sessions-stop', ...over })
 
@@ -229,5 +229,16 @@ describe('an overview that says what the Runtime holds back', () => {
       { id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 2, paths: '/a\n/b' } }
     ]
     expect(parseOverview({ ...full(), checks })?.checks).toEqual(checks)
+  })
+})
+
+// Memory that runs short is a matter of a few hundred MB on a small machine: the figure beside "new work waits"
+// keeps one decimal at every size, where the cards round a large figure to whole GB
+describe('a figure to one decimal', () => {
+  it('cuts to a tenth of a GB at every size, never rounding up', () => {
+    expect(gbTenths(15.46 * GIB)).toBe(15.4)
+    expect(gbTenths(0.99 * GIB)).toBe(0.9)
+    expect(gbTenths(16 * GIB)).toBe(16)
+    expect(gbTenths(-5)).toBe(0)
   })
 })
