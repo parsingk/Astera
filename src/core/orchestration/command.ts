@@ -84,8 +84,8 @@ import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
 import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
-import { HOLDS_WORK, admit, type GateFigures, type Hold } from '../remote/limits'
-import { holdSentence } from '../remote/holdText'
+import { admit, type GateFigures } from '../remote/limits'
+import { holdRefusal } from '../remote/holdText'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -1238,10 +1238,6 @@ const coded = (status: number, msg: string, code: string, details?: Record<strin
   body: { error: msg, code, ...(details ? { details } : {}) }
 })
 
-/** A start the Runtime holds back (remote short resources design §5.2). `code` and `hold` sit at the top of the
- *  body, where the dispatch loop and a pairing's window read them, and there is no `retry`: that mark is a leaving
- *  Host's, which ends the loop's whole round. */
-const held = (hold: Hold): Reply => ({ status: 409, body: { error: holdSentence(hold), code: HOLDS_WORK, hold } })
 /** The commands that start a Job's work agent, and so wait at the Runtime's gate. */
 const HELD_AT_GATE: ReadonlySet<string> = new Set(['worker-start', 'tasks-dispatch', 'external-work-start'])
 /** The gate's answer over `s` as it is in this turn: the wait to answer, or null when the start may go on.
@@ -1249,7 +1245,7 @@ const HELD_AT_GATE: ReadonlySet<string> = new Set(['worker-start', 'tasks-dispat
 function heldBack(figures: GateFigures | null, s: OrchState): Reply | null {
   if (!figures) return null
   const answer = admit({ ...figures, open: openWorkCount(s) })
-  return answer.ok ? null : held(answer.hold)
+  return answer.ok ? null : holdRefusal(answer.hold)
 }
 
 /** A lifecycle Task is carried by Astera (GitHub lifecycle §3.3): no worker is started on it by request. */

@@ -24,6 +24,8 @@ import type { Account } from '../../types'
 import type { AgentProfile } from '../../agentProfiles/types'
 import { RepairNeeded } from '../../settings/repairNeeded'
 import { ENTER_QUIET_MS } from '../../sessions/sessionDriver'
+import { HOLDS_WORK, type Admission, type Hold } from '../../remote/limits'
+import { holdRefusal } from '../../remote/holdText'
 
 const NOW = '2026-09-24T00:00:00.000Z'
 const NOW_MS = Date.parse(NOW)
@@ -2235,5 +2237,118 @@ describe('news to a chat coordinator', () => {
     await h.loop.nudge()
     expect(sends).toEqual([])
     expect(h.typed[0]).toMatch(/unread message/)
+  })
+})
+
+// Remote short resources design §5.2: on a computer used as a remote the loop fills only the room the Runtime's gate
+// gives. What does not fit stays `ready`: no worktree, no Gate, no failure counted, and it starts by itself later.
+describe('the Runtime’s gate', () => {
+  const DISK: Hold = { why: 'disk', free: 3 * 1024 ** 3, keep: 5 * 1024 ** 3 }
+  const held = async (): Promise<Admission> => ({ ok: false, hold: DISK })
+  const room = (n: number) => async (): Promise<Admission> => ({ ok: true, room: n })
+  const ready = (h: ReturnType<typeof rig>): string[] => h.state().tasks.filter((t) => t.status === 'ready').map((t) => t.id)
+
+  it('starts nothing while the Runtime holds work back: no worker, no worktree, no Gate, no failure', async () => {
+    const h = rig({ concurrency: 2, runWithoutWorktree: true })
+    h.ctx.admission = held
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled()).toEqual([])
+    expect(h.startWorker).not.toHaveBeenCalled()
+    expect(h.forked).toEqual([])
+    expect(h.state().gates).toEqual([])
+    expect(h.state().tasks.map((t) => [t.status, t.consecutiveFailures])).toEqual([['ready', 0], ['ready', 0]])
+  })
+
+  it('fills only the room it is given, and the rest waits at the limit', async () => {
+    const h = rig({ concurrency: 2 })
+    // As the Host's gate answers: one work agent at once, counted over the state as it is
+    h.ctx.admission = async () => {
+      const open = h.state().dispatches.filter((d) => !d.outcome && !d.endedAt).length
+      return open >= 1 ? { ok: false, hold: { why: 'limit', limit: 1, open } } : { ok: true, room: 1 - open }
+    }
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(ready(h)).toEqual(['tsk_2'])
+    expect(h.state().gates).toEqual([])
+    expect(h.logs.filter((m) => m.includes('waits for the Runtime'))).toHaveLength(1)
+  })
+
+  it('what waited starts by itself once there is room', async () => {
+    const h = rig({ concurrency: 2 })
+    h.ctx.admission = held
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).not.toHaveBeenCalled()
+    h.ctx.admission = room(6)
+    await h.loop.run()
+    await h.settle()
+    expect(h.startWorker).toHaveBeenCalledTimes(2)
+    expect(ready(h)).toEqual([])
+  })
+
+  it('does not ask the gate on a round with nothing to start', async () => {
+    const h = rig()
+    const s = h.state()
+    h.setState({ ...s, tasks: s.tasks.map((t) => ({ ...t, status: 'completed' as const })) })
+    const admission = vi.fn(held)
+    h.ctx.admission = admission
+    await h.loop.run()
+    await h.settle()
+    expect(admission).not.toHaveBeenCalled()
+  })
+
+  // The command layer's own gate is the one that counts: a start it holds back after the loop's look is a wait
+  it('a worker-start the Runtime holds back opens no Gate, and the round goes on to the next slot', async () => {
+    const h = rig({ concurrency: 2 })
+    let first = true
+    h.ctx.handle = (cmd, args) => {
+      if (cmd === 'worker-start' && first) {
+        first = false
+        return Promise.resolve(holdRefusal(DISK))
+      }
+      return h.real(cmd, args)
+    }
+    await h.loop.run()
+    await h.settle()
+    expect(h.handled().filter((c) => c === 'gate-create')).toEqual([])
+    expect(h.state().gates).toEqual([])
+    expect(h.startWorker).toHaveBeenCalledTimes(1)
+    expect(ready(h)).toEqual(['tsk_1'])
+    expect(h.state().tasks.find((t) => t.id === 'tsk_1')?.consecutiveFailures).toBe(0)
+  })
+
+  it('says once that work waits, however many rounds it waits through, and once when it goes on', async () => {
+    const h = rig({ concurrency: 2 })
+    h.ctx.admission = held
+    for (let i = 0; i < 3; i++) {
+      await h.loop.run()
+      await h.settle()
+    }
+    expect(h.logs.filter((m) => m.includes('waits for the Runtime'))).toHaveLength(1)
+    expect(h.logs.find((m) => m.includes('waits for the Runtime'))).toContain('3 GB free')
+    h.ctx.admission = room(6)
+    await h.loop.run()
+    await h.settle()
+    expect(h.logs.filter((m) => m.includes('the Runtime has room again'))).toHaveLength(1)
+  })
+
+  it('a Task asked for by name is told why it waits, with the code a caller reads', async () => {
+    const h = rig()
+    h.ctx.admission = held
+    const r = await h.loop.dispatchOne('tsk_1')
+    expect(r).toEqual(holdRefusal(DISK))
+    expect((r.body as { code: string }).code).toBe(HOLDS_WORK)
+    expect(h.startWorker).not.toHaveBeenCalled()
+    await h.settle()
+  })
+
+  it('a Task asked for by name that the command layer holds back answers that hold, not "not placed"', async () => {
+    const h = rig()
+    h.ctx.handle = (cmd, args) => (cmd === 'worker-start' ? Promise.resolve(holdRefusal(DISK)) : h.real(cmd, args))
+    const r = await h.loop.dispatchOne('tsk_1')
+    expect(r).toEqual(holdRefusal(DISK))
+    await h.settle()
   })
 })

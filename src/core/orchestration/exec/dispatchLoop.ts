@@ -38,7 +38,9 @@ import {
 } from '../integrate'
 import { reapableChildRuns } from '../reap'
 import { lostAttemptOf } from '../../recovery/candidates'
-import { lifecycleToStart, slotsToFill, tasksMissingAccounts, type Slot } from '../schedule'
+import { lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts, type Slot } from '../schedule'
+import type { Admission, Hold } from '../../remote/limits'
+import { holdFigure, holdRefusal, refusedHold } from '../../remote/holdText'
 import { coordinatorStarting, jobOf, workSandboxed, type OrchState } from '../state'
 import { DEFAULT_CONCURRENCY, FAILURE_LIMIT, type JobRun, type Message, type Task } from '../types'
 import { tasksOwnedBy } from '../running'
@@ -175,17 +177,25 @@ export interface DispatchLoopContext {
   }
   /** Asked on entry and again before each slot (§4.3). */
   mayStart(): boolean
+  /** May more work agents of Jobs start on this computer now, and how many (remote short resources design §5.2)?
+   *  Only a Host gives it, and it holds work back only on a computer used as a remote. Asked once per round that has
+   *  slots, before any worktree is made for them: a slot past the room stays `ready` and is looked at again on the
+   *  next round. It is the loop's own look, to save the work of a start that would be held; the gate that counts is
+   *  the command layer's, in `worker-start`. Optional: without it every slot is placed. */
+  admission?(): Promise<Admission>
   log(m: string): void
   nowMs(): number
 }
 
 /** How one placed slot ended (`placeSlot`). `gate` is a slot that cannot start until a person acts,
  *  `wait` one that starts later on its own (an integration step first), `refused` a `worker-start` that
- *  answered 400 or more, `leaving` a Host that is retiring, `started` a worker that is up. */
+ *  answered 400 or more, `leaving` a Host that is retiring, `started` a worker that is up, `held` a start the
+ *  Runtime holds back for now (short of disk or memory, or at its limit): a wait that carries its answer. */
 type SlotEnd =
   | { kind: 'started'; reply: { status: number; body: unknown } }
   | { kind: 'refused'; reply: { status: number; body: unknown } }
   | { kind: 'leaving'; reply: { status: number; body: unknown } }
+  | { kind: 'held'; reply: { status: number; body: unknown }; hold: Hold }
   | { kind: 'gate'; reason: string; why: string }
   | { kind: 'wait'; why: string }
 
@@ -756,6 +766,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       return { kind: 'wait', why: `an external agent works in ${runRoot} itself, and a worker is still working there` }
     }
     const reply = await c.handle('external-work-start', { task: slot.taskId })
+    const hold = refusedHold(reply)
+    if (hold) return { kind: 'held', reply, hold }
     if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string') return { kind: 'leaving', reply }
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
   }
@@ -914,6 +926,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       ...placement,
       ...(lost ? { retryOf: lost.id } : {})
     })
+    // **A start the Runtime holds back is a wait, not a Gate and not a leaving Host** (remote short resources design
+    // §5.2). It is read before the `retry` test below on purpose: it opened no Dispatch and committed nothing, the
+    // Task is still `ready`, and the next round asks again.
+    const hold = refusedHold(reply)
+    if (hold) return { kind: 'held', reply, hold }
     // **떠나는 Host 의 거절은 Gate 가 아니다**(R15). 물러나는 Host 는 retire 가 온 순간부터 모든
     // 시작을 거절하고, worker-start 는 그것을 `retry` 를 실은 409 로 답한다 — "이 Task 를 못
     // 띄운다" 가 아니라 "나중에, 다음 운전자에게 같은 명령을" 이다. 그 자리에 Gate 를 열면 사람이
@@ -924,6 +941,31 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (reply.status === 409 && typeof (reply.body as { retry?: unknown })?.retry === 'string')
       return { kind: 'leaving', reply }
     return reply.status >= 400 ? { kind: 'refused', reply } : { kind: 'started', reply }
+  }
+
+  /** The Runtime's gate, asked. A gate that cannot answer holds nothing back: the command layer's own still decides. */
+  const admissionNow = async (): Promise<Admission> => {
+    if (!c.admission) return { ok: true, room: Infinity }
+    try {
+      return await c.admission()
+    } catch (e) {
+      log(`scheduler: the Runtime's gate could not be asked (${String(e)}) — nothing is held back on its account`)
+      return { ok: true, room: Infinity }
+    }
+  }
+  /** Why work last waited, so a wait is said once and not at every save while it lasts. Null: nothing waits. */
+  let waitNote: string | null = null
+  const noteWaiting = (n: number, hold: Hold | null): void => {
+    if (n === 0) {
+      if (waitNote !== null) log('scheduler: the Runtime has room again — what waited starts')
+      waitNote = null
+      return
+    }
+    const why = hold?.why ?? 'limit'
+    if (waitNote === why) return
+    waitNote = why
+    const figure = hold ? `${hold.why}: ${holdFigure(hold)}` : 'its limit on work agents at once'
+    log(`scheduler: new Job work waits for the Runtime (${figure}; ${n} held) — nothing failed, it starts by itself`)
   }
 
   // 자동 진행. **setState 뒤에 매단다** — 새 Task 가 ready 가 되거나 자리가 비는 경로가 일곱이고
@@ -1012,11 +1054,22 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             await gateSlot(l.taskId, `GitHub 전달을 시작하지 못했습니다: ${String(e)}`)
           }
         }
-        const slots = slotsToFill(c.getState()).filter((s) => !attempted.has(s.taskId))
+        let slots = slotsToFill(c.getState()).filter((s) => !attempted.has(s.taskId))
         // 띄울 자리가 없으면 계정 조회까지 가지 않는다. 이 함수는 **모든 저장마다** 불리고 그
         // 대부분은 띄울 것이 없는 저장이다 — 아래 조회에 계정마다 파일(macOS 에서는 Keychain)
         // 읽기가 하나씩 붙으므로, 빈 바퀴에 그것을 치르면 상태를 쓰는 모든 명령이 그만큼 느려진다.
         if (slots.length === 0) continue
+        // **The Runtime's gate, once per round that has slots** (remote short resources design §5.2), before a
+        // worktree is made for any of them. What is past the room is left exactly as it is: `ready`, not in
+        // `attempted`, so the next round (a save, or the 15 s tick) looks again. The slots are chosen over the state
+        // as it is after the gate answered, since its read of the disk is an await.
+        if (c.admission) {
+          const answer = await admissionNow()
+          const within = slotsWithin(c.getState(), answer.ok ? answer.room : 0, attempted)
+          slots = within.slots
+          noteWaiting(Object.values(within.held).reduce((a, b) => a + b, 0), answer.ok ? null : answer.hold)
+          if (slots.length === 0) continue
+        }
         // 계정 조회는 **바퀴마다 한 번**이다. 슬롯마다 부르면 같은 파일 읽기가 슬롯 수만큼 되풀이되고,
         // 활성화 전체에 한 번만 부르면 do-while 이 여러 바퀴 도는 동안(그 사이 워커가 실제로 뜬다)
         // 로그인 상태가 낡는다. "한 바퀴 = 한 스냅숏"이 그 둘의 가운데다.
@@ -1053,6 +1106,9 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             if (end.kind === 'gate') await gateSlot(slot.taskId, end.reason)
             else if (end.kind === 'refused')
               await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${JSON.stringify(end.reply.body)}`)
+            // Held by the command layer's gate after this loop's own look let it through (another start took the
+            // place, or the disk filled meanwhile): the slot waits, and the others of this round are still tried
+            else if (end.kind === 'held') noteWaiting(1, end.hold)
           } catch (e) {
             await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${String(e)}`)
           }
@@ -1153,6 +1209,11 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
       const mine = new Set(s.tasks.filter((t) => t.runId === run.id).map((t) => t.id))
       const openHere = s.dispatches.filter((d) => mine.has(d.taskId) && !d.outcome && !d.endedAt).length
       if (openHere >= limit) return refuse(`run ${run.id} is at its concurrency limit: ${openHere} of ${limit} workers are open`)
+      // The Runtime's gate, before a worktree is made for the Task: the answer is the one `worker-start` gives
+      if (c.admission) {
+        const answer = await admissionNow()
+        if (!answer.ok) return holdRefusal(answer.hold)
+      }
       const accounts = await c.accounts()
       const loggedIn = new Set(
         (await Promise.all(accounts.map(async (a) => ((await c.loginStatus(a.id)) ? a.id : null)))).filter(
@@ -1171,7 +1232,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         const body = (end.reply.body ?? {}) as Record<string, unknown>
         return { status: end.reply.status, body: { ...body, taskId, runId: task.runId } }
       }
-      if (end.kind === 'refused' || end.kind === 'leaving') return end.reply
+      if (end.kind === 'refused' || end.kind === 'leaving' || end.kind === 'held') return end.reply
       log(`scheduler: task=${taskId} was asked for and not placed — ${end.why}`)
       return refuse(`task ${taskId} was not placed: ${end.why}`)
     } finally {
