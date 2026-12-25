@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, projectOptions, remoteDetailKey, remoteNewJobFolder, remotePollReady, runtimeOptions } from './remoteJobs'
+import { LOCAL, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, projectOptions, remoteDetailKey, remoteHold, remoteNewJobFolder, remotePollReady, runtimeOptions } from './remoteJobs'
 import type { OrchSnapshot } from '../../../core/types'
 
 const t = (key: string, params?: Record<string, unknown>): string => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`
@@ -108,5 +108,35 @@ describe('closing a detail when the Jobs view leaves the screen', () => {
     expect(detailOffScreen({ jobsOpen: true, sidebarOpen: true })).toBe(false)
     expect(detailOffScreen({ jobsOpen: false, sidebarOpen: true })).toBe(true)
     expect(detailOffScreen({ jobsOpen: true, sidebarOpen: false })).toBe(true)
+  })
+})
+
+describe('remoteHold: what a paired Runtime says of work it holds back (short resources design §6)', () => {
+  const GIB = 1024 ** 3
+  const base: OrchSnapshot = { runs: [], projectFolderBusy: false }
+
+  it('reads the hold and how many wait per Run', () => {
+    const hold = { why: 'disk', free: 3 * GIB, keep: 5 * GIB }
+    expect(remoteHold({ ...base, hold, held: { run_a: 2, run_b: 1 } } as OrchSnapshot)).toEqual({ hold, held: { run_a: 2, run_b: 1 } })
+  })
+
+  it('an answer with neither says nothing', () => {
+    expect(remoteHold(base)).toEqual({ hold: null, held: undefined })
+    expect(remoteHold(null)).toEqual({ hold: null, held: undefined })
+  })
+
+  it('reads them as another computer\u2019s words: a hold it cannot read is none, a count that is no count is dropped', () => {
+    const snapshot = { ...base, hold: { why: 'quota', left: 1 }, held: { run_a: 2, run_b: 0, run_c: -1, run_d: 1.5, run_e: '3', run_f: null } } as unknown as OrchSnapshot
+    expect(remoteHold(snapshot)).toEqual({ hold: null, held: { run_a: 2 } })
+    expect(remoteHold({ ...base, hold: 'disk', held: [1, 2] } as unknown as OrchSnapshot)).toEqual({ hold: null, held: undefined })
+    expect(remoteHold({ ...base, held: 'many' } as unknown as OrchSnapshot)).toEqual({ hold: null, held: undefined })
+  })
+
+  it('an answer kept from before the Runtime went out of reach says nothing of now', () => {
+    const hold = { why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 }
+    const kept = { ...base, hold, held: { run_a: 1 }, runtime: { runtimeId: 'rt_a', version: 3, offline: true, stale: true } } as unknown as OrchSnapshot
+    expect(remoteHold(kept)).toEqual({ hold: null, held: undefined })
+    const live = { ...base, hold, held: { run_a: 1 }, runtime: { runtimeId: 'rt_a', version: 3, offline: false } } as unknown as OrchSnapshot
+    expect(remoteHold(live)).toEqual({ hold, held: { run_a: 1 } })
   })
 })

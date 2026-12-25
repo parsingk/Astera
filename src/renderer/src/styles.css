@@ -3388,6 +3388,17 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .jobs-empty-hint { margin-top: 6px; font-size: 11.5px; }
 /* 아무것도 움직이지 않는 까닭(한도 L3). 경고 색 한 줄 — 사람이 할 일이 있을 수도 있다는 뜻이지 실패가 아니다 */
 .jobs-stall { margin: 10px 10px 4px; padding: 6px 10px; border: 1px solid var(--warn); border-radius: var(--radius-sm); color: var(--warn); font-size: 12px; text-align: left; }
+/* The Runtime starts no new work because its disk or memory is short (short resources design §6): a line at the top of the
+   Jobs view in the danger tone, with a mark that is not colour, what is short in figures, and the way to its detail. */
+.jobs-hold { display: flex; align-items: center; gap: 8px; margin: 10px 10px 4px; padding: 6px 10px; border: 1px solid var(--danger-line);
+  border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: 12px; text-align: left; }
+.jobs-hold > svg { flex: none; }
+.jobs-hold > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jobs-hold-figure { opacity: 0.8; white-space: nowrap; }
+.jobs-hold button { flex: none; min-height: 22px; padding: 1px 8px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm);
+  background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.jobs-hold button:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.jobs-hold button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 /* A paired Runtime above the Jobs view (remote runtime design Phase 6): its selectors and its notes. Offline takes
    .jobs-stall's warning colour: something to know, never a failure (a network loss fails no Job). */
 .jobs-runtime { display: flex; flex-direction: column; gap: 6px; margin: 10px 10px 4px; color: var(--text-faint); }
@@ -3405,6 +3416,10 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 /* 회차 번호 칩. 한 템플릿의 회차는 목표가 같아 제목으로 구별되지 않으므로, 제목 앞에 번호가 먼저
    온다. .jobs-shared 와 같은 크기·모양이지만 경고가 아니라 이름표라 톤은 중립이다 */
 .jobs-ordinal { flex: none; font-size: 10px; padding: 1px 5px; border-radius: var(--radius-sm); background: var(--elevated); color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* How many of a Job's work agents wait to start. A plain chip when the Runtime runs as many as it is set to; the danger
+   tone and a mark when its disk or memory is short. */
+.jobs-held { display: inline-flex; align-items: center; gap: 3px; }
+.jobs-held.is-short { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--elevated)); }
 /* 자동 수정 칩 — .jobs-ordinal 의 모양에 kind 별 색. 노드 배경(.detail-node--validating 등)과 같은 토큰이라 상세
    창과 사이드바가 같은 색으로 같은 상태를 부른다. Gate 줄에서는 아이콘과 같은 높이에 선다.
    셀렉터를 .jobs-conv.jobs-conv--<kind> 로 겹쳐 쓰는 이유: 이 규칙이 덮는 .jobs-ordinal 과 단일 클래스

@@ -10,6 +10,7 @@ import {
   diskLevel,
   endable,
   gbFigure,
+  gbTenths,
   memoryLevel,
   parseOverview,
   type OverviewBy,
@@ -116,6 +117,15 @@ export function kindCounts(o: RuntimeOverview, previews: number): Array<{ kind: 
 /** Why work waits, as the screens say it after the count (§6): the disk, the memory, or how many run at once. */
 export function holdReason(hold: Hold, t: T): string {
   return hold.why === 'limit' ? t('jobs.held.why.limit', { n: hold.limit }) : t(hold.why === 'disk' ? 'jobs.held.why.disk' : 'jobs.held.why.memory')
+}
+
+/** What is short, in the figures its check says it with (§6): what is left of the disk, or the memory used of the whole,
+ *  the used to a tenth so that the few hundred MB that matter show on a large machine. Nothing for the count of work
+ *  agents, which is not a shortage. */
+export function holdFigureText(hold: Hold, t: T): string | null {
+  if (hold.why === 'disk') return t('settings.remote.now.diskFree', { free: gbFigure(hold.free) })
+  if (hold.why === 'memory') return t('settings.remote.now.memoryOf', { used: gbTenths(hold.total - hold.available), total: gbFigure(hold.total) })
+  return null
 }
 
 /** Whether a hold is a shortage (the disk or the memory), which the screens draw in the danger tone; a full count of

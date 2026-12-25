@@ -123,7 +123,7 @@ import type { FindingPlace } from '../../core/findings/types'
 import { jobName } from './lib/jobName'
 import { RuntimeSelector } from './components/RuntimeSelector'
 import { createReplyGate } from './lib/replyGate'
-import { LOCAL, REMOTE_JOBS_HIDDEN_POLL_MS, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
+import { LOCAL, REMOTE_JOBS_HIDDEN_POLL_MS, controlReason, detailOffScreen, detailRunGone, isRemoteRuntime, offlineNote, remoteDetailKey, remoteHold, remoteNewJobFolder, remotePollReady } from './lib/remoteJobs'
 import { newWaits, nextBaseline } from './lib/needsPersonWatch'
 import { startSerialPoll } from './lib/serialPoll'
 import { pollWhileVisible } from './lib/visiblePoll'
@@ -4185,6 +4185,8 @@ export default function App(): React.JSX.Element {
   const [remoteProjects, setRemoteProjects] = useState<Array<{ id: string; name: string | null; path: string | null }> | null>(null)
   const [remoteProject, setRemoteProject] = useState<string | null>(null)
   const [remoteSnapshot, setRemoteSnapshot] = useState<OrchSnapshot | null>(null)
+  /** What that Runtime says of work it holds back (short resources design §6), read as another computer's words. */
+  const remoteHeld = useMemo(() => remoteHold(remoteSnapshot), [remoteSnapshot])
   /** Drops a remote reply whose Runtime is no longer selected, or that a newer one overtook (X1-11). */
   const replyGate = useRef(createReplyGate()).current
   const jobsRuntimeRef = useRef(jobsRuntime)
@@ -9081,6 +9083,15 @@ export default function App(): React.JSX.Element {
                   hasProject={remoteProject !== null}
                   remote
                   disabledReason={controlReason(remoteViewPermission, t as never) ?? undefined}
+                  // The Runtime holds new work back: its line at the top, each Job's count, and the way to its detail
+                  hold={remoteHeld.hold}
+                  held={remoteHeld.held}
+                  holdName={runtimeName(jobsRuntime)}
+                  onHoldDetails={() => {
+                    setRuntimeFocus(jobsRuntime)
+                    setSettingsTab('remote')
+                    setShowSettings(true)
+                  }}
                   canOpenSession={() => true}
                   onOpenSession={(sessionId) => void openRemoteWorker(jobsRuntime, sessionId)}
                   onOpenRun={(runId) => {
@@ -9112,6 +9123,10 @@ export default function App(): React.JSX.Element {
                 hostGate={orchHostGate}
                 // 아무것도 움직이지 않을 때 그 까닭(한도 L3): 멈춰 둔 Host, 응답하지 않는 Host.
                 stall={jobsStall({ hostStatus, driver: hostDriver, parkedSinceMs, nowMs: Date.now() })}
+                // This computer used as a remote and short of disk or memory (short resources design §5.9): the same
+                // line and counts, as "this computer" and with no way to a detail.
+                hold={hostDriver?.hold ?? null}
+                held={hostDriver?.held}
                 // 빈 상태의 "+ 새 작업" 버튼을 가리는 신호 — snapshot 만으로는 프로젝트가 없는
                 // 경우와 프로젝트가 있는데 Run 이 없는 경우를 구별할 수 없다(JobsView 의
                 // hasProject 주석). onNewRun 의 가드(아래)와 함께 newRunOpen 이 프로젝트 없이
