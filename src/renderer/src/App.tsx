@@ -143,7 +143,8 @@ import {
 } from './lib/workspaceRoot'
 import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverDotClass, serverStatusParts } from './lib/serverStatus'
-import { BAR_POLL_MS, watchBarWarning, type BarWarning } from './lib/remoteNow'
+import { BAR_POLL_MS, nowWindowFor, watchBarWarning, type BarWarning } from './lib/remoteNow'
+import { failureLine } from './components/remoteRuntimesText'
 import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
 import { RemoteNowPopover } from './components/RemoteNowPopover'
 import { ServerLinkBanner } from './components/ServerLinkBanner'
@@ -4516,6 +4517,11 @@ export default function App(): React.JSX.Element {
   /** The small window over the status bar's Runtime name (§7.6): which Runtime it is open for and where its button was. */
   const [remoteNow, setRemoteNow] = useState<{ runtimeId: string; anchor: DOMRect } | null>(null)
   const remoteNowButton = useRef<HTMLButtonElement | null>(null)
+  // It is over the name of the Runtime that is the root: when another root comes to the front it is closed, so it never
+  // comes back by itself, at the old place, when that Runtime is the root again
+  useEffect(() => {
+    setRemoteNow((cur) => nowWindowFor(cur, barRuntime))
+  }, [barRuntime])
   const workspaceServerDown = workspaceServerRoot !== null && workspaceServerLink.down
   /** Terminals on paired servers, in the bottom panel after the Kubernetes shells (server terminal design 1.3). */
   const serverShells = useServerShells({
@@ -9278,7 +9284,7 @@ export default function App(): React.JSX.Element {
               name={workspaceServerRoot.runtimeName}
               // Disconnected on this computer (remote status design §7.8): the band says that, and its button reconnects
               disconnected={workspaceServerLink.disconnected}
-              onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (m) => toast.error(m)) : pingServer(workspaceServerRoot.runtimeId))}
+              onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))) : pingServer(workspaceServerRoot.runtimeId))}
               // R3 gap 2: the server's Astera is off; turned on only by a pairing with full control over SSH
               hostOff={workspaceServerLink.hostOff}
               canTurnOn={canTurnOnServer(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId))}

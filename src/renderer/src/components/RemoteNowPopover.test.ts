@@ -1,5 +1,7 @@
 // Remote status design §7.6: the small window over the status bar's Runtime name. The view is pure and drawn to a string;
 // where the window sits is a plain function.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -53,6 +55,20 @@ describe('RemoteNowPopoverView: a connected Runtime', () => {
     const html = draw()
     expect(html).toMatch(/^<div[^>]*role="dialog"/)
     expect(html).toMatch(/aria-label="build-box[^"]*settings\.remote\.now\.title"/)
+  })
+  // Final review M12: a meter's level is not its colour alone
+  it('a meter at the warning or the danger level carries a mark and the word a reader hears', () => {
+    const m = meters(draw({ state: ready({ disk: { free: 0.9 * GIB, total: 100 * GIB, where: 'projects' } }) }))
+    expect(m[2]).toMatch(/<svg[^>]*class="[^"]*remote-now-mark is-danger/)
+    expect(m[2]).toContain('<span class="sr-only">settings.remote.now.checks.warn</span>')
+    expect(m[0]).not.toContain('remote-now-mark')
+  })
+  // Final review M12: the focus lands on the element that is the dialog, so its name is said when it opens
+  it('the dialog is what takes the focus, not a box around it', () => {
+    expect(draw()).toMatch(/^<div[^>]*role="dialog"[^>]*tabindex="-1"/)
+    const src = readFileSync(path.join(__dirname, 'RemoteNowPopover.tsx'), 'utf8')
+    expect(src).toContain('dialog.current?.focus()')
+    expect(src).not.toMatch(/className="remote-now-pop-place"[^>]*tabIndex/)
   })
 
   it('heads with a green dot, the name, how it is reached, the permission and how long Astera has been on in one unit', () => {

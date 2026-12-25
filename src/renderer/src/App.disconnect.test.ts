@@ -73,7 +73,7 @@ describe("the workspace's band and status bar", () => {
   it('the band says the disconnect and its button reconnects rather than pings', () => {
     const band = between(app, '<ServerLinkBanner', '/>')
     expect(band).toContain('disconnected={workspaceServerLink.disconnected}')
-    expect(band).toContain('onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (m) => toast.error(m)) : pingServer(workspaceServerRoot.runtimeId))}')
+    expect(band).toContain('onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))) : pingServer(workspaceServerRoot.runtimeId))}')
   })
   it('the status bar says 연결 끊음 with a grey dot', () => {
     const bar = between(app, '<div className="statusbar">', 'settings.remote.connect.readOnly')
@@ -173,6 +173,12 @@ describe("the status bar's Runtime item", () => {
     expect(bar).toMatch(/\{remoteNowOpen && info !== undefined && \(\s*<RemoteNowPopover/)
     expect(bar).toContain('previews={browserTabs.filter((b) => b.remote?.runtimeId === runtimeId).length}')
     expect(bar).toMatch(/onClose=\{\(\) => \{\s*setRemoteNow\(null\)\s*remoteNowButton\.current\?\.focus\(\)/)
+    // Final review M7: closed when another root comes to the front, so it never comes back by itself
+    expect(read('./App.tsx')).toMatch(/useEffect\(\(\) => \{\s*setRemoteNow\(\(cur\) => nowWindowFor\(cur, barRuntime\)\)\s*\}, \[barRuntime\]\)/)
+    // Final review M4: a refused disconnect or reconnect is worded with its code, wherever it was pressed
+    expect(read('./App.tsx')).toContain('reconnectServer(workspaceServerRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never)))')
+    expect(read('./components/RemoteNowPopover.tsx')).toContain('disconnectServer(runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never)))')
+    expect(read('./components/RemoteNowPopover.tsx')).toContain('reconnectServer(runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never)))')
   })
   it('자세히 opens Settings on that Runtime and closes the window', () => {
     expect(bar).toMatch(/onDetails=\{\(\) => \{\s*setRemoteNow\(null\)\s*setRuntimeFocus\(runtimeId\)\s*setSettingsTab\('remote'\)\s*setShowSettings\(true\)/)

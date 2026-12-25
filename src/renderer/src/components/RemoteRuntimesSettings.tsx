@@ -300,7 +300,7 @@ export function RemoteRuntimesSettings({
     if (reconnecting !== null) return
     setReconnecting(id)
     try {
-      await reconnectServer(id, (message) => toast.error(message))
+      await reconnectServer(id, (why) => toast.error(failureLine({ ok: false, ...why }, t as never)))
     } finally {
       setReconnecting(null)
       reload()

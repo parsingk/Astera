@@ -253,9 +253,12 @@ describe('a disconnected Runtime', () => {
     const said = vi.fn()
     expect(await disconnectServer('rt_d9b', said)).toBe(false)
     expect(serverLinkOf('rt_d9b').disconnected).toBe(false)
-    expect(said).toHaveBeenCalledWith('no paired Runtime has the id rt_d9b')
+    // Final review M4: with its code, so the screen words it as it words every other refusal
+    expect(said).toHaveBeenCalledWith({ code: 'RUNTIME_NOT_FOUND', message: 'no paired Runtime has the id rt_d9b' })
     disconnect.mockImplementation(async () => Promise.reject(new Error('ipc gone')))
-    expect(await disconnectServer('rt_d9c')).toBe(false)
+    said.mockClear()
+    expect(await disconnectServer('rt_d9c', said)).toBe(false)
+    expect(said).toHaveBeenCalledWith({ code: 'FAILED', message: 'ipc gone' })
     expect(serverLinkOf('rt_d9c').disconnected).toBe(false)
   })
   it('reconnectServer asks main, clears the mark and notes what the Runtime answered', async () => {
@@ -278,7 +281,7 @@ describe('a disconnected Runtime', () => {
     const said = vi.fn()
     expect(await reconnectServer('rt_d11', said)).toBe(false)
     expect(serverLinkOf('rt_d11').disconnected).toBe(true)
-    expect(said).toHaveBeenCalledWith('the registry could not be written')
+    expect(said).toHaveBeenCalledWith({ code: 'FAILED', message: 'the registry could not be written' })
     said.mockClear()
     // The mark went and the Runtime could not be asked: connected again, whatever it answers next
     list.mockImplementation(async () => [{ runtimeId: 'rt_d11', offline: null }])

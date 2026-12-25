@@ -2,30 +2,17 @@
 // there with a stop on each row, its checks, and the three actions, each with the line that says what it ends. The view
 // is pure; what its buttons do is `nowActions`, a plain object of functions with every effect handed in; the section
 // joins the two to the reading loop (lib/remoteNow.ts).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { RemoteApi, RemoteRuntimeInfo } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
 import { cpuLevel, diskLevel, memoryLevel, type Level, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
+import { LevelMark } from './RemoteNowMark'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
 import { remoteCall } from '../lib/remoteSessions'
 import { canTurnOnServer, disconnectServer, noteServerPing } from '../lib/serverLinks'
-import {
-  NOW_POLL_MS,
-  byWord,
-  caseKeys,
-  checkSummary,
-  createNowLoop,
-  elapsedMs,
-  gbText,
-  sizeText,
-  spanText,
-  stopAllAsk,
-  stopArgs,
-  turnOffAsk,
-  type NowState
-} from '../lib/remoteNow'
+import { NOW_POLL_MS, byWord, caseKeys, checkSummary, createNowLoop, elapsedMs, gbText, sizeText, spanText, stopAllAsk, stopArgs, turnOffAsk, type NowState, NOW_FAILED_POLL_MS, windowShown } from '../lib/remoteNow'
 import { failureLine } from './remoteRuntimesText'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
@@ -44,11 +31,14 @@ const LEVEL_CLASS: Record<Level, string> = { ok: '', warn: ' is-warn', danger: '
 /** A share as a whole percent a bar can be as wide as. */
 const share = (n: number): number => Math.max(0, Math.min(100, Math.round(n)))
 
-function Card(p: { level: Level; label: string; value: string; bar: number | null; foot: string }): React.JSX.Element {
+function Card(p: { level: Level; word: string; label: string; value: string; bar: number | null; foot: string }): React.JSX.Element {
   return (
     <div className={`remote-now-card${LEVEL_CLASS[p.level]}`}>
       <span className="remote-now-label">{p.label}</span>
-      <span className="remote-now-figure">{p.value}</span>
+      <span className="remote-now-figure">
+        {p.value}
+        <LevelMark level={p.level} word={p.word} />
+      </span>
       <span className="remote-now-bar" role="img" aria-label={p.bar === null ? p.label : `${p.label} ${p.bar}%`}>
         {p.bar !== null && <span style={{ width: `${p.bar}%` }} />}
       </span>
@@ -93,6 +83,8 @@ export function RemoteNowView(p: {
   state: NowState
   previews: readonly NowPreview[]
   busy: NowBusy
+  /** The rows being stopped, as `<kind>:<id>`: their buttons are off until they are gone. */
+  stopping?: ReadonlySet<string>
   notice: string | null
   onRowStop(row: OverviewRow): void
   onClosePreview(tabId: string): void
@@ -107,6 +99,7 @@ export function RemoteNowView(p: {
   const fullControl = runtime.permission === 'full-control'
   /** A wide action is on its way: nothing else is pressed meanwhile. */
   const wait = p.busy === 'stopAll' || p.busy === 'turnOff'
+  const runningId = useId()
   const title = (
     <div className="remote-now-head">
       <h3 className="remote-now-title">{t('settings.remote.now.title')}</h3>
@@ -150,9 +143,13 @@ export function RemoteNowView(p: {
   const o = state.overview
   const rows = o.rows ?? []
   const used = Math.max(0, o.memory.total - o.memory.available)
-  const count = rows.length + (o.more ?? 0) + p.previews.length
+  const shown = rows.length + p.previews.length
+  /** With the rows the Runtime left out past its limit: the head then says how many are shown of how many. */
+  const count = shown + (o.more ?? 0)
   const ask = stopAllAsk(o)
   const checks = o.checks === undefined ? null : checkSummary(o.checks)
+  /** What a reader hears for a meter that is not well, at either level: the word the checks use. */
+  const levelWord = t('settings.remote.now.checks.warn')
   const checkName = (id: string): string => t(`settings.remote.now.check.${id}` as MessageKey)
 
   return (
@@ -162,6 +159,7 @@ export function RemoteNowView(p: {
         <div className="remote-now-meters">
           <Card
             level={cpuLevel(o.cpu.percent)}
+            word={levelWord}
             label={t('settings.remote.now.cpu')}
             value={o.cpu.percent === null ? '' : `${Math.round(o.cpu.percent)}%`}
             bar={o.cpu.percent === null ? null : share(o.cpu.percent)}
@@ -169,6 +167,7 @@ export function RemoteNowView(p: {
           />
           <Card
             level={memoryLevel(o.memory)}
+            word={levelWord}
             label={t('settings.remote.now.memory')}
             value={`${gbText(used)} GB`}
             bar={o.memory.total > 0 ? share((used / o.memory.total) * 100) : null}
@@ -177,6 +176,7 @@ export function RemoteNowView(p: {
           {o.disk !== null && (
             <Card
               level={diskLevel(o.disk.free)}
+              word={levelWord}
               label={t('settings.remote.now.disk')}
               value={t('settings.remote.now.diskFree', { free: gbText(o.disk.free) })}
               bar={o.disk.total > 0 ? share(((o.disk.total - o.disk.free) / o.disk.total) * 100) : null}
@@ -188,14 +188,16 @@ export function RemoteNowView(p: {
 
       <div className="remote-now-block">
         <div className="remote-now-head">
-          <h3 className="remote-now-title">{t('settings.remote.now.running')}</h3>
-          <span className="remote-now-sub">{count}</span>
+          <h3 className="remote-now-title" id={runningId}>
+            {t('settings.remote.now.running')}
+          </h3>
+          <span className="remote-now-sub">{count > shown ? `${shown} / ${count}` : count}</span>
         </div>
         {count === 0 ? (
           <p className="settings-hint">{t('settings.remote.now.empty')}</p>
         ) : (
           <div className="remote-now-table-wrap">
-            <table className="remote-now-table">
+            <table className="remote-now-table" aria-labelledby={runningId}>
               <thead>
                 <tr>
                   <th scope="col">{t('settings.remote.now.col.kind')}</th>
@@ -230,7 +232,12 @@ export function RemoteNowView(p: {
                       {fullControl && (
                         <td className="is-act">
                           {row.stop !== null && (
-                            <button className="remote-now-row-act" disabled={wait} aria-label={`${label} ${row.name}`} onClick={() => p.onRowStop(row)}>
+                            <button
+                              className="remote-now-row-act"
+                              disabled={wait || p.stopping?.has(`${row.kind}:${row.id}`) === true}
+                              aria-label={`${label} ${row.name}`}
+                              onClick={() => p.onRowStop(row)}
+                            >
                               {label}
                             </button>
                           )}
@@ -325,7 +332,7 @@ export interface NowActionsDeps {
   /** Turns the Runtime's Astera off over the pairing's SSH route. */
   shutdown(): Promise<{ ok: true; ping: Ping } | { ok: false; code: string; message: string }>
   /** Disconnects this computer from the Runtime; `onRefused` hears why not. */
-  disconnect(onRefused: (message: string) => void): Promise<boolean>
+  disconnect(onRefused: (why: { code: string; message: string }) => void): Promise<boolean>
   /** Reads the status again now, the checks too when asked. */
   again(checks: boolean): Promise<void>
   /** Says a failure to the person. */
@@ -337,9 +344,17 @@ export interface NowActionsDeps {
   notePing(ping: Ping): void
   /** The pairing's state changed (disconnected, or its Astera off): whoever lists the Runtimes reads again. */
   onChanged(): void
-  /** The rows whose stop is on its way, so a second press sends nothing more. */
-  inFlight: Set<string>
+  /** The rows whose stop is on its way, so a second press sends nothing more. A row stays here until it is gone. */
+  inFlight: { has(key: string): boolean; add(key: string): unknown; delete(key: string): unknown }
+  /** Whether the status read last still lists the row. */
+  listed(key: string): boolean
+  sleep(ms: number): Promise<void>
 }
+
+/** After a row's stop was answered, how long until the status is read again while the row is still listed, and how many
+ *  times: the Runtime answers when it has ended the row, and the row's processes may take a moment more to leave. */
+export const ROW_GONE_LOOK_MS = 1_000
+export const ROW_GONE_LOOKS = 3
 
 const answered = (status: number): boolean => status >= 200 && status < 300
 /** The sum of a tally the Runtime sent (`{ job, session, run, terminal }`), nothing for anything else. */
@@ -367,16 +382,26 @@ export function nowActions(d: NowActionsDeps): {
       const key = `${row.kind}:${row.id}`
       if (row.stop === null || d.inFlight.has(key)) return
       d.inFlight.add(key)
+      let ended = false
       try {
         const r = await d.call(row.stop, stopArgs(row))
         // 404: it ended by itself between the read and the press, which the read below shows
-        if (!answered(r.status) && r.status !== 404) d.fail(refusal(r))
+        ended = answered(r.status) || r.status === 404
+        if (!ended) d.fail(refusal(r))
       } catch (err) {
         d.fail(thrown(err))
+      }
+      try {
+        await d.again(false)
+        // Ended, and the read right after may list it still: its button stays off and the list is read again shortly,
+        // so the row goes without the person waiting for the next turn or pressing twice
+        for (let look = 0; ended && look < ROW_GONE_LOOKS && d.listed(key); look++) {
+          await d.sleep(ROW_GONE_LOOK_MS)
+          await d.again(false)
+        }
       } finally {
         d.inFlight.delete(key)
       }
-      await d.again(false)
     },
 
     async stopAll(o) {
@@ -442,7 +467,7 @@ export function nowActions(d: NowActionsDeps): {
     },
 
     async disconnect() {
-      if (await d.disconnect((message) => d.fail(message))) d.onChanged()
+      if (await d.disconnect((why) => d.fail(failureLine({ ok: false, ...why }, t as never)))) d.onChanged()
     },
 
     async recheck() {
@@ -471,14 +496,23 @@ export function RemoteNowSection(p: {
   /** What is in flight, for a press that comes before the next render. */
   const busyNow = useRef<NowBusy>(null)
   const inFlight = useRef(new Set<string>())
+  /** The same rows for the view, which turns their buttons off. */
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
+  /** The status read last, for an action that asks right after its own read. */
+  const latest = useRef<NowState>({ phase: 'reading' })
   const loop = useRef<ReturnType<typeof createNowLoop> | null>(null)
   useEffect(() => {
     const made = createNowLoop({
       read: (args) => remoteCall(runtimeId, 'runtime-overview', args),
-      onState: setState,
+      onState: (s) => {
+        latest.current = s
+        setState(s)
+      },
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       paused: () => document.hidden,
-      everyMs: NOW_POLL_MS
+      resumed: windowShown,
+      everyMs: NOW_POLL_MS,
+      failedEveryMs: NOW_FAILED_POLL_MS
     })
     loop.current = made
     made.start({ rows: true, checks: true })
@@ -505,7 +539,19 @@ export function RemoteNowSection(p: {
     setNotice,
     notePing: (ping) => noteServerPing(runtimeId, ping),
     onChanged: p.onChanged,
-    inFlight: inFlight.current
+    inFlight: {
+      has: (key) => inFlight.current.has(key),
+      add: (key) => {
+        inFlight.current.add(key)
+        setStopping(new Set(inFlight.current))
+      },
+      delete: (key) => {
+        inFlight.current.delete(key)
+        setStopping(new Set(inFlight.current))
+      }
+    },
+    listed: (key) => latest.current.phase === 'ready' && (latest.current.overview.rows ?? []).some((r) => `${r.kind}:${r.id}` === key),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   })
   const overview = state.phase === 'ready' ? state.overview : null
 
@@ -515,6 +561,7 @@ export function RemoteNowSection(p: {
       state={state}
       previews={p.previews}
       busy={busy}
+      stopping={stopping}
       notice={notice}
       onRowStop={(row) => void actions.rowStop(row)}
       onClosePreview={p.onClosePreview}

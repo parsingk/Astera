@@ -1,5 +1,7 @@
 // Remote status design §7.7 to §7.11: "지금" in a paired Runtime's detail. The view is pure and drawn to a string here;
 // what its buttons do is a plain object of functions, called with stand-ins.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -11,7 +13,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
 }))
 
-import { RemoteNowView, nowActions, type NowActionsDeps } from './RemoteNowSection'
+import { RemoteNowView, nowActions, type NowActionsDeps, ROW_GONE_LOOK_MS, ROW_GONE_LOOKS } from './RemoteNowSection'
 
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
@@ -188,8 +190,47 @@ describe('RemoteNowView: a Runtime with full control over SSH', () => {
     expect(html).toMatch(/settings\.remote\.now\.running<\/h3><span[^>]*>6<\/span>/)
   })
 
-  it('rows the Runtime left out past its limit are counted in the head', () => {
-    expect(draw({ state: ready({ more: 40 }) })).toMatch(/settings\.remote\.now\.running<\/h3><span[^>]*>45<\/span>/)
+  // Final review M10: the head said 45 over a table of five rows and nothing said why. It says how many are shown of
+  // how many, as the memory line says used of total
+  it('rows the Runtime left out past its limit are counted in the head, after how many the table shows', () => {
+    expect(draw({ state: ready({ more: 40 }) })).toMatch(/settings\.remote\.now\.running<\/h3><span[^>]*>5 \/ 45<\/span>/)
+    expect(draw({ state: ready({ more: 40 }), previews: [{ tabId: 'browser:7', title: 'localhost:3000' }] })).toMatch(/running<\/h3><span[^>]*>6 \/ 46<\/span>/)
+    expect(draw({ state: ready({ more: 0 }) })).toMatch(/settings\.remote\.now\.running<\/h3><span[^>]*>5<\/span>/)
+  })
+
+  // Final review M12: a card's level was its colour alone. It carries a shape too, a different one for each level, and
+  // the word a reader hears
+  it('a card at the warning or the danger level carries a mark that is not colour', () => {
+    const low = card(draw({ state: ready({ disk: { free: 12 * GIB, total: 100 * GIB, where: 'projects' } }) }), 2)
+    const out = card(draw({ state: ready({ disk: { free: 0.9 * GIB, total: 100 * GIB, where: 'projects' } }) }), 2)
+    expect(low).toMatch(/<svg[^>]*class="[^"]*remote-now-mark is-warn/)
+    expect(out).toMatch(/<svg[^>]*class="[^"]*remote-now-mark is-danger/)
+    expect(low).toContain('<span class="sr-only">settings.remote.now.checks.warn</span>')
+    expect(out).toContain('<span class="sr-only">settings.remote.now.checks.warn</span>')
+    const fine = card(draw({ state: ready({ disk: { free: 56 * GIB, total: 100 * GIB, where: 'projects' } }) }), 2)
+    expect(fine).not.toContain('remote-now-mark')
+    expect(fine).not.toContain('<span class="sr-only">settings.remote.now.checks.warn</span>')
+  })
+
+  // Real check, finding C: the disk card's last line broke before its last word and left it alone
+  it('a card\u2019s last line is balanced and breaks between words', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    expect(css).toMatch(/\.remote-now-foot \{[^}]*text-wrap: balance;[^}]*word-break: keep-all;/)
+  })
+
+  // Final review M12: the table is named by the heading over it, and a row's button is off while its stop is on its way
+  it('names the table by its heading', () => {
+    const html = draw()
+    const id = html.match(/<h3 class="remote-now-title" id="([^"]+)">settings\.remote\.now\.running<\/h3>/)?.[1]
+    expect(id).toBeTruthy()
+    expect(html).toContain(`<table class="remote-now-table" aria-labelledby="${id}">`)
+  })
+  it('turns a row\u2019s button off while that row is being stopped', () => {
+    const html = draw({ stopping: new Set(['job:run_1']) })
+    const off = bodyRows(html).filter((r) => /<button[^>]*disabled=""/.test(r))
+    expect(off).toHaveLength(1)
+    expect(off[0]).toContain('settings.remote.now.row.stop')
+    expect(bodyRows(draw()).filter((r) => /<button[^>]*disabled=""/.test(r))).toHaveLength(0)
   })
 
   it('says what Astera and its language servers hold under the table', () => {
@@ -363,6 +404,8 @@ describe('nowActions: what the buttons do', () => {
       onChanged: vi.fn(() => void log.push('changed')),
       busy: () => null,
       inFlight: new Set<string>(),
+      listed: () => false,
+      sleep: vi.fn(async (ms: number) => void log.push(`sleep ${ms}`)),
       ...over
     }
     return { deps, log, actions: nowActions(deps) }
@@ -393,6 +436,35 @@ describe('nowActions: what the buttons do', () => {
     // And once it has answered the row can be pressed again
     void actions.rowStop(ROWS[0]!)
     expect(deps.call).toHaveBeenCalledTimes(2)
+  })
+
+  // Real check, finding A: the Runtime answers that it ended the row while the row's processes are still leaving, so
+  // the read right after may list it still. The row then stood for up to five seconds with its button live again
+  it('a row still listed after its stop answered is read again each second, with its button off meanwhile', async () => {
+    const still = [true, true, false]
+    const inFlight = new Set<string>()
+    const held: boolean[] = []
+    const { log, actions } = setup({ inFlight, listed: (key) => (held.push(inFlight.has(key)), still.shift() ?? false) })
+    await actions.rowStop(ROWS[0]!)
+    expect(log).toEqual(['call runs-stop', 'again false', `sleep ${ROW_GONE_LOOK_MS}`, 'again false', `sleep ${ROW_GONE_LOOK_MS}`, 'again false'])
+    expect(held).toEqual([true, true, true])
+    expect(inFlight.size).toBe(0)
+    expect(ROW_GONE_LOOK_MS).toBe(1_000)
+  })
+
+  it('it looks three times and then leaves the row to the next turn', async () => {
+    const inFlight = new Set<string>()
+    const { log, actions } = setup({ inFlight, listed: () => true })
+    await actions.rowStop(ROWS[0]!)
+    expect(log.filter((l) => l.startsWith('sleep'))).toHaveLength(ROW_GONE_LOOKS)
+    expect(ROW_GONE_LOOKS).toBe(3)
+    expect(inFlight.size).toBe(0)
+  })
+
+  it('a row whose stop was refused is not looked for again', async () => {
+    const { log, actions } = setup({ call: vi.fn(async () => ({ status: 409, body: { code: 'BUSY', error: 'still starting' } })), listed: () => true })
+    await actions.rowStop(ROWS[0]!)
+    expect(log.filter((l) => l.startsWith('sleep'))).toEqual([])
   })
 
   it('a stop the Runtime refuses is said, and the list is read again all the same', async () => {
@@ -540,14 +612,16 @@ describe('nowActions: what the buttons do', () => {
 
   it('a disconnect main refuses is said and nothing else changes', async () => {
     const { deps, log, actions } = setup({
-      disconnect: vi.fn(async (onRefused: (m: string) => void) => {
-        onRefused('no such Runtime')
+      disconnect: vi.fn(async (onRefused: (why: { code: string; message: string }) => void) => {
+        onRefused({ code: 'RUNTIME_NOT_FOUND', message: 'no such Runtime' })
         return false
       })
     })
     await actions.disconnect()
-    expect(deps.fail).toHaveBeenCalledWith('no such Runtime')
-    expect(log).toEqual(['fail no such Runtime'])
+    // Final review M4: worded as every other refusal on this screen is, its code first
+    const line = t('settings.remote.failed', { code: 'RUNTIME_NOT_FOUND', message: 'no such Runtime' })
+    expect(deps.fail).toHaveBeenCalledWith(line)
+    expect(log).toEqual([`fail ${line}`])
   })
 
   it('다시 점검 reads the checks again and the button waits meanwhile', async () => {

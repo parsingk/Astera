@@ -479,6 +479,7 @@ describe('Settings › Remote Runtimes: 지금, and a disconnected Runtime', () 
     vi.mocked(toast.error).mockClear()
     press(hooks.render(RemoteRuntimesSettings, {}), 'settings.remote.now.reconnect')
     await settle()
-    expect(toast.error).toHaveBeenCalledWith('could not write the pairing')
+    // Final review M4: with its code, as every other refusal on this screen
+    expect(toast.error).toHaveBeenCalledWith('settings.remote.failed')
   })
 })

@@ -1595,6 +1595,12 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-now-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px;
   border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
 .remote-now-label, .remote-now-foot { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+/* The last line is not one word left alone: the lines are evened out, and a break falls between words */
+.remote-now-foot { text-wrap: balance; word-break: keep-all; }
+/* A level's shape, beside its colour */
+.remote-now-mark { flex: none; margin-left: 6px; vertical-align: -1px; }
+.remote-now-mark.is-warn { color: var(--warn); }
+.remote-now-mark.is-danger { color: var(--danger); }
 .remote-now-figure { min-height: 1.4em; font-family: var(--mono); font-size: 18px; color: var(--text); }
 .remote-now-bar { display: block; height: 6px; border-radius: var(--radius-sm); background: var(--elevated); overflow: hidden; }
 .remote-now-bar > span { display: block; height: 100%; border-radius: var(--radius-sm); background: var(--text-dim); }
@@ -4871,7 +4877,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .remote-now-pop-place { position: fixed; z-index: 210; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
   overflow-y: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--panel);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); font-family: var(--sans); }
-.remote-now-pop-place:focus { outline: none; }
+.remote-now-pop:focus { outline: none; }
 .remote-now-pop { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 12px; font-size: 13px; color: var(--text); }
 .remote-now-pop-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .remote-now-pop-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,15 +1,16 @@
 // The small window over the status bar's Runtime name (remote status design §7.6): the remote computer at a glance,
 // what runs there counted by kind, and the way to leave it or to the detail in Settings. The view is pure; the window
 // reads the Runtime while it is open and its link is usable, and closes on Escape, a press outside it, or a resize.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
 import { cpuLevel, diskLevel, memoryLevel, type Level } from '../../../core/remote/overview'
+import { LevelMark } from './RemoteNowMark'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { remoteCall } from '../lib/remoteSessions'
 import { disconnectServer, linkUsable, reconnectServer, useServerLink, type ServerLink } from '../lib/serverLinks'
-import { NOW_POLL_MS, busiestRow, createNowLoop, gbText, kindCounts, sizeText, spanText, type NowState } from '../lib/remoteNow'
+import { NOW_POLL_MS, busiestRow, createNowLoop, gbText, kindCounts, sizeText, spanText, type NowState, NOW_FAILED_POLL_MS, windowShown } from '../lib/remoteNow'
 import { failureLine } from './remoteRuntimesText'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
@@ -34,14 +35,17 @@ export function popoverPlace(
 
 const share = (n: number): number => Math.max(0, Math.min(100, Math.round(n)))
 
-function Meter(p: { level: Level; label: string; bar: number | null; children: ReactNode }): React.JSX.Element {
+function Meter(p: { level: Level; word: string; label: string; bar: number | null; children: ReactNode }): React.JSX.Element {
   return (
     <div className={`remote-now-pop-meter is-${p.level}`}>
       <span className="remote-now-pop-label">{p.label}</span>
       <span className="remote-now-bar" role="img" aria-label={p.bar === null ? p.label : `${p.label} ${p.bar}%`}>
         {p.bar !== null && <span style={{ width: `${p.bar}%` }} />}
       </span>
-      <span className="remote-now-pop-value">{p.children}</span>
+      <span className="remote-now-pop-value">
+        {p.children}
+        <LevelMark level={p.level} word={p.word} />
+      </span>
     </div>
   )
 }
@@ -55,10 +59,14 @@ export function RemoteNowPopoverView(p: {
   onDisconnect(): void
   onReconnect(): void
   onDetails(): void
+  /** The dialog itself, which takes the focus when the window opens so that its name is said. */
+  dialogRef?: Ref<HTMLDivElement>
 }): React.JSX.Element {
   const { t: translate } = useI18n()
   const t = translate as unknown as T
   const { runtime, link, state } = p
+  /** What a reader hears for a meter that is not well, at either level: the word the checks use. */
+  const levelWord = t('settings.remote.now.checks.warn')
   /** The answer is shown only over a link that is up: what was read before it dropped says nothing of now. */
   const o = linkUsable(link) && state.phase === 'ready' ? state.overview : null
   const used = o === null ? 0 : Math.max(0, o.memory.total - o.memory.available)
@@ -83,7 +91,7 @@ export function RemoteNowPopoverView(p: {
             : null
 
   return (
-    <div className="remote-now-pop" role="dialog" aria-label={`${runtime.name} · ${t('settings.remote.now.title')}`}>
+    <div className="remote-now-pop" role="dialog" aria-label={`${runtime.name} · ${t('settings.remote.now.title')}`} tabIndex={-1} ref={p.dialogRef}>
       <div className="remote-now-pop-head">
         <span className={link.disconnected ? 'server-dot' : link.down ? 'server-dot is-down' : 'server-dot is-up'} aria-hidden="true" />
         <span className="remote-now-pop-name">{runtime.name}</span>
@@ -95,19 +103,20 @@ export function RemoteNowPopoverView(p: {
       {o !== null && (
         <>
           <div className="remote-now-pop-meters">
-            <Meter level={cpuLevel(o.cpu.percent)} label={t('settings.remote.now.cpu')} bar={o.cpu.percent === null ? null : share(o.cpu.percent)}>
+            <Meter level={cpuLevel(o.cpu.percent)} word={levelWord} label={t('settings.remote.now.cpu')} bar={o.cpu.percent === null ? null : share(o.cpu.percent)}>
               {o.cpu.percent === null ? '' : `${Math.round(o.cpu.percent)}% `}
               <span className="remote-now-pop-dim">
                 {o.cpu.percent === null ? '' : '· '}
                 {t('settings.remote.now.cores', { n: o.cpu.cores })}
               </span>
             </Meter>
-            <Meter level={memoryLevel(o.memory)} label={t('settings.remote.now.memory')} bar={o.memory.total > 0 ? share((used / o.memory.total) * 100) : null}>
+            <Meter level={memoryLevel(o.memory)} word={levelWord} label={t('settings.remote.now.memory')} bar={o.memory.total > 0 ? share((used / o.memory.total) * 100) : null}>
               {t('settings.remote.now.memoryOf', { used: gbText(used), total: gbText(o.memory.total) })}
             </Meter>
             {o.disk !== null && (
               <Meter
                 level={diskLevel(o.disk.free)}
+                word={levelWord}
                 label={t('settings.remote.now.disk')}
                 bar={o.disk.total > 0 ? share(((o.disk.total - o.disk.free) / o.disk.total) * 100) : null}
               >
@@ -176,11 +185,13 @@ export function RemoteNowPopover(p: {
   onClose(): void
   onDetails(): void
 }): React.JSX.Element {
+  const { t } = useI18n()
   const { runtimeId } = p.runtime
   const link = useServerLink(runtimeId)
   const usable = linkUsable(link)
   const [state, setState] = useState<NowState>({ phase: 'reading' })
   const box = useRef<HTMLDivElement | null>(null)
+  const dialog = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 380, height: 0 })
   const close = useRef(p.onClose)
   close.current = p.onClose
@@ -195,7 +206,9 @@ export function RemoteNowPopover(p: {
       onState: setState,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       paused: () => document.hidden,
-      everyMs: NOW_POLL_MS
+      resumed: windowShown,
+      everyMs: NOW_POLL_MS,
+      failedEveryMs: NOW_FAILED_POLL_MS
     })
     loop.start({ rows: true, checks: false })
     return () => loop.stop()
@@ -208,7 +221,7 @@ export function RemoteNowPopover(p: {
   })
 
   useEffect(() => {
-    box.current?.focus()
+    dialog.current?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       e.stopPropagation()
@@ -242,15 +255,16 @@ export function RemoteNowPopover(p: {
   const place = popoverPlace(p.anchor, size, { width: window.innerWidth, height: window.innerHeight })
 
   return (
-    <div className="remote-now-pop-place" ref={box} tabIndex={-1} style={{ left: place.left, bottom: place.bottom }}>
+    <div className="remote-now-pop-place" ref={box} style={{ left: place.left, bottom: place.bottom }}>
       <RemoteNowPopoverView
         runtime={p.runtime}
         link={link}
         state={state}
         previews={p.previews}
-        onDisconnect={() => once(() => disconnectServer(runtimeId, (message) => toast.error(message)))}
-        onReconnect={() => once(() => reconnectServer(runtimeId, (message) => toast.error(message)))}
+        onDisconnect={() => once(() => disconnectServer(runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))))}
+        onReconnect={() => once(() => reconnectServer(runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))))}
         onDetails={p.onDetails}
+        dialogRef={dialog}
       />
     </div>
   )

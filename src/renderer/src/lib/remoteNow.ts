@@ -26,8 +26,25 @@ export const NOW_POLL_MS = 5_000
 export const BAR_POLL_MS = 60_000
 /** The CPU a row needs, in percent of one core, to be named as the busiest (§7.6). */
 export const BUSY_FROM = 50
-/** How often a paused loop looks whether it may read again: the window was hidden, and reads at once when it is shown. */
-const PAUSED_LOOK_MS = 500
+/** How often they read while the last read failed: the pace a link that is down is pinged at, since each read of a
+ *  Runtime that cannot be reached dials it. */
+export const NOW_FAILED_POLL_MS = 10_000
+
+/** The small window over the status bar's Runtime name (§7.6), as it stands with `root` in front: itself while its
+ *  Runtime is the root, closed for any other root or for this computer. */
+export const nowWindowFor = <W extends { runtimeId: string }>(open: W | null, root: string | null): W | null =>
+  open !== null && open.runtimeId === root ? open : null
+
+/** Ends when the window is shown again: what a loop that rested while it was hidden waits on, with no timer. */
+export const windowShown = (): Promise<void> =>
+  new Promise((resolve) => {
+    const on = (): void => {
+      if (document.hidden) return
+      document.removeEventListener('visibilitychange', on)
+      resolve()
+    }
+    document.addEventListener('visibilitychange', on)
+  })
 
 const MIB = 1024 ** 2
 const MIN = 60_000
@@ -178,16 +195,22 @@ export function nowStateOf(answer: { status: number; body: unknown }, kept?: Run
   return { phase: 'failed', code, message: typeof body.error === 'string' ? body.error : '' }
 }
 
-/** Reads the overview now and then every `everyMs`, one read at a time, resting while `paused()` (the window hidden) and
- *  reading at once when it no longer is. `start` reads what it is given (the checks too, when a detail opens); the turns
- *  after it read the rows alone, or not even those for the status bar. `again` reads now (다시 점검, after a row's action)
- *  and the turns go on from there: one timer, never two. A read that throws is a failed state, and the loop goes on. */
+/** Reads the overview now and then every `everyMs`, the turns never two at a time, resting while `paused()` (the window
+ *  hidden) and reading at once when it no longer is: it waits on `resumed()` for that, with no timer of its own.
+ *  `start` reads what it is given (the checks too, when a detail opens); the turns after it read the rows alone, or not
+ *  even those for the status bar. `again` reads now (다시 점검, after a row's action), even while a turn's read is still
+ *  out, whose answer is then dropped; the turns go on from there: one timer, never two. A read that throws is a failed
+ *  state, and the loop goes on, at `failedEveryMs` until a read answers: a Runtime that cannot be reached is dialled by
+ *  each read, so it is asked at the pace a link that is down is pinged at. */
 export function createNowLoop(d: {
   read(args: { rows?: boolean; checks?: boolean }): Promise<{ status: number; body: unknown }>
   onState(s: NowState): void
   sleep(ms: number): Promise<void>
   paused(): boolean
+  /** Ends when the window may be shown again; `paused()` is asked again then. */
+  resumed(): Promise<void>
   everyMs: number
+  failedEveryMs: number
 }): { start(first: { rows: boolean; checks: boolean }): void; again(args: { rows: boolean; checks: boolean }): Promise<void>; stop(): void } {
   let stopped = false
   /** The chain of turns that is current: one started before the last `start` or `again` ends when it next wakes. */
@@ -196,6 +219,8 @@ export function createNowLoop(d: {
   let asked = 0
   let kept: RuntimeOverview | undefined
   let rows = true
+  /** Whether the read shown last failed: the next turn then comes at the slower pace. */
+  let failed = false
 
   const read = async (args: { rows?: boolean; checks?: boolean }): Promise<void> => {
     const mine = ++asked
@@ -203,16 +228,17 @@ export function createNowLoop(d: {
     if (stopped || mine !== asked) return
     const state = nowStateOf(answer, kept)
     if (state.phase === 'ready') kept = state.overview
+    failed = state.phase === 'failed'
     d.onState(state)
   }
   /** Waits out a pause. False when the loop stopped or another chain took over meanwhile. */
   const shown = async (mine: number): Promise<boolean> => {
-    while (!stopped && mine === chain && d.paused()) await d.sleep(PAUSED_LOOK_MS)
+    while (!stopped && mine === chain && d.paused()) await d.resumed()
     return !stopped && mine === chain
   }
   const turns = async (mine: number): Promise<void> => {
     for (;;) {
-      await d.sleep(d.everyMs)
+      await d.sleep(failed ? d.failedEveryMs : d.everyMs)
       if (stopped || mine !== chain || !(await shown(mine))) return
       await read({ rows })
       if (stopped || mine !== chain) return

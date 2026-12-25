@@ -146,24 +146,29 @@ export async function pingServer(runtimeId: string): Promise<boolean> {
   }
 }
 
+/** Why main did not do it: its code and its sentence, which a screen words as it words every other refusal. A call
+ *  that never reached main is `FAILED`. */
+export type Refused = { code: string; message: string }
+const thrown = (err: unknown): Refused => ({ code: 'FAILED', message: err instanceof Error ? err.message : String(err) })
+
 /** 연결 끊기 (remote status design §7.8): main marks the pairing and lets go of its link, and from then nothing here asks the
  *  Runtime. Whether main did it; `onRefused` hears why not. Never rejects. */
-export async function disconnectServer(runtimeId: string, onRefused?: (message: string) => void): Promise<boolean> {
+export async function disconnectServer(runtimeId: string, onRefused?: (why: Refused) => void): Promise<boolean> {
   try {
     const r = await window.api.remote.disconnect(runtimeId)
     if (r.ok) noteServerDisconnected(runtimeId, true)
-    else onRefused?.(r.message)
+    else onRefused?.({ code: r.code, message: r.message })
     return r.ok
   } catch (err) {
-    onRefused?.(err instanceof Error ? err.message : String(err))
+    onRefused?.(thrown(err))
     return false
   }
 }
 
 /** 다시 연결: main clears the mark and pings, and the link shows what the Runtime answered (up, out of reach, its Astera
  *  off). Whether this computer is connected to it again; `onRefused` hears why not. Never rejects. */
-export async function reconnectServer(runtimeId: string, onRefused?: (message: string) => void): Promise<boolean> {
-  let why = ''
+export async function reconnectServer(runtimeId: string, onRefused?: (why: Refused) => void): Promise<boolean> {
+  let why: Refused
   try {
     const r = await window.api.remote.reconnect(runtimeId)
     if (r.ok) {
@@ -171,9 +176,9 @@ export async function reconnectServer(runtimeId: string, onRefused?: (message: s
       noteServerPing(runtimeId, r.ping)
       return true
     }
-    why = r.message
+    why = { code: r.code, message: r.message }
   } catch (err) {
-    why = err instanceof Error ? err.message : String(err)
+    why = thrown(err)
   }
   // Not answered with a ping. Main clears the mark before it looks the Runtime up, so the paired list says which stands
   try {

@@ -12,6 +12,7 @@ import {
   caseKeys,
   checkSummary,
   createNowLoop,
+  nowWindowFor,
   elapsedMs,
   gbText,
   kindCounts,
@@ -288,6 +289,7 @@ describe('createNowLoop', () => {
     const asked: Array<{ rows?: boolean; checks?: boolean }> = []
     const answers: Array<(a: { status: number; body: unknown }) => void> = []
     const states: NowState[] = []
+    const waiting: Array<() => void> = []
     const loop = createNowLoop({
       read: (args) => {
         asked.push(args)
@@ -296,8 +298,15 @@ describe('createNowLoop', () => {
       onState: (s) => states.push(s),
       sleep: (ms) => new Promise<void>((resolve) => sleeps.push({ ms, wake: resolve })),
       paused: o.paused ?? (() => false),
-      everyMs: 5_000
+      resumed: () => new Promise<void>((resolve) => waiting.push(resolve)),
+      everyMs: 5_000,
+      failedEveryMs: 10_000
     })
+    /** The window is shown again: whoever waited for that goes on. */
+    const resume = async (): Promise<void> => {
+      waiting.splice(0).forEach((go) => go())
+      await settle()
+    }
     const settle = async (): Promise<void> => {
       for (let i = 0; i < 10; i++) await Promise.resolve()
     }
@@ -311,7 +320,7 @@ describe('createNowLoop', () => {
       sleeps.shift()!.wake()
       await settle()
     }
-    return { loop, sleeps, asked, answers, states, answer, wake, settle }
+    return { loop, sleeps, asked, answers, states, answer, wake, settle, resume, waiting }
   }
 
   it('reads once with rows and checks, then every five seconds with rows alone', async () => {
@@ -348,16 +357,43 @@ describe('createNowLoop', () => {
     await r.answer()
     paused = true
     await r.wake()
-    // Its turn came while paused: nothing asked, and it looks again shortly
+    // Its turn came while paused: nothing asked. Final review M13: and no timer wakes meanwhile, it waits to be told
     expect(r.asked).toHaveLength(1)
-    expect(r.sleeps).toHaveLength(1)
-    expect(r.sleeps[0].ms).toBeLessThan(5_000)
-    await r.wake()
+    expect(r.sleeps).toHaveLength(0)
+    expect(r.waiting).toHaveLength(1)
+    // Told while still hidden (another tab of the window came and went): it waits again
+    await r.resume()
     expect(r.asked).toHaveLength(1)
+    expect(r.sleeps).toHaveLength(0)
     paused = false
-    await r.wake()
+    await r.resume()
     // Not another five seconds first
     expect(r.asked).toHaveLength(2)
+    r.loop.stop()
+  })
+  // Final review M1: a Runtime that does not answer is asked half as often, at the pace a link that is down is pinged
+  it('after a read that failed the next one comes in ten seconds, and in five again once one answers', async () => {
+    const r = rig()
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    await r.answer({ error: 'no answer', code: 'RUNTIME_OFFLINE' }, 503)
+    expect(r.states.at(-1)).toMatchObject({ phase: 'failed', code: 'RUNTIME_OFFLINE' })
+    expect(r.sleeps.map((s) => s.ms)).toEqual([10_000])
+    await r.wake()
+    await r.answer({ error: 'no answer', code: 'RUNTIME_OFFLINE' }, 503)
+    expect(r.sleeps.map((s) => s.ms)).toEqual([10_000])
+    await r.wake()
+    await r.answer()
+    expect(r.sleeps.map((s) => s.ms)).toEqual([5_000])
+    r.loop.stop()
+  })
+  it('an older Runtime, which answered, keeps the five seconds', async () => {
+    const r = rig()
+    r.loop.start({ rows: true, checks: true })
+    await r.settle()
+    await r.answer({ error: 'unknown command', code: 'RUNTIME_CAPABILITY_MISSING' }, 501)
+    expect(r.states.at(-1)).toEqual({ phase: 'older' })
+    expect(r.sleeps.map((s) => s.ms)).toEqual([5_000])
     r.loop.stop()
   })
   it('a start while paused waits too', async () => {
@@ -367,7 +403,7 @@ describe('createNowLoop', () => {
     await r.settle()
     expect(r.asked).toHaveLength(0)
     paused = false
-    await r.wake()
+    await r.resume()
     expect(r.asked).toEqual([{ rows: true, checks: true }])
     r.loop.stop()
   })
@@ -430,7 +466,9 @@ describe('createNowLoop', () => {
       onState: (s) => states.push(s),
       sleep: () => new Promise<void>((resolve) => sleeps.push(resolve)),
       paused: () => false,
-      everyMs: 5_000
+      resumed: () => new Promise<void>(() => {}),
+      everyMs: 5_000,
+      failedEveryMs: 10_000
     })
     loop.start({ rows: true, checks: true })
     for (let i = 0; i < 10; i++) await Promise.resolve()
@@ -530,5 +568,21 @@ describe('watchBarWarning', () => {
     expect(read).toHaveBeenCalledTimes(1)
     expect(seen).toEqual([])
     vi.useRealTimers()
+  })
+})
+
+// Final review M7: the small window stayed "open" for its Runtime while another root was in front, and came back by
+// itself, at the old place and reading again, when that Runtime was the root once more
+describe('the small window and the root in front', () => {
+  const open = { runtimeId: 'rt_a', anchor: { left: 1 } }
+  it('stays while its Runtime is the root', () => {
+    expect(nowWindowFor(open, 'rt_a')).toBe(open)
+  })
+  it('is closed when another Runtime, or this computer, is the root', () => {
+    expect(nowWindowFor(open, 'rt_b')).toBeNull()
+    expect(nowWindowFor(open, null)).toBeNull()
+  })
+  it('a closed one stays closed', () => {
+    expect(nowWindowFor(null, 'rt_a')).toBeNull()
   })
 })
