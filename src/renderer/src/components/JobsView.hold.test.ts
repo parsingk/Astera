@@ -273,4 +273,13 @@ describe('the words and the rules', () => {
     expect(css).toMatch(/\.jobs-held\.is-short\s*\{[^}]*var\(--danger/)
     expect(css).toMatch(/\.jobs-hold\s+button:focus-visible/)
   })
+
+  // Real check: in the narrow sidebar the sentence broke inside its last word and left one syllable on a line by
+  // itself ("…않습니 / 다"). A Korean sentence breaks between words; a token too long for the line still breaks
+  it('the sentence at the top breaks between words', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    const rule = css.match(/\.jobs-hold\s*>\s*span\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(rule).toMatch(/word-break:\s*keep-all/)
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere/)
+  })
 })

@@ -3397,7 +3397,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .jobs-hold { display: flex; align-items: center; gap: 8px; margin: 10px 10px 4px; padding: 6px 10px; border: 1px solid var(--danger-line);
   border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: 12px; text-align: left; }
 .jobs-hold > svg { flex: none; }
-.jobs-hold > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jobs-hold > span { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .jobs-hold-figure { opacity: 0.8; white-space: nowrap; }
 .jobs-hold button { flex: none; min-height: 22px; padding: 1px 8px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm);
   background: transparent; color: inherit; font: inherit; cursor: pointer; }
