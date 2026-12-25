@@ -6,7 +6,8 @@
 // app words a check in the person's language from those, and never shows the sentence. The sentences themselves do not
 // move: `src/cli/runtimesSsh.ts` reads one by its words, and must go on reading an older remote's.
 
-import { DISK_DANGER_BYTES, DISK_WARN_BYTES, gbFigure, type OverviewCheck, type OverviewCheckId } from '../remote/overview'
+import { DISK_DANGER_BYTES, DISK_WARN_BYTES, gbFigure, gbTenths, type OverviewCheck, type OverviewCheckId } from '../remote/overview'
+import { admit, type RuntimeLimits } from '../remote/limits'
 import type { SettingsSummary } from '../settings/headlessSettings'
 import type { InstallInfo } from './installKind'
 
@@ -42,9 +43,16 @@ export interface StatusCheckInput {
   disk: { free: number; total: number; scope: 'host' | 'profile-only' } | null
   /** Whether ffprobe was found: on the running Host's PATH, or with no Host answering on the shell's. */
   ffprobe: { found: boolean; scope: 'host' | 'shell' }
+  /** The limits in force while other computers may connect to this one (remote short resources design §5.10); null or
+   *  absent on a computer that is not used as a remote, where no Job work is held back. */
+  remote?: { limits: RuntimeLimits } | null
+  /** The memory as the running Host reads it, in bytes; null or absent when nobody told. */
+  memory?: { total: number; available: number } | null
+  /** The Job worktrees the Runtime gave up removing, by path. */
+  leftover?: readonly string[]
 }
 
-export type CheckId = 'terminal' | 'settings' | 'accounts' | 'agents' | 'service' | 'sandbox' | 'version' | 'disk' | 'media' | 'desk'
+export type CheckId = 'terminal' | 'settings' | 'accounts' | 'agents' | 'service' | 'sandbox' | 'version' | 'disk' | 'memory' | 'worktrees' | 'media' | 'desk'
 export interface StatusCheck {
   id: CheckId
   status: 'ok' | 'warn' | 'fail' | 'skipped'
@@ -221,10 +229,51 @@ function disk(i: StatusCheckInput): StatusCheck {
   const room = `${free} GB free of ${gbFigure(d.total)} GB`
   // With a Host answering this is the tightest of the disks the projects and Astera's own folders are on
   const scope = d.scope === 'host' ? '' : "; only the profile folder's disk was read (no running Host told where the projects are)"
-  if (d.free < DISK_DANGER_BYTES) return fail('disk', { code: 'disk.critical', params: { free } }, `${room}, so new work can fail${scope}`, 'free space on that disk')
+  // On a computer used as a remote the line is the amount it keeps free, which is where its gate holds a Job's new
+  // work back (remote short resources design §5.10): asked of the gate itself, so the two never disagree. A kept
+  // amount of zero never waits, and then the fixed threshold stands, as it does without Remote
+  const keeps = i.remote ? i.remote.limits.freeDiskGb > 0 : false
+  if (i.remote && keeps) {
+    const gate = admit({ limits: i.remote.limits, disk: { free: d.free }, memory: null, open: 0, shortageOnly: true })
+    if (!gate.ok) return fail('disk', { code: 'disk.holding', params: { free } }, `${room}, so new Job work waits${scope}`, 'free space on that disk')
+  } else if (d.free < DISK_DANGER_BYTES) return fail('disk', { code: 'disk.critical', params: { free } }, `${room}, so new work can fail${scope}`, 'free space on that disk')
   if (d.free < DISK_WARN_BYTES)
     return warn('disk', { code: 'disk.low', params: { free } }, `${room}, so render outputs and Job worktrees may not fit${scope}`, 'free space on that disk')
   return ok('disk', `${room}${scope}`)
+}
+
+function memory(i: StatusCheckInput): StatusCheck {
+  const m = i.memory
+  if (!m || !Number.isFinite(m.total) || !Number.isFinite(m.available) || !(m.total > 0)) return skipped('memory', 'no running Host told its memory')
+  const used = gbTenths(m.total - m.available)
+  const total = gbFigure(m.total)
+  const use = `${used} of ${total} GB in use`
+  // Only a computer used as a remote holds work back for memory, and its gate is asked (design §5.10)
+  const gate = i.remote ? admit({ limits: i.remote.limits, disk: null, memory: m, open: 0, shortageOnly: true }) : null
+  if (gate && !gate.ok)
+    return fail(
+      'memory',
+      { code: 'memory.holding', params: { used, total } },
+      `${use}, so new Job work waits`,
+      'end something that runs there, or keep less with astera runtime limits --free-memory'
+    )
+  return ok('memory', use)
+}
+
+/** How many of the left-behind worktrees a check names; the count says the rest. */
+const LEFTOVER_NAMED = 5
+
+function worktrees(i: StatusCheckInput): StatusCheck {
+  const left = i.leftover ?? []
+  if (left.length === 0) return ok('worktrees', 'no Job worktree was left behind')
+  const named = left.slice(0, LEFTOVER_NAMED)
+  const more = left.length - named.length
+  return warn(
+    'worktrees',
+    { code: 'worktrees.leftover', params: { n: left.length, paths: named.join('\n') } },
+    `${left.length} Job ${left.length === 1 ? 'worktree' : 'worktrees'} could not be removed: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
+    'remove them on this computer'
+  )
 }
 
 function media(i: StatusCheckInput): StatusCheck {
@@ -246,13 +295,18 @@ function desk(i: StatusCheckInput): StatusCheck {
 }
 
 export function statusChecks(i: StatusCheckInput): StatusCheck[] {
-  return [terminal(i), settings(i), accounts(i), agents(i), service(i), sandbox(i), version(i), disk(i), media(i), desk(i)]
+  return [terminal(i), settings(i), accounts(i), agents(i), service(i), sandbox(i), version(i), disk(i), memory(i), worktrees(i), media(i), desk(i)]
 }
 
+/** The checks that came with the limits. An asker that reads fewer than 2 does not know their ids. */
+const SINCE_READS_2: readonly CheckId[] = ['memory', 'worktrees']
+
 /** The checks as an overview carries them (remote status design §7.4): the desk left out, since it is always skipped
- *  there, and no sentence, since the app words each case itself. */
-export function overviewChecks(checks: readonly StatusCheck[]): OverviewCheck[] {
+ *  there, and no sentence, since the app words each case itself. `reads` is what the asker says it reads (remote short
+ *  resources design §5.10): below 2 it is a window from before `memory` and `worktrees`, which would drop the whole
+ *  overview at an id it does not know, so it is sent neither. */
+export function overviewChecks(checks: readonly StatusCheck[], reads = 1): OverviewCheck[] {
   return checks
-    .filter((c): c is StatusCheck & { id: OverviewCheckId } => c.id !== 'desk')
+    .filter((c): c is StatusCheck & { id: OverviewCheckId } => c.id !== 'desk' && (reads >= 2 || !SINCE_READS_2.includes(c.id)))
     .map((c) => ({ id: c.id, status: c.status, ...(c.code !== undefined ? { code: c.code } : {}), ...(c.params ? { params: c.params } : {}) }))
 }

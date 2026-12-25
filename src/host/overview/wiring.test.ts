@@ -133,13 +133,67 @@ describe('the checks as the Host itself judges them (remote status design \u00a7
     shellFfprobe: false,
     ...over
   })
-  const checks = (o: { probe?: Partial<LocalProbe>; running?: string; disk?: { free: number; total: number } | null; ffprobe?: boolean } = {}) =>
+  type Deps = Parameters<typeof hostChecks>[0]
+  const checks = (
+    o: { probe?: Partial<LocalProbe>; running?: string; disk?: { free: number; total: number } | null; ffprobe?: boolean; remote?: Deps['remote']; memory?: Deps['memory']; leftover?: Deps['leftover']; reads?: number } = {}
+  ) =>
     hostChecks({
       probe: async () => probe(o.probe),
       runningVersion: o.running ?? '1.5.12',
       disk: async () => (o.disk === undefined ? { free: 56 * GIB, total: 512 * GIB } : o.disk),
-      ffprobe: async () => o.ffprobe ?? true
-    })()
+      ffprobe: async () => o.ffprobe ?? true,
+      ...(o.remote ? { remote: o.remote } : {}),
+      ...(o.memory ? { memory: o.memory } : {}),
+      ...(o.leftover ? { leftover: o.leftover } : {})
+    })(o.reads)
+
+  // Remote short resources design §5.10
+  describe('on a computer used as a remote', () => {
+    const LIMITS = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+    const short = {
+      disk: { free: 3 * GIB, total: 512 * GIB },
+      remote: async () => ({ limits: LIMITS }),
+      memory: async () => ({ total: 32 * GIB, available: 1 * GIB }),
+      leftover: async () => ['/w/a', '/w/b']
+    }
+
+    it('an asker that reads them is sent the memory and the left-behind worktrees, judged by the limits', async () => {
+      const got = await checks({ ...short, reads: 2 })
+      expect(got.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media'])
+      expect(got.find((c) => c.id === 'disk')).toEqual({ id: 'disk', status: 'fail', code: 'disk.holding', params: { free: 3 } })
+      expect(got.find((c) => c.id === 'memory')).toEqual({ id: 'memory', status: 'fail', code: 'memory.holding', params: { used: 31, total: 32 } })
+      expect(got.find((c) => c.id === 'worktrees')).toEqual({ id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 2, paths: '/w/a\n/w/b' } })
+    })
+
+    it('an asker that did not say is sent neither, and the disk still says it holds', async () => {
+      for (const reads of [undefined, 1]) {
+        const got = await checks({ ...short, ...(reads !== undefined ? { reads } : {}) })
+        expect(got.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media'])
+        expect(got.find((c) => c.id === 'disk')).toMatchObject({ code: 'disk.holding' })
+      }
+    })
+
+    it('with Remote off nothing holds, and a read that fails costs its own check only', async () => {
+      const off = await checks({ ...short, remote: async () => null, reads: 2 })
+      expect(off.find((c) => c.id === 'disk')).toMatchObject({ code: 'disk.critical' })
+      expect(off.find((c) => c.id === 'memory')).toEqual({ id: 'memory', status: 'ok' })
+      const broken = await checks({
+        remote: async () => Promise.reject(new Error('EIO')),
+        memory: async () => Promise.reject(new Error('EIO')),
+        leftover: async () => Promise.reject(new Error('EIO')),
+        reads: 2
+      })
+      expect(broken.find((c) => c.id === 'memory')).toEqual({ id: 'memory', status: 'skipped' })
+      expect(broken.find((c) => c.id === 'worktrees')).toEqual({ id: 'worktrees', status: 'ok' })
+      expect(broken.find((c) => c.id === 'disk')).toEqual({ id: 'disk', status: 'ok' })
+    })
+
+    it('a Host built without those parts skips the memory and finds no worktree left', async () => {
+      const got = await checks({ reads: 2 })
+      expect(got.find((c) => c.id === 'memory')).toEqual({ id: 'memory', status: 'skipped' })
+      expect(got.find((c) => c.id === 'worktrees')).toEqual({ id: 'worktrees', status: 'ok' })
+    })
+  })
 
   it('sends every check but the desk, with no sentence', async () => {
     const got = await checks()

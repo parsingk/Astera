@@ -11,10 +11,13 @@ const ko = CATALOGS.ko.messages as Record<string, string | undefined>
 const holes = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort()
 
 describe("the words for a Runtime's status", () => {
-  it('has the twenty cases of the table, in its order, each with a title and a line', () => {
+  it('has the twenty-three cases of the table, in its order, each with a title and a line', () => {
     expect(OVERVIEW_CASE_CODES).toEqual([
       'disk.low',
       'disk.critical',
+      'disk.holding',
+      'memory.holding',
+      'worktrees.leftover',
       'agents.absent',
       'service.notInstalled',
       'service.notEnabled',
@@ -52,7 +55,7 @@ describe("the words for a Runtime's status", () => {
     // The list itself lives in core/remote/overview.ts, which the window reads too: nothing here but the checks
     expect(source).not.toContain('OVERVIEW_CASE_CODES')
     const checks = source
-    const sent = [...new Set([...checks.matchAll(/'((?:disk|agents|service|terminal|settings|accounts|sandbox|version|media)\.[a-zA-Z]+)'/g)].map((m) => m[1]))]
+    const sent = [...new Set([...checks.matchAll(/'((?:disk|memory|worktrees|agents|service|terminal|settings|accounts|sandbox|version|media)\.[a-zA-Z]+)'/g)].map((m) => m[1]))]
     expect(sent.filter((c) => !OVERVIEW_CASE_CODES.includes(c))).toEqual(['agents.hidden'])
     expect(OVERVIEW_CASE_CODES.filter((c) => !sent.includes(c))).toEqual([])
   })
@@ -61,6 +64,10 @@ describe("the words for a Runtime's status", () => {
     const sends: Record<string, string[]> = {
       'disk.low': ['free'],
       'disk.critical': ['free'],
+      'disk.holding': ['free'],
+      'memory.holding': ['total', 'used'],
+      // It also sends `paths`, which the screen draws below the words in the code face
+      'worktrees.leftover': ['n'],
       'agents.absent': ['tools'],
       'accounts.folderMissing': ['ids'],
       'accounts.open': ['ids'],
@@ -73,9 +80,11 @@ describe("the words for a Runtime's status", () => {
     }
   })
 
-  it('names the nine checks', () => {
+  it('names the eleven checks', () => {
     const names: Record<string, string> = {
       disk: '디스크',
+      memory: '메모리',
+      worktrees: '작업 폴더',
       agents: '에이전트와 Git',
       service: '서비스',
       terminal: '터미널',
@@ -86,7 +95,7 @@ describe("the words for a Runtime's status", () => {
       media: 'ffprobe'
     }
     for (const [id, name] of Object.entries(names)) expect(ko[`${P}check.${id}`], id).toBe(name)
-    expect(Object.keys(ko).filter((k) => k.startsWith(`${P}check.`))).toHaveLength(9)
+    expect(Object.keys(ko).filter((k) => k.startsWith(`${P}check.`))).toHaveLength(11)
   })
 
   // The person's rule for Korean: the other computer is 원격. A language server keeps its name
@@ -126,6 +135,13 @@ describe("the words for a Runtime's status", () => {
       'bar.disk': '디스크 {free} GB 남음',
       'bar.memory': '메모리 {free} GB 남음',
       'case.disk.low.line': '렌더 결과와 Job 작업 폴더를 쓸 자리가 모자랄 수 있습니다',
+      // Remote short resources design §6
+      'case.disk.holding.title': '디스크 {free} GB 남음',
+      'case.disk.holding.line': '새 Job 작업이 기다립니다',
+      'case.memory.holding.title': '메모리 {used} / {total} GB',
+      'case.memory.holding.line': '새 Job 작업이 기다립니다',
+      'case.worktrees.leftover.title': '지워지지 않은 작업 폴더 {n}개',
+      'case.worktrees.leftover.line': '원격에서 직접 지워야 합니다',
       'case.service.noLinger.title': '로그아웃하면 멈춤',
       'case.version.mismatch.line': '실행 중 {running}, 설치된 것 {installed}. 다시 켜야 새 버전이 돕니다'
     }

@@ -665,9 +665,14 @@ owner-only), `agents` (`git`, and `claude` or `codex` when an account uses it, o
 installed `astera-runtime` unit's, else the running Host's, else the shell's), `service` (the unit installed, enabled,
 running, and lingering), `sandbox` (`bwrap`, `socat` and `rg` there and user namespaces not restricted, on Linux),
 `version` (the running Host is this install's), `disk` (free space on the tightest of the disks the projects and
-Astera's own folders are on: `warn` below 20 GiB, `fail` below 5 GiB), `media` (`ffprobe` on the Host's PATH, which a
-video's length and size are read with) and `desk`. With no Host running, `disk` reads the profile folder's disk alone
-and `media` the shell's PATH, and each message says so. A `warn` or `fail` carries `fix`, the line that mends it, and
+Astera's own folders are on: `warn` below 20 GiB, `fail` below 5 GiB), `memory` (how much is in use, as the running
+Host reads it), `worktrees` (the Job worktrees the Runtime gave up removing: `warn` with code `worktrees.leftover`,
+how many in `n` and up to five of their paths in `paths`), `media` (`ffprobe` on the Host's PATH, which a
+video's length and size are read with) and `desk`. On a computer other computers connect to, `disk` fails below the
+amount the Runtime keeps free instead of below 5 GiB, with code `disk.holding`, and `memory` fails with
+`memory.holding` below the share it keeps available. Either message ends "so new Job work waits": both are where a
+Job's new work agents wait to start (see `astera runtime limits`). With no Host running, `disk` reads the profile folder's disk
+alone and `media` the shell's PATH, each message says so, and `memory` is `skipped`. A `warn` or `fail` carries `fix`, the line that mends it, and
 `code`, a stable name for which case it is (`disk.low`, `service.noLinger`), with `params` when the case has values
 (`{ "free": 12 }`): a script reads those instead of the sentence.
 `--human` prints the Runtime's own lines (what Remote listens on, its identity, the Host and its Gateway with the reason

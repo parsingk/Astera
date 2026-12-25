@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { overviewChecks, statusChecks, type StatusCheck, type StatusCheckInput, type ToolLookup } from './statusChecks'
 import { GIB } from '../remote/overview'
 
-const ORDER = ['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media', 'desk']
+const ORDER = ['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media', 'desk']
 const ALL: ToolLookup = { claude: '/usr/local/bin/claude', codex: '/usr/local/bin/codex', git: '/usr/bin/git' }
 
 const well = (): StatusCheckInput => ({
@@ -22,6 +22,7 @@ const well = (): StatusCheckInput => ({
   sandbox: { missing: [], usernsRestricted: false },
   hostVersion: '1.5.11',
   disk: { free: 25 * GIB, total: 100 * GIB, scope: 'host' },
+  memory: { total: 32 * GIB, available: 20 * GIB },
   ffprobe: { found: true, scope: 'host' }
 })
 
@@ -362,11 +363,87 @@ describe('overviewChecks: what the app is sent', () => {
     const sent = overviewChecks(run({ disk: { free: 3 * GIB, total: 100 * GIB, scope: 'host' }, hostVersion: '1.5.10' }))
     expect(sent.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media'])
     expect(sent.find((c) => c.id === 'disk')).toEqual({ id: 'disk', status: 'fail', code: 'disk.critical', params: { free: 3 } })
+    // Remote short resources design §5.10: an asker that did not say it reads the two new checks is sent neither,
+    // since a window from before them drops the whole overview at an id it does not know
+    const all = run({ leftover: ['/w/a'] })
+    const BEFORE = ['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media']
+    expect(overviewChecks(all, 1).map((c) => c.id)).toEqual(BEFORE)
+    expect(overviewChecks(all, 0).map((c) => c.id)).toEqual(BEFORE)
+    expect(overviewChecks(all, 2).map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media'])
+    expect(overviewChecks(all, 3).map((c) => c.id)).toContain('worktrees')
+    expect(overviewChecks(all, 2).find((c) => c.id === 'worktrees')).toEqual({ id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 1, paths: '/w/a' } })
     expect(sent.find((c) => c.id === 'version')).toEqual({ id: 'version', status: 'warn', code: 'version.mismatch', params: { running: '1.5.10', installed: '1.5.11' } })
     expect(sent.find((c) => c.id === 'terminal')).toEqual({ id: 'terminal', status: 'ok' })
     for (const c of sent) {
       expect(c).not.toHaveProperty('message')
       expect(c).not.toHaveProperty('fix')
     }
+  })
+})
+
+// Remote short resources design §5.10: on a computer used as a remote the checks say what the gate does
+describe('statusChecks: a computer used as a remote (remote short resources design §5.10)', () => {
+  const LIMITS = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+  const remote = (over: Partial<typeof LIMITS> = {}) => ({ limits: { ...LIMITS, ...over } })
+  const disk = (free: number, r: ReturnType<typeof remote> | null): StatusCheck => check({ disk: { free, total: 100 * GIB, scope: 'host' }, remote: r }, 'disk')
+  const memory = (available: number, r: ReturnType<typeof remote> | null, total = 32 * GIB): StatusCheck => check({ memory: { total, available }, remote: r }, 'memory')
+
+  it('disk: below the kept amount fails as holding, and says new Job work waits', () => {
+    const c = disk(3 * GIB, remote())
+    expect(c).toMatchObject({ status: 'fail', code: 'disk.holding', params: { free: 3 }, fix: 'free space on that disk' })
+    expect(c.message).toBe('3 GB free of 100 GB, so new Job work waits')
+    expect(disk(5 * GIB - 1, remote())).toMatchObject({ status: 'fail', code: 'disk.holding', params: { free: 4.9 } })
+    expect(disk(5 * GIB, remote())).toMatchObject({ status: 'warn', code: 'disk.low' })
+  })
+
+  it('disk: the kept amount is the line, whatever the fixed threshold says', () => {
+    // Keeping 2 GB: 3 GB free is not held back, so it is not a failure either
+    expect(disk(3 * GIB, remote({ freeDiskGb: 2 }))).toMatchObject({ status: 'warn', code: 'disk.low', params: { free: 3 } })
+    expect(disk(1 * GIB, remote({ freeDiskGb: 2 }))).toMatchObject({ status: 'fail', code: 'disk.holding' })
+    // Keeping 50 GB: 30 GB free is held back, though it is above every fixed threshold
+    expect(disk(30 * GIB, remote({ freeDiskGb: 50 }))).toMatchObject({ status: 'fail', code: 'disk.holding', params: { free: 30 } })
+  })
+
+  it('disk: a kept amount of zero never waits, and without Remote it is as it was', () => {
+    expect(disk(3 * GIB, remote({ freeDiskGb: 0 }))).toMatchObject({ status: 'fail', code: 'disk.critical' })
+    expect(disk(3 * GIB, null)).toMatchObject({ status: 'fail', code: 'disk.critical' })
+    expect(disk(3 * GIB, null).message).toBe('3 GB free of 100 GB, so new work can fail')
+  })
+
+  it('memory: nobody told it is skipped; read, it is ok and says how much is in use', () => {
+    expect(check({ memory: null }, 'memory')).toMatchObject({ status: 'skipped' })
+    expect(check({ memory: undefined }, 'memory')).toMatchObject({ status: 'skipped' })
+    const c = memory(20 * GIB, null)
+    expect(c.status).toBe('ok')
+    expect(c.message).toBe('12 of 32 GB in use')
+    expect(c.code).toBeUndefined()
+  })
+
+  it('memory: below the kept percent on a remote fails as holding, with what is in use', () => {
+    const c = memory(1 * GIB, remote())
+    expect(c).toMatchObject({ status: 'fail', code: 'memory.holding', params: { used: 31, total: 32 } })
+    expect(c.message).toBe('31 of 32 GB in use, so new Job work waits')
+    expect(c.fix).toBe('end something that runs there, or keep less with astera runtime limits --free-memory')
+    // 5% of 32 GiB is 1.6 GiB: exactly at it is not below it
+    expect(memory(1.6 * GIB, remote())).toMatchObject({ status: 'ok' })
+    expect(memory(0.5 * GIB, remote(), 1.92 * GIB)).toMatchObject({ status: 'ok' })
+  })
+
+  it('memory: a kept percent of zero never waits, without Remote nothing is held, and a total of zero is not judged', () => {
+    expect(memory(0, remote({ freeMemoryPercent: 0 }))).toMatchObject({ status: 'ok' })
+    expect(memory(0, null)).toMatchObject({ status: 'ok' })
+    expect(memory(0, remote(), 0)).toMatchObject({ status: 'skipped' })
+  })
+
+  it('worktrees: none left behind is ok; some warn with how many and up to five of them', () => {
+    expect(check({}, 'worktrees')).toMatchObject({ status: 'ok' })
+    expect(check({ leftover: [] }, 'worktrees')).toMatchObject({ status: 'ok' })
+    const two = check({ leftover: ['/w/a', '/w/b'] }, 'worktrees')
+    expect(two).toMatchObject({ status: 'warn', code: 'worktrees.leftover', params: { n: 2, paths: '/w/a\n/w/b' }, fix: 'remove them on this computer' })
+    expect(two.message).toBe('2 Job worktrees could not be removed: /w/a, /w/b')
+    const seven = check({ leftover: ['/w/1', '/w/2', '/w/3', '/w/4', '/w/5', '/w/6', '/w/7'] }, 'worktrees')
+    expect(seven.params).toEqual({ n: 7, paths: '/w/1\n/w/2\n/w/3\n/w/4\n/w/5' })
+    expect(seven.message).toBe('7 Job worktrees could not be removed: /w/1, /w/2, /w/3, /w/4, /w/5 and 2 more')
+    expect(check({ leftover: ['/w/a'] }, 'worktrees').message).toBe('1 Job worktree could not be removed: /w/a')
   })
 })

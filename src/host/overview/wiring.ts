@@ -8,6 +8,7 @@ import type { OrchState } from '../../core/orchestration/state'
 import { runIsRunning } from '../../core/orchestration/running'
 import type { PtyEntry } from '../../core/host/protocol'
 import type { OverviewCheck } from '../../core/remote/overview'
+import type { RuntimeLimits } from '../../core/remote/limits'
 import type { ServerShellsEvery } from '../../core/remote/serverShells'
 import { overviewChecks, statusChecks } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
@@ -88,9 +89,23 @@ export function hostChecks(d: {
   disk(): Promise<{ free: number; total: number } | null>
   /** Whether ffprobe is where the outputs strip looks for it. */
   ffprobe(): Promise<boolean>
-}): () => Promise<OverviewCheck[]> {
-  return async () => {
-    const [local, disk, ffprobe] = await Promise.all([d.probe(), d.disk().catch(() => null), d.ffprobe().catch(() => false)])
+  /** The limits in force, or null on a computer that is not used as a remote (remote short resources design §5.10).
+   *  Absent, or a read that fails: the checks judge as on a computer that is not one. */
+  remote?(): Promise<{ limits: RuntimeLimits } | null>
+  /** The memory as the gate reads it. Absent, or a read that fails: the memory check is skipped. */
+  memory?(): Promise<{ total: number; available: number } | null>
+  /** The Job worktrees the Runtime gave up removing. Absent, or a read that fails: none. */
+  leftover?(): Promise<readonly string[]>
+}): (reads?: number) => Promise<OverviewCheck[]> {
+  return async (reads = 1) => {
+    const [local, disk, ffprobe, remote, memory, leftover] = await Promise.all([
+      d.probe(),
+      d.disk().catch(() => null),
+      d.ffprobe().catch(() => false),
+      d.remote ? d.remote().catch(() => null) : null,
+      d.memory ? d.memory().catch(() => null) : null,
+      d.leftover ? d.leftover().catch(() => []) : []
+    ])
     const { shellTools, unitTools, localDisk: _localDisk, shellFfprobe: _shellFfprobe, ...facts } = local
     return overviewChecks(
       statusChecks({
@@ -100,8 +115,12 @@ export function hostChecks(d: {
         // process with itself, so the check is skipped
         hostVersion: local.install.kind === 'host-package' ? d.runningVersion : null,
         disk: disk ? { free: disk.free, total: disk.total, scope: 'host' } : null,
-        ffprobe: { found: ffprobe, scope: 'host' }
-      })
+        ffprobe: { found: ffprobe, scope: 'host' },
+        remote,
+        memory,
+        leftover
+      }),
+      reads
     )
   }
 }

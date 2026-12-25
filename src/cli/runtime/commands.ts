@@ -7,6 +7,7 @@ import type { HostCommandResult } from '../host'
 import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput'
 import type { RemoteSettings } from '../../core/remote/settings'
 import { formatPairing } from '../../core/remote/pairing'
+import { limitsRead } from '../../core/remote/overview'
 import { statusChecks, type StatusCheck, type ToolLookup } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
 import { HOST_STOP_WAIT_MS } from '../../core/host/unresponsive'
@@ -55,6 +56,12 @@ const diskOf = (v: unknown): { free: number; total: number } | null => {
   return typeof o === 'object' && o !== null && sized(o.free) && sized(o.total) ? { free: o.free, total: o.total } : null
 }
 
+const memoryOf = (v: unknown): { total: number; available: number } | null => {
+  const o = v as { total?: unknown; available?: unknown } | null
+  const sized = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+  return typeof o === 'object' && o !== null && sized(o.total) && sized(o.available) ? { total: o.total, available: o.available } : null
+}
+
 /** `install` and `checks` for `runtime status`: this machine's facts, with the Host's PATH and version when it answered. */
 const report = (local: LocalProbe, host: Record<string, unknown> | null): { install: LocalProbe['install']; checks: StatusCheck[] } => {
   const { shellTools, unitTools, localDisk, shellFfprobe, ...facts } = local
@@ -65,7 +72,15 @@ const report = (local: LocalProbe, host: Record<string, unknown> | null): { inst
   const hostDisk = host ? diskOf(host.disk) : null
   const disk = hostDisk ? { ...hostDisk, scope: 'host' as const } : localDisk ? { ...localDisk, scope: 'profile-only' as const } : null
   const ffprobe = host && typeof host.ffprobe === 'boolean' ? { found: host.ffprobe, scope: 'host' as const } : { found: shellFfprobe, scope: 'shell' as const }
-  return { install: local.install, checks: statusChecks({ ...facts, tools: { shell: shellTools, host: hostTools, unit: unitTools }, hostVersion, disk, ffprobe }) }
+  // What only a running Host knows (remote short resources design §5.10): its limits, which it says only while other
+  // computers may connect to this one, its memory, and the Job worktrees it gave up removing
+  const limits = host ? limitsRead(host.limits) : null
+  const memory = host ? memoryOf(host.memory) : null
+  const leftover = host && Array.isArray(host.leftover) ? host.leftover.filter((p): p is string => typeof p === 'string') : []
+  return {
+    install: local.install,
+    checks: statusChecks({ ...facts, tools: { shell: shellTools, host: hostTools, unit: unitTools }, hostVersion, disk, ffprobe, remote: limits ? { limits } : null, memory, leftover })
+  }
 }
 
 /** `runtime start` and `runtime pair` from an agent session (security audit SEC-10). A speed bump, as every role check

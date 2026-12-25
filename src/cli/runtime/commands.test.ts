@@ -105,8 +105,38 @@ describe('astera runtime status checks (Host package design §4)', () => {
     const r = await runRuntimeCommand('runtime-status', {}, machine().deps)
     expect(r).toMatchObject({ ok: true, body: { host: 'not running', install: { kind: 'host-package', version: '1.5.11' } } })
     const body = (r as { body: unknown }).body
-    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'media', 'desk'])
+    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media', 'desk'])
     expect(checkOf(body, 'version').status).toBe('skipped')
+    // Nobody told the memory or what was left behind with no Host running
+    expect(checkOf(body, 'memory').status).toBe('skipped')
+    expect(checkOf(body, 'worktrees').status).toBe('ok')
+  })
+
+  // Remote short resources design §5.10: the Host says its limits (only a computer used as a remote has them), its
+  // memory and the worktrees it gave up on, and the checks judge by those
+  it('with the Host up on a computer used as a remote: the disk and the memory say new Job work waits, and left-behind worktrees are named', async () => {
+    const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+    const m = machine({
+      hostUp: true,
+      hostExtra: { tools: TOOLS, hostVersion: '1.5.11', disk: { free: 3 * GIB, total: 200 * GIB, where: 'projects' }, ffprobe: true, limits, memory: { total: 32 * GIB, available: 1 * GIB }, leftover: ['/w/a', 7, '/w/b'] }
+    })
+    const body = ((await runRuntimeCommand('runtime-status', {}, m.deps)) as { body: unknown }).body
+    expect(checkOf(body, 'disk')).toMatchObject({ status: 'fail', code: 'disk.holding', params: { free: 3 } })
+    expect(checkOf(body, 'disk').message).toMatch(/so new Job work waits/)
+    expect(checkOf(body, 'memory')).toMatchObject({ status: 'fail', code: 'memory.holding', params: { used: 31, total: 32 } })
+    expect(checkOf(body, 'worktrees')).toMatchObject({ status: 'warn', code: 'worktrees.leftover', params: { n: 2, paths: '/w/a\n/w/b' } })
+  })
+
+  it('with the Host up and Remote off, or limits it cannot read: nothing holds, and the memory is only said', async () => {
+    for (const limits of [undefined, 'six', { jobWorkers: 'many' }]) {
+      const m = machine({
+        hostUp: true,
+        hostExtra: { tools: TOOLS, hostVersion: '1.5.11', disk: { free: 3 * GIB, total: 200 * GIB, where: 'projects' }, ffprobe: true, ...(limits !== undefined ? { limits } : {}), memory: { total: 32 * GIB, available: 1 * GIB } }
+      })
+      const body = ((await runRuntimeCommand('runtime-status', {}, m.deps)) as { body: unknown }).body
+      expect(checkOf(body, 'disk')).toMatchObject({ status: 'fail', code: 'disk.critical' })
+      expect(checkOf(body, 'memory')).toMatchObject({ status: 'ok' })
+    }
   })
 
   it("with the Host up: its PATH and version go into the agents and version checks", async () => {

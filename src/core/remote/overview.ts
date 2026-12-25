@@ -110,6 +110,10 @@ export const SESSION_BY_NOBODY = ''
 export const OVERVIEW_CASE_CODES: readonly string[] = [
   'disk.low',
   'disk.critical',
+  // On a computer used as a remote (remote short resources design §5.10)
+  'disk.holding',
+  'memory.holding',
+  'worktrees.leftover',
   'agents.absent',
   'service.notInstalled',
   'service.notEnabled',
@@ -231,7 +235,7 @@ const count = (v: unknown): v is number => amount(v) && Number.isInteger(v)
 
 /** The three limits as whole numbers. Not held to this version's ranges: the Runtime decides what it allows, and the
  *  window shows what it said. */
-function limitsRead(v: unknown): RuntimeLimits | null {
+export function limitsRead(v: unknown): RuntimeLimits | null {
   const b = obj(v)
   if (!b) return null
   for (const key of LIMIT_KEYS) if (!count(b[key])) return null

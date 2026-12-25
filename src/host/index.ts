@@ -1672,7 +1672,13 @@ async function main(): Promise<void> {
       probe: () => probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion })),
       runningVersion: hostVersion,
       disk: () => overviewSampler.disk(),
-      ffprobe: ffprobeFound
+      ffprobe: ffprobeFound,
+      // On a computer used as a remote the disk and the memory are judged by the gate's own limits (design §5.10)
+      remote: async () => {
+        const limits = await hostAdmission.limits()
+        return limits ? { limits } : null
+      },
+      memory: () => overviewSampler.memory()
     }),
     // The limits and what waits (remote short resources design §5.3): the gate's own answer, so the overview and the
     // Jobs view agree
