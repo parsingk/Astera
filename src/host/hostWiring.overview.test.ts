@@ -59,8 +59,17 @@ describe('the Host and its overview', () => {
   // Design §7.10: a Runtime shut down from another computer is closed as one with Remote off is. The same reading
   // decides whether Remote holds this Host from leaving idle and whether it loads its state unattended
   it('counts Remote as on only while the Runtime is open to other computers', () => {
-    expect(src).toMatch(/const s = await readRemoteSettings\(profileDir\)\s*(\/\/[^\n]*\s*)*const wasOpen = remoteEnabled\s*remoteEnabled = remoteOpen\(s\)/)
+    expect(src).toMatch(/const s = await readRemoteSettings\(profileDir\)\s*(\/\/[^\n]*\s*)*const before = [^\n]*\s*remoteEnabled = remoteOpen\(s\)/)
     expect(src).not.toContain('remoteEnabled = s.enabled')
+  })
+  // Final review, Minor 10: `astera runtime limits` writes the file and asks for this read. Work that waited for the
+  // old limits starts at once when the read changed them, and a read that changed nothing wakes nothing
+  it('wakes the loop when that read changed what work is held back for, and only then', () => {
+    const read = src.slice(src.indexOf('const s = await readRemoteSettings(profileDir)'), src.indexOf('if (s.enabled) remoteIdentity ='))
+    expect(read).toMatch(/const before = \{ open: remoteEnabled, limits: runtimeLimits \}/)
+    expect(read).toMatch(/runtimeLimits = limitsOf\(s\.limits\)/)
+    expect(read).toMatch(/if \(holdRulesChanged\(before, \{ open: remoteEnabled, limits: runtimeLimits \}\)\) wiring\?\.driving\.kick\('the limits changed'\)/)
+    expect(read.indexOf('const before =')).toBeLessThan(read.indexOf('remoteEnabled = remoteOpen(s)'))
   })
   it('hands the orchestration server the overview, the status facts and the note of who asked for a session', () => {
     const made = src.slice(src.indexOf('const orch = createHostOrch({'))

@@ -43,6 +43,12 @@ export function limitsOf(raw: unknown): RuntimeLimits {
   return { ...LIMIT_DEFAULTS, ...limitsSet(raw) }
 }
 
+/** Whether what a Runtime holds work back for differs between two reads of its settings: whether the limits apply at
+ *  all (Remote on or off), or any of the three. Work that waited for the earlier rules may start under the later. */
+export function holdRulesChanged(before: { open: boolean; limits: RuntimeLimits }, after: { open: boolean; limits: RuntimeLimits }): boolean {
+  return before.open !== after.open || LIMIT_KEYS.some((k) => before.limits[k] !== after.limits[k])
+}
+
 /** A change someone sent, read strictly: the first thing wrong with it as a sentence naming the range, or null. */
 export function limitsProblem(patch: unknown): string | null {
   if (!isRecord(patch)) return 'the limits to change must be given as named values'

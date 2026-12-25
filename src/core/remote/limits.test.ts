@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LIMIT_DEFAULTS, LIMIT_KEYS, LIMIT_RANGES, admit, holdOf, limitsOf, limitsProblem, type Hold } from './limits'
+import { holdRulesChanged, LIMIT_DEFAULTS, LIMIT_KEYS, LIMIT_RANGES, admit, holdOf, limitsOf, limitsProblem, type Hold } from './limits'
 import { GIB } from './overview'
 
 const roomy = { disk: { free: 100 * GIB }, memory: { total: 16 * GIB, available: 8 * GIB } }
@@ -122,5 +122,25 @@ describe('a hold another computer sent', () => {
     expect(holdOf({ why: 'memory', total: 1, available: 1 })).toBeNull()
     expect(holdOf({ why: 'limit', limit: -1, open: 0 })).toBeNull()
     expect(holdOf({ why: 'network' })).toBeNull()
+  })
+})
+
+// Final review, Minor 10: the Host reads its settings again when `astera runtime limits` asks it to, and wakes its
+// loop only when that read changed what work is held back for
+describe('whether a read of the settings changed what a Runtime holds work back for', () => {
+  const base = { open: true, limits: { ...LIMIT_DEFAULTS } }
+
+  it('the same limits, applying as before, changed nothing', () => {
+    expect(holdRulesChanged(base, { open: true, limits: { ...LIMIT_DEFAULTS } })).toBe(false)
+    expect(holdRulesChanged({ ...base, open: false }, { open: false, limits: { ...LIMIT_DEFAULTS } })).toBe(false)
+  })
+
+  it('each of the three limits is a change by itself', () => {
+    for (const key of LIMIT_KEYS) expect(holdRulesChanged(base, { open: true, limits: { ...LIMIT_DEFAULTS, [key]: LIMIT_DEFAULTS[key] + 1 } }), key).toBe(true)
+  })
+
+  it('Remote turned on or off is a change: the limits start or stop applying', () => {
+    expect(holdRulesChanged(base, { ...base, open: false })).toBe(true)
+    expect(holdRulesChanged({ ...base, open: false }, base)).toBe(true)
   })
 })

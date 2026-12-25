@@ -70,7 +70,7 @@ interface RigOpts {
   /** app-settings.json registers the fake ACP agent (its mode and flags after the fixture's path) as the reviewer chosen. */
   externalReviewer?: { args: string[] }
   /** A computer used as a remote, whose disk is short while `short` (remote short resources design §5.2). */
-  gate?: { short: boolean; memoryShort?: boolean }
+  gate?: { short: boolean; memoryShort?: boolean; jobWorkers?: number }
 }
 
 const fakeAgentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'acp', '__fixtures__', 'fakeAgent.mjs')
@@ -345,7 +345,7 @@ async function rig(o: RigOpts) {
   box.wiring = wiring
   const gate = o.gate
   const admission = createHostAdmission({
-    remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS } }),
+    remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS, ...(gate?.jobWorkers !== undefined ? { jobWorkers: gate.jobWorkers } : {}) } }),
     disk: async () => ({ free: gate?.short ? 1 * GIB : 100 * GIB }),
     memory: async () => (gate?.memoryShort ? { total: 16 * GIB, available: 0.1 * GIB } : null),
     state: () => orchOf().state()
@@ -662,6 +662,27 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
 
     gate.short = false
     await h.wiring.driving.tick()
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    await until(async () => expect(await h.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
+  })
+
+  // Final review, Minor 10: what the Host does when `astera runtime limits` raised the limit. The settings read kicks
+  // the loop (hostWiring.overview.test.ts pins that), and the kick starts what waited, with no tick in between
+  it('work held by the limit on work agents starts at the kick after the limit is raised', async () => {
+    const gate = { short: false, jobWorkers: 1 }
+    const h = await rig({ tasks: 2, chained: false, concurrency: 2, gate })
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+    expect(await h.admission.now()).toMatchObject({ hold: { why: 'limit', limit: 1, open: 1 }, n: 1 })
+    // a kick with the limit as it was starts nothing
+    h.wiring.driving.kick('the limits changed')
+    await h.settle()
+    expect(h.spawns()).toHaveLength(1)
+
+    gate.jobWorkers = 2
+    h.wiring.driving.kick('the limits changed')
     await until(() => expect(h.spawns()).toHaveLength(2))
     await until(async () => expect(await h.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
   })
