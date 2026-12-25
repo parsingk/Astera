@@ -89,7 +89,10 @@ export const CONTROLLER_READ_COMMANDS = [
   'sessions-read',
   // Remote governance design §5.1: the Runtime report, names, states and counts. Read-only, as session output says far
   // more; the Host answers it only to a controller that counts as a person (orch.ts).
-  'control-plane-report'
+  'control-plane-report',
+  // Remote status design §7.1: the Runtime's resources, what runs there and its checks. A read at either permission;
+  // the Host tells a read-only pairing of no terminal and no way to end anything, and answers only a person (orch.ts).
+  'runtime-overview'
 ] as const
 
 export const CONTROLLER_CONTROL_COMMANDS = [

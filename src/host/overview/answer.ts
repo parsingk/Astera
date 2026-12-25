@@ -1,0 +1,64 @@
+// A Runtime's overview, assembled for one caller (remote status design §7.1): the machine's figures, what runs there as
+// rows with the figures of each row's process tree, and the checks. Only what was asked for is read: without `rows` no
+// process table, without `checks` no check.
+
+import type { OverviewCheck, RuntimeOverview } from '../../core/remote/overview'
+import type { OverviewSampler } from './machine'
+import { overviewRows, type OverviewCaller } from './rows'
+
+export interface OverviewAsk {
+  rows: boolean
+  checks: boolean
+  caller: OverviewCaller
+}
+
+/** The key of the Host's own tree among the trees asked of the sampler; a row's is `<kind>:<id>`, which never reads so. */
+const OWN = 'own'
+
+export function createOverview(d: {
+  now(): number
+  hostStartedAt(): string
+  platform: NodeJS.Platform
+  sampler: OverviewSampler
+  /** What the registries and the orchestration state say now. */
+  rowInputs(): Promise<Omit<Parameters<typeof overviewRows>[0], 'caller'>>
+  jobContinuity(): Promise<boolean>
+  /** The machine's own desktop app is attached to this Host. */
+  hasApp(): boolean
+  /** The Host process's resident size, in bytes. */
+  ownRss(): number
+  checks(): Promise<OverviewCheck[]>
+}): (ask: OverviewAsk) => Promise<RuntimeOverview> {
+  return async (ask) => {
+    const [machine, inputs, jobContinuity] = await Promise.all([d.sampler.machine(), d.rowInputs(), d.jobContinuity()])
+    // The counts come from the same pass whether rows are sent or not: the status bar asks without rows
+    const built = overviewRows({ ...inputs, caller: ask.caller })
+    const answer: RuntimeOverview = {
+      at: d.now(),
+      startedAt: d.hostStartedAt(),
+      platform: d.platform,
+      cpu: machine.cpu,
+      memory: machine.memory,
+      disk: machine.disk,
+      jobContinuity,
+      appAttached: d.hasApp(),
+      counts: built.counts,
+      rowUsage: false
+    }
+    if (ask.rows) {
+      const keyOf = (r: { kind: string; id: string }): string => `${r.kind}:${r.id}`
+      const roots = new Map<string, readonly number[]>(built.rows.map((r) => [keyOf(r), r.roots]))
+      roots.set(OWN, built.ownRoots)
+      const trees = await d.sampler.trees(roots)
+      answer.rowUsage = trees !== null
+      answer.rows = built.rows.map(({ roots: _roots, ...row }) => {
+        const figures = trees?.get(keyOf(row))
+        return { ...row, cpu: figures?.cpu ?? null, memory: figures?.memory ?? null }
+      })
+      answer.more = built.more
+      answer.own = { memory: trees ? d.ownRss() + (trees.get(OWN)?.memory ?? 0) : null }
+    }
+    if (ask.checks) answer.checks = await d.checks()
+    return answer
+  }
+}

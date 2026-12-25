@@ -1,0 +1,103 @@
+// The Host's own parts, gathered for an overview (remote status design §7.3, §7.4): what its registries and
+// orchestration state say now, as the rows' builder takes it, and the checks as the Host itself judges them. Kept out
+// of index.ts so that each rule here is a test: which time a session "started" at, who can end a chat, which version
+// is compared with which.
+
+import type { HostSession } from '../../core/orchestration/command'
+import type { OrchState } from '../../core/orchestration/state'
+import type { PtyEntry } from '../../core/host/protocol'
+import type { OverviewCheck } from '../../core/remote/overview'
+import type { ServerShellsEvery } from '../../core/remote/serverShells'
+import { overviewChecks, statusChecks } from '../../core/runtime/statusChecks'
+import type { LocalProbe } from '../../core/runtime/statusProbe'
+import type { ServerRunLive } from '../runs/serverRuns'
+import type { overviewRows } from './rows'
+import type { SessionStarters } from './starters'
+
+interface Registry {
+  list(): PtyEntry[]
+  openedAt(id: string): number | null
+}
+
+const msOf = (iso: unknown): number | null => {
+  const at = typeof iso === 'string' ? Date.parse(iso) : NaN
+  return Number.isFinite(at) ? at : null
+}
+
+export function overviewRowInputs(d: {
+  state(): OrchState
+  /** The registries' sessions: terminals, chats and agent terminals. */
+  sessions(): Promise<HostSession[]>
+  /** The agent conversations, which are in neither registry. Null on a Host that runs none. */
+  acp: { rows(): HostSession[]; pidOf(id: string): number | null; record(id: string): { createdAt?: unknown } | undefined } | null
+  ptys: Registry
+  procs: Registry
+  starters: SessionStarters
+  hostStartedAt(): string
+  /** The chats this Host holds itself. Null: every chat's process is the machine's own app's. */
+  chats: { has(id: string): boolean } | null
+  serverRuns: { live(): ServerRunLive[] } | null
+  serverShells: ServerShellsEvery | null
+  lsp: { status(): Array<{ pid?: number }> } | null
+}): () => Promise<Omit<Parameters<typeof overviewRows>[0], 'caller'>> {
+  return async () => {
+    const conversations = d.acp?.rows() ?? []
+    const isConversation = new Set(conversations.map((s) => s.id))
+    const sessions = [...(await d.sessions()), ...conversations]
+    // Before the rows read a note: a session that replaced another in a roll takes its note, an ended one's goes
+    d.starters.settle(sessions.filter((s) => s.alive))
+    return {
+      state: d.state(),
+      sessions,
+      ptys: d.ptys.list(),
+      procs: d.procs.list(),
+      acpPid: (id) => d.acp?.pidOf(id) ?? null,
+      // A conversation started when its record was made, not when its agent was last started: one restored at a Host
+      // restart is older than this Host, and nobody here knows who asked for it
+      startedAtOf: (s) =>
+        isConversation.has(s.id)
+          ? msOf(d.acp?.record(s.id)?.createdAt)
+          : s.ptyId !== undefined
+            ? d.ptys.openedAt(s.ptyId)
+            : s.procId !== undefined
+              ? d.procs.openedAt(s.procId)
+              : null,
+      starterOf: (id) => d.starters.of(id),
+      hostStartedAt: msOf(d.hostStartedAt()) ?? 0,
+      chatHeldByHost: (id) => d.chats?.has(id) ?? false,
+      runs: d.serverRuns?.live() ?? [],
+      shells: d.serverShells?.all() ?? [],
+      shellOpenedAt: (ptyId) => d.ptys.openedAt(ptyId),
+      lspPids: (d.lsp?.status() ?? []).flatMap((s) => (typeof s.pid === 'number' ? [s.pid] : []))
+    }
+  }
+}
+
+/** The checks as the Host itself judges them (§7.4). It reads the same facts `astera runtime status` reads, with its
+ *  own environment: its PATH stands where the shell's does, so the agents are judged by the unit's PATH when the unit
+ *  is installed and by the Host's own otherwise. */
+export function hostChecks(d: {
+  probe(): Promise<LocalProbe>
+  /** The version this Host process runs. */
+  runningVersion: string
+  /** The tightest disk, as the overview's meter shows it. */
+  disk(): Promise<{ free: number; total: number } | null>
+  /** Whether ffprobe is where the outputs strip looks for it. */
+  ffprobe(): Promise<boolean>
+}): () => Promise<OverviewCheck[]> {
+  return async () => {
+    const [local, disk, ffprobe] = await Promise.all([d.probe(), d.disk().catch(() => null), d.ffprobe().catch(() => false)])
+    const { shellTools, unitTools, localDisk: _localDisk, shellFfprobe: _shellFfprobe, ...facts } = local
+    return overviewChecks(
+      statusChecks({
+        ...facts,
+        tools: { shell: shellTools, host: shellTools, unit: unitTools },
+        // Only a Host package has an installed version to read from disk. An app or a source run would compare this
+        // process with itself, so the check is skipped
+        hostVersion: local.install.kind === 'host-package' ? d.runningVersion : null,
+        disk: disk ? { free: disk.free, total: disk.total, scope: 'host' } : null,
+        ffprobe: { found: ffprobe, scope: 'host' }
+      })
+    )
+  }
+}

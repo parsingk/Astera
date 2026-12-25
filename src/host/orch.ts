@@ -49,6 +49,8 @@ import { sanitizeForController } from '../core/remote/sanitize'
 import { t } from '../core/i18n'
 import type { GatewayState } from '../core/remote/gatewayState'
 import type { ToolLookup } from '../core/runtime/statusChecks'
+import type { RuntimeOverview } from '../core/remote/overview'
+import type { OverviewAsk } from './overview/answer'
 import type { ControllerRegistry } from './controllers'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { readMcpSessions } from '../core/settings/mcpSessions'
@@ -296,6 +298,9 @@ const AGENT_REFUSAL = (cmd: string): string =>
 /** Why a controller that is not a person is refused the Runtime report (remote governance design §5.1). */
 const REPORT_AGENT_REFUSAL =
   "control-plane-report answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+/** And the overview (remote status design §7.1), for the same reason. */
+const OVERVIEW_AGENT_REFUSAL =
+  "runtime-overview answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
 
 const WORK_UNITS_CALLS: ReadonlySet<string> = new Set([
   'work-units-fork',
@@ -741,6 +746,10 @@ export function createHostOrch(a: {
   /** The Runtime report (remote governance design §5.1, §5.2): `control-plane-report`, above the receipt line, for this
    *  machine's app and CLI and for a controller that counts as a person. Absent: it answers 501. */
   controlPlaneReport?: () => Promise<ControlPlaneReport>
+  /** A Runtime's overview (remote status design §7.1): `runtime-overview`, above the receipt line, for this machine's
+   *  app and CLI and for a controller that counts as a person; and what runs here, for the local `runtime-status`.
+   *  Absent: `runtime-overview` answers 501 and `runtime-status` says nothing of what runs. */
+  overview?: (ask: OverviewAsk) => Promise<RuntimeOverview>
   /** Session work units in the Host (E2 §5), asked per call: `index.ts` builds them after this orch (their
    *  in-Run test reads its state). Passed through to `hostOrchDeps` (HOST_TRACKS), and the app only
    *  `work-units-fork`, `-reload`, `-complete`, `-cancel` and `-git-op`. Absent, or null (no spawner, so no
@@ -2108,6 +2117,7 @@ export function createHostOrch(a: {
             cmd === 'clients-list' ||
             cmd === 'clients-revoke' ||
             cmd === 'control-plane-report' ||
+            cmd === 'runtime-overview' ||
             cmd === 'caller-sandboxed' ||
             WORKTREE_CALLS.has(cmd)) &&
           request !== undefined
@@ -2176,6 +2186,25 @@ export function createHostOrch(a: {
             return { status: 403, body: { error: "control-plane-report is for this machine's app and CLI, and for a person on a paired computer" } }
           if (!a.controlPlaneReport) return { status: 501, body: { error: 'this Host does not answer control-plane-report' } }
           return { status: 200, body: await a.controlPlaneReport() }
+        }
+        // **A Runtime's overview** (remote status design §7.1), a read beside the report and gated as it is: a person on
+        // a paired computer at either permission, and this machine's app and CLI. What a read-only pairing is told less
+        // of is decided where the rows are built, from the caller passed here. Above the receipt line: nothing changes.
+        if (cmd === 'runtime-overview') {
+          let who: OverviewAsk['caller']
+          if (from?.role === 'controller') {
+            const caller = { sessionId, role: from.role, principal: from.principal }
+            if (agentCaller(caller) || !from.principal)
+              return { status: 403, body: { error: withUnsaidNote(caller, OVERVIEW_AGENT_REFUSAL), code: 'RUNTIME_PERMISSION_DENIED' } }
+            who = { clientId: from.principal.clientId, permission: from.principal.permission }
+          } else if (from?.role === 'app' || from?.role === 'cli') who = { clientId: null, permission: 'full-control' }
+          else return { status: 403, body: { error: "runtime-overview is for this machine's app and CLI, and for a person on a paired computer" } }
+          if (!a.overview) return { status: 501, body: { error: 'this Host does not answer runtime-overview' } }
+          try {
+            return { status: 200, body: await a.overview({ rows: args.rows === true, checks: args.checks === true, caller: who }) }
+          } catch (e) {
+            return { status: 500, body: { error: `the overview could not be read: ${e instanceof Error ? e.message : String(e)}` } }
+          }
         }
         // **Whether the calling session runs in its CLI's sandbox** (remote governance design §7.4): this machine's CLI and
         // stdio MCP server ask it before they send a change to a paired Runtime, which a sandboxed session may only read.
@@ -2348,12 +2377,20 @@ export function createHostOrch(a: {
           const tools = cmd === 'runtime-status' && a.lookupTools ? await a.lookupTools() : undefined
           // A read that fails says nothing, as a Host that cannot tell: the status itself still answers
           const facts = cmd === 'runtime-status' && a.statusFacts ? await a.statusFacts().catch(() => null) : null
+          // What runs here, for `astera runtime shutdown` to say before it turns the Runtime off (remote status design
+          // §7.9). A read that fails says nothing, as above
+          const running =
+            cmd === 'runtime-status' && a.overview
+              ? await a.overview({ rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } }).then((o) => o.counts, () => null)
+              : null
           return {
             status: 200,
             body: {
               hostVersion: a.version,
               ...(tools ? { tools } : {}),
               ...(facts ? { disk: facts.disk, ffprobe: facts.ffprobe } : {}),
+              ...(running ? { running } : {}),
+              appAttached: a.hasApp(),
               gateway: a.gateway.status(),
               clients: a.controllers?.list() ?? [],
               ...(a.controllers ? { health: a.controllers.health(), pairings: a.controllers.pendingPairings() } : {})

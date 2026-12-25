@@ -1409,6 +1409,82 @@ describe('control-plane-report', () => {
   })
 })
 
+// A Runtime's overview (remote status design §7.1): a person on a paired computer at either permission, and this
+// machine's app and CLI. An agent over the link is refused, as it is refused the Runtime report.
+describe('runtime-overview', () => {
+  const cli = { role: 'cli' as const, toOthers: () => {} }
+  const OVERVIEW = { at: 1, marker: 'the overview' }
+  const answering = () => {
+    const asks: unknown[] = []
+    return { asks, overview: async (ask: unknown) => (asks.push(ask), OVERVIEW as never) }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind?: 'person' | 'agent' | 'unsaid', surface?: 'desktop' | 'cli' | 'mcp'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, ...(kind ? { kind } : {}), ...(surface ? { surface } : {}) },
+    toOthers: () => {}
+  })
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, args: Record<string, unknown> = {}, sessionId = '', request?: string) =>
+    orch.call({ cmd: 'runtime-overview', args, sessionId, from, ...(request !== undefined ? { request } : {}) })
+
+  it('a person on a paired computer gets it at either permission, asked as that pairing', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    expect(await ask(orch, controller('read-only', 'person', 'desktop'), { rows: true })).toEqual({ status: 200, body: OVERVIEW })
+    expect(await ask(orch, controller('full-control', 'person', 'desktop'), { rows: true, checks: true })).toEqual({ status: 200, body: OVERVIEW })
+    expect(f.asks).toEqual([
+      { rows: true, checks: false, caller: { clientId: 'cli_x', permission: 'read-only' } },
+      { rows: true, checks: true, caller: { clientId: 'cli_x', permission: 'full-control' } }
+    ])
+  })
+
+  it('this machine’s app and CLI get it as the machine itself, with nothing asked for but the machine by default', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    expect((await ask(orch, { role: 'app', toOthers: () => {} })).status).toBe(200)
+    expect((await ask(orch, cli, { rows: 'yes', checks: 1 })).status).toBe(200)
+    expect(f.asks).toEqual([
+      { rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } },
+      { rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } }
+    ])
+  })
+
+  it('an agent on a paired computer and one that did not say are refused', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    const SENTENCE = "runtime-overview answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+    for (const from of [controller('full-control', 'agent', 'mcp'), controller('read-only', 'agent', 'cli'), controller('full-control')])
+      expect(await ask(orch, from)).toEqual({ status: 403, body: { error: SENTENCE, code: 'RUNTIME_PERMISSION_DENIED' } })
+    expect(await ask(orch, controller('full-control', 'unsaid', 'cli'))).toEqual({ status: 403, body: { error: `${SENTENCE}.${UNSAID_CLI_NOTE}`, code: 'RUNTIME_PERMISSION_DENIED' } })
+    expect(f.asks).toEqual([])
+  })
+
+  it('MCP and a plugin on this machine are refused', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    await fs.writeFile(path.join(dir, 'app-settings.json'), JSON.stringify({ mcpAccess: 'control' }))
+    expect((await ask(orch, { role: 'mcp', toOthers: () => {} })).status).toBe(403)
+    expect((await ask(orch, { role: 'plugin', plugin: { id: 'astera-hello', granted: new Set(['jobs.read', 'jobs.create']) }, toOthers: () => {} })).status).toBe(403)
+    expect(f.asks).toEqual([])
+  })
+
+  it('a request id on it is refused 400', async () => {
+    const f = answering()
+    expect(await ask(orchOver({ overview: f.overview }), cli, {}, '', 'r-1')).toEqual({ status: 400, body: { error: 'runtime-overview does not take a request id' } })
+    expect(f.asks).toEqual([])
+  })
+
+  it('a Host with no overview answers 501', async () => {
+    expect((await ask(orchOver(), cli)).status).toBe(501)
+  })
+
+  it('an overview that cannot be read is a 500 with why, not a hung call', async () => {
+    const orch = orchOver({ overview: async () => Promise.reject(new Error('EIO: /proc')) })
+    const r = await ask(orch, cli)
+    expect(r.status).toBe(500)
+    expect((r.body as { error: string }).error).toContain('EIO: /proc')
+  })
+})
+
 // A sandboxed session only reads a Runtime (remote governance design §7.4): its CLI and MCP server ask this Host whether
 // the session they run in is sandboxed before they send a change to a paired Runtime.
 describe('caller-sandboxed', () => {
@@ -6415,6 +6491,26 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
     const orch = orchOver({ gateway: gateway().dep, statusFacts: async () => facts })
     const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
     expect(s.body).toMatchObject({ disk: { free: 3, total: 9, where: 'projects' }, ffprobe: false })
+  })
+  // Remote status design §7.9: `astera runtime shutdown` asks what is running before it turns the Runtime off, and
+  // refuses while the machine's own app is attached
+  it('runtime-status says what runs here and whether this machine’s own app is attached', async () => {
+    const counts = { jobs: 1, sessions: 2, held: 0, runs: 0, terminals: 3 }
+    const asks: unknown[] = []
+    const orch = orchOver({
+      gateway: gateway().dep,
+      hasApp: () => true,
+      overview: async (ask) => (asks.push(ask), { counts } as never)
+    })
+    const s = await orch.call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(s.body).toMatchObject({ running: counts, appAttached: true })
+    expect(asks).toEqual([{ rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } }])
+    const bare = await orchOver({ gateway: gateway().dep, hasApp: () => false }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(bare.body).not.toHaveProperty('running')
+    expect(bare.body).toMatchObject({ appAttached: false })
+    const broken = await orchOver({ gateway: gateway().dep, overview: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
+    expect(broken.status).toBe(200)
+    expect(broken.body).not.toHaveProperty('running')
   })
   it('runtime-status leaves both out on a Host that cannot tell, when the read fails, and on a reload', async () => {
     const from = { role: 'cli' as const, toOthers: () => {} }

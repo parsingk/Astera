@@ -163,7 +163,7 @@ describe('a session row', () => {
     const state = jobState({ run: { coordinatorSessionId: 'sess-coord', paused: true }, tasks: [task('t1', 'pending')], dispatches: [], job: { createdBy: { kind: 'controller', clientId: THEM, name: 'studio-mac' } } })
     const r = overviewRows(input({ state, sessions: [session({ id: 'sess-coord' })], startedAtOf: () => T(1) }))
     expect(r.rows.map((x) => [x.kind, x.id, x.by])).toEqual([['session', 'sess-coord', 'other']])
-    const ended = jobState({ tasks: [task('t1', 'completed')], dispatches: [{ ...dispatch('d1', 't1', 'sess-worker'), retained: true, outcome: 'completed', endedAt: '2026-12-25T00:20:00.000Z' }], job: { createdBy: { here: true } } })
+    const ended = jobState({ tasks: [task('t1', 'completed')], dispatches: [{ ...dispatch('d1', 't1', 'sess-worker'), retained: true, outcome: 'succeeded', endedAt: '2026-12-25T00:20:00.000Z' }], job: { createdBy: { here: true } } })
     expect(overviewRows(input({ state: ended, sessions: [session({ id: 'sess-worker' })] })).rows.map((x) => [x.kind, x.id, x.by])).toEqual([['session', 'sess-worker', 'runtime']])
   })
 

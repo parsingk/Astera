@@ -94,6 +94,13 @@ import { createServerRuns } from './runs/serverRuns'
 import { createServerTests } from './runs/serverTests'
 import { createRunOutputs, projectReadRules } from './runs/serverOutputs'
 import { createMediaProbe, findFfprobe } from './media/probe'
+import { createOverview } from './overview/answer'
+import { createLiveSampler } from './overview/live'
+import { createSessionStarters } from './overview/starters'
+import { hostChecks, overviewRowInputs } from './overview/wiring'
+import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
+import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
+import { readContinuitySettings } from '../core/settings/continuitySettings'
 import { SERVER_LINK_CAPABILITY, SERVER_MEDIA_CAPABILITY } from '../core/remote/outputs'
 import { SERVER_GIT_CAPABILITY } from '../core/remote/serverGit'
 import { SERVER_LSP_CAPABILITY } from '../core/remote/serverLsp'
@@ -1211,7 +1218,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1603,8 +1610,47 @@ async function main(): Promise<void> {
     now: () => Date.now(),
     log: (m) => log.write(m)
   })
+  // **A Runtime's overview** (remote status design §7): the machine's figures, what runs here and the checks, read only
+  // when someone asks. One sampler for the Host's life, so every window that asks within two seconds shares a reading.
+  // `orch` is read inside the closures, which run long after it is built below.
+  const sessionStarters = createSessionStarters()
+  const overviewSampler = createLiveSampler({ platform: process.platform, profileDir, projectRoots: () => orch.state().projects.map((p) => p.path) })
+  const ffprobeFound = async (): Promise<boolean> => (await findFfprobe({ loginPath, env: process.env, platform: process.platform })) !== null
+  const overview = createOverview({
+    now: () => Date.now(),
+    hostStartedAt: () => server.startedAt,
+    platform: process.platform,
+    sampler: overviewSampler,
+    rowInputs: overviewRowInputs({
+      state: () => orch.state(),
+      sessions: () => hostSessions.listSessions(),
+      acp: acpSessions,
+      ptys: registry,
+      procs,
+      starters: sessionStarters,
+      hostStartedAt: () => server.startedAt,
+      chats: rollingWiring?.chats ?? null,
+      serverRuns,
+      serverShells,
+      lsp: lspManager
+    }),
+    jobContinuity: async () => (await readContinuitySettings(path.join(profileDir, 'app-settings.json'))).enabled,
+    hasApp: () => server.hasApp(),
+    ownRss: () => process.memoryUsage().rss,
+    checks: hostChecks({
+      probe: () => probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion })),
+      runningVersion: hostVersion,
+      disk: async () => (await overviewSampler.machine()).disk,
+      ffprobe: ffprobeFound
+    })
+  })
   const orch = createHostOrch({
     profileDir,
+    overview,
+    // The disk and media checks of `astera runtime status` (design §7.4): the registered projects live in this Host's
+    // state, and it is this Host's PATH ffprobe is run from
+    statusFacts: async () => ({ disk: (await overviewSampler.machine()).disk, ffprobe: await ffprobeFound() }),
+    noteSessionStarter: (id, by) => sessionStarters.note(id, by),
     runReports: { finished: (id) => runReportPoster?.finished(id) },
     useRecorder,
     version: hostVersion,

@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest'
+import { createOverview, type OverviewAsk } from './answer'
+import type { MachineSample, OverviewSampler, TreeFigures } from './machine'
+import type { overviewRows } from './rows'
+import { GIB, type OverviewCheck } from '../../core/remote/overview'
+import { stateFromLegacy } from '../../core/orchestration/legacyState'
+import type { HostSession } from '../../core/orchestration/command'
+
+const ME = 'pairing-AAA'
+const NOW = 1_800_000_000_000
+const MACHINE: MachineSample = {
+  at: NOW - 100,
+  cpu: { percent: 42, cores: 16 },
+  memory: { total: 32 * GIB, available: 20 * GIB },
+  disk: { free: 56 * GIB, total: 512 * GIB, where: 'projects' }
+}
+const CHECKS: OverviewCheck[] = [{ id: 'disk', status: 'ok' }, { id: 'agents', status: 'warn', code: 'agents.absent', params: { tools: 'codex' } }]
+
+const session = (id: string, ptyId: string): HostSession => ({ id, kind: 'terminal', title: id, accountId: 'acc', cwd: '/work/p', alive: true, state: 'unknown', ptyId })
+
+type Inputs = Omit<Parameters<typeof overviewRows>[0], 'caller'>
+const inputs = (over: Partial<Inputs> = {}): Inputs => ({
+  state: stateFromLegacy({}),
+  sessions: [session('s1', 'pty-1'), session('s2', 'pty-2')],
+  ptys: [
+    { id: 'pty-1', pid: 100, meta: null, alive: true },
+    { id: 'pty-2', pid: 200, meta: null, alive: true },
+    { id: 'shell-1', pid: 300, meta: null, alive: true }
+  ],
+  procs: [],
+  acpPid: () => null,
+  startedAtOf: (s) => (s.id === 's1' ? NOW - 60_000 : NOW - 30_000),
+  starterOf: (id) => (id === 's1' ? ME : undefined),
+  hostStartedAt: NOW - 3_600_000,
+  chatHeldByHost: () => true,
+  runs: [],
+  shells: [{ id: 'sh_1', owner: ME, ptyId: 'shell-1', title: 'repo' }],
+  shellOpenedAt: () => NOW - 10_000,
+  lspPids: [900],
+  ...over
+})
+
+/** A sampler that answers a tree's figures from the pids asked for: memory is the sum of the pids in MiB, cpu the first
+ *  pid over ten. */
+const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean } = {}) => {
+  const asked: Array<Map<string, readonly number[]>> = []
+  let checksAsked = 0
+  const sampler: OverviewSampler = {
+    machine: async () => MACHINE,
+    trees: async (roots) => {
+      asked.push(new Map(roots))
+      if (o.trees === 'none') return null
+      const out = new Map<string, TreeFigures>()
+      for (const [key, pids] of roots) out.set(key, pids.length === 0 ? { cpu: null, memory: null } : { cpu: pids[0] / 10, memory: pids.reduce((a, b) => a + b, 0) * 1024 * 1024 })
+      return out
+    }
+  }
+  const overview = createOverview({
+    now: () => NOW,
+    hostStartedAt: () => '2026-12-25T01:00:00.000Z',
+    platform: 'linux',
+    sampler,
+    rowInputs: async () => inputs(o.inputs),
+    jobContinuity: async () => o.jobContinuity ?? true,
+    hasApp: () => o.hasApp ?? false,
+    ownRss: () => 50 * 1024 * 1024,
+    checks: async () => (checksAsked++, CHECKS)
+  })
+  return { overview, asked, checksAsked: () => checksAsked }
+}
+const ask = (over: Partial<OverviewAsk> = {}): OverviewAsk => ({ rows: false, checks: false, caller: { clientId: ME, permission: 'full-control' }, ...over })
+
+describe('a Runtime\u2019s overview, assembled', () => {
+  it('without rows: the machine, the counts and no process table read', async () => {
+    const r = rig()
+    expect(await r.overview(ask())).toEqual({
+      at: NOW,
+      startedAt: '2026-12-25T01:00:00.000Z',
+      platform: 'linux',
+      cpu: { percent: 42, cores: 16 },
+      memory: { total: 32 * GIB, available: 20 * GIB },
+      disk: { free: 56 * GIB, total: 512 * GIB, where: 'projects' },
+      jobContinuity: true,
+      appAttached: false,
+      counts: { jobs: 0, sessions: 2, held: 0, runs: 0, terminals: 1 },
+      rowUsage: false
+    })
+    expect(r.asked).toEqual([])
+    expect(r.checksAsked()).toBe(0)
+  })
+
+  it('with rows: each row carries the figures of its own roots, and no root pid leaves', async () => {
+    const r = rig()
+    const o = await r.overview(ask({ rows: true }))
+    expect(o.rowUsage).toBe(true)
+    expect(o.rows).toEqual([
+      { kind: 'session', id: 's1', name: 's1', by: 'you', startedAt: NOW - 60_000, cpu: 10, memory: 100 * 1024 * 1024, stop: 'sessions-stop' },
+      { kind: 'session', id: 's2', name: 's2', by: 'runtime', startedAt: NOW - 30_000, cpu: 20, memory: 200 * 1024 * 1024, stop: 'sessions-stop' },
+      { kind: 'terminal', id: 'sh_1', name: 'repo', by: 'you', startedAt: NOW - 10_000, cpu: 30, memory: 300 * 1024 * 1024, stop: 'terminals-close' }
+    ])
+    expect(o.more).toBe(0)
+    expect(JSON.stringify(o)).not.toContain('roots')
+    expect(r.asked).toHaveLength(1)
+  })
+
+  it('the Host\u2019s own memory is its resident size and its language servers\u2019 trees', async () => {
+    const o = await rig().overview(ask({ rows: true }))
+    expect(o.own).toEqual({ memory: (50 + 900) * 1024 * 1024 })
+    const none = await rig({ inputs: { lspPids: [] } }).overview(ask({ rows: true }))
+    expect(none.own).toEqual({ memory: 50 * 1024 * 1024 })
+  })
+
+  it('a row whose process is gone has no figures, and the others keep theirs', async () => {
+    const o = await rig({ inputs: { ptys: [{ id: 'pty-1', pid: 100, meta: null, alive: true }] } }).overview(ask({ rows: true }))
+    expect(o.rows?.map((x) => [x.id, x.cpu, x.memory])).toEqual([
+      ['s1', 10, 100 * 1024 * 1024],
+      ['s2', null, null],
+      ['sh_1', null, null]
+    ])
+  })
+
+  it('where no process table can be read the rows come without figures, and say so', async () => {
+    const o = await rig({ trees: 'none' }).overview(ask({ rows: true }))
+    expect(o.rowUsage).toBe(false)
+    expect(o.rows?.map((x) => [x.cpu, x.memory])).toEqual([[null, null], [null, null], [null, null]])
+    expect(o.own).toEqual({ memory: null })
+    expect(o.counts).toEqual({ jobs: 0, sessions: 2, held: 0, runs: 0, terminals: 1 })
+  })
+
+  it('checks are run only when asked for', async () => {
+    const r = rig()
+    expect(await r.overview(ask({ rows: true }))).not.toHaveProperty('checks')
+    expect(r.checksAsked()).toBe(0)
+    expect((await r.overview(ask({ checks: true }))).checks).toEqual(CHECKS)
+    expect(r.checksAsked()).toBe(1)
+  })
+
+  it('says whether the remote\u2019s own app is attached and whether Jobs carry on over a restart', async () => {
+    const o = await rig({ hasApp: true, jobContinuity: false }).overview(ask())
+    expect([o.appAttached, o.jobContinuity]).toEqual([true, false])
+  })
+
+  it('a read-only caller is told of no terminal and may end nothing', async () => {
+    const o = await rig().overview(ask({ rows: true, caller: { clientId: ME, permission: 'read-only' } }))
+    expect(o.counts.terminals).toBeNull()
+    expect(o.rows?.map((x) => [x.kind, x.stop])).toEqual([['session', null], ['session', null]])
+  })
+
+  it('rows past the limit are counted in `more`', async () => {
+    const sessions = Array.from({ length: 205 }, (_, n) => session(`s${n}`, `pty-${n}`))
+    const o = await rig({ inputs: { sessions, shells: [] } }).overview(ask({ rows: true }))
+    expect(o.rows).toHaveLength(200)
+    expect(o.more).toBe(5)
+    expect(o.counts.sessions).toBe(205)
+  })
+})

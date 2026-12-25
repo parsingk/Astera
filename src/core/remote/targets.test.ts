@@ -18,6 +18,11 @@ describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
   })
   // Remote governance design §5.1: the Runtime report is the one Control Plane read a controller asks; every command that
   // reads or changes a Control Plane store still runs on this machine only
+  // Remote status design §7.1: a read, so it carries no request id
+  it('runtime-overview has a remote form and changes nothing', () => {
+    expect(remoteTarget('runtime-overview')).toBe('yes')
+    expect(remoteMutation('runtime-overview')).toBe(false)
+  })
   it('control-plane-report has a remote form', () => {
     expect(remoteTarget('control-plane-report')).toBe('yes')
     for (const cmd of ['extensions-list', 'extensions-import', 'agent-profiles-list', 'agent-profiles-create', 'agent-profiles-audit', 'credentials-list', 'credentials-show', 'policies-show', 'audit-list'])

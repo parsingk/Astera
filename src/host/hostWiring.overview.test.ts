@@ -1,0 +1,34 @@
+// Remote status design §7: the Host says the overview capability in its hello, builds one sampler for its life, and
+// hands the orchestration server the overview, the facts `astera runtime status` asks for and the note of where a
+// session was asked from. A text pin: host/index.ts starts a Host and cannot be loaded in a test. The parts themselves
+// are tested where they live (overview/answer, overview/wiring, overview/live).
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
+const src = readFileSync(path.join(__dirname, 'index.ts'), 'utf8')
+
+describe('the Host and its overview', () => {
+  it('says the capability in its hello', () => {
+    const hello = src.match(/capabilities: \[[^\n]*\]/g)?.find((l) => l.includes("'remote.files'")) ?? ''
+    expect(hello).toContain('OVERVIEW_CAPABILITY')
+  })
+  it('samples the disks of the registered projects as the orchestration state has them now', () => {
+    expect(src).toMatch(/createLiveSampler\(\{ platform: process\.platform, profileDir, projectRoots: \(\) => orch\.state\(\)\.projects\.map\(\(p\) => p\.path\) \}\)/)
+  })
+  it('gathers the rows from its own registries, runs, terminals and language servers', () => {
+    const rows = src.slice(src.indexOf('rowInputs: overviewRowInputs({'), src.indexOf('jobContinuity: async () =>'))
+    for (const part of ['sessions: () => hostSessions.listSessions()', 'acp: acpSessions', 'ptys: registry', 'procs,', 'starters: sessionStarters', 'chats: rollingWiring?.chats ?? null', 'serverRuns,', 'serverShells,', 'lsp: lspManager'])
+      expect(rows, part).toContain(part)
+  })
+  it('judges the checks with its own disk reading and the ffprobe the outputs strip uses', () => {
+    expect(src).toMatch(/const ffprobeFound = async \(\): Promise<boolean> => \(await findFfprobe\(\{ loginPath, env: process\.env, platform: process\.platform \}\)\) !== null/)
+    expect(src).toMatch(/checks: hostChecks\(\{[\s\S]{0,300}runningVersion: hostVersion,\s*disk: async \(\) => \(await overviewSampler\.machine\(\)\)\.disk,\s*ffprobe: ffprobeFound/)
+  })
+  it('hands the orchestration server the overview, the status facts and the note of who asked for a session', () => {
+    const made = src.slice(src.indexOf('const orch = createHostOrch({'))
+    expect(made).toMatch(/^const orch = createHostOrch\(\{\s*profileDir,\s*overview,/)
+    expect(made).toMatch(/statusFacts: async \(\) => \(\{ disk: \(await overviewSampler\.machine\(\)\)\.disk, ffprobe: await ffprobeFound\(\) \}\)/)
+    expect(made).toMatch(/noteSessionStarter: \(id, by\) => sessionStarters\.note\(id, by\)/)
+  })
+})

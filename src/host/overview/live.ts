@@ -1,0 +1,58 @@
+// The sampler over the real machine (remote status design §7.2): /proc on Linux, `ps` on macOS and no process table on
+// Windows, where a Runtime's rows carry no figures. The Host builds one for its whole life; nothing here runs until an
+// overview is asked for.
+
+import { execFile } from 'node:child_process'
+import { promises as fsp } from 'node:fs'
+import os from 'node:os'
+import { createOverviewSampler, parseMeminfo, tightestDisk, type OverviewSampler } from './machine'
+import { linuxReader, psReader, type ProcessReader } from './processes'
+
+/** The free and whole size of the disk `p` is on, in bytes, as an unprivileged process may use it (`bavail`, what `df`
+ *  shows); null when it cannot be read. */
+export const diskOf = (p: string): Promise<{ free: number; total: number } | null> =>
+  fsp.statfs(p).then(
+    (s) => ({ free: s.bavail * s.bsize, total: s.blocks * s.bsize }),
+    () => null
+  )
+
+export function liveProcessReader(platform: NodeJS.Platform): ProcessReader | null {
+  if (platform === 'linux') return linuxReader({ readdir: (p) => fsp.readdir(p), readFile: (p) => fsp.readFile(p, 'utf8') })
+  if (platform === 'darwin')
+    return psReader({
+      run: (file, args, o) =>
+        new Promise((resolve) => {
+          execFile(file, args, { timeout: o.timeoutMs, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...o.env } }, (err, stdout) =>
+            resolve({ code: err ? 1 : 0, stdout: String(stdout) })
+          )
+        })
+    })
+  return null
+}
+
+export function createLiveSampler(a: {
+  platform: NodeJS.Platform
+  profileDir: string
+  /** The registered projects' folders now. */
+  projectRoots(): readonly string[] | Promise<readonly string[]>
+}): OverviewSampler {
+  const osMemory = (): { total: number; available: number } => ({ total: os.totalmem(), available: os.freemem() })
+  return createOverviewSampler({
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    cpus: () => os.cpus(),
+    memory: async () => {
+      if (a.platform !== 'linux') return osMemory()
+      const text = await fsp.readFile('/proc/meminfo', 'utf8').catch(() => null)
+      return (text === null ? null : parseMeminfo(text)) ?? osMemory()
+    },
+    disk: async () =>
+      tightestDisk({
+        profileDir: a.profileDir,
+        projectRoots: await a.projectRoots(),
+        dev: (p) => fsp.stat(p).then((s) => s.dev, () => null),
+        statfs: diskOf
+      }),
+    reader: liveProcessReader(a.platform)
+  })
+}

@@ -8,6 +8,7 @@
 // same boot, or any version from a new boot (the Runtime restarted, so its versions started again). A Runtime that
 // cannot be reached is marked offline and its last state stale; nothing else changes. Phase 5 refreshes on each read;
 // the Runtime's pushes arrive with its subscriptions in a later phase.
+import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
 import { randomUUID } from 'node:crypto'
 import { SERVER_LSP_CAPABILITY, SERVER_LSP_CONTROLS, SERVER_LSP_READS } from '../../core/remote/serverLsp'
 import { SERVER_LINK_CAPABILITY, SERVER_LINK_READS, SERVER_MEDIA_CAPABILITY, SERVER_MEDIA_READS } from '../../core/remote/outputs'
@@ -93,6 +94,8 @@ const replyOf = (e: RemoteError, change: boolean): { status: number; body: { err
 /** Commands a Runtime serves only when its hello names the capability (remote runtime design §3.2, Phase 10): the files
  *  commands too, which no released build serves (remote workspace screens design §2.1). */
 const CAPABILITY_OF: Record<string, string> = {
+  // Remote status design §7.1
+  'runtime-overview': OVERVIEW_CAPABILITY,
   'runs-changed-files': 'remote.changed-files',
   'runs-diff': 'remote.diff',
   'files-list': 'remote.files',

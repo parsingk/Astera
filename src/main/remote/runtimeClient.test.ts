@@ -371,6 +371,18 @@ describe('remote sessions through the client', () => {
     await d.command('tests-rerun', { root: 'p1', config: 'user:a' })
     expect(f.calls.map((x) => x.cmd)).toEqual(['tests-list', 'tests-rerun'])
   })
+  // Remote status design §7.1: an older Runtime has no overview, and is not asked for one
+  it('asks a Runtime for its overview only when its hello names it, and with no request id', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files', 'remote.run'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-overview', { rows: true })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    await d.command('runtime-overview', { rows: true })
+    expect(f.calls.map((x) => [x.cmd, x.args, x.request])).toEqual([['runtime-overview', { rows: true }, undefined]])
+  })
   // Remote render and outputs design §7.5 (review focus 5): each behind its own capability, so an older Host is asked
   // for neither, and one that offers only one is asked for that one
   it('asks a Runtime for media-probe and files-link only when its hello names each', async () => {

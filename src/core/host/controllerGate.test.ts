@@ -192,6 +192,14 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('control-plane-report')
     expect(controllerRefusal('control-plane-report', p('read-only'))).toBeNull()
   })
+
+  // Remote status design §7.1: the overview is a read at either permission; what a read-only pairing is told less of
+  // (terminals, the ways to end things) is the Host's own doing
+  it('runtime-overview is open at read-only', () => {
+    expect(CONTROLLER_READ_COMMANDS).toContain('runtime-overview')
+    expect(controllerRefusal('runtime-overview', p('read-only'))).toBeNull()
+    expect(controllerRefusal('runtime-overview', p('full-control'))).toBeNull()
+  })
 })
 
 // Remote governance design §7.2: who a controller is, from the client its sign-in carried. Unsaid reads as an agent
