@@ -140,7 +140,7 @@ describe('App and server file tabs', () => {
     expect(app).not.toMatch(/if \(!workspaceServerDown \|\| workspaceServerRoot === null\) return/)
   })
   it('shows the banner over the workspace while its server is down, and the server line in place of the Git item', () => {
-    expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner\s+name=\{workspaceServerRoot\.runtimeName\}[\s\S]{0,300}onReconnect=\{\(\) => void \(workspaceServerLink\.disconnected \? reconnectServer\(workspaceServerRoot\.runtimeId, \(m\) => toast\.error\(m\)\) : pingServer\(workspaceServerRoot\.runtimeId\)\)\}/)
+    expect(app).toMatch(/\{workspaceServerDown && workspaceServerRoot !== null && \(\s*<ServerLinkBanner\s+name=\{workspaceServerRoot\.runtimeName\}[\s\S]{0,300}onReconnect=\{\(\) => void \(workspaceServerLink\.disconnected \? reconnectServer\(workspaceServerRoot\.runtimeId, \(why\) => toast\.error\(failureLine\(\{ ok: false, \.\.\.why \}, t as never\)\)\) : pingServer\(workspaceServerRoot\.runtimeId\)\)\}/)
     expect(app).toMatch(/\{workspaceServerRoot !== null \? \([\s\S]*serverStatusParts\([\s\S]*\) : \(\s*<GitStatusItem repo=\{projectRepo\} onOpen=\{openGitTab\} \/>\s*\)\}/)
   })
   it('spends a 프로젝트 열기 request when the menu opens, so an explorer drawn after a choice does not open it again', () => {
