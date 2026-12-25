@@ -43,6 +43,45 @@ export function parseMeminfo(text: string): { total: number; available: number }
   return total === null || available === null ? null : { total, available }
 }
 
+/** What macOS `vm_stat` says can be had without taking it from a program, in bytes (remote short resources design
+ *  §5.11): the pages that are free, speculative and inactive, of the size the header names. The system call's "free"
+ *  is the first of the three alone, which on a Mac in use is close to nothing. A line that is not there counts as no
+ *  pages; null without the header's page size or the free line, so text that is not vm_stat's is never a figure. */
+export function parseVmStat(text: string): { available: number } | null {
+  const size = /\(page size of (\d+) bytes\)/.exec(text)
+  const pageBytes = size ? Number(size[1]) : 0
+  if (!(pageBytes > 0)) return null
+  const pages = (name: string): number | null => {
+    const m = new RegExp(`^Pages ${name}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(text)
+    return m ? Number(m[1]) : null
+  }
+  const free = pages('free')
+  if (free === null) return null
+  return { available: (free + (pages('speculative') ?? 0) + (pages('inactive') ?? 0)) * pageBytes }
+}
+
+/** The machine's memory as its system tells it best: Linux's MemAvailable, macOS's vm_stat under the whole the system
+ *  call names, and elsewhere the system call alone. A reader that fails, or prints what cannot be read, leaves the
+ *  system call's figure: low on a Mac, and never a reason to show nothing. */
+export async function memoryOf(d: {
+  platform: NodeJS.Platform
+  meminfo(): Promise<string>
+  vmStat(): Promise<string>
+  os(): { total: number; available: number }
+}): Promise<{ total: number; available: number }> {
+  if (d.platform === 'linux') {
+    const text = await d.meminfo().catch(() => null)
+    return (text === null ? null : parseMeminfo(text)) ?? d.os()
+  }
+  if (d.platform === 'darwin') {
+    const text = await d.vmStat().catch(() => null)
+    const read = text === null ? null : parseVmStat(text)
+    const whole = d.os()
+    return read === null ? whole : { total: whole.total, available: Math.min(read.available, whole.total) }
+  }
+  return d.os()
+}
+
 export type DiskFigure = { free: number; total: number; where: 'projects' | 'astera' }
 
 /** The disk with the fewest free bytes among those that hold the profile folder and the project roots, each disk

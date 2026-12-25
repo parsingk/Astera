@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createDiskReader, createOverviewSampler, parseMeminfo, type OverviewSampler } from './machine'
+import { createDiskReader, createOverviewSampler, memoryOf, type OverviewSampler } from './machine'
 import { PS_TIMEOUT_MS, linuxReader, linuxUnits, psReader, type ProcessReader } from './processes'
 import { execTextWithin } from '../workspace/posixProc'
 
@@ -76,11 +76,14 @@ export function createLiveSampler(a: {
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     cpus: () => os.cpus(),
-    memory: async () => {
-      if (a.platform !== 'linux') return osMemory()
-      const text = await fsp.readFile('/proc/meminfo', 'utf8').catch(() => null)
-      return (text === null ? null : parseMeminfo(text)) ?? osMemory()
-    },
+    memory: () =>
+      memoryOf({
+        platform: a.platform,
+        meminfo: () => fsp.readFile('/proc/meminfo', 'utf8'),
+        // Bounded as `ps` is: a vm_stat that hangs must not hold an overview, a check or the gate
+        vmStat: () => execTextWithin(PS_TIMEOUT_MS)('vm_stat', []),
+        os: osMemory
+      }),
     disk: async () => {
       const root = a.worktreeRoot?.() ?? null
       const roots = await a.projectRoots()

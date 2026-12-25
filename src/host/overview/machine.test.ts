@@ -9,7 +9,9 @@ import {
   cpuTimesOf,
   createDiskReader,
   createOverviewSampler,
+  memoryOf,
   parseMeminfo,
+  parseVmStat,
   tightestDisk
 } from './machine'
 import type { ProcSample, ProcessReader } from './processes'
@@ -43,6 +45,98 @@ describe('/proc/meminfo', () => {
 
   it('is nothing without the available line', () => {
     expect(parseMeminfo('MemTotal: 16384000 kB\nMemFree: 1 kB\n')).toBeNull()
+  })
+})
+
+// Remote short resources design §5.11: what a Mac can give back counts as available, as MemAvailable does on Linux
+describe('vm_stat', () => {
+  // As an Apple silicon Mac prints it (16 KiB pages)
+  const SAMPLE = [
+    'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+    'Pages free:                                3585.',
+    'Pages active:                            177520.',
+    'Pages inactive:                          175113.',
+    'Pages speculative:                         1016.',
+    'Pages throttled:                              0.',
+    'Pages wired down:                        136287.',
+    'Pages purgeable:                           2514.',
+    '"Translation faults":                 763841893.',
+    'Pages copy-on-write:                   23340873.',
+    'File-backed pages:                       116420.',
+    'Anonymous pages:                         237229.',
+    'Pages stored in compressor:              880573.',
+    'Pages occupied by compressor:            503987.',
+    'Pageins:                               27590523.',
+    ''
+  ].join('\n')
+
+  it('gives what is free, speculative and inactive, in bytes of the page size the header names', () => {
+    expect(parseVmStat(SAMPLE)).toEqual({ available: (3585 + 1016 + 175113) * 16384 })
+    expect(parseVmStat(SAMPLE)?.available).toBe(2_944_434_176)
+  })
+
+  it('reads an Intel Mac’s 4096-byte pages, and Windows line ends', () => {
+    const intel = 'Mach Virtual Memory Statistics: (page size of 4096 bytes)\r\nPages free: 10.\r\nPages inactive: 20.\r\nPages speculative: 5.\r\n'
+    expect(parseVmStat(intel)).toEqual({ available: 35 * 4096 })
+  })
+
+  it('counts a line that is not there as none of those pages', () => {
+    expect(parseVmStat('Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 10.\n')).toEqual({ available: 10 * 4096 })
+  })
+
+  it('is nothing without the header’s page size, without the free line, or for other text', () => {
+    expect(parseVmStat(SAMPLE.split('\n').slice(1).join('\n'))).toBeNull()
+    expect(parseVmStat('Mach Virtual Memory Statistics: (page size of 0 bytes)\nPages free: 10.\n')).toBeNull()
+    expect(parseVmStat(SAMPLE.replace(/^Pages free:.*$/m, ''))).toBeNull()
+    expect(parseVmStat('vm_stat: command not found')).toBeNull()
+    expect(parseVmStat('')).toBeNull()
+  })
+})
+
+describe('the memory of a machine, by its system', () => {
+  const GIB = 1024 ** 3
+  const rig = (o: { meminfo?: string | Error; vmStat?: string | Error } = {}) => {
+    const asked: string[] = []
+    const answer = async (name: string, v: string | Error | undefined): Promise<string> => {
+      asked.push(name)
+      if (v === undefined || v instanceof Error) throw v ?? new Error(`${name} is not on this system`)
+      return v
+    }
+    return {
+      asked,
+      deps: { meminfo: () => answer('meminfo', o.meminfo), vmStat: () => answer('vm_stat', o.vmStat), os: () => ({ total: 16 * GIB, available: 0.2 * GIB }) }
+    }
+  }
+  const VM = (free: number, inactive: number): string => `Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: ${free}.\nPages inactive: ${inactive}.\nPages speculative: 0.\n`
+
+  it('Linux: what /proc/meminfo says, else what the system call says', async () => {
+    const ok = rig({ meminfo: 'MemTotal: 16777216 kB\nMemAvailable: 4194304 kB\n' })
+    expect(await memoryOf({ platform: 'linux', ...ok.deps })).toEqual({ total: 16 * GIB, available: 4 * GIB })
+    expect(ok.asked).toEqual(['meminfo'])
+    expect(await memoryOf({ platform: 'linux', ...rig({ meminfo: new Error('EACCES') }).deps })).toEqual({ total: 16 * GIB, available: 0.2 * GIB })
+    expect(await memoryOf({ platform: 'linux', ...rig({ meminfo: 'MemTotal: 1 kB\n' }).deps })).toEqual({ total: 16 * GIB, available: 0.2 * GIB })
+  })
+
+  it('macOS: the whole from the system call, and what vm_stat says can be given back', async () => {
+    const ok = rig({ vmStat: VM(12_000, 250_000) })
+    expect(await memoryOf({ platform: 'darwin', ...ok.deps })).toEqual({ total: 16 * GIB, available: 262_000 * 16384 })
+    expect(ok.asked).toEqual(['vm_stat'])
+  })
+
+  it('macOS: a vm_stat that fails, takes too long or prints something else leaves the system call’s figure', async () => {
+    const plain = { total: 16 * GIB, available: 0.2 * GIB }
+    expect(await memoryOf({ platform: 'darwin', ...rig({ vmStat: new Error('timed out') }).deps })).toEqual(plain)
+    expect(await memoryOf({ platform: 'darwin', ...rig({ vmStat: 'usage: vm_stat [[-c count] interval]' }).deps })).toEqual(plain)
+  })
+
+  it('macOS: never more available than there is', async () => {
+    expect(await memoryOf({ platform: 'darwin', ...rig({ vmStat: VM(2_000_000, 0) }).deps })).toEqual({ total: 16 * GIB, available: 16 * GIB })
+  })
+
+  it('Windows: the system call alone, and nothing else is run', async () => {
+    const win = rig()
+    expect(await memoryOf({ platform: 'win32', ...win.deps })).toEqual({ total: 16 * GIB, available: 0.2 * GIB })
+    expect(win.asked).toEqual([])
   })
 })
 
