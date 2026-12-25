@@ -62,7 +62,8 @@ import { createCheckWaits } from '../core/orchestration/checkWaits'
 import { readAccountsFile } from '../core/accounts/accountsFile'
 import { isLoggedIn } from '../core/accounts/loginCheck'
 import { makeDescriptors } from '../core/providers/descriptor'
-import type { Account, NeedsPersonKind } from '../core/types'
+import type { Account, JobRow, NeedsPersonKind, OrchSnapshot } from '../core/types'
+import type { Hold, RuntimeLimits } from '../core/remote/limits'
 import { readRunConfigsFile } from '../core/run/runConfigsFile'
 import type { HostChecks } from './checks'
 import type { HostSessions } from './sessions'
@@ -323,6 +324,21 @@ export const NOT_WORK_UNITS_WRITER = 'an attached Astera app is tracking session
 
 /** A reply body as a bag of fields, for the two predicates below. Anything that is not an object
  *  reads as empty, which makes every question asked of it answer "no". */
+/** Of the counts per Run a Runtime holds back, those of the Runs these rows show (a row's Run is its `foldedRunId`, else
+ *  its own id; a Job row's Runs are its children), or null when none of them waits. */
+const heldAmong = (rows: readonly JobRow[], held: Record<string, number>): Record<string, number> | null => {
+  const out: Record<string, number> = {}
+  const walk = (list: readonly JobRow[]): void => {
+    for (const row of list) {
+      const runId = row.foldedRunId ?? row.id
+      if (held[runId] > 0) out[runId] = held[runId]
+      if (row.children) walk(row.children)
+    }
+  }
+  walk(rows)
+  return Object.keys(out).length > 0 ? out : null
+}
+
 const bodyOf = (reply: Reply): Record<string, unknown> =>
   typeof reply.body === 'object' && reply.body !== null ? (reply.body as Record<string, unknown>) : {}
 
@@ -564,7 +580,17 @@ export function createHostOrch(a: {
   /** The tightest disk among the ones the projects and Astera's own folders are on, and whether ffprobe is on the Host's
    *  PATH, for `runtime-status` (remote status design §7.4, the disk and media checks). Absent: the answer carries
    *  neither, and `astera runtime status` reads what it can itself. */
-  statusFacts?(): Promise<{ disk: { free: number; total: number; where: 'projects' | 'astera' } | null; ffprobe: boolean }>
+  statusFacts?(): Promise<{
+    disk: { free: number; total: number; where: 'projects' | 'astera' } | null
+    ffprobe: boolean
+    /** The memory, for the status's own memory check (remote short resources design §5.10); null or absent: not read. */
+    memory?: { total: number; available: number } | null
+  }>
+  /** What this Runtime holds back now and why (remote short resources design §5.3): per Run, the work agents that wait
+   *  to start. `jobs-view` and `runtime-status` carry it. Absent, or a read that fails: neither says anything. */
+  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
+  /** The limits in force, or null on a computer that is not used as a remote, for `runtime-status`. */
+  runtimeLimits?(): Promise<RuntimeLimits | null>
   /** The Host's own checks and whether it drives now (orchDeps' HOST_DRIVES), passed through to
    *  `hostOrchDeps`. Absent: validation, review and repair take their pre-S5 routes. */
   drive?: { owns(): boolean; checks: HostChecks } | null
@@ -2188,8 +2214,15 @@ export function createHostOrch(a: {
           // A controller's rows are folded from the state it is pushed (ruling R8-2): whose revoke paused a schedule is
           // this Runtime's own to show (remote governance design §5.3, R7-3), and the fold would carry it onto the row.
           const view = jobsViewOf(from?.role === 'controller' ? sanitizeForController(store.get()) : store.get(), args.project, facts)
+          if (view.status !== 200) return view
+          // What the Runtime holds back and why (remote short resources design §5.3), read after the fold: the counts of
+          // the Runs this view shows only, so another project's waiting does not redraw this one
+          const body = view.body as { snapshot: OrchSnapshot }
+          const waits = a.holdNow ? await a.holdNow().catch(() => null) : null
+          const held = waits ? heldAmong(body.snapshot.runs, waits.held) : null
+          const snapshot: OrchSnapshot = { ...body.snapshot, ...(waits?.hold ? { hold: waits.hold } : {}), ...(held ? { held } : {}) }
           // The state version the view was folded from: the controller's view says the Runtime's own (review minor).
-          return view.status === 200 ? { status: 200, body: { ...(view.body as object), version } } : view
+          return { status: 200, body: { ...body, snapshot, version } }
         }
         // **The public event log's read (SDK 1d)**: answered here, not by the command layer, since it is not a CLI
         // command. Read only, and it needs no load: the log is fed by commits, not read from the state. MCP and a
@@ -2224,7 +2257,9 @@ export function createHostOrch(a: {
           else return { status: 403, body: { error: "runtime-overview is for this machine's app and CLI, and for a person on a paired computer" } }
           if (!a.overview) return { status: 501, body: { error: 'this Host does not answer runtime-overview' } }
           try {
-            return { status: 200, body: await a.overview({ rows: args.rows === true, checks: args.checks === true, caller: who }) }
+            // What the asker reads (remote short resources design §5.10): a whole number above one, else unsaid
+            const reads = typeof args.reads === 'number' && Number.isInteger(args.reads) && args.reads > 1 ? args.reads : null
+            return { status: 200, body: await a.overview({ rows: args.rows === true, checks: args.checks === true, ...(reads !== null ? { reads } : {}), caller: who }) }
           } catch (e) {
             return { status: 500, body: { error: `the overview could not be read: ${e instanceof Error ? e.message : String(e)}` } }
           }
@@ -2403,13 +2438,19 @@ export function createHostOrch(a: {
           // What runs here, for `astera runtime shutdown` to say before it turns the Runtime off (remote status design
           // §7.9). A read that fails says nothing, as above
           const running = cmd === 'runtime-status' && a.running ? await a.running().catch(() => null) : null
+          // The limits and what waits now (remote short resources design §5.5), each left out when it cannot be told
+          const limits = cmd === 'runtime-status' && a.runtimeLimits ? await a.runtimeLimits().catch(() => null) : null
+          const waits = cmd === 'runtime-status' && a.holdNow ? await a.holdNow().catch(() => null) : null
           return {
             status: 200,
             body: {
               hostVersion: a.version,
               ...(tools ? { tools } : {}),
               ...(facts ? { disk: facts.disk, ffprobe: facts.ffprobe } : {}),
+              ...(facts?.memory ? { memory: facts.memory } : {}),
               ...(running ? { running } : {}),
+              ...(limits ? { limits } : {}),
+              ...(waits ? { waiting: { n: waits.n, hold: waits.hold } } : {}),
               appAttached: a.hasApp(),
               gateway: a.gateway.status(),
               clients: a.controllers?.list() ?? [],

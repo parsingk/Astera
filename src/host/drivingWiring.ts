@@ -218,6 +218,8 @@ export function composeHostDriving(a: {
     worktrees: a.worktrees,
     checks,
     admission: async () => (await a.admission?.()?.ask()) ?? { ok: true, room: Infinity },
+    // What it holds back, for the report this computer's own app reads (design §5.9)
+    ...(a.admission ? { holdNow: async () => (await a.admission?.()?.now()) ?? { hold: null, held: {}, n: 0 } } : {}),
     startRepair: (x) => checks.startRepair(x),
     registry: a.registry,
     procs: a.procs,

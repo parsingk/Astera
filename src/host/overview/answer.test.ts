@@ -42,9 +42,11 @@ const inputs = (over: Partial<Inputs> = {}): Inputs => ({
 
 /** A sampler that answers a tree's figures from the pids asked for: memory is the sum of the pids in MiB, cpu the first
  *  pid over ten. */
-const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean } = {}) => {
+type Deps = Parameters<typeof createOverview>[0]
+const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean; limits?: Deps['limits']; waiting?: Deps['waiting'] } = {}) => {
   const asked: Array<Map<string, readonly number[]>> = []
   let checksAsked = 0
+  const checksReads: number[] = []
   const sampler: OverviewSampler = {
     machine: async () => MACHINE,
     disk: async () => MACHINE.disk,
@@ -66,9 +68,11 @@ const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jo
     jobContinuity: async () => o.jobContinuity ?? true,
     hasApp: () => o.hasApp ?? false,
     ownRss: () => 50 * 1024 * 1024,
-    checks: async () => (checksAsked++, CHECKS)
+    checks: async (reads) => (checksAsked++, checksReads.push(reads), CHECKS),
+    ...(o.limits ? { limits: o.limits } : {}),
+    ...(o.waiting ? { waiting: o.waiting } : {})
   })
-  return { overview, asked, checksAsked: () => checksAsked }
+  return { overview, asked, checksAsked: () => checksAsked, checksReads }
 }
 const ask = (over: Partial<OverviewAsk> = {}): OverviewAsk => ({ rows: false, checks: false, caller: { clientId: ME, permission: 'full-control' }, ...over })
 
@@ -154,5 +158,42 @@ describe('a Runtime\u2019s overview, assembled', () => {
     expect(o.rows).toHaveLength(200)
     expect(o.more).toBe(5)
     expect(o.counts.sessions).toBe(205)
+  })
+})
+
+// Remote short resources design §5.3, §5.10
+describe('a Runtime\u2019s overview: limits, what waits, and what the asker reads', () => {
+  const LIMITS = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+  const HOLD = { why: 'memory' as const, total: 32 * GIB, available: 1 * GIB, keepPercent: 5 }
+
+  it('carries the limits of a computer used as a remote, and what waits and why', async () => {
+    const r = rig({ limits: async () => LIMITS, waiting: async () => ({ n: 3, hold: HOLD }) })
+    const o = await r.overview(ask())
+    expect(o.limits).toEqual(LIMITS)
+    expect(o.waiting).toEqual({ n: 3, hold: HOLD })
+  })
+
+  it('carries no limits where there are none, and says nothing waits', async () => {
+    const r = rig({ limits: async () => null, waiting: async () => ({ n: 0, hold: null }) })
+    const o = await r.overview(ask())
+    expect('limits' in o).toBe(false)
+    expect(o.waiting).toEqual({ n: 0, hold: null })
+  })
+
+  it('carries neither when the Host cannot tell, and a read that fails costs the overview nothing', async () => {
+    const bare = await rig().overview(ask())
+    expect('limits' in bare).toBe(false)
+    expect('waiting' in bare).toBe(false)
+    const broken = await rig({ limits: async () => Promise.reject(new Error('EIO')), waiting: async () => Promise.reject(new Error('EIO')) }).overview(ask())
+    expect(broken.cpu).toEqual({ percent: 42, cores: 16 })
+    expect('limits' in broken).toBe(false)
+    expect('waiting' in broken).toBe(false)
+  })
+
+  it('tells the checks what the asker reads: 1 unless it said more', async () => {
+    const r = rig()
+    await r.overview(ask({ checks: true }))
+    await r.overview(ask({ checks: true, reads: 2 }))
+    expect(r.checksReads).toEqual([1, 2])
   })
 })

@@ -112,6 +112,8 @@ interface RigOpts {
   guard?: LostGateGuard
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), as host/index.ts gives it. */
   admission?: Parameters<typeof createHostDriving>[0]['admission']
+  /** What the Runtime holds back now (design §5.3, §5.9), for the report to its own app. */
+  holdNow?: Parameters<typeof createHostDriving>[0]['holdNow']
   /** The loop's `acp` and `chat` deps, as host/index.ts gives them: the ACP manager's record and turn, and the chat news door. */
   acp?: ReturnType<NonNullable<Parameters<typeof createHostDriving>[0]['acp']>>
   chat?: Parameters<typeof createHostDriving>[0]['chat']
@@ -303,7 +305,7 @@ async function rig(o: RigOpts = {}) {
   const reaped: string[] = []
   const reapHook = { onReap: (_p: string): void => {} }
   /** Every report the driving made (limits L3), in order. */
-  const reports: Array<{ driver: string; gate: string | null }> = []
+  const reports: Array<{ driver: string; gate: string | null; hold?: unknown; held?: Record<string, number> }> = []
   const driving = createHostDriving({
     profileDir: dir,
     orch: { handle, internalDeps: () => orch.internalDeps(), loaded: () => orch.loaded(), drainOnce, state: () => orch.state() },
@@ -341,6 +343,7 @@ async function rig(o: RigOpts = {}) {
     ...(o.recovery ? { recovery: o.recovery } : {}),
     ...(o.guard ? { guard: o.guard } : {}),
     ...(o.admission ? { admission: o.admission } : {}),
+    ...(o.holdNow ? { holdNow: o.holdNow } : {}),
     ...(o.refuseGates
       ? { interruptStalled: (st: OrchState) => ({ state: st, interrupted: null, resume: null, stuck: true }) }
       : {}),
@@ -1717,6 +1720,80 @@ describe('createHostDriving — the driver report (L3)', () => {
     h.server.keeps = true
     h.driving.appsChanged()
     expect(h.reports[0]).toEqual({ driver: 'app', gate: null })
+  })
+  // Remote short resources design §5.9: the remote's own app is told what its Host holds back, in the report it already reads
+  describe('what the Runtime holds back', () => {
+    const DISK = { why: 'disk' as const, free: 3, keep: 5 }
+    const holding = () => {
+      const box = { now: { hold: DISK as typeof DISK | null, held: { run_1: 2 } as Record<string, number>, n: 2 } }
+      return { box, holdNow: vi.fn(async () => box.now) }
+    }
+    /** A Host that already drives, then its own app attaches and is told (the attach asks without waiting for a tick). */
+    const withApp = async (o: RigOpts) => {
+      const h = await rig(o)
+      await h.tickNow()
+      h.server.app = true
+      h.driving.appsChanged()
+      await vi.waitFor(() => expect(h.driving.report().driver).toBe('host'))
+      if (o.holdNow) await vi.waitFor(() => expect(o.holdNow).toHaveBeenCalled())
+      await h.settle()
+      return h
+    }
+
+    it('tells an attached app once per change, and not again while it is the same', async () => {
+      const g = holding()
+      const h = await withApp({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      await h.tickNow()
+      const held = h.reports.filter((r) => r.hold !== undefined)
+      expect(held).toEqual([{ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 2 } }])
+      expect(h.driving.report()).toEqual({ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 2 } })
+      g.box.now = { hold: DISK, held: { run_1: 3 }, n: 3 }
+      await h.tickNow()
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 3 } })
+      g.box.now = { hold: null, held: {}, n: 0 }
+      await h.tickNow()
+      expect(h.reports.at(-1)).toEqual({ driver: 'host', gate: 'migrated' })
+      expect(h.driving.report()).toEqual({ driver: 'host', gate: 'migrated' })
+      const n = h.reports.length
+      await h.tickNow()
+      expect(h.reports).toHaveLength(n)
+    })
+
+    it('is told at once to an app that attaches, without waiting for a tick', async () => {
+      const g = holding()
+      const h = await rig({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      h.server.app = true
+      h.driving.appsChanged()
+      await vi.waitFor(() => expect(h.driving.report()).toMatchObject({ hold: DISK, held: { run_1: 2 } }))
+    })
+
+    it('asks nothing with no app attached, and forgets what it said once the app is gone', async () => {
+      const g = holding()
+      const h = await rig({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      await h.tickNow()
+      expect(g.holdNow).not.toHaveBeenCalled()
+      h.server.app = true
+      h.driving.appsChanged()
+      await h.tickNow()
+      expect(h.driving.report()).toMatchObject({ hold: DISK })
+      h.server.app = false
+      h.driving.appsChanged()
+      await h.tickNow()
+      expect(h.driving.report()).not.toHaveProperty('hold')
+      expect(h.driving.report()).not.toHaveProperty('held')
+    })
+
+    it('a read that fails keeps the last report and costs the tick nothing', async () => {
+      const g = holding()
+      const h = await withApp({ readyTasks: 0, holdNow: g.holdNow })
+      await h.tickNow()
+      g.holdNow.mockRejectedValueOnce(new Error('EIO'))
+      await expect(h.tickNow()).resolves.toBeUndefined()
+      expect(h.driving.report()).toMatchObject({ hold: DISK })
+    })
   })
   it('a report hook that throws costs nothing but a log line (constraint 14)', async () => {
     const h = await rig({ readyTasks: 0 })

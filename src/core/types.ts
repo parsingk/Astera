@@ -1,4 +1,5 @@
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
+import type { Hold } from './remote/limits'
 import type { ModelBillingKind } from './modelProfiles/types'
 import type { RerunScope, RerunWhy, TestRunResult } from './tests/model'
 import type { LanguageServerSettings, LspInstalled, LspOpenFile, LspServerStatus } from './lsp/model'
@@ -985,6 +986,13 @@ export interface OrchSnapshot {
   /** Which paired Runtime this snapshot is from, on a remote one only (remote runtime design §2.7): its view marks a
    *  stale or offline state. Absent for the local Host, whose snapshot is unchanged. */
   runtime?: RuntimeView
+  /** Why the Runtime starts no new Job work now, on a computer used as a remote (remote short resources design §5.3): a
+   *  short disk or memory whether or not anything waits, the limit only while something waits for it. Absent: it holds
+   *  nothing back, or cannot tell. */
+  hold?: Hold
+  /** How many work agents wait to start, by Run id, for the Runs this snapshot shows. A row's Run is its
+   *  `foldedRunId`, else its own id. Absent when none waits. */
+  held?: Record<string, number>
 }
 
 /** A paired Runtime as Settings › Remote Runtimes lists it (remote runtime design Phase 6): never its token. */
@@ -1437,6 +1445,10 @@ export type HostRuntimeInstallState =
 export interface HostDriverReport {
   driver: 'host' | 'app' | 'parked'
   gate: 'no-settings' | 'migrated' | 'not-migrated' | 'unreadable' | null
+  /** What this computer's own Host holds back while other computers may connect to it (remote short resources design
+   *  §5.9), as `OrchSnapshot.hold` and `held` say it of a paired Runtime; `held` here is of every Run. Absent: nothing. */
+  hold?: Hold
+  held?: Record<string, number>
 }
 
 /** How much of this app's work the Host is holding right now — the fact that makes the Info tab's

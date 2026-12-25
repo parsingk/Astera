@@ -35,7 +35,11 @@ const stateWith = (projects: Array<{ id: string; path: string }>, jobs: Array<{ 
   return s
 }
 
-const host = async (state: OrchState, o: { journal?: (runId: string) => JobEvent[]; alive?: string[]; turn?: (id: string) => Promise<SessionTurn | null> } = {}) => {
+type HoldNow = NonNullable<Parameters<typeof createHostOrch>[0]['holdNow']>
+const host = async (
+  state: OrchState,
+  o: { journal?: (runId: string) => JobEvent[]; alive?: string[]; turn?: (id: string) => Promise<SessionTurn | null>; holdNow?: HoldNow } = {}
+) => {
   await fs.writeFile(path.join(dir, 'orchestration.json'), JSON.stringify(state), 'utf8')
   const orch = createHostOrch({
     profileDir: dir,
@@ -48,6 +52,7 @@ const host = async (state: OrchState, o: { journal?: (runId: string) => JobEvent
     hasApp: () => false,
     onState: () => {},
     log: () => {},
+    ...(o.holdNow ? { holdNow: o.holdNow } : {}),
     ...(o.journal ? { journal: { committed: () => {}, loaded: () => {}, append: () => ({ status: 200, body: {} }), reload: async () => ({ enabled: true, writer: true }), timeline: (runId: string) => o.journal!(runId) } } : {}),
     sessions: { listSessions: async () => [], readSession: async () => ({ cols: 80, rows: 24, screen: [], scrollback: [] }), sendSession: async () => {}, readChat: async () => [], sendChat: async () => {}, serial: (_id, run) => run(), ...(o.turn ? { sessionTurn: o.turn } : {}) }
   })
@@ -298,5 +303,53 @@ describe('jobs-view: a worker waiting on a person', () => {
   it('does not mark a session whose turn is unknown', async () => {
     const h = await host(twoOpen(), { alive: ['s1', 's2'], turn: async (id) => (id === 's1' ? { alive: true, state: 'unknown', prompt: null } : null) })
     expect(marks((await h.ask('jobs-view', { project: 'p1' })).body)).toEqual({ one: null, two: null })
+  })
+})
+
+// Remote short resources design §5.3: the view says what the Runtime holds back and why, so the window need not ask twice
+describe('jobs-view: what the Runtime holds back', () => {
+  const DISK = { why: 'disk' as const, free: 3 * 1024 ** 3, keep: 5 * 1024 ** 3 }
+  const LIMIT = { why: 'limit' as const, limit: 6, open: 6 }
+  const two = (): OrchState => stateWith([{ id: 'p1', path: '/srv/repo' }], [{ objective: 'in repo', cwd: '/srv/repo' }, { objective: 'elsewhere', cwd: '/srv/other' }])
+  const runOf = (s: OrchState, cwd: string): string => s.runs.find((r) => s.jobs.find((j) => j.id === r.jobId)?.cwd === cwd)!.id
+  const snapshotOf = (body: unknown) => (body as { snapshot: { hold?: unknown; held?: Record<string, number> } }).snapshot
+
+  it('carries the reason and, per Run the view shows, how many work agents wait', async () => {
+    const s = two()
+    const here = runOf(s, '/srv/repo')
+    const there = runOf(s, '/srv/other')
+    const h = await host(s, { holdNow: async () => ({ hold: DISK, held: { [here]: 2, [there]: 1 }, n: 3 }) })
+    const r = await h.ask('jobs-view', { project: 'p1' })
+    expect(snapshotOf(r.body).hold).toEqual(DISK)
+    expect(snapshotOf(r.body).held).toEqual({ [here]: 2 })
+    const loose = await h.ask('jobs-view', { project: 'unregistered' })
+    expect(snapshotOf(loose.body).hold).toEqual(DISK)
+    expect(snapshotOf(loose.body).held).toEqual({ [there]: 1 })
+  })
+
+  it('a short disk is said with nothing waiting, and then there is no count', async () => {
+    const h = await host(two(), { holdNow: async () => ({ hold: DISK, held: {}, n: 0 }) })
+    const snap = snapshotOf((await h.ask('jobs-view', { project: 'p1' })).body)
+    expect(snap.hold).toEqual(DISK)
+    expect('held' in snap).toBe(false)
+  })
+
+  it('the limit is said with what waits for it', async () => {
+    const s = two()
+    const here = runOf(s, '/srv/repo')
+    const h = await host(s, { holdNow: async () => ({ hold: LIMIT, held: { [here]: 4 }, n: 4 }) })
+    expect(snapshotOf((await h.ask('jobs-view', { project: 'p1' })).body)).toMatchObject({ hold: LIMIT, held: { [here]: 4 } })
+  })
+
+  it('carries neither with nothing held, on a Host with no gate, and when the gate cannot be read', async () => {
+    const none = await host(two(), { holdNow: async () => ({ hold: null, held: {}, n: 0 }) })
+    const bare = await host(two())
+    const broken = await host(two(), { holdNow: async () => Promise.reject(new Error('EIO')) })
+    for (const h of [none, bare, broken]) {
+      const r = await h.ask('jobs-view', { project: 'p1' })
+      expect(r.status).toBe(200)
+      expect('hold' in snapshotOf(r.body)).toBe(false)
+      expect('held' in snapshotOf(r.body)).toBe(false)
+    }
   })
 })

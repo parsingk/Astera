@@ -46,6 +46,7 @@ import { t } from '../core/i18n'
 import { HOST_YIELD_DISPATCH, HOST_YIELD_RECOVERY } from '../core/host/protocol'
 import { driverOf, readDispatchGate, type DispatchGate, type Driver } from '../core/host/driver'
 import { createDispatchLoop, ORCH_FIRE_TICK_MS, type DispatchLoopContext } from '../core/orchestration/exec/dispatchLoop'
+import type { Hold } from '../core/remote/limits'
 import { sweepStaleSpecFiles } from '../core/orchestration/exec/specFiles'
 import { lostWithNobody } from '../core/orchestration/lostGate'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
@@ -154,6 +155,9 @@ export function createHostDriving(d: {
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at each start. Absent: the
    *  loop fills every slot, as a computer that is not used as a remote does. */
   admission?: DispatchLoopContext['admission']
+  /** What the Runtime holds back now and why (design §5.3), for the report to this computer's own app (§5.9). Asked
+   *  at each tick and when an app attaches, only while one is attached. Absent: the report says nothing of it. */
+  holdNow?(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
   specsDir: string
   log(m: string): void
   nowMs(): number
@@ -347,17 +351,52 @@ export function createHostDriving(d: {
     await afterDriveChange(why, 'handover')
   }
 
+  /** What the Runtime holds back, as last read for this computer's own app (remote short resources design §5.9).
+   *  Empty with no app attached: nobody reads it, and what was true then is not told to the next app. */
+  let heldNow: { hold?: Hold; held?: Record<string, number> } = {}
+  /** The counts in a fixed order, so the same again reads the same. */
+  const heldKey = (h: typeof heldNow): string =>
+    JSON.stringify([h.hold ?? null, Object.entries(h.held ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+  const reportNow = (): HostDriverReport => ({
+    driver: last,
+    gate: lastGate,
+    ...(heldNow.hold ? { hold: heldNow.hold } : {}),
+    ...(heldNow.held ? { held: { ...heldNow.held } } : {})
+  })
   /** The report the hook last heard, so an unchanged one is not told again on every tick. */
   let told: HostDriverReport = { driver: last, gate: lastGate }
-  /** Tells `onReport` when the driver or the gate moved. Called from `apply`, which runs right after
-   *  `compute` records the gate it read and on every app coming or going. */
+  let toldHeld = heldKey(heldNow)
+  /** Tells `onReport` when the driver, the gate or what is held back moved. Called from `apply`, which runs right
+   *  after `compute` records the gate it read and on every app coming or going, and from `refreshHold`. */
   const tellReport = (): void => {
-    if (told.driver === last && told.gate === lastGate) return
-    told = { driver: last, gate: lastGate }
+    const key = heldKey(heldNow)
+    if (told.driver === last && told.gate === lastGate && toldHeld === key) return
+    told = reportNow()
+    toldHeld = key
     try {
       d.onReport?.({ ...told })
     } catch (err) {
       log(`could not report the driver: ${String(err)}`)
+    }
+  }
+
+  /** Reads what the Runtime holds back and tells this computer's own app when it changed (remote short resources
+   *  design §5.9). With no app attached nothing is asked and the last reading is forgotten. A read that fails keeps
+   *  the last one. Never rejects. */
+  const refreshHold = async (): Promise<void> => {
+    if (!d.holdNow) return
+    if (!d.server.hasApp()) {
+      heldNow = {}
+      toldHeld = heldKey(heldNow)
+      return
+    }
+    try {
+      const now = await d.holdNow()
+      if (!d.server.hasApp()) return
+      heldNow = { ...(now.hold ? { hold: now.hold } : {}), ...(Object.keys(now.held).length > 0 ? { held: { ...now.held } } : {}) }
+      tellReport()
+    } catch (err) {
+      log(`could not read what the Runtime holds back: ${String(err)}`)
     }
   }
 
@@ -575,6 +614,8 @@ export function createHostDriving(d: {
         await pass()
         await loop.nudge()
       }
+      // After the pass, so the app is told what that pass left waiting
+      await refreshHold()
       // **R5 and R17.** Schedules fire from the process that drives (`driverOf`), whether or not an app
       // is attached: a fired Run starts the way `jobs run` starts one (U1), and the Host does both
       // halves of that headless, a coordinator through its spawner and a placement through this loop.
@@ -680,6 +721,9 @@ export function createHostDriving(d: {
         grace.attached()
       }
       if (appLeft && was === 'host' && last === 'host') grace.left()
+      // The app that attached is told what this Host holds back without waiting for a tick; with none attached it is
+      // forgotten in this turn
+      void refreshHold()
       kick('an app attached or left')
     },
     onLoaded: () => {
@@ -690,7 +734,7 @@ export function createHostDriving(d: {
     },
     tick,
     status: () => ({ driver: last, appAttached: d.server.hasApp() }),
-    report: () => ({ driver: last, gate: lastGate }),
+    report: reportNow,
     dispatchOne: async (taskId) => {
       await compute('a task was asked for')
       if (!mayStart())

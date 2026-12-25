@@ -3,6 +3,7 @@
 // process table, without `checks` no check.
 
 import type { OverviewCheck, RuntimeOverview } from '../../core/remote/overview'
+import type { Hold, RuntimeLimits } from '../../core/remote/limits'
 import type { OverviewSampler } from './machine'
 import { overviewRows, type OverviewCaller } from './rows'
 
@@ -10,6 +11,9 @@ export interface OverviewAsk {
   rows: boolean
   checks: boolean
   caller: OverviewCaller
+  /** What the asker says it reads (remote short resources design §5.10): absent is 1, a window from before the two
+   *  new checks, which is sent neither. */
+  reads?: number
 }
 
 /** The key of the Host's own tree among the trees asked of the sampler; a row's is `<kind>:<id>`, which never reads so. */
@@ -27,7 +31,13 @@ export function createOverview(d: {
   hasApp(): boolean
   /** The Host process's resident size, in bytes. */
   ownRss(): number
-  checks(): Promise<OverviewCheck[]>
+  /** `reads`: what the asker reads (1 or more), so it is sent no check it would drop the whole overview for. */
+  checks(reads: number): Promise<OverviewCheck[]>
+  /** The limits in force on a computer used as a remote, null on one that is not (remote short resources design §5.3).
+   *  Absent, or a read that fails: the overview carries none. */
+  limits?(): Promise<RuntimeLimits | null>
+  /** How many Job work agents wait to start, and why. Absent, or a read that fails: the overview does not say. */
+  waiting?(): Promise<{ n: number; hold: Hold | null }>
 }): (ask: OverviewAsk) => Promise<RuntimeOverview> {
   return async (ask) => {
     const [machine, inputs, jobContinuity] = await Promise.all([d.sampler.machine(), d.rowInputs(), d.jobContinuity()])
@@ -58,7 +68,10 @@ export function createOverview(d: {
       answer.more = built.more
       answer.own = { memory: trees ? d.ownRss() + (trees.get(OWN)?.memory ?? 0) : null }
     }
-    if (ask.checks) answer.checks = await d.checks()
+    if (ask.checks) answer.checks = await d.checks(ask.reads ?? 1)
+    const [limits, waiting] = await Promise.all([d.limits?.().catch(() => null) ?? null, d.waiting?.().catch(() => null) ?? null])
+    if (limits) answer.limits = limits
+    if (waiting) answer.waiting = { n: waiting.n, hold: waiting.hold }
     return answer
   }
 }

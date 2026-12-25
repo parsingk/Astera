@@ -70,3 +70,37 @@ describe('createHostDriverView (limits L3)', () => {
     expect(() => view.status({ connected: false, unresponsive: false })).not.toThrow()
   })
 })
+
+// Remote short resources design §5.9: the remote's own app reads what its Host holds back from the same report
+describe('createHostDriverView: what the Host holds back', () => {
+  const DISK = { why: 'disk' as const, free: 3, keep: 5 }
+  const host = (more: Record<string, unknown>) => ({ t: 'driver', driver: 'host', gate: 'migrated', ...more }) as unknown as HostMessage
+
+  it('keeps a well-formed reason and the counts per Run', () => {
+    const h = harness(NEW_HOST)
+    h.view.pushed(host({ hold: DISK, held: { run_1: 2, run_2: 1 } }))
+    expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated', hold: DISK, held: { run_1: 2, run_2: 1 } })
+  })
+
+  it('drops a reason it cannot read and counts that are not whole numbers above zero, and keeps the rest', () => {
+    const h = harness(NEW_HOST)
+    h.view.pushed(host({ hold: { why: 'weather' }, held: { run_1: 2, run_2: 0, run_3: -1, run_4: 1.5, run_5: '3' } }))
+    expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated', held: { run_1: 2 } })
+    h.view.pushed(host({ hold: DISK, held: 'many' }))
+    expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated', hold: DISK })
+    h.view.pushed(host({ held: {} }))
+    expect(h.view.current()).toEqual({ driver: 'host', gate: 'migrated' })
+  })
+
+  it('a change of the reason or of a count is a change; the same again is not', () => {
+    const h = harness(NEW_HOST)
+    h.view.pushed(host({ hold: DISK, held: { run_1: 2 } }))
+    h.view.pushed(host({ hold: DISK, held: { run_1: 2 } }))
+    expect(h.told).toHaveLength(1)
+    h.view.pushed(host({ hold: DISK, held: { run_1: 3 } }))
+    h.view.pushed(host({ hold: { ...DISK, free: 2 }, held: { run_1: 3 } }))
+    h.view.pushed(host({}))
+    expect(h.told).toHaveLength(4)
+    expect(h.told.at(-1)).toEqual({ driver: 'host', gate: 'migrated' })
+  })
+})

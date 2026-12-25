@@ -1481,6 +1481,16 @@ describe('runtime-overview', () => {
     ])
   })
 
+  // Remote short resources design §5.10: the asker says what it reads, so an older window is sent no check it cannot read
+  it('passes on what the asker says it reads, as a whole number above one only', async () => {
+    const f = answering()
+    const orch = orchOver({ overview: f.overview })
+    await ask(orch, cli, { checks: true, reads: 2 })
+    for (const reads of [1, 0, -3, 2.5, '2', null]) await ask(orch, cli, { reads })
+    expect(f.asks[0]).toEqual({ rows: false, checks: true, reads: 2, caller: { clientId: null, permission: 'full-control' } })
+    for (const a of f.asks.slice(1)) expect(a).toEqual({ rows: false, checks: false, caller: { clientId: null, permission: 'full-control' } })
+  })
+
   it('an agent on a paired computer and one that did not say are refused', async () => {
     const f = answering()
     const orch = orchOver({ overview: f.overview })
@@ -6639,6 +6649,39 @@ describe('runtime-reload and runtime-status (remote runtime design §2.9)', () =
     const broken = await orchOver({ gateway: gateway().dep, running: async () => Promise.reject(new Error('EIO')) }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })
     expect(broken.status).toBe(200)
     expect(broken.body).not.toHaveProperty('running')
+  })
+  // Remote short resources design §5.5: `astera runtime limits` and `runtime status` say the limits and what waits
+  it('runtime-status carries the limits, what waits and why, and the memory, each only when this Host can tell', async () => {
+    const from = { role: 'cli' as const, toOthers: () => {} }
+    const limits = { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }
+    const hold = { why: 'limit' as const, limit: 4, open: 4 }
+    const full = await orchOver({
+      gateway: gateway().dep,
+      statusFacts: async () => ({ disk: null, ffprobe: true, memory: { total: 16, available: 4 } }),
+      runtimeLimits: async () => limits,
+      holdNow: async () => ({ hold, held: { run_1: 2, run_2: 1 }, n: 3 })
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(full.body).toMatchObject({ limits, waiting: { n: 3, hold }, memory: { total: 16, available: 4 } })
+    const off = await orchOver({
+      gateway: gateway().dep,
+      statusFacts: async () => ({ disk: null, ffprobe: true, memory: null }),
+      runtimeLimits: async () => null,
+      holdNow: async () => ({ hold: null, held: {}, n: 0 })
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(off.body).not.toHaveProperty('limits')
+    expect(off.body).not.toHaveProperty('memory')
+    expect(off.body).toMatchObject({ waiting: { n: 0, hold: null } })
+    const broken = await orchOver({
+      gateway: gateway().dep,
+      runtimeLimits: async () => Promise.reject(new Error('EIO')),
+      holdNow: async () => Promise.reject(new Error('EIO'))
+    }).call({ cmd: 'runtime-status', args: {}, sessionId: '', from })
+    expect(broken.status).toBe(200)
+    expect(broken.body).not.toHaveProperty('limits')
+    expect(broken.body).not.toHaveProperty('waiting')
+    const reload = await orchOver({ gateway: gateway().dep, runtimeLimits: async () => limits, holdNow: async () => ({ hold, held: {}, n: 0 }) }).call({ cmd: 'runtime-reload', args: {}, sessionId: '', from })
+    expect(reload.body).not.toHaveProperty('limits')
+    expect(reload.body).not.toHaveProperty('waiting')
   })
   it('runtime-status leaves both out on a Host that cannot tell, when the read fails, and on a reload', async () => {
     const from = { role: 'cli' as const, toOthers: () => {} }

@@ -1639,12 +1639,12 @@ async function main(): Promise<void> {
   })
   // Only while other computers may connect (design §3): the figures are the sampler's own, shared with every status
   // asked within two seconds, and nothing is measured on a timer
-  admission = createHostAdmission({
+  const hostAdmission = (admission = createHostAdmission({
     remote: async () => ({ open: remoteEnabled, limits: runtimeLimits }),
     disk: () => overviewSampler.disk(),
     memory: () => overviewSampler.memory(),
     state: () => orch.state()
-  })
+  }))
   const ffprobeFound = async (): Promise<boolean> => (await findFfprobe({ loginPath, env: process.env, platform: process.platform })) !== null
   const overviewInputs = overviewRowInputs({
     state: () => orch.state(),
@@ -1673,7 +1673,14 @@ async function main(): Promise<void> {
       runningVersion: hostVersion,
       disk: () => overviewSampler.disk(),
       ffprobe: ffprobeFound
-    })
+    }),
+    // The limits and what waits (remote short resources design §5.3): the gate's own answer, so the overview and the
+    // Jobs view agree
+    limits: () => hostAdmission.limits(),
+    waiting: async () => {
+      const now = await hostAdmission.now()
+      return { n: now.n, hold: now.hold }
+    }
   })
   const orch = createHostOrch({
     profileDir,
@@ -1695,7 +1702,11 @@ async function main(): Promise<void> {
       ),
     // The disk and media checks of `astera runtime status` (design §7.4): the registered projects live in this Host's
     // state, and it is this Host's PATH ffprobe is run from. The disk alone: no CPU reading is taken for a status
-    statusFacts: async () => ({ disk: await overviewSampler.disk(), ffprobe: await ffprobeFound() }),
+    statusFacts: async () => ({ disk: await overviewSampler.disk(), ffprobe: await ffprobeFound(), memory: await overviewSampler.memory() }),
+    // What this Runtime holds back and its limits (remote short resources design §5.3, §5.5), for `jobs-view` and
+    // `runtime-status`
+    holdNow: () => hostAdmission.now(),
+    runtimeLimits: () => hostAdmission.limits(),
     // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
     // shutdown` asks this of a Runtime that may be misbehaving
     running: async () => overviewRows({ ...(await overviewInputs()), caller: { clientId: null, permission: 'full-control' } }).counts,
