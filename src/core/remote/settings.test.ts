@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REMOTE_DEFAULTS, readRemoteSettings, remoteOpen, writeRemoteSettings } from './settings'
+import { REMOTE_DEFAULTS, readRemoteSettings, remoteOpen, writeLimits, writeRemoteSettings } from './settings'
+import { LIMIT_DEFAULTS, limitsOf } from './limits'
 
 let profile: string
 beforeEach(async () => {
@@ -81,5 +82,49 @@ describe('remote-runtime.json (remote runtime design §2.9, §4.6)', () => {
     await expect(writeRemoteSettings(profile, { port: 0 })).rejects.toThrow(/port/)
     await expect(writeRemoteSettings(profile, { port: 70000 })).rejects.toThrow(/port/)
     await expect(writeRemoteSettings(profile, { listen: '' })).rejects.toThrow(/listen/)
+  })
+})
+
+describe("a Runtime's limits in remote-runtime.json (remote short resources design §5.1)", () => {
+  const file = (): Promise<Record<string, unknown>> =>
+    fs.readFile(path.join(profile, 'remote-runtime.json'), 'utf8').then((t) => JSON.parse(t) as Record<string, unknown>)
+
+  it('a file with no limits reads as the defaults', async () => {
+    await writeRemoteSettings(profile, { enabled: true })
+    expect(limitsOf((await readRemoteSettings(profile)).limits)).toEqual(LIMIT_DEFAULTS)
+  })
+  it('a hand-edited value that makes no sense never makes the file unreadable: it reads as its default', async () => {
+    await fs.writeFile(
+      path.join(profile, 'remote-runtime.json'),
+      JSON.stringify({ enabled: true, listen: '127.0.0.1', port: 47831, limits: { jobWorkers: 'x', freeDiskGb: 9 } })
+    )
+    const s = await readRemoteSettings(profile)
+    expect(remoteOpen(s)).toBe(true)
+    expect(limitsOf(s.limits)).toEqual({ jobWorkers: 6, freeDiskGb: 9, freeMemoryPercent: 5 })
+    await fs.writeFile(path.join(profile, 'remote-runtime.json'), JSON.stringify({ enabled: true, listen: '127.0.0.1', port: 47831, limits: 'many' }))
+    expect(limitsOf((await readRemoteSettings(profile)).limits)).toEqual(LIMIT_DEFAULTS)
+  })
+  it('only what was set is in the file, and the rest of the file stays', async () => {
+    await writeRemoteSettings(profile, { enabled: true, listen: '100.64.0.5' })
+    expect(await writeLimits(profile, { jobWorkers: 4 })).toEqual({ jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 })
+    expect(await writeLimits(profile, { freeDiskGb: 9 })).toEqual({ jobWorkers: 4, freeDiskGb: 9, freeMemoryPercent: 5 })
+    expect(await file()).toEqual({ enabled: true, listen: '100.64.0.5', port: 47831, limits: { jobWorkers: 4, freeDiskGb: 9 } })
+  })
+  it('turning Remote on or off afterwards keeps the limits', async () => {
+    await writeLimits(profile, { jobWorkers: 4 })
+    await writeRemoteSettings(profile, { enabled: true })
+    expect((await file()).limits).toEqual({ jobWorkers: 4 })
+  })
+  it('a stored value that no longer reads is dropped by the next write, not carried', async () => {
+    await fs.writeFile(
+      path.join(profile, 'remote-runtime.json'),
+      JSON.stringify({ enabled: false, listen: '127.0.0.1', port: 47831, limits: { jobWorkers: 'x', freeDiskGb: 9 } })
+    )
+    await writeLimits(profile, { freeMemoryPercent: 10 })
+    expect((await file()).limits).toEqual({ freeDiskGb: 9, freeMemoryPercent: 10 })
+  })
+  it('refuses a value outside its range and writes nothing', async () => {
+    await expect(writeLimits(profile, { jobWorkers: 0 })).rejects.toThrow(/1 to 32/)
+    await expect(fs.readdir(profile)).resolves.toEqual([])
   })
 })

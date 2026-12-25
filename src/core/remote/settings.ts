@@ -4,6 +4,7 @@
 import { promises as fs } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
+import { limitsOf, limitsProblem, limitsSet, type RuntimeLimits } from './limits'
 
 export interface RemoteSettings {
   enabled: boolean
@@ -14,6 +15,10 @@ export interface RemoteSettings {
    *  Host; `enabled`, the address and the port stay as they were, so a start brings the Runtime back as it was.
    *  In the file only while it is true. */
   shutDown?: boolean
+  /** What this Runtime holds back for when it runs short (remote short resources design §5.1): only the limits a
+   *  person set; the others are the defaults. Read with `limitsOf`, which forgives a hand-edited value, so nothing
+   *  here can make the file unreadable. */
+  limits?: Partial<RuntimeLimits>
 }
 
 /** Whether other computers may connect: Remote is on and the Runtime was not shut down. */
@@ -82,4 +87,18 @@ export async function writeRemoteSettings(profileDir: string, patch: Partial<Rem
   await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
   await fs.rename(tmp, file)
   return next
+}
+
+/** Changes some of the limits and answers all three as they now are. Strict: a value outside its range is refused
+ *  and nothing is written. The file keeps only what was set, and a stored value that no longer reads is dropped. */
+export async function writeLimits(profileDir: string, patch: Partial<RuntimeLimits>): Promise<RuntimeLimits> {
+  const why = limitsProblem(patch)
+  if (why) throw new Error(why)
+  const current = await readRemoteSettings(profileDir).catch((e: unknown) => {
+    if (e instanceof RemoteSettingsUnreadable) return { ...REMOTE_DEFAULTS }
+    throw e
+  })
+  const limits = { ...limitsSet(current.limits), ...limitsSet(patch) }
+  await writeRemoteSettings(profileDir, { limits })
+  return limitsOf(limits)
 }
