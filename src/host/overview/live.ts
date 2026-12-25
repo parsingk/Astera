@@ -6,7 +6,8 @@ import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import { createDiskReader, createOverviewSampler, parseMeminfo, type OverviewSampler } from './machine'
-import { linuxReader, psReader, type ProcessReader } from './processes'
+import { PS_TIMEOUT_MS, linuxReader, linuxUnits, psReader, type ProcessReader } from './processes'
+import { execTextWithin } from '../workspace/posixProc'
 
 /** The free and whole size of the disk `p` is on, in bytes, as an unprivileged process may use it (`bavail`, what `df`
  *  shows); null when it cannot be read. */
@@ -17,7 +18,8 @@ export const diskOf = (p: string): Promise<{ free: number; total: number } | nul
   )
 
 export function liveProcessReader(platform: NodeJS.Platform): ProcessReader | null {
-  if (platform === 'linux') return linuxReader({ readdir: (p) => fsp.readdir(p), readFile: (p) => fsp.readFile(p, 'utf8') })
+  if (platform === 'linux')
+    return linuxReader({ readdir: (p) => fsp.readdir(p), readFile: (p) => fsp.readFile(p, 'utf8'), units: () => linuxUnits(execTextWithin(PS_TIMEOUT_MS)) })
   if (platform === 'darwin')
     return psReader({
       run: (file, args, o) =>

@@ -16,14 +16,36 @@ export interface ProcSample {
 }
 
 /** A clock tick and a page on Linux amd64, the one architecture the Host package is built for (`getconf CLK_TCK` 100,
- *  `getconf PAGESIZE` 4096). */
+ *  `getconf PAGESIZE` 4096): what is counted in when the machine cannot be asked. */
 export const LINUX_TICK_MS = 10
 export const LINUX_PAGE_BYTES = 4096
+
+/** What /proc counts in on this machine. */
+export interface LinuxUnits {
+  tickMs: number
+  pageBytes: number
+}
+const AMD64_UNITS: LinuxUnits = { tickMs: LINUX_TICK_MS, pageBytes: LINUX_PAGE_BYTES }
+
+/** The machine's own units from `getconf`: a Host run from source on a kernel with 16K or 64K pages (some arm64) would
+ *  otherwise show every row's memory four or sixteen times too small. An answer that cannot be read is amd64's. */
+export async function linuxUnits(exec: (file: string, args: string[]) => Promise<string>): Promise<LinuxUnits> {
+  const ask = (name: string): Promise<number | null> =>
+    exec('getconf', [name]).then(
+      (text) => {
+        const n = Number(text.trim())
+        return Number.isSafeInteger(n) && n > 0 ? n : null
+      },
+      () => null
+    )
+  const [hz, page] = await Promise.all([ask('CLK_TCK'), ask('PAGESIZE')])
+  return { tickMs: hz === null ? LINUX_TICK_MS : 1000 / hz, pageBytes: page ?? LINUX_PAGE_BYTES }
+}
 
 /** One process from its `/proc/<pid>/stat` line. The command name sits in brackets and may itself hold spaces,
  *  brackets and line breaks, so the fields are counted from the last `)`: the parent is the second after it, the user
  *  and system ticks the twelfth and thirteenth, the resident pages the twenty-second. */
-export function parseProcStat(pid: number, text: string): ProcSample | null {
+export function parseProcStat(pid: number, text: string, units: LinuxUnits = AMD64_UNITS): ProcSample | null {
   const close = text.lastIndexOf(')')
   if (close < 0) return null
   const f = text.slice(close + 1).trim().split(/\s+/)
@@ -33,7 +55,7 @@ export function parseProcStat(pid: number, text: string): ProcSample | null {
   const stime = Number(f[12])
   const rss = Number(f[21])
   if (![ppid, utime, stime, rss].every((n) => Number.isSafeInteger(n) && n >= 0)) return null
-  return { pid, ppid, cpuMs: (utime + stime) * LINUX_TICK_MS, rssBytes: rss * LINUX_PAGE_BYTES }
+  return { pid, ppid, cpuMs: (utime + stime) * units.tickMs, rssBytes: rss * units.pageBytes }
 }
 
 /** A processor time as `ps` writes it: `M:SS.cc` on macOS, `HH:MM:SS` or `D-HH:MM:SS` from procps. Milliseconds. */
@@ -116,9 +138,17 @@ export interface ProcessReader {
 /** How many stat files are read at once: one open file each, and a busy machine runs hundreds of processes. */
 const PROC_BATCH = 32
 
-export function linuxReader(d: { readdir(p: string): Promise<string[]>; readFile(p: string): Promise<string> }): ProcessReader {
+export function linuxReader(d: {
+  readdir(p: string): Promise<string[]>
+  readFile(p: string): Promise<string>
+  /** The machine's ticks and pages (linuxUnits), asked once; amd64's without it or when it cannot be asked. */
+  units?(): Promise<LinuxUnits>
+}): ProcessReader {
+  let asked: Promise<LinuxUnits> | null = null
+  const unitsOnce = (): Promise<LinuxUnits> => (asked ??= d.units === undefined ? Promise.resolve(AMD64_UNITS) : d.units().catch(() => AMD64_UNITS))
   return {
     async read() {
+      const units = await unitsOnce()
       let names: string[]
       try {
         names = await d.readdir('/proc')
@@ -131,7 +161,7 @@ export function linuxReader(d: { readdir(p: string): Promise<string[]>; readFile
         await Promise.all(
           pids.slice(i, i + PROC_BATCH).map(async (pid) => {
             try {
-              const sample = parseProcStat(pid, await d.readFile(`/proc/${pid}/stat`))
+              const sample = parseProcStat(pid, await d.readFile(`/proc/${pid}/stat`), units)
               if (sample) out.push(sample)
             } catch {
               // Ended between the listing and the read, or not ours to read: it is in no tree we sum.

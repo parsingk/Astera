@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LINUX_PAGE_BYTES, LINUX_TICK_MS, PS_TIMEOUT_MS, linuxReader, parsePs, parsePsTime, parseProcStat, psReader, treeCpuMs, treeMemory, treePids, type ProcSample } from './processes'
+import { LINUX_PAGE_BYTES, LINUX_TICK_MS, PS_TIMEOUT_MS, linuxReader, linuxUnits, parsePs, parsePsTime, parseProcStat, psReader, treeCpuMs, treeMemory, treePids, type ProcSample } from './processes'
 
 const p = (pid: number, ppid: number, cpuMs = 0, rssBytes = 0): ProcSample => ({ pid, ppid, cpuMs, rssBytes })
 
@@ -99,6 +99,39 @@ describe('the Linux reader', () => {
     })
     expect(await reader.read()).toEqual([p(1, 0, 30, 3 * 4096)])
     expect(asked.sort()).toEqual(['/proc/1/stat', '/proc/42/stat'])
+  })
+
+  // Final review, set aside by the reviewer: a tick and a page were taken to be amd64's. A 16K or 64K page (some arm64
+  // kernels) made every row's memory four or sixteen times too small
+  it('counts in the ticks and pages the machine says it has, asked once', async () => {
+    let asked = 0
+    const reader = linuxReader({
+      readdir: async () => ['1'],
+      readFile: async () => stat(1, 'init', 0, 1, 2, 3),
+      units: async () => (asked++, { tickMs: 4, pageBytes: 16_384 })
+    })
+    expect(await reader.read()).toEqual([p(1, 0, 12, 3 * 16_384)])
+    await reader.read()
+    expect(asked).toBe(1)
+  })
+
+  it('units that cannot be asked are taken to be amd64\u2019s', async () => {
+    const reader = linuxReader({ readdir: async () => ['1'], readFile: async () => stat(1, 'init', 0, 1, 2, 3), units: async () => Promise.reject(new Error('no getconf')) })
+    expect(await reader.read()).toEqual([p(1, 0, 30, 3 * 4096)])
+  })
+
+  it('linuxUnits asks getconf for the tick rate and the page size, and takes amd64\u2019s for an answer it cannot read', async () => {
+    const asked: string[] = []
+    const exec = (answers: Record<string, string | Error>) => async (file: string, args: string[]) => {
+      asked.push(`${file} ${args.join(' ')}`)
+      const a = answers[args[0]!]
+      if (a === undefined || a instanceof Error) throw a ?? new Error('unknown')
+      return a
+    }
+    expect(await linuxUnits(exec({ CLK_TCK: '250\n', PAGESIZE: '65536\n' }))).toEqual({ tickMs: 4, pageBytes: 65_536 })
+    expect(asked.sort()).toEqual(['getconf CLK_TCK', 'getconf PAGESIZE'])
+    expect(await linuxUnits(exec({ CLK_TCK: 'x', PAGESIZE: new Error('no') }))).toEqual({ tickMs: 10, pageBytes: 4096 })
+    expect(await linuxUnits(exec({ CLK_TCK: '0', PAGESIZE: '-4096' }))).toEqual({ tickMs: 10, pageBytes: 4096 })
   })
 
   it('answers nothing when /proc cannot be listed', async () => {

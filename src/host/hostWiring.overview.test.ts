@@ -71,3 +71,10 @@ describe('the Host stops a server run with everything it started', () => {
     expect(src).toMatch(/createServerRuns\(\{[^}]*\n    endTree: endRunTree,/)
   })
 })
+
+describe('the live Linux reader asks the machine for its units', () => {
+  it('hands the reader getconf', () => {
+    const live = readFileSync(path.join(__dirname, 'overview', 'live.ts'), 'utf8')
+    expect(live).toContain('units: () => linuxUnits(execTextWithin(PS_TIMEOUT_MS))')
+  })
+})
