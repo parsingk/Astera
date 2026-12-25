@@ -97,7 +97,8 @@ import { createMediaProbe, findFfprobe } from './media/probe'
 import { createOverview } from './overview/answer'
 import { createLiveSampler } from './overview/live'
 import { createSessionStarters } from './overview/starters'
-import { hostChecks, overviewRowInputs } from './overview/wiring'
+import { hostChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
+import { stopAll } from './overview/stopAll'
 import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
 import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
 import { readContinuitySettings } from '../core/settings/continuitySettings'
@@ -1647,6 +1648,21 @@ async function main(): Promise<void> {
   const orch = createHostOrch({
     profileDir,
     overview,
+    // Stop-all (design §7.9): the runs through this Host's own `runs-stop`, over a worker's hold; the sessions through its
+    // own `sessions-stop`; the server runs and terminals through their services
+    stopAll: () =>
+      stopAll(
+        stopAllOver({
+          state: () => orch.state(),
+          hostStop: (id) => orch.handle('runs-stop', { id, force: true }),
+          sessions: async () => [...(await hostSessions.listSessions()), ...(acpSessions?.rows() ?? [])],
+          chatHeldByHost: (id) => rollingWiring?.chats?.has(id) ?? false,
+          stopSession: async (id) => (await remoteSessions?.change('sessions-stop', { id }, () => {})) ?? { status: 501 },
+          serverRuns,
+          serverShells,
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+        })
+      ),
     // The disk and media checks of `astera runtime status` (design §7.4): the registered projects live in this Host's
     // state, and it is this Host's PATH ffprobe is run from
     statusFacts: async () => ({ disk: (await overviewSampler.machine()).disk, ffprobe: await ffprobeFound() }),

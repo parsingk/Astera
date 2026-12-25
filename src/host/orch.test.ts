@@ -1485,6 +1485,99 @@ describe('runtime-overview', () => {
   })
 })
 
+// Stop-all on a Runtime (remote status design §7.9): a person on a paired computer with full control, under one request
+// id, so a resend after a lost answer replays what the first call did instead of doing it again.
+describe('runtime-stop-all', () => {
+  const RESULT = { ended: { job: 1, session: 2, run: 0, terminal: 3 }, left: { job: 0, session: 1, run: 0, terminal: 0 } }
+  const NOTHING = { ended: { job: 0, session: 0, run: 0, terminal: 0 }, left: { job: 0, session: 0, run: 0, terminal: 0 } }
+  const stopping = (result: unknown = RESULT) => {
+    let asked = 0
+    return { asked: () => asked, stopAll: async () => (asked++, result as never) }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' | 'unsaid' = 'person', surface: 'desktop' | 'cli' | 'mcp' = 'desktop'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, kind, surface },
+    toOthers: () => {}
+  })
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, request?: string, retry?: boolean) =>
+    orch.call({ cmd: 'runtime-stop-all', args: {}, sessionId: '', from, ...(request !== undefined ? { request } : {}), ...(retry ? { retry: true } : {}) })
+
+  it('a person with full control gets the tallies, and the Host’s log names who asked', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    expect(await ask(orch, controller('full-control'), 'r-1')).toEqual({ status: 200, body: RESULT })
+    expect(f.asked()).toBe(1)
+    expect(logs.join('\n')).toMatch(/stop-all asked by laptop: ended 1 job, 2 sessions, 0 runs, 3 terminals; left 0 jobs, 1 session, 0 runs, 0 terminals/)
+  })
+
+  it('the same request again answers what the first call answered, and stops nothing twice', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    const first = await ask(orch, controller('full-control'), 'r-1')
+    const again = await ask(orch, controller('full-control'), 'r-1', true)
+    expect(again).toEqual({ ...first, replayed: true })
+    expect(f.asked()).toBe(1)
+  })
+
+  // A resend that finds no receipt is answered "outcome unknown" (remote runtime design §3.9). A stop-all that found
+  // nothing to end still ran to its end, and its answer is what the person reads, so it is kept as well
+  it('a call that ended nothing is kept too: a resend reads the same answer, not an unknown outcome', async () => {
+    const f = stopping(NOTHING)
+    const orch = orchOver({ stopAll: f.stopAll })
+    const first = await ask(orch, controller('full-control'), 'r-1')
+    expect(first).toEqual({ status: 200, body: NOTHING })
+    expect(await ask(orch, controller('full-control'), 'r-1', true)).toEqual({ ...first, replayed: true })
+    expect(f.asked()).toBe(1)
+  })
+
+  it('a call that broke leaves no receipt: a resend is told the outcome is unknown', async () => {
+    const orch = orchOver({ stopAll: async () => Promise.reject(new Error('EIO')) })
+    expect((await ask(orch, controller('full-control'), 'r-1')).status).toBe(500)
+    expect((await ask(orch, controller('full-control'), 'r-1', true)).body).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN' })
+  })
+
+  it('a read-only pairing and an agent are refused, and nothing is stopped', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    expect((await ask(orch, controller('read-only'), 'r-1')).status).toBe(403)
+    for (const from of [controller('full-control', 'agent', 'mcp'), controller('full-control', 'agent', 'cli'), controller('full-control', 'unsaid', 'cli')]) {
+      const r = await ask(orch, from, 'r-2')
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED' })
+    }
+    expect(f.asked()).toBe(0)
+  })
+
+  it('this machine’s own callers are told it is a paired computer’s', async () => {
+    const f = stopping()
+    const orch = orchOver({ stopAll: f.stopAll })
+    for (const from of [{ role: 'app' as const, toOthers: () => {} }, { role: 'cli' as const, toOthers: () => {} }])
+      expect(await ask(orch, from)).toEqual({ status: 400, body: { error: 'runtime-stop-all is for a paired computer' } })
+    expect(f.asked()).toBe(0)
+  })
+
+  // Stop-all clears a worker's hold through `runs-stop` with `force`, which the command hears from the Host's caller id
+  // alone. Anything on this machine can write that id in a frame (HOST_OWN_RECORDS' reason), so a connection is refused
+  it('a connection naming itself the Host’s caller is refused force on runs-stop, and without force is answered as before', async () => {
+    const orch = orchOver()
+    for (const from of [{ role: 'cli' as const, toOthers: () => {} }, { role: 'app' as const, toOthers: () => {} }, controller('full-control')]) {
+      const r = await orch.call({ cmd: 'runs-stop', args: { id: 'nope', force: true }, sessionId: HOST_CALLER, from })
+      expect(r.status).toBe(403)
+      expect((r.body as { error: string }).error).toBe('astera:host is the Host\'s own caller id; a connection cannot use it for force')
+    }
+    expect((await orch.call({ cmd: 'runs-stop', args: { id: 'nope' }, sessionId: HOST_CALLER, from: { role: 'cli', toOthers: () => {} } })).status).toBe(404)
+    // And the Host's own door still hears it
+    expect((await orch.handle('runs-stop', { id: 'nope', force: true })).status).toBe(404)
+  })
+
+  it('a Host with no stop-all answers 501, and one that throws answers 500 with why', async () => {
+    expect((await ask(orchOver(), controller('full-control'), 'r-1')).status).toBe(501)
+    const broken = await ask(orchOver({ stopAll: async () => Promise.reject(new Error('EIO')) }), controller('full-control'), 'r-1')
+    expect(broken.status).toBe(500)
+    expect((broken.body as { error: string }).error).toContain('EIO')
+  })
+})
+
 // A sandboxed session only reads a Runtime (remote governance design §7.4): its CLI and MCP server ask this Host whether
 // the session they run in is sandboxed before they send a change to a paired Runtime.
 describe('caller-sandboxed', () => {

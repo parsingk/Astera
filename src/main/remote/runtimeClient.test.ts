@@ -383,6 +383,19 @@ describe('remote sessions through the client', () => {
     await d.command('runtime-overview', { rows: true })
     expect(f.calls.map((x) => [x.cmd, x.args, x.request])).toEqual([['runtime-overview', { rows: true }, undefined]])
   })
+  // Remote status design §7.9: stop-all waits up to ten seconds for a worker that is still starting, so its call is
+  // given a minute; it is a change, so it carries a request id, and an older Runtime is not asked
+  it('sends stop-all with a request id and a minute to answer, and only to a Runtime that offers the overview', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { ended: {}, left: {} } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.files'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-stop-all', {})).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
+    await d.command('runtime-stop-all', {})
+    expect(f.calls.find((x) => x.cmd === 'runtime-stop-all')).toEqual({ cmd: 'runtime-stop-all', args: {}, request: 'req-1', timeoutMs: 60_000 })
+  })
   // Remote render and outputs design §7.5 (review focus 5): each behind its own capability, so an older Host is asked
   // for neither, and one that offers only one is asked for that one
   it('asks a Runtime for media-probe and files-link only when its hello names each', async () => {

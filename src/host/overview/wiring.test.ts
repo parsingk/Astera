@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { hostChecks, overviewRowInputs } from './wiring'
+import { hostChecks, overviewRowInputs, stopAllOver } from './wiring'
 import { createSessionStarters } from './starters'
 import { overviewRows } from './rows'
 import { GIB } from '../../core/remote/overview'
 import { stateFromLegacy } from '../../core/orchestration/legacyState'
 import type { HostSession } from '../../core/orchestration/command'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
+import type { Dispatch, Task } from '../../core/orchestration/types'
 
 const HOST_STARTED = '2026-12-25T00:00:00.000Z'
 const T = (minute: number): number => Date.parse(HOST_STARTED) + minute * 60_000
@@ -156,5 +157,90 @@ describe('the checks as the Host itself judges them (remote status design \u00a7
     expect(own.find((c) => c.id === 'agents')).toEqual({ id: 'agents', status: 'warn', code: 'agents.absent', params: { tools: 'codex' } })
     const fine = await checks({ probe: { accounts, shellTools: TOOLS, unitTools: null } })
     expect(fine.find((c) => c.id === 'agents')).toEqual({ id: 'agents', status: 'ok' })
+  })
+})
+
+describe('stop-all over the Host’s own parts (remote status design §7.9)', () => {
+  const task = (id: string, runId: string): Task => ({ id, runId, title: id, spec: '', deps: [], status: 'dispatched', consecutiveFailures: 0, createdAt: HOST_STARTED, updatedAt: HOST_STARTED })
+  const dispatch = (id: string, taskId: string, sessionId: string): Dispatch => ({ id, taskId, sessionId, startedAt: HOST_STARTED, provider: 'claude', accountId: 'acc', cwd: '/work/p', specPath: '', workerState: 'ready', retained: false })
+  const state = () => {
+    const s = stateFromLegacy({
+      runs: [
+        { id: 'r1', objective: 'one', cwd: '/work/p', createdAt: HOST_STARTED },
+        { id: 'r2', objective: 'two', cwd: '/work/p', createdAt: HOST_STARTED },
+        { id: 'r3', objective: 'three', cwd: '/work/p', createdAt: HOST_STARTED }
+      ],
+      tasks: [task('t1', 'r1'), task('t2', 'r2'), { ...task('t3', 'r3'), status: 'completed' }],
+      dispatches: [dispatch('d1', 't1', 'w1'), dispatch('d2', 't2', 'w2')]
+    })
+    return { ...s, runs: s.runs.map((r) => (r.id === 'r2' ? { ...r, coordinatorSessionId: 'coord2' } : r)) }
+  }
+  const rig = (o: { alive?: Set<string>; chats?: Set<string> } = {}) => {
+    const alive = o.alive ?? new Set(['w1', 'w2', 'coord2', 'loose', 'chat-app', 'chat-host'])
+    const calls: string[] = []
+    const d = stopAllOver({
+      state,
+      hostStop: async (id) => (calls.push(`run:${id}`), { status: 200, body: {} }),
+      sessions: async () => [
+        session({ id: 'w1', ptyId: 'p1', alive: alive.has('w1') }),
+        session({ id: 'w2', ptyId: 'p2', alive: alive.has('w2') }),
+        session({ id: 'coord2', ptyId: 'p3', alive: alive.has('coord2') }),
+        session({ id: 'loose', ptyId: 'p4', alive: alive.has('loose') }),
+        session({ id: 'chat-app', kind: 'chat', procId: 'c1', alive: alive.has('chat-app') }),
+        session({ id: 'chat-host', kind: 'chat', procId: 'c2', alive: alive.has('chat-host') }),
+        session({ id: 'dead', ptyId: 'p9', alive: false })
+      ],
+      chatHeldByHost: (id) => (o.chats ?? new Set(['chat-host'])).has(id),
+      stopSession: async (id) => {
+        calls.push(`session:${id}`)
+        if (id === 'loose') {
+          alive.delete('loose')
+          return { status: 200 }
+        }
+        return { status: 409 }
+      },
+      serverRuns: { live: () => [{ runId: 'run_1', ptyId: 'x', configName: 'dev', startedAt: 1, by: ME }], stop: (id) => (calls.push(`console:${id}`), true) },
+      serverShells: { all: () => [], endEvery: () => (calls.push('shells'), 2) },
+      sleep: async () => {}
+    })
+    return { d, calls, alive }
+  }
+
+  it('the running runs are the ones the overview lists, and each is stopped over a hold', async () => {
+    const r = rig()
+    expect(r.d.runningRunIds()).toEqual(['r1', 'r2'])
+    await r.d.stopRun('r1')
+    expect(r.calls).toEqual(['run:r1'])
+  })
+
+  it('the sessions to end are the live ones outside the runs that were left, each marked when the machine’s own app holds it', async () => {
+    const r = rig()
+    expect(await r.d.sessionsOutside([])).toEqual([
+      { id: 'w1', heldByApp: false },
+      { id: 'w2', heldByApp: false },
+      { id: 'coord2', heldByApp: false },
+      { id: 'loose', heldByApp: false },
+      { id: 'chat-app', heldByApp: true },
+      { id: 'chat-host', heldByApp: false }
+    ])
+    expect((await r.d.sessionsOutside(['r2'])).map((x) => x.id)).toEqual(['w1', 'loose', 'chat-app', 'chat-host'])
+    expect((await r.d.sessionsOutside(['r1', 'r2'])).map((x) => x.id)).toEqual(['loose', 'chat-app', 'chat-host'])
+  })
+
+  it('a session that refuses because it has ended meanwhile reads as gone, and one that refuses while live as refused', async () => {
+    const r = rig()
+    expect(await r.d.stopSession('loose')).toEqual({ status: 200 })
+    expect(await r.d.stopSession('w1')).toEqual({ status: 409 })
+    r.alive.delete('w2')
+    expect(await r.d.stopSession('w2')).toEqual({ status: 404 })
+  })
+
+  it('server runs and terminals go through their own services, and a Host without them has none', async () => {
+    const r = rig()
+    expect(r.d.serverRunIds()).toEqual(['run_1'])
+    expect(r.d.stopServerRun('run_1')).toBe(true)
+    expect(r.d.endEveryShell()).toBe(2)
+    const bare = stopAllOver({ state, hostStop: async () => ({ status: 200, body: {} }), sessions: async () => [], chatHeldByHost: () => false, stopSession: async () => ({ status: 200 }), serverRuns: null, serverShells: null, sleep: async () => {} })
+    expect([bare.serverRunIds(), bare.stopServerRun('x'), bare.endEveryShell()]).toEqual([[], false, 0])
   })
 })

@@ -23,6 +23,11 @@ describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
     expect(remoteTarget('runtime-overview')).toBe('yes')
     expect(remoteMutation('runtime-overview')).toBe(false)
   })
+  // Remote status design §7.9: a change, so it carries a request id and a resend replays its answer
+  it('runtime-stop-all has a remote form and is a change', () => {
+    expect(remoteTarget('runtime-stop-all')).toBe('yes')
+    expect(remoteMutation('runtime-stop-all')).toBe(true)
+  })
   it('control-plane-report has a remote form', () => {
     expect(remoteTarget('control-plane-report')).toBe('yes')
     for (const cmd of ['extensions-list', 'extensions-import', 'agent-profiles-list', 'agent-profiles-create', 'agent-profiles-audit', 'credentials-list', 'credentials-show', 'policies-show', 'audit-list'])

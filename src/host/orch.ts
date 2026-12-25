@@ -51,6 +51,7 @@ import type { GatewayState } from '../core/remote/gatewayState'
 import type { ToolLookup } from '../core/runtime/statusChecks'
 import type { RuntimeOverview } from '../core/remote/overview'
 import type { OverviewAsk } from './overview/answer'
+import type { StopAllResult, StopAllTally } from './overview/stopAll'
 import type { ControllerRegistry } from './controllers'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { readMcpSessions } from '../core/settings/mcpSessions'
@@ -301,6 +302,13 @@ const REPORT_AGENT_REFUSAL =
 /** And the overview (remote status design §7.1), for the same reason. */
 const OVERVIEW_AGENT_REFUSAL =
   "runtime-overview answers a person on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+/** And stop-all (§7.9): ending everything on a Runtime is a person's decision. */
+const STOP_ALL_AGENT_REFUSAL =
+  "runtime-stop-all is a person's on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** A tally in the log's words: `1 job, 2 sessions, 0 runs, 3 terminals`. */
+const tallyText = (t: StopAllTally): string =>
+  (['job', 'session', 'run', 'terminal'] as const).map((k) => `${t[k]} ${k}${t[k] === 1 ? '' : 's'}`).join(', ')
 
 const WORK_UNITS_CALLS: ReadonlySet<string> = new Set([
   'work-units-fork',
@@ -750,6 +758,9 @@ export function createHostOrch(a: {
    *  app and CLI and for a controller that counts as a person; and what runs here, for the local `runtime-status`.
    *  Absent: `runtime-overview` answers 501 and `runtime-status` says nothing of what runs. */
   overview?: (ask: OverviewAsk) => Promise<RuntimeOverview>
+  /** Stop-all on this Runtime (remote status design §7.9): `runtime-stop-all`, below the receipt line, for a person on a
+   *  paired computer with full control. Absent: it answers 501. */
+  stopAll?: () => Promise<StopAllResult>
   /** Session work units in the Host (E2 §5), asked per call: `index.ts` builds them after this orch (their
    *  in-Run test reads its state). Passed through to `hostOrchDeps` (HOST_TRACKS), and the app only
    *  `work-units-fork`, `-reload`, `-complete`, `-cancel` and `-git-op`. Absent, or null (no spawner, so no
@@ -2013,6 +2024,10 @@ export function createHostOrch(a: {
       // only `clients-revoke` sends it, through `hostHandle`.
       if (sessionId === HOST_CALLER && cmd === 'run-pause' && args.revokedBy !== undefined)
         return { status: 403, body: { error: `${HOST_CALLER} is the Host's own caller id; a connection cannot use it for revokedBy` } }
+      // Nor a stop over a worker's hold (remote status design §7.9): the hold is a person's word that a session stays, and
+      // only stop-all clears it, through `hostHandle`.
+      if (sessionId === HOST_CALLER && cmd === 'runs-stop' && args.force !== undefined)
+        return { status: 403, body: { error: `${HOST_CALLER} is the Host's own caller id; a connection cannot use it for force` } }
       if (sessionId === APP_CALLER && from?.role !== 'app' && APP_OWN_STEPS.has(cmd))
         return { status: 403, body: { error: `${APP_CALLER} is the app's own caller id; only the app's connection can use it for ${cmd}` } }
       // **Everything is inside the try, including `state-put` and `ready()`.** `server.ts` answers
@@ -2487,6 +2502,30 @@ export function createHostOrch(a: {
         if (cmd === 'understanding-regenerate') {
           const answered = await understandingRegenerate(args, from, marks)
           return claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+        }
+        // **Stop-all on this Runtime** (remote status design §7.9): below the receipt line, so the link's resend after a
+        // lost answer replays what the first call did instead of doing it again. A paired computer's alone, a person's,
+        // with full control (the gate above refused a read-only pairing). **Kept whenever it ran to its end**, also when
+        // it found nothing to end: a resend with no receipt is answered "outcome unknown", and this answer (what ended,
+        // what was left) is the thing the person reads. One that broke keeps nothing, so a resend is told just that.
+        if (cmd === 'runtime-stop-all') {
+          const settled = (answered: { status: number; body: unknown }): { status: number; body: unknown } =>
+            claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+          if (from?.role !== 'controller' || !from.principal) return settled({ status: 400, body: { error: 'runtime-stop-all is for a paired computer' } })
+          const caller = { sessionId, role: from.role, principal: from.principal }
+          if (agentCaller(caller))
+            return settled({ status: 403, body: { error: withUnsaidNote(caller, STOP_ALL_AGENT_REFUSAL), code: 'RUNTIME_PERMISSION_DENIED' } })
+          if (!a.stopAll) return settled({ status: 501, body: { error: 'this Host does not answer runtime-stop-all' } })
+          try {
+            const result = await a.stopAll()
+            marks.effects += 1
+            a.log(`stop-all asked by ${from.principal.name}: ended ${tallyText(result.ended)}; left ${tallyText(result.left)}`)
+            return settled({ status: 200, body: result })
+          } catch (e) {
+            // What ended before it broke stays ended; the person reads the overview again to see what is left
+            a.log(`stop-all asked by ${from.principal.name} failed: ${e instanceof Error ? e.message : String(e)}`)
+            return settled({ status: 500, body: { error: `stop-all could not finish: ${e instanceof Error ? e.message : String(e)}` } })
+          }
         }
         // **A remote session's changes** (Phase 9a): below the receipt line, so a retried input, stop or answer replays
         // its answer instead of acting twice. Each marks an effect only when it acted.

@@ -195,6 +195,13 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
 
   // Remote status design §7.1: the overview is a read at either permission; what a read-only pairing is told less of
   // (terminals, the ways to end things) is the Host's own doing
+  // Remote status design §7.9: stop-all ends things, so it is a change and a read-only pairing is refused it
+  it('runtime-stop-all needs full control', () => {
+    expect(CONTROLLER_CONTROL_COMMANDS).toContain('runtime-stop-all')
+    expect(controllerRefusal('runtime-stop-all', p('read-only'))?.status).toBe(403)
+    expect(controllerRefusal('runtime-stop-all', p('full-control'))).toBeNull()
+  })
+
   it('runtime-overview is open at read-only', () => {
     expect(CONTROLLER_READ_COMMANDS).toContain('runtime-overview')
     expect(controllerRefusal('runtime-overview', p('read-only'))).toBeNull()

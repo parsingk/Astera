@@ -5,6 +5,7 @@
 
 import type { HostSession } from '../../core/orchestration/command'
 import type { OrchState } from '../../core/orchestration/state'
+import { runIsRunning } from '../../core/orchestration/running'
 import type { PtyEntry } from '../../core/host/protocol'
 import type { OverviewCheck } from '../../core/remote/overview'
 import type { ServerShellsEvery } from '../../core/remote/serverShells'
@@ -13,6 +14,7 @@ import type { LocalProbe } from '../../core/runtime/statusProbe'
 import type { ServerRunLive } from '../runs/serverRuns'
 import type { overviewRows } from './rows'
 import type { SessionStarters } from './starters'
+import type { stopAll } from './stopAll'
 
 interface Registry {
   list(): PtyEntry[]
@@ -99,5 +101,52 @@ export function hostChecks(d: {
         ffprobe: { found: ffprobe, scope: 'host' }
       })
     )
+  }
+}
+
+/** Stop-all over the Host's own parts (§7.9). */
+export function stopAllOver(d: {
+  state(): OrchState
+  /** `runs-stop` as the Host itself asks it, over a worker's hold. */
+  hostStop(id: string): Promise<{ status: number; body: unknown }>
+  /** Every session the Host lists, agent conversations included. */
+  sessions(): Promise<HostSession[]>
+  chatHeldByHost(id: string): boolean
+  /** `sessions-stop` as the Host itself asks it. */
+  stopSession(id: string): Promise<{ status: number }>
+  serverRuns: { live(): ServerRunLive[]; stop(id: string): boolean } | null
+  serverShells: ServerShellsEvery | null
+  sleep(ms: number): Promise<void>
+}): Parameters<typeof stopAll>[0] {
+  return {
+    runningRunIds: () => {
+      const s = d.state()
+      return s.runs.filter((r) => runIsRunning(s, r)).map((r) => r.id)
+    },
+    stopRun: d.hostStop,
+    sessionsOutside: async (leftRuns) => {
+      // The sessions of a run that could not be stopped are left: ending them without pausing the run would let it
+      // place its next Task
+      const s = d.state()
+      const left = new Set(leftRuns)
+      const taskRun = new Map(s.tasks.map((t) => [t.id, t.runId]))
+      const theirs = new Set<string>()
+      for (const run of s.runs) if (left.has(run.id) && run.coordinatorSessionId !== undefined) theirs.add(run.coordinatorSessionId)
+      for (const x of s.dispatches) if (left.has(taskRun.get(x.taskId) ?? '')) theirs.add(x.sessionId)
+      return (await d.sessions())
+        .filter((x) => x.alive && !theirs.has(x.id))
+        .map((x) => ({ id: x.id, heldByApp: x.kind === 'chat' && x.procId !== undefined && !d.chatHeldByHost(x.id) }))
+    },
+    stopSession: async (id) => {
+      const r = await d.stopSession(id)
+      if (r.status >= 200 && r.status < 300) return { status: r.status }
+      // It refused: because it ended between the list and the stop (which is what was asked for), or while it lives
+      const still = (await d.sessions()).some((x) => x.id === id && x.alive)
+      return { status: still ? r.status : 404 }
+    },
+    serverRunIds: () => (d.serverRuns?.live() ?? []).map((r) => r.runId),
+    stopServerRun: (id) => d.serverRuns?.stop(id) ?? false,
+    endEveryShell: () => d.serverShells?.endEvery() ?? 0,
+    sleep: d.sleep
   }
 }

@@ -25,6 +25,23 @@ describe('the Host and its overview', () => {
     expect(src).toMatch(/const ffprobeFound = async \(\): Promise<boolean> => \(await findFfprobe\(\{ loginPath, env: process\.env, platform: process\.platform \}\)\) !== null/)
     expect(src).toMatch(/checks: hostChecks\(\{[\s\S]{0,300}runningVersion: hostVersion,\s*disk: async \(\) => \(await overviewSampler\.machine\(\)\)\.disk,\s*ffprobe: ffprobeFound/)
   })
+  // Design §7.9: stop-all goes through this Host's own doors, so a run is stopped as `runs-stop` stops it (over a
+  // worker's hold, which only the Host's own caller may clear) and a session as `sessions-stop` ends it
+  it('stops everything through its own runs-stop and sessions-stop, its server runs and its terminals', () => {
+    const made = src.slice(src.indexOf('const orch = createHostOrch({'))
+    const wired = made.slice(made.indexOf('stopAll: () =>'), made.indexOf('sleep: (ms) =>'))
+    expect(wired).toMatch(/^stopAll: \(\) =>\s*stopAll\(\s*stopAllOver\(\{/)
+    for (const part of [
+      'state: () => orch.state()',
+      "hostStop: (id) => orch.handle('runs-stop', { id, force: true })",
+      'sessions: async () => [...(await hostSessions.listSessions()), ...(acpSessions?.rows() ?? [])]',
+      'chatHeldByHost: (id) => rollingWiring?.chats?.has(id) ?? false',
+      "stopSession: async (id) => (await remoteSessions?.change('sessions-stop', { id }, () => {})) ?? { status: 501 }",
+      'serverRuns,',
+      'serverShells,'
+    ])
+      expect(wired, part).toContain(part)
+  })
   it('hands the orchestration server the overview, the status facts and the note of who asked for a session', () => {
     const made = src.slice(src.indexOf('const orch = createHostOrch({'))
     expect(made).toMatch(/^const orch = createHostOrch\(\{\s*profileDir,\s*overview,/)

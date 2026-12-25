@@ -96,6 +96,9 @@ export const CONTROLLER_READ_COMMANDS = [
 ] as const
 
 export const CONTROLLER_CONTROL_COMMANDS = [
+  // Remote status design §7.9: every run, session, server run and terminal on the Runtime ended under one request. A
+  // person's only (orch.ts)
+  'runtime-stop-all',
   'jobs-create',
   'jobs-run',
   'runs-stop',

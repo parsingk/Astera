@@ -6377,6 +6377,44 @@ describe('runs stop', () => {
     expect(deps.getState().runs.find((x) => x.id === runId)?.paused).toBeUndefined()
   })
 
+  // Remote status design §7.9: stop-all on a Runtime ends everything a person confirmed, which is wider than a hold.
+  // Nothing else clears a hold, so only the Host's own caller may say so
+  it('the Host itself may stop over a hold: the hold is cleared, the worker is released and the run is paused', async () => {
+    const { deps, runId, dispatchId } = await withWorker()
+    await call(deps, 'worker-retain', { dispatch: dispatchId })
+    const released: string[] = []
+    const release = deps.releaseWorker
+    deps.releaseWorker = async (a) => {
+      // The hold is gone by the time the worker is released: a release skips a session that is still held
+      released.push(`${a.dispatchId}:${String(deps.getState().dispatches.find((d) => d.id === a.dispatchId)?.retained)}`)
+      return release(a)
+    }
+    const r = await call(deps, 'runs-stop', { id: runId, force: true }, HOST_CALLER)
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ runId, stopped: 1, paused: true })
+    expect(released).toEqual([`${dispatchId}:false`])
+    expect(deps.getState().dispatches.find((d) => d.id === dispatchId)).toMatchObject({ retained: false, workerState: 'stopped', closedBy: 'stop' })
+    expect(deps.getState().runs.find((x) => x.id === runId)?.paused).toBe(true)
+  })
+
+  it('force from anyone but the Host is not heard', async () => {
+    for (const who of ['coordinator', APP_CALLER, '']) {
+      const { deps, runId, dispatchId } = await withWorker()
+      await call(deps, 'worker-retain', { dispatch: dispatchId })
+      const r = await call(deps, 'runs-stop', { id: runId, force: true }, who)
+      expect(r.status, who).toBe(409)
+      expect(JSON.stringify(r.body)).toContain('worker-retain')
+      expect(deps.getState().dispatches.find((d) => d.id === dispatchId)?.retained).toBe(true)
+    }
+  })
+
+  it('the Host without force is refused as anyone is', async () => {
+    const { deps, runId, dispatchId } = await withWorker()
+    await call(deps, 'worker-retain', { dispatch: dispatchId })
+    expect((await call(deps, 'runs-stop', { id: runId }, HOST_CALLER)).status).toBe(409)
+    expect(deps.getState().dispatches.find((d) => d.id === dispatchId)?.retained).toBe(true)
+  })
+
   // **되돌릴 수 있다는 것이 stop 이라는 이름의 근거다.** 푸는 길이 없으면 그 이름이 거짓이 된다 —
   // 기존 run-resume 은 예약(계획)의 것만 걷고 예약이 아닌 Job 을 거절한다.
   it('runs resume 이 그것을 푸는 유일한 길이다', async () => {

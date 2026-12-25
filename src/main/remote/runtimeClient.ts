@@ -96,6 +96,7 @@ const replyOf = (e: RemoteError, change: boolean): { status: number; body: { err
 const CAPABILITY_OF: Record<string, string> = {
   // Remote status design §7.1
   'runtime-overview': OVERVIEW_CAPABILITY,
+  'runtime-stop-all': OVERVIEW_CAPABILITY,
   'runs-changed-files': 'remote.changed-files',
   'runs-diff': 'remote.diff',
   'files-list': 'remote.files',
@@ -155,6 +156,8 @@ export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): numbe
   if (cmd === 'lsp-problems') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 0) + 15_000
   // A runs watch waits on the Host up to 25 s (none unless asked)
   if (cmd === 'consoles-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, CONSOLES_WATCH_MAX)) : 0) + 15_000
+  // Stop-all waits up to ten seconds for a worker that is still starting, then ends everything else
+  if (cmd === 'runtime-stop-all') return 60_000
   if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
   return undefined
 }

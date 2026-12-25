@@ -4797,12 +4797,23 @@ export async function handleCommand(
       const mine = new Set(s.tasks.filter((t) => t.runId === id).map((t) => t.id))
       const open = s.dispatches.filter((d) => !d.outcome && !d.endedAt && mine.has(d.taskId))
       const retained = open.filter((d) => d.retained)
-      if (retained.length > 0)
+      // **Only the Host's own caller stops over a hold** (remote status design §7.9): stop-all on a Runtime ends
+      // everything a person confirmed, which is wider than the hold, and nothing else clears one (`worker-release`
+      // skips a held worker). From anyone else `force` is not heard, and the refusal stands.
+      const overHold = args.force === true && caller.sessionId === HOST_CALLER
+      if (retained.length > 0 && !overHold)
         return conflict(
           `refusing to stop while ${retained.length} dispatch(es) are held by worker-retain; release them first`
         )
       const starting = stillStarting(open, now)
       if (starting) return starting
+      if (retained.length > 0) {
+        // After the still-starting refusal, so a run that is left for it keeps its holds. The release below reads
+        // the hold from the state, so it is written first.
+        const held = new Set(retained.map((d) => d.id))
+        const current = deps.getState()
+        await deps.setState({ ...current, dispatches: current.dispatches.map((d) => (held.has(d.id) ? { ...d, retained: false } : d)) })
+      }
       for (const d of open.filter(releases)) await deps.releaseWorker({ dispatchId: d.id })
       const stopped = new Set(open.map((d) => d.id))
       const latest = deps.getState()
