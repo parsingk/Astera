@@ -140,19 +140,52 @@ describe('what is held now', () => {
   it('counts a restart, a repair or a reviewer that was noted as held, under its Job', async () => {
     const s = twoJobs({ tasks: [task('a1', 'run_1', { status: 'dispatched' }), task('b1', 'run_2', { status: 'reviewing' })] })
     const r = rig({ free: 3 * GIB, state: s })
-    r.gate.note('a1')
-    r.gate.note('b1')
-    r.gate.note('b1')
+    r.gate.note('a1', 'restart')
+    r.gate.note('b1', 'check')
+    r.gate.note('b1', 'check')
     expect(await r.gate.now()).toMatchObject({ held: { run_1: 1, run_2: 1 }, n: 2 })
     r.gate.clear('a1')
     expect(await r.gate.now()).toMatchObject({ held: { run_2: 1 }, n: 1 })
   })
 
+  it('a held restart takes a place in its Job’s own room: one place, a restart and a ready Task, is one waiting', async () => {
+    const s = twoJobs({
+      jobs: [job('job_1', { concurrency: 1 })],
+      runs: [run('run_1', 'job_1')],
+      tasks: [task('a1', 'run_1', { status: 'dispatched' }), task('a2', 'run_1')]
+    })
+    const r = rig({ free: 3 * GIB, state: s })
+    r.gate.note('a1', 'restart')
+    expect(await r.gate.now()).toMatchObject({ held: { run_1: 1 }, n: 1 })
+  })
+
+  it('with room in the Job for both, a held restart and a ready Task are two waiting', async () => {
+    const s = twoJobs({
+      jobs: [job('job_1', { concurrency: 2 })],
+      runs: [run('run_1', 'job_1')],
+      tasks: [task('a1', 'run_1', { status: 'dispatched' }), task('a2', 'run_1')]
+    })
+    const r = rig({ free: 3 * GIB, state: s })
+    r.gate.note('a1', 'restart')
+    expect(await r.gate.now()).toMatchObject({ held: { run_1: 2 }, n: 2 })
+  })
+
+  it('a held repair or reviewer is counted beside the Job’s places: it finishes work that already has one', async () => {
+    const s = twoJobs({
+      jobs: [job('job_1', { concurrency: 1 })],
+      runs: [run('run_1', 'job_1')],
+      tasks: [task('a1', 'run_1', { status: 'reviewing' }), task('a2', 'run_1')]
+    })
+    const r = rig({ free: 3 * GIB, state: s })
+    r.gate.note('a1', 'check')
+    expect(await r.gate.now()).toMatchObject({ held: { run_1: 2 }, n: 2 })
+  })
+
   it('forgets a note whose Task finished or is gone', async () => {
     const s = twoJobs({ tasks: [task('a1', 'run_1', { status: 'reviewing' })] })
     const r = rig({ free: 3 * GIB, state: s })
-    r.gate.note('a1')
-    r.gate.note('gone')
+    r.gate.note('a1', 'check')
+    r.gate.note('gone', 'restart')
     r.set({ ...s, tasks: [task('a1', 'run_1', { status: 'completed' })] })
     expect(await r.gate.now()).toMatchObject({ held: {}, n: 0 })
     // and it stays forgotten

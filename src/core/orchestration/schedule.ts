@@ -117,6 +117,15 @@ export function slotsToFill(s: OrchState): Slot[] {
 
 /** How many work agents are open across every Run: each Dispatch with no outcome and no end, a reviewer's and a
  *  repair's included. What a Runtime's limit is counted against (remote short resources design §5.2). */
+/** How many more work agents this Run may have open: its Job's concurrency less its open Dispatches, never below zero;
+ *  zero for a Run that is not in the state. The same count `slotsToFill` fills up to. */
+export function roomIn(s: OrchState, runId: string): number {
+  const run = s.runs.find((r) => r.id === runId)
+  if (!run) return 0
+  const openHere = s.dispatches.filter((d) => !d.outcome && !d.endedAt && s.tasks.find((t) => t.id === d.taskId)?.runId === runId).length
+  return Math.max(0, (jobOf(s, run)?.concurrency ?? DEFAULT_CONCURRENCY) - openHere)
+}
+
 export function openWorkCount(s: OrchState): number {
   return s.dispatches.filter((d) => !d.outcome && !d.endedAt).length
 }

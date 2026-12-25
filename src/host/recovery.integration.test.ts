@@ -16,6 +16,9 @@ import { removeFixture } from '../core/testFixtures'
 import { promises as fs, existsSync } from 'node:fs'
 import path from 'node:path'
 import { composeHostDriving, type HostDrivingWiring } from './drivingWiring'
+import { createHostAdmission } from './admission'
+import { LIMIT_DEFAULTS } from '../core/remote/limits'
+import { GIB } from '../core/remote/overview'
 import { createHostOrch, type HostOrch } from './orch'
 import { createHostJournal, type HostJournal } from './hostJournal'
 import { PtyRegistry, type RegistryPty } from './registry'
@@ -71,7 +74,13 @@ async function profile(settings: Record<string, unknown>) {
 }
 
 /** One Host's orchestration over the profile. `startedAt` keeps each Host's journal stamps apart. */
-async function boot(p: { profileDir: string; home: string }, startedAt: string, server: { app: boolean; keeps: Set<string> }) {
+async function boot(
+  p: { profileDir: string; home: string },
+  startedAt: string,
+  server: { app: boolean; keeps: Set<string> },
+  /** A computer used as a remote, whose disk is short while `short` (remote short resources design §5.2). */
+  gate?: { short: boolean }
+) {
   const logs: string[] = []
   const log = (m: string): void => {
     logs.push(m)
@@ -224,7 +233,14 @@ async function boot(p: { profileDir: string; home: string }, startedAt: string, 
       const pty = ptys.get(pid)
       if (pty) setTimeout(() => pty.exit(1), 5)
     },
-    journal
+    journal,
+    ...(gate ? { admission: () => admission } : {})
+  })
+  const admission = createHostAdmission({
+    remote: async () => ({ open: true, limits: { ...LIMIT_DEFAULTS } }),
+    disk: async () => ({ free: gate?.short ? 1 * GIB : 100 * GIB }),
+    memory: async () => null,
+    state: () => orchOf().state()
   })
   const orch = createHostOrch({
     profileDir: p.profileDir,
@@ -288,7 +304,7 @@ async function boot(p: { profileDir: string; home: string }, startedAt: string, 
     registry.killAll()
   })
   return {
-    orch, wiring, journal, registry, cli, ok, state, settle, kill, logs,
+    orch, wiring, journal, registry, cli, ok, state, settle, kill, logs, admission,
     spawns: () => spawns,
     exitRunPty: (code: number) => {
       const entry = registry.list().filter((e) => e.meta?.kind === 'run').at(-1)
@@ -359,6 +375,32 @@ describe('Host-owned recovery after a restart, with no app (remote runtime desig
         expect.objectContaining({ dispatchId: lostSpawn.dispatchId, status: 'completed' })
       ])
     )
+  })
+
+  // Remote short resources design §5.2 (4): the restart of a worker that died on a full disk would fail at once and
+  // spend one of the Task's tries, so on a computer used as a remote it waits for the disk
+  it('on a remote whose disk is short the lost worker is not restarted and nothing fails; it is once space is freed', async () => {
+    const { p, server, first, taskId } = await lostWorker({ settings: { resumeStrategy: 'smart' }, tasks: 2 })
+    first.kill()
+    const gate = { short: true }
+    const second = await boot(p, '2026-10-08T02:00:00.000Z', server, gate)
+    await second.cli('jobs-list', {})
+    await until(() => expect(second.logs.some((m) => /recovery|waits for the Runtime/.test(m))).toBe(true))
+    await second.settle()
+    expect(second.spawns()).toHaveLength(0)
+    const held = second.state()
+    const runId = held.tasks.find((t) => t.id === taskId)!.runId!
+    expect(held.gates).toEqual([])
+    expect(held.tasks.filter((t) => t.runId === runId).map((t) => [t.status, t.consecutiveFailures])).toEqual([['dispatched', 0], ['ready', 0]])
+    expect(journalRows(p.profileDir, runId).filter((r) => r.type.startsWith('RECOVERY_'))).toEqual([])
+    // What a status would say: the disk, and the restart that waits for it (the ready Task has no slot in a Run of one)
+    expect(await second.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [runId]: 1 }, n: 1 })
+
+    gate.short = false
+    await second.wiring.driving.tick()
+    await until(() => expect(second.spawns()).toHaveLength(1))
+    expect(second.spawns()[0].taskId).toBe(taskId)
+    await until(async () => expect(await second.admission.now()).toEqual({ hold: null, held: {}, n: 0 }))
   })
 
   // Final review C1: with a ready Task waiting, the scheduler must not take the lost worker's slot first.

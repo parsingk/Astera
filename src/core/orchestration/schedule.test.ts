@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pendingMerges } from './integrate'
-import { lifecycleToStart, slotsToFill, slotsWithin, tasksMissingAccounts } from './schedule'
+import { lifecycleToStart, roomIn, slotsToFill, slotsWithin, tasksMissingAccounts } from './schedule'
 import { emptyState, type OrchState } from './state'
 import type { Task } from './types'
 import { stateFromLegacy } from './legacyState'
@@ -475,5 +475,32 @@ describe('slotsWithin: the room a Runtime gives', () => {
     const order = slotsToFill(s).map((x) => x.taskId)
     const given = ids(slotsWithin(s, 5))
     expect(given).toEqual(order.filter((id) => given.includes(id)))
+  })
+})
+
+// Remote short resources design §5.3: a held restart is counted within its Run's own room
+describe('roomIn', () => {
+  const openOn = (taskId: string): OrchState['dispatches'][number] => ({
+    id: `d_${taskId}`,
+    taskId,
+    provider: 'claude',
+    accountId: 'a',
+    sessionId: `s_${taskId}`,
+    cwd: '/p',
+    specPath: '/s',
+    startedAt: '2026-08-19T00:00:00.000Z',
+    workerState: 'ready',
+    retained: false
+  })
+  it('is the Run’s concurrency less its open Dispatches, never below zero, and zero for a Run that is not there', () => {
+    const s = state({ runs: [run({ concurrency: 2 })], tasks: [task('t1'), task('t2'), task('t3')] })
+    expect(roomIn(s, 'run_1')).toBe(2)
+    expect(roomIn({ ...s, dispatches: [openOn('t1')] }, 'run_1')).toBe(1)
+    expect(roomIn({ ...s, dispatches: [openOn('t1'), openOn('t2'), openOn('t3')] }, 'run_1')).toBe(0)
+    expect(roomIn(s, 'run_none')).toBe(0)
+  })
+  it('an ended Dispatch takes no place', () => {
+    const s = state({ runs: [run({ concurrency: 1 })], tasks: [task('t1')] })
+    expect(roomIn({ ...s, dispatches: [{ ...openOn('t1'), endedAt: '2026-08-19T00:01:00.000Z' }] }, 'run_1')).toBe(1)
   })
 })

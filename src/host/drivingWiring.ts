@@ -152,6 +152,9 @@ export function composeHostDriving(a: {
   const guard = createLostGateGuard()
   const recovery = createHostRecovery({
     guard,
+    // A lost worker's restart waits at the Runtime's gate, and its Task is noted there (remote short resources
+    // design §5.2, §5.3)
+    ...(a.admission ? { admission: () => a.admission?.() ?? null } : {}),
     journal: a.journal ?? {
       writes: () => false,
       reconcilerJournal: {

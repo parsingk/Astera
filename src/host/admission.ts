@@ -3,7 +3,7 @@
 // run at once. This file reads the figures and asks the pure decision (`core/remote/limits.ts`); it starts and stops
 // nothing. Nothing about waiting is stored: what is held is worked out from the state each time someone asks.
 import { admit, type Admission, type GateFigures, type Hold, type RuntimeLimits } from '../core/remote/limits'
-import { openWorkCount, slotsWithin } from '../core/orchestration/schedule'
+import { openWorkCount, roomIn, slotsWithin } from '../core/orchestration/schedule'
 import type { OrchState } from '../core/orchestration/state'
 
 export interface HostAdmission {
@@ -15,14 +15,17 @@ export interface HostAdmission {
   ask(o?: { shortageOnly?: boolean }): Promise<Admission>
   /** The limits in force, or null while this computer is not used as a remote. */
   limits(): Promise<RuntimeLimits | null>
-  /** A restart, a repair or a reviewer this Host is holding back, by its Task. The loop's own slots need no note:
-   *  they are counted from the state. */
-  note(taskId: string): void
+  /** What this Host is holding back on the paths that do not go through the loop, by its Task: a lost worker's
+   *  `restart`, which takes a place in its Run as a first start does, or a `check` (a repair's worker or a reviewer),
+   *  which finishes work that already has one. The loop's own slots need no note: they are counted from the state. */
+  note(taskId: string, kind: HeldKind): void
   clear(taskId: string): void
   /** What is held now and why. `held`: per Run, the work agents waiting to start. `hold`: a short disk or memory
    *  whenever there is one, since a person must act on it; the limit only while something waits for it. */
   now(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
 }
+
+export type HeldKind = 'restart' | 'check'
 
 const NOTHING = { hold: null, held: {}, n: 0 } as const
 
@@ -33,7 +36,7 @@ export function createHostAdmission(d: {
   memory(): Promise<{ total: number; available: number } | null>
   state(): OrchState
 }): HostAdmission {
-  const noted = new Set<string>()
+  const noted = new Map<string, HeldKind>()
 
   /** A figure or a setting that cannot be read never holds work back (design §5.2). */
   const figures = async (): Promise<GateFigures | null> => {
@@ -57,7 +60,7 @@ export function createHostAdmission(d: {
       return remote && remote.open ? remote.limits : null
     },
 
-    note: (taskId) => void noted.add(taskId),
+    note: (taskId, kind) => void noted.set(taskId, kind),
     clear: (taskId) => void noted.delete(taskId),
 
     async now() {
@@ -67,15 +70,27 @@ export function createHostAdmission(d: {
       const s = d.state()
       const open = openWorkCount(s)
       const answer = admit({ ...f, open })
-      const held = { ...slotsWithin(s, answer.ok ? answer.room : 0).held }
-      for (const taskId of [...noted]) {
+      const within = slotsWithin(s, answer.ok ? answer.room : 0)
+      const count = (into: Record<string, number>, runId: string): void => void (into[runId] = (into[runId] ?? 0) + 1)
+      const granted: Record<string, number> = {}
+      for (const slot of within.slots) count(granted, slot.runId)
+      const restarts: Record<string, number> = {}
+      const checks: Record<string, number> = {}
+      for (const [taskId, kind] of [...noted]) {
         const t = s.tasks.find((x) => x.id === taskId)
         // The caller clears its own note when the work starts; this is for a Task that ended or went another way
         if (!t || t.runId === undefined || t.status === 'completed' || t.status === 'failed') {
           noted.delete(taskId)
           continue
         }
-        held[t.runId] = (held[t.runId] ?? 0) + 1
+        count(kind === 'restart' ? restarts : checks, t.runId)
+      }
+      const held: Record<string, number> = {}
+      for (const runId of new Set([...Object.keys(within.held), ...Object.keys(restarts), ...Object.keys(checks)])) {
+        // A restart and a first start share the Run's own room: one place wanted by both is one work agent waiting
+        const places = Math.min((within.held[runId] ?? 0) + (restarts[runId] ?? 0), Math.max(0, roomIn(s, runId) - (granted[runId] ?? 0)))
+        const waiting = places + (checks[runId] ?? 0)
+        if (waiting > 0) held[runId] = waiting
       }
       const n = Object.values(held).reduce((a, b) => a + b, 0)
       if (!answer.ok) return { hold: answer.hold.why === 'limit' && n === 0 ? null : answer.hold, held, n }

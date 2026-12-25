@@ -38,6 +38,7 @@ import type { ResumeStrategy } from '../core/types'
 import type { HostChecks } from './checks'
 import type { HostJournal } from './hostJournal'
 import { createLostGateGuard, type LostGateGuard } from './lostGateGuard'
+import type { HostAdmission } from './admission'
 
 export interface HostRecoveryDeps {
   journal: Pick<HostJournal, 'reconcilerJournal' | 'writes'>
@@ -56,6 +57,9 @@ export interface HostRecoveryDeps {
   /** Test seams. */
   /** Shared with the driving's lost-worker Gate (lostGateGuard.ts). */
   guard?: LostGateGuard
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2), read at the call: a restart
+   *  waits at it, and the Task of a held restart is noted for the reports (§5.3). Null or absent: nothing is held. */
+  admission?(): Pick<HostAdmission, 'ask' | 'note' | 'clear'> | null
   readGitFacts?(cwd: string): Promise<GitFacts>
   readResumeStrategy?(settingsPath: string): Promise<ResumeStrategy>
   executeRecovery?: typeof realExecuteRecovery
@@ -103,6 +107,19 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
   const execute = d.executeRecovery ?? realExecuteRecovery
   /** The candidates the reconciler left for a later pass, by Dispatch id. */
   const waiting = new Set<string>()
+  /** Of those, the ones the Runtime's gate held: Dispatch id to the Task noted with the gate. */
+  const heldTask = new Map<string, string>()
+  /** Before a held restart is asked about again, and when it is no longer lost. Asking again notes it afresh. */
+  const unhold = (dispatchId: string): void => {
+    const taskId = heldTask.get(dispatchId)
+    if (taskId === undefined) return
+    heldTask.delete(dispatchId)
+    try {
+      d.admission?.()?.clear(taskId)
+    } catch (err) {
+      log(`recovery: the Runtime's gate could not be told task=${taskId} no longer waits: ${String(err)}`)
+    }
+  }
   /** The recovery work in flight: every sweep and lost-worker start, so `catchUp` can wait for them all. */
   const inFlight = new Set<Promise<void>>()
   const track = (p: Promise<void>): Promise<void> => {
@@ -161,9 +178,13 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
     onUnwitnessed: (seed) => {
       void gateUnwitnessed(seed).catch((err) => log(`recovery: the lost-worker Gate failed: ${String(err)}`))
     },
-    onLeftForLater: (seed) => {
+    onLeftForLater: (seed, why) => {
       waiting.add(seed.dispatch.id)
-    }
+      if (why === undefined || heldTask.has(seed.dispatch.id)) return
+      heldTask.set(seed.dispatch.id, seed.taskId)
+      d.admission?.()?.note(seed.taskId, 'restart')
+    },
+    ...(d.admission ? { admit: async () => (await d.admission?.()?.ask()) ?? { ok: true as const, room: Infinity } } : {})
   })
 
   return {
@@ -202,6 +223,7 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
         waiting.clear()
         await readStrategy()
         for (const id of asked) {
+          unhold(id)
           if (!lostNow.has(id)) continue
           if (!owns()) {
             waiting.add(id)

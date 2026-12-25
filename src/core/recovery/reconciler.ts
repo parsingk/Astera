@@ -15,6 +15,7 @@ import type { ExecuteResult } from './execute'
 // `candidates` and its seed live in core now (the Host's lost-worker Gate asks the same question, R16).
 export { candidates, type LostAttemptSeed } from './candidates'
 import { candidates, type LostAttemptSeed } from './candidates'
+import type { Admission, Hold } from '../remote/limits'
 
 /** What the reconciler needs of the journal. A port rather than the class since the Host journal (J3):
  *  in front of a Host that writes the journal the app reads through a read-only reader and sends its
@@ -47,7 +48,12 @@ export interface ReconcilerDeps {
    *  busy-journal budget before reading it. The app's later passes are its next boot and its next live loss; the
    *  Host has neither on a schedule, so it keeps these and asks again once room frees (Phase 3R final review C1).
    *  A throw is logged. */
-  onLeftForLater?(seed: LostAttemptSeed): void
+  onLeftForLater?(seed: LostAttemptSeed, why?: Hold['why']): void
+  /** The Runtime's gate for a Job's work agent (remote short resources design §5.2): on a computer used as a remote,
+   *  a restart waits while the disk or the memory is short or as many work agents run as it may run at once. Asked
+   *  beside the Run's own room, and a held restart is left for a later pass exactly as one with no room is, with its
+   *  reason. Absent, or a gate that throws: nothing is held back. */
+  admit?(): Promise<Admission> | Admission
 }
 
 /**
@@ -177,8 +183,21 @@ export class RecoveryReconciler {
 
   /** Carries one seed all the way through, or returns false having done nothing at all — the caller
    *  counts only what it acted on. */
-  private leftForLater(seed: LostAttemptSeed): void {
-    this.note('onLeftForLater', undefined, () => this.deps.onLeftForLater?.(seed))
+  private leftForLater(seed: LostAttemptSeed, why?: Hold['why']): void {
+    this.note('onLeftForLater', undefined, () => this.deps.onLeftForLater?.(seed, why))
+  }
+
+  /** The Runtime's gate, asked before the state is read: what follows it decides over one picture of the state. Only
+   *  called with a gate: a caller with none (the app) awaits nothing here, so its passes keep their timing. */
+  private async gate(): Promise<Hold | null> {
+    if (!this.deps.admit) return null
+    try {
+      const answer = await this.deps.admit()
+      return answer.ok ? null : answer.hold
+    } catch (err) {
+      this.deps.log(`recovery: the Runtime's gate could not be asked, so it holds nothing back: ${String(err)}`)
+      return null
+    }
   }
 
   private async recoverOne(seed: LostAttemptSeed, pass?: PassBudget): Promise<boolean> {
@@ -260,6 +279,7 @@ export class RecoveryReconciler {
     }
 
     const git = await this.deps.readGitFacts(dispatch.cwd)
+    const held = this.deps.admit ? await this.gate() : null
     // The reads above waited on the event loop (a busy journal, git). A person may have stopped or
     // reopened this dispatch meanwhile (stage 3 T1 review): acted on only while it is still a candidate.
     // Another trigger may also have started a worker in this Run, so the concurrency room is asked again.
@@ -271,6 +291,11 @@ export class RecoveryReconciler {
     if (!hasRoom(after, runId)) {
       this.deps.log(`recovery: run ${runId} filled up while dispatch ${dispatch.id}'s evidence was read, left for the next trigger`)
       this.leftForLater(seed)
+      return false
+    }
+    if (held) {
+      this.deps.log(`recovery: the Runtime began to hold new work (${held.why}) while dispatch ${dispatch.id}'s evidence was read, left for the next trigger`)
+      this.leftForLater(seed, held.why)
       return false
     }
     const decision = decideRecovery({ attempt, git, smartResume: this.deps.smartResume() })
@@ -393,12 +418,18 @@ export class RecoveryReconciler {
     for (const seed of candidates(this.deps.getState())) {
       if (!first) await turn()
       first = false
+      const held = this.deps.admit ? await this.gate() : null
       const fresh = candidates(this.deps.getState()).find((c) => c.dispatch.id === seed.dispatch.id)
       if (!fresh) continue
       // The concurrency limit binds recovery too (hasRoom above) — a candidate with no room is left
       // for the next trigger, not counted as acted on.
       if (!hasRoom(this.deps.getState(), fresh.runId)) {
         this.leftForLater(fresh)
+        continue
+      }
+      // So does the Runtime's gate: a restart on a full disk would fail at once and spend one of the Task's tries
+      if (held) {
+        this.leftForLater(fresh, held.why)
         continue
       }
       try {
@@ -414,12 +445,17 @@ export class RecoveryReconciler {
    *  process exit the app observes live). Re-reads the state so a Dispatch that is no longer a
    *  candidate (already reopened, already closed by a person) is quietly skipped. */
   async reconcileOne(dispatchId: string): Promise<void> {
+    const held = this.deps.admit ? await this.gate() : null
     const seed = candidates(this.deps.getState()).find((c) => c.dispatch.id === dispatchId)
     if (!seed) return
     // Same concurrency gate as reconcileAll — a single lost worker found live is still a second
     // door into starting one, and the Run it belongs to may already be at its limit.
     if (!hasRoom(this.deps.getState(), seed.runId)) {
       this.leftForLater(seed)
+      return
+    }
+    if (held) {
+      this.leftForLater(seed, held.why)
       return
     }
     await this.recoverOne(seed)

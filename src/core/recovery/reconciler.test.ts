@@ -737,3 +737,77 @@ describe('onLeftForLater', () => {
     expect(left).toContain('dsp_1')
   })
 })
+
+// Remote short resources design §5.2 (4): recovery is a second door into starting a Job's work agent, so it asks the
+// Runtime's gate beside its per-Run room. A held restart is left for a later pass exactly as one with no room is.
+describe('the Runtime’s gate', () => {
+  const DISK = { why: 'disk' as const, free: 3, keep: 5 }
+  const MEMORY = { why: 'memory' as const, total: 16, available: 0.5, keepPercent: 5 }
+  const gated = (h: ReturnType<typeof harness>, admit: () => unknown, extra: object = {}) => {
+    const left: Array<[string, string | undefined]> = []
+    const r = new RecoveryReconciler({
+      ...(h.r as unknown as { deps: object }).deps,
+      admit,
+      onLeftForLater: (s: { dispatch: { id: string } }, why?: string) => left.push([s.dispatch.id, why]),
+      ...extra
+    } as never)
+    return { r, left }
+  }
+
+  it('a lost attempt is left alone while the gate holds, from a sweep and from reconcileOne, and the reason is told', async () => {
+    const h = harness()
+    const { r, left } = gated(h, async () => ({ ok: false, hold: DISK }))
+    expect(await r.reconcileAll()).toBe(0)
+    await r.reconcileOne('dsp_1')
+    expect(h.executed).toEqual([])
+    expect(h.appended).toEqual([])
+    expect(h.actions).toEqual([])
+    expect(left).toEqual([['dsp_1', 'disk'], ['dsp_1', 'disk']])
+  })
+
+  it('is restarted once the gate admits', async () => {
+    const h = harness()
+    let short = true
+    const { r, left } = gated(h, async () => (short ? { ok: false, hold: DISK } : { ok: true, room: 2 }))
+    expect(await r.reconcileAll()).toBe(0)
+    short = false
+    await r.reconcileOne('dsp_1')
+    expect(h.executed.map((e) => e.dispatchId)).toEqual(['dsp_1'])
+    expect(left).toEqual([['dsp_1', 'disk']])
+  })
+
+  it('a gate that closes while the evidence is read leaves it for a later pass, nothing journaled', async () => {
+    const h = harness()
+    let asked = 0
+    const { r, left } = gated(h, async () => (++asked === 1 ? { ok: true, room: 1 } : { ok: false, hold: MEMORY }))
+    expect(await r.reconcileAll()).toBe(0)
+    expect(h.executed).toEqual([])
+    expect(h.appended).toEqual([])
+    expect(h.actions).toEqual([])
+    expect(left).toEqual([['dsp_1', 'memory']])
+  })
+
+  it('a candidate whose Run has no room is told with no reason, and the gate is not what kept it', async () => {
+    const h = harness()
+    const full = (): OrchState =>
+      state({
+        runs: [run({ concurrency: 1 })],
+        tasks: [task(), task({ id: 'tsk_2' })],
+        dispatches: [dispatch(), dispatch({ id: 'dsp_open', taskId: 'tsk_2', sessionId: 'sess-2', endedAt: undefined, workerState: 'ready' })]
+      })
+    const { r, left } = gated(h, async () => ({ ok: true, room: 5 }), { getState: full })
+    expect(await r.reconcileAll()).toBe(0)
+    expect(left).toEqual([['dsp_1', undefined]])
+  })
+
+  it('a gate that throws, and a caller with none, hold nothing back', async () => {
+    const h = harness()
+    const { r } = gated(h, async () => {
+      throw new Error('statfs failed')
+    })
+    expect(await r.reconcileAll()).toBe(1)
+    expect(h.logs.some((m) => /gate/.test(m))).toBe(true)
+    const plain = harness()
+    expect(await plain.r.reconcileAll()).toBe(1)
+  })
+})

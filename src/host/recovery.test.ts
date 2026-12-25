@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createHostRecovery, type HostRecoveryDeps } from './recovery'
 import { stateFromLegacy } from '../core/orchestration/legacyState'
 import type { OrchState } from '../core/orchestration/state'
@@ -35,6 +35,8 @@ function rig(over: {
   dirty?: boolean
   state?: OrchState
   guard?: LostGateGuard
+  /** The Runtime's gate (remote short resources design §5.2), as host/index.ts gives it. */
+  admission?: HostRecoveryDeps['admission']
 } = {}) {
   let current = over.state ?? lostState()
   const appended: Array<{ type: string }> = []
@@ -63,6 +65,7 @@ function rig(over: {
     checks: { startValidation: () => {}, langNow: () => 'en' },
     profileDir: 'D:/profile',
     ...(over.guard ? { guard: over.guard } : {}),
+    ...(over.admission ? { admission: over.admission } : {}),
     log: (m) => logs.push(m),
     now: () => NOW,
     readGitFacts: async (): Promise<GitFacts> => {
@@ -174,6 +177,73 @@ describe('createHostRecovery (remote runtime design §2.6, Phase 3R)', () => {
     expect(h.executed).toEqual([{ dispatchId: 'dsp_1', strategy: 'redispatch' }])
     await h.r.catchUp()
     expect(h.executed).toHaveLength(1)
+  })
+
+  // Remote short resources design §5.2 (4), §5.3: a restart held at the Runtime's gate
+  describe('the Runtime’s gate', () => {
+    const gate = () => {
+      const box = { short: true }
+      const noted: string[] = []
+      const admission = {
+        ask: vi.fn(async () => (box.short ? { ok: false as const, hold: { why: 'disk' as const, free: 3, keep: 5 } } : { ok: true as const, room: 6 })),
+        note: (id: string) => void noted.push(`+${id}`),
+        clear: (id: string) => void noted.push(`-${id}`)
+      }
+      return { box, noted, admission }
+    }
+
+    it('a restart held for the disk starts nothing, spends no try, and is recovered at a catch-up once there is room', async () => {
+      const g = gate()
+      const h = rig({ admission: () => g.admission })
+      await h.r.sweep('a test')
+      await h.r.catchUp()
+      expect(h.executed).toEqual([])
+      expect(h.appended).toEqual([])
+      g.box.short = false
+      await h.r.catchUp()
+      expect(h.executed).toEqual([{ dispatchId: 'dsp_1', strategy: 'redispatch' }])
+    })
+
+    it('notes the Task while it is held and clears the note when the restart starts', async () => {
+      const g = gate()
+      const h = rig({ admission: () => g.admission })
+      await h.r.sweep('a test')
+      expect(g.noted).toEqual(['+tsk_1'])
+      g.box.short = false
+      await h.r.catchUp()
+      expect(g.noted.at(-1)).toBe('-tsk_1')
+      expect(g.noted.filter((n) => n === '+tsk_1')).toHaveLength(1)
+    })
+
+    it('clears the note of a held restart that is no longer lost', async () => {
+      const g = gate()
+      const h = rig({ admission: () => g.admission })
+      await h.r.sweep('a test')
+      // a person stopped it meanwhile
+      h.set((s) => ({ ...s, dispatches: s.dispatches.map((d) => (d.id === 'dsp_1' ? { ...d, closedBy: 'stop' as const } : d)) }))
+      await h.r.catchUp()
+      expect(g.noted).toEqual(['+tsk_1', '-tsk_1'])
+      expect(h.executed).toEqual([])
+    })
+
+    it('a candidate left only for lack of room in its Run is not noted as held by the Runtime', async () => {
+      const g = gate()
+      g.box.short = false
+      const busy = stateFromLegacy({
+        runs: [run({ concurrency: 1 })],
+        tasks: [task(), task({ id: 'tsk_2' })],
+        dispatches: [lost(), lost({ id: 'dsp_open', taskId: 'tsk_2', sessionId: 'sess-9', endedAt: undefined, workerState: 'ready' })]
+      })
+      const h = rig({ state: busy, admission: () => g.admission })
+      await h.r.sweep('a test')
+      expect(g.noted).toEqual([])
+    })
+
+    it('a Host with no gate recovers as before', async () => {
+      const h = rig({ admission: () => null })
+      await h.r.sweep('a test')
+      expect(h.executed).toHaveLength(1)
+    })
   })
 
   it('catchUp waits for a recovery in flight, so the scheduler fills no slot before it', async () => {
