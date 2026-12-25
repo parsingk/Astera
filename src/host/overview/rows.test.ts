@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { byOf, overviewRows, type OverviewCaller } from './rows'
-import { OVERVIEW_ROWS_MAX, SESSION_BY_HERE } from '../../core/remote/overview'
+import { OVERVIEW_ROWS_MAX, SESSION_BY_HERE, SESSION_BY_NOBODY } from '../../core/remote/overview'
 import type { HostSession } from '../../core/orchestration/command'
 import type { OrchState } from '../../core/orchestration/state'
 import type { Dispatch, Task } from '../../core/orchestration/types'
@@ -152,6 +152,19 @@ describe('a session row', () => {
 
   it('an ended session is no row', () => {
     expect(overviewRows(input({ sessions: [session({ alive: false })] })).rows).toEqual([])
+  })
+
+  it('one an agent started says nothing of where, whenever it began', () => {
+    const r = overviewRows(input({ sessions: [session()], startedAtOf: () => T(1), starterOf: () => SESSION_BY_NOBODY }))
+    expect(r.rows[0].by).toBeNull()
+  })
+
+  it('a worker or coordinator of a run that is not running is its Job\u2019s maker\u2019s', () => {
+    const state = jobState({ run: { coordinatorSessionId: 'sess-coord', paused: true }, tasks: [task('t1', 'pending')], dispatches: [], job: { createdBy: { kind: 'controller', clientId: THEM, name: 'studio-mac' } } })
+    const r = overviewRows(input({ state, sessions: [session({ id: 'sess-coord' })], startedAtOf: () => T(1) }))
+    expect(r.rows.map((x) => [x.kind, x.id, x.by])).toEqual([['session', 'sess-coord', 'other']])
+    const ended = jobState({ tasks: [task('t1', 'completed')], dispatches: [{ ...dispatch('d1', 't1', 'sess-worker'), retained: true, outcome: 'completed', endedAt: '2026-12-25T00:20:00.000Z' }], job: { createdBy: { here: true } } })
+    expect(overviewRows(input({ state: ended, sessions: [session({ id: 'sess-worker' })] })).rows.map((x) => [x.kind, x.id, x.by])).toEqual([['session', 'sess-worker', 'runtime']])
   })
 
   it('one nobody noted was started on the remote itself when it began after the Host did, and is not known when it began before', () => {

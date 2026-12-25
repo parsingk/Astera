@@ -75,6 +75,9 @@ export interface RuntimeOverview {
 /** What the Host keeps as "who asked" for something started on the Runtime itself (its own app, CLI or MCP), beside
  *  the pairing ids it keeps for the rest. No pairing id reads like it. */
 export const SESSION_BY_HERE = 'here'
+/** What it keeps for a session an agent started: nobody's (design §7.3.1). Said in so many words, so that a session with
+ *  no note at all, which the Runtime's own app opened, is not taken for one. */
+export const SESSION_BY_NOBODY = ''
 
 export const GIB = 1024 ** 3
 export const OVERVIEW_ROWS_MAX = 200

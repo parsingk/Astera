@@ -776,15 +776,20 @@ describe('sessions create \u2014 where it was asked from is noted', () => {
   }
   const principal = { clientId: 'cli_1', name: 'laptop', permission: 'full-control' as const, kind: 'person' as const, surface: 'desktop' as const }
 
-  it('a paired computer\u2019s is noted with its pairing, a person\u2019s or an agent\u2019s alike', async () => {
+  it('a person\u2019s on a paired computer is noted with its pairing, and one on this machine as here', async () => {
     expect(await noted({ sessionId: '', role: 'controller', principal })).toEqual([['sess_made', 'cli_1']])
-    expect(await noted({ sessionId: '', role: 'controller', principal: { ...principal, kind: 'agent' } })).toEqual([['sess_made', 'cli_1']])
-  })
-
-  it('this machine\u2019s app, CLI and MCP are noted as here', async () => {
     expect(await noted({ sessionId: '', role: 'app' })).toEqual([['sess_made', 'here']])
     expect(await noted({ sessionId: '', role: 'cli' })).toEqual([['sess_made', 'here']])
-    expect(await noted({ sessionId: '', role: 'mcp' })).toEqual([['sess_made', 'here']])
+  })
+
+  // Remote status design \u00a77.3.1: a session an agent started keeps nothing. The note says so in so many words, so that
+  // nothing else is read into its absence
+  it('an agent\u2019s is noted as nobody\u2019s, from a paired computer and from this machine alike', async () => {
+    expect(await noted({ sessionId: '', role: 'controller', principal: { ...principal, kind: 'agent' } })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: '', role: 'controller', principal: { ...principal, kind: 'unsaid' } })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: '', role: 'mcp' })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: 'sess_agent', role: 'cli' })).toEqual([['sess_made', '']])
+    expect(await noted({ sessionId: '', role: 'cli', agentShell: true })).toEqual([['sess_made', '']])
   })
 
   it('nothing is noted for a session that was refused', async () => {

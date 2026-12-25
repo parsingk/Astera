@@ -83,7 +83,7 @@ import type { ServerShellCommand, ServerShellsPort } from '../remote/serverShell
 import type { GitWriteReply } from '../git/panelTypes'
 import { SERVER_GIT_WRITES, type NoGit as ServerNoGit, type ServerGitCommand, type ServerGitPort, type ServerGitRefusal } from '../remote/serverGit'
 import { SESSION_INPUT_MAX } from '../remote/sessions'
-import { SESSION_BY_HERE } from '../remote/overview'
+import { SESSION_BY_HERE, SESSION_BY_NOBODY } from '../remote/overview'
 import { relPathRefusal } from '../files/relPath'
 import { isCredentialFile } from '../files/textMatch'
 import { stateWord } from './cliHuman'
@@ -7965,10 +7965,11 @@ export async function handleCommand(
      * COORDINATOR_ONLY 가 아니다 — `sessions send` 와 같은 사용자 결정이다.
      */
     case 'sessions-create': {
-      // Where it was asked from, kept beside the session for a Runtime's overview (remote status design §7.3.1): the
-      // pairing for a paired computer, a person's or an agent's alike, and this machine for everything else
+      // Where it was asked from, kept beside the session for a Runtime's overview (remote status design §7.3.1): a
+      // person's pairing, or this machine for a person at it; an agent's keeps nobody
       const askedFrom = <T extends { id: string }>(made: T): T => {
-        deps.noteSessionStarter?.(made.id, caller.role === 'controller' && caller.principal ? caller.principal.clientId : SESSION_BY_HERE)
+        const by = agentCaller(caller) ? SESSION_BY_NOBODY : caller.role === 'controller' && caller.principal ? caller.principal.clientId : SESSION_BY_HERE
+        deps.noteSessionStarter?.(made.id, by)
         return made
       }
       // **Refused to a worker session** (the controller's ruling on review 3, I3): a caller with an open

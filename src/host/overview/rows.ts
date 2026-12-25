@@ -112,6 +112,15 @@ export function overviewRows(a: {
     })
   }
 
+  // A session a Job opened, in a run that is not running now (paused, or ended with a worker kept), is its Job's maker's
+  const jobMaker = new Map<string, string | undefined>()
+  for (const run of a.state.runs) {
+    const made = a.state.jobs.find((j) => j.id === run.jobId)?.createdBy
+    const by = made?.clientId ?? (made?.here ? SESSION_BY_HERE : undefined)
+    if (run.coordinatorSessionId !== undefined) jobMaker.set(run.coordinatorSessionId, by)
+    for (const d of a.state.dispatches) if (taskRun.get(d.taskId) === run.id) jobMaker.set(d.sessionId, by)
+  }
+
   // Live sessions that belong to no running run
   let held = 0
   for (const s of a.sessions) {
@@ -121,7 +130,9 @@ export function overviewRows(a: {
     // app's. An agent conversation (no line process, no pty) is always the Host's.
     const appHeld = s.kind === 'chat' && s.procId !== undefined && !a.chatHeldByHost(s.id)
     if (appHeld) held += 1
-    const noted = a.starterOf(s.id) ?? (startedAt !== null && startedAt >= a.hostStartedAt ? SESSION_BY_HERE : undefined)
+    // Who asked, by what was noted for it; a Job's session by its Job. With neither it was opened on this machine by
+    // its own app, unless it is older than this Host (an agent conversation restored at a restart), which nobody can say
+    const noted = a.starterOf(s.id) ?? (jobMaker.has(s.id) ? jobMaker.get(s.id) : startedAt !== null && startedAt >= a.hostStartedAt ? SESSION_BY_HERE : undefined)
     const pid = pidOfSession(s)
     rows.push({
       kind: 'session',
