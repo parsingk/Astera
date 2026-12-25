@@ -28,7 +28,7 @@ import { clientTimeoutMs, followRun, type HostAnswer, type OutputMode } from './
 export interface RemoteDeps {
   registry(): Promise<RuntimeRegistry>
   /** `client` is what this CLI says about itself at sign-in; answerRemote always gives it. */
-  link(t: RemoteTarget, o?: { onHello?(h: HelloFrame): void; client?: ClientInfo }): RemoteLink
+  link(t: RemoteTarget, o?: { onHello?(h: HelloFrame): void; client?: ClientInfo; mayDial?(): Promise<RemoteError | null> }): RemoteLink
   /** Whether the session this CLI runs in is sandboxed (remote governance design §7.4, cli/callerSandboxed.ts), asked
    *  only before a change. Absent, nothing is asked. */
   callerSandboxed?: () => Promise<boolean>
@@ -112,7 +112,7 @@ export async function answerRemote(a: {
   const found = resolveRuntime(await registry.list(), a.runtime)
   if ('code' in found) return { error: { code: found.code, message: found.message } }
   // Remote status design §7.8: this computer disconnected from it on purpose, so nothing is dialled, for a read neither
-  if (found.disconnected) return { error: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found.name), details: { runtime: found.runtimeId } } }
+  if (found.disconnected) return { error: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found), details: { runtime: found.runtimeId } } }
   // Managed SSH design §4a: refused before ssh runs, a read too
   if (found.ssh !== undefined && (await sandboxed()) === true)
     return { error: { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { runtime: found.runtimeId, reason: 'sandboxed' } } }
@@ -131,10 +131,17 @@ export async function answerRemote(a: {
     noted = noted.then(() => note(h))
   }
   const client: ClientInfo = { name: 'astera cli', version: a.version, surface: 'cli', agent: a.agent }
+  /** Asked before every dial (remote status design §7.8): a command that was running when the person disconnected
+   *  (`jobs wait`, `runs follow`) does not dial again after its connection drops. */
+  const mayDial = async (): Promise<RemoteError | null> => {
+    const now = (await registry.list()).find((p) => p.runtimeId === found.runtimeId)
+    return now?.disconnected ? new RemoteError('RUNTIME_DISCONNECTED', disconnectedMessage(now)) : null
+  }
   const link = (
     a.deps?.link ??
-    ((t: RemoteTarget, o?: { onHello?(h: HelloFrame): void; client?: ClientInfo }) => openRemoteLink({ ...o, target: t, client: o?.client ?? client }))
-  )(target, { onHello, client })
+    ((t: RemoteTarget, o?: { onHello?(h: HelloFrame): void; client?: ClientInfo; mayDial?(): Promise<RemoteError | null> }) =>
+      openRemoteLink({ ...o, target: t, client: o?.client ?? client }))
+  )(target, { onHello, client, mayDial })
   try {
     if (a.cmd === 'runs-follow') {
       let lost: RemoteError | null = null

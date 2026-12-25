@@ -505,7 +505,7 @@ describe('openMcpRuntimes, a sandboxed session and an SSH Runtime (managed SSH d
 // Remote status design §7.8: the MCP server is this computer too, and a long-lived one may hold a link when the person
 // disconnects
 describe('openMcpRuntimes and a disconnected Runtime', () => {
-  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
   const rig = () => {
     const opened: RemoteTarget[] = []
     const closed: string[] = []
@@ -519,6 +519,24 @@ describe('openMcpRuntimes and a disconnected Runtime', () => {
     expect(await h.r.linkFor('Office')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
     expect(await h.r.linkFor('rt_a')).toEqual({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
     expect(h.opened).toEqual([])
+  })
+  // Final review M3: a tool call in flight when the person disconnects (a long wait) loses its connection and would
+  // dial again; its link is given the check to ask before every dial
+  it('hands each link a check that refuses a dial once this computer has disconnected', async () => {
+    const reg = await controllerRegistry(dir)
+    let mayDial: (() => Promise<unknown>) | undefined
+    const r = openMcpRuntimes({
+      profileDir: dir,
+      version: '1.4.8',
+      client: () => undefined,
+      open: (_t, o) => ((mayDial = o.mayDial), { hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })
+    })
+    await r.linkFor('rt_a')
+    expect(await mayDial?.()).toBeNull()
+    await reg.setDisconnected('rt_a', true)
+    expect(await mayDial?.()).toMatchObject({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    await reg.setDisconnected('rt_a', false)
+    expect(await mayDial?.()).toBeNull()
   })
   it('a link it held is closed when the Runtime is found disconnected, and a new one is opened after a reconnect', async () => {
     const reg = await controllerRegistry(dir)

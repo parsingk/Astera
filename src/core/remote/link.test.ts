@@ -413,3 +413,61 @@ describe('SSH failures in the link (managed SSH design §4)', () => {
     expect(rt.conns()).toBe(1)
   })
 })
+
+// Final review M3 (remote status design §7.8: nothing on this computer dials a Runtime it disconnected from). The CLI
+// and the MCP server check the mark when a command starts; a call already in flight then lost its connection and
+// dialled again for up to its whole reconnect window. The link asks before every dial.
+describe('a link whose Runtime this computer disconnects from meanwhile', () => {
+  const CUT = new RemoteError('RUNTIME_DISCONNECTED', 'Office is disconnected on this computer.')
+
+  it('asks before each dial, not before each call', async () => {
+    const rt = fakeRuntime({})
+    let asked = 0
+    const { link } = fastLink(rt, { mayDial: async () => (asked++, null) })
+    await link.call('jobs-list', {})
+    await link.call('jobs-list', {})
+    expect([asked, rt.conns()]).toEqual([1, 1])
+  })
+
+  it('a read whose connection dropped does not dial again, and answers that the Runtime is disconnected', async () => {
+    let cut = false
+    const rt = fakeRuntime({ answer: (_s, conn) => (conn === 1 ? ((cut = true), 'drop') : { status: 200, body: {} }) })
+    const { link, sleeps } = fastLink(rt, { mayDial: async () => (cut ? CUT : null) })
+    const r = await link.call('jobs-wait', {})
+    expect(r).toBeInstanceOf(RemoteError)
+    expect((r as RemoteError).code).toBe('RUNTIME_DISCONNECTED')
+    expect(rt.conns()).toBe(1)
+    expect(sleeps).toEqual([])
+  })
+
+  it('a change that was sent keeps its request id for the person: its outcome is unknown, and nothing dials', async () => {
+    let cut = false
+    const rt = fakeRuntime({ hello: hello({ capabilities: ['remote.retry'] }), answer: (_s, conn) => (conn === 1 ? ((cut = true), 'drop') : { status: 200, body: {} }) })
+    const { link } = fastLink(rt, { mayDial: async () => (cut ? CUT : null) })
+    const r = await link.call('jobs-create', {}, { request: 'req-1' })
+    expect((r as RemoteError).code).toBe('RUNTIME_OUTCOME_UNKNOWN')
+    expect((r as RemoteError).message).toContain('Office is disconnected on this computer.')
+    expect(rt.conns()).toBe(1)
+  })
+
+  it('a later call on the same link is refused without a dial', async () => {
+    let cut = false
+    const rt = fakeRuntime({})
+    const { link } = fastLink(rt, { idleMs: 20, mayDial: async () => (cut ? CUT : null) })
+    await link.call('jobs-list', {})
+    await new Promise((r) => setTimeout(r, 80))
+    cut = true
+    expect(((await link.call('jobs-list', {})) as RemoteError).code).toBe('RUNTIME_DISCONNECTED')
+    expect(rt.conns()).toBe(1)
+  })
+
+  it('a check that throws stops nothing', async () => {
+    const rt = fakeRuntime({})
+    const { link } = fastLink(rt, {
+      mayDial: async () => {
+        throw new Error('EBUSY')
+      }
+    })
+    expect(await link.call('jobs-list', {})).toEqual({ status: 200, body: { ok: true } })
+  })
+})

@@ -514,7 +514,7 @@ describe('astera runtimes get, ping and expect (remote governance design §10.2,
 
 // Remote status design §7.8: this computer leaves a Runtime on purpose, and comes back, from its own shell
 describe('astera runtimes disconnect and reconnect (remote status design §7.8)', SLOW_IO, () => {
-  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
   const person = (over: Partial<RuntimesDeps> = {}) => {
     const opened: unknown[] = []
     const fake = (): RemoteLink => ({ hello: () => null, call: async () => ({ status: 200, body: [] }), subscribe: () => () => {}, close: () => {} })

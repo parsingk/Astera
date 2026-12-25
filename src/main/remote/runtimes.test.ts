@@ -804,7 +804,7 @@ describe('createRemoteRuntimes: who may have a preview opened', () => {
 // Remote status design §7.8: disconnected on purpose. From the mark on, nothing in the app takes a client or runs ssh
 // for that pairing, and what it had is closed.
 describe('createRemoteRuntimes: a disconnected pairing', () => {
-  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
   const tick = (): Promise<void> => new Promise((res) => setTimeout(res, 0))
   const watched = (over: Partial<Parameters<typeof createRemoteRuntimes>[0]> = {}) => {
     const o = opener()
@@ -919,7 +919,7 @@ describe('createRemoteRuntimes: a disconnected pairing', () => {
     const ran: unknown[] = []
     const w = watched({ runSsh: async (...args) => (ran.push(args), { code: 0, stdout: '{}', stderr: '' }) })
     await w.r.disconnect('rt_s')
-    const message = 'build-box is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id build-box", or with Reconnect in the app\'s Settings.'
+    const message = 'build-box is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_s", or with Reconnect in the app\'s Settings.'
     expect(await w.r.start('rt_s')).toEqual({ ok: false, code: 'RUNTIME_DISCONNECTED', message })
     expect(await w.r.previewTarget('rt_s')).toEqual({ ok: false, code: 'RUNTIME_DISCONNECTED', message })
     expect(ran).toEqual([])

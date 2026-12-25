@@ -57,9 +57,10 @@ export interface RuntimeProfile {
   disconnected?: true
 }
 
-/** What every surface of this computer says when it is asked to reach a disconnected Runtime. */
-export function disconnectedMessage(name: string): string {
-  return `${name} is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id ${name}", or with Reconnect in the app's Settings.`
+/** What every surface of this computer says when it is asked to reach a disconnected Runtime. The command names it by
+ *  its id: a name may hold a space, and a command pasted with one would be refused. */
+export function disconnectedMessage(p: Pick<RuntimeProfile, 'name' | 'runtimeId'>): string {
+  return `${p.name} is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id ${p.runtimeId}", or with Reconnect in the app's Settings.`
 }
 
 export interface RuntimeRegistry {

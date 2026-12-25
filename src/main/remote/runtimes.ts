@@ -136,7 +136,7 @@ export function createRemoteRuntimes(a: {
   /** A pairing is marked disconnected: whatever client it had is closed and forgotten, and it is said once per
    *  disconnect, whoever wrote the mark. */
   const noteCut = (p: Pick<RuntimeProfile, 'runtimeId' | 'name'>, stamp: string | null): { code: 'RUNTIME_DISCONNECTED'; message: string } => {
-    const refusal = { code: 'RUNTIME_DISCONNECTED' as const, message: disconnectedMessage(p.name) }
+    const refusal = { code: 'RUNTIME_DISCONNECTED' as const, message: disconnectedMessage(p) }
     const first = !cut.has(p.runtimeId)
     cut.set(p.runtimeId, { stamp, refusal })
     const held = clients.get(p.runtimeId)
@@ -345,7 +345,7 @@ export function createRemoteRuntimes(a: {
       if (!o.refresh && fresh(before)) return runtimeDetail({ profile: before, local, here: a.version, answering: null })
       // Disconnected on purpose: its kept report with why nothing newer is read, and nothing remembered as a failure
       if (before.disconnected)
-        return runtimeDetail({ profile: before, local, here: a.version, answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(before.name) } })
+        return runtimeDetail({ profile: before, local, here: a.version, answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(before) } })
       const lastRefusal = o.refresh ? null : recentFailure(runtimeId)
       if (lastRefusal) return runtimeDetail({ profile: before, local, here: a.version, answering: null, refusal: lastRefusal })
       const read = await readReport(runtimeId)

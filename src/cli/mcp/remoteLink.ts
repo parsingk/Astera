@@ -65,7 +65,7 @@ export function openMcpRuntimes(a: {
    *  refused without asking. Absent or false, `sandboxed` is asked. */
   noSession?: boolean
   /** Test seam: the controller link for a target, with the client it signs in as. */
-  open?(t: RemoteTarget, o: { onHello?(h: HelloFrame): void; client: ClientInfo }): RemoteLink
+  open?(t: RemoteTarget, o: { onHello?(h: HelloFrame): void; client: ClientInfo; mayDial?(): Promise<RemoteError | null> }): RemoteLink
 }): McpRuntimes {
   /** One link per Runtime, with the pairing it was opened for: a re-pair (a new token or key) opens a new one (review I6). */
   const links = new Map<string, { link: HostLink; pairing: string; stamp: string | null }>()
@@ -116,7 +116,7 @@ export function openMcpRuntimes(a: {
       const found = resolveRuntime(list, key)
       if ('code' in found) return { code: found.code, message: found.message }
       // Disconnected on this computer on purpose: refused before anything is opened, whoever asks
-      if (found.disconnected) return { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found.name) }
+      if (found.disconnected) return { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(found) }
       // Managed SSH design §4a: a sandboxed session, or a server with no session (ruling R13-4), is refused before ssh runs
       if (found.ssh !== undefined && (a.noSession === true || (await a.sandboxed?.()) === true))
         return { code: 'RUNTIME_PERMISSION_DENIED', message: sandboxedSshRefusal(found.name), details: { reason: 'sandboxed' } }
@@ -140,8 +140,14 @@ export function openMcpRuntimes(a: {
       // The version is this Astera's, which the Runtime shows as "MCP · Astera {version}" (ruling RF-2); the MCP client's
       // own version is not Astera's, and only its name rides along.
       const client: ClientInfo = { name: c?.name ?? 'astera mcp', version: a.version, surface: 'mcp' }
+      // Asked before every dial (remote status design §7.8): a tool call that was waiting when the person disconnected
+      // does not dial again after its connection drops
+      const mayDial = async (): Promise<RemoteError | null> => {
+        const now = (await r.list()).find((p) => p.runtimeId === found.runtimeId)
+        return now?.disconnected ? new RemoteError('RUNTIME_DISCONNECTED', disconnectedMessage(now)) : null
+      }
       const link = remoteHostLink(
-        (a.open ?? ((t, o) => openRemoteLink({ target: t, ...o })))(target, { onHello, client }),
+        (a.open ?? ((t, o) => openRemoteLink({ target: t, ...o })))(target, { onHello, client, mayDial }),
         seenRecorder(r, found.runtimeId, found.lastSeenAt)
       )
       links.set(found.runtimeId, { link, pairing, stamp })

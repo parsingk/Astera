@@ -93,6 +93,9 @@ export const DEFAULT_IDLE_MS = 2 * 60_000
 // A server that refuses the SSH forward (managed SSH design §5) refuses it again: final, as a changed key is.
 const FINAL = new Set(['RUNTIME_IDENTITY_CHANGED', 'RUNTIME_AUTH_FAILED', 'RUNTIME_PROTOCOL_MISMATCH', 'RUNTIME_PERMISSION_DENIED'])
 
+/** What `mayDial` refuses with: this computer disconnected from the Runtime on purpose (remote status design §7.8). */
+const DISCONNECTED = 'RUNTIME_DISCONNECTED'
+
 const asRemoteError = (e: unknown, fallback: string): RemoteError => {
   if (e instanceof RemoteError) return e
   const code = (e as { code?: unknown } | null)?.code
@@ -115,6 +118,10 @@ export function openRemoteLink(a: {
   /** Each connection's hello, once, after the protocol and identity checks passed (remote governance design §4.1).
    *  Must not throw. */
   onHello?(h: HelloFrame): void
+  /** Asked before every dial (remote status design §7.8): the refusal when this computer disconnected from the
+   *  Runtime since the link was made, so a call in flight does not dial again after its connection drops. A check
+   *  that throws stops nothing: whoever made the link checked when the command started. */
+  mayDial?(): Promise<RemoteError | null>
 }): RemoteLink {
   const connect = a.connect ?? connectRuntime
   const sleep = a.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
@@ -168,6 +175,8 @@ export function openRemoteLink(a: {
   /** How the person knows this Runtime: over SSH the address is the server's own loopback, which names nothing here. */
   const where = target.ssh ? `${target.ssh.destination} (over SSH)` : `${target.address}:${target.port}`
   const open = async (): Promise<RuntimeLink | RemoteError> => {
+    const refused = a.mayDial ? await a.mayDial().catch(() => null) : null
+    if (refused) return refused
     // A route that does not read is never replaced by a direct dial (managed SSH design, anti-goals).
     if (target.ssh === null)
       return new RemoteError('RUNTIME_NOT_FOUND', `the SSH route saved for ${target.runtimeId} cannot be read; pair it again with astera runtimes add --ssh`)
@@ -372,7 +381,7 @@ export function openRemoteLink(a: {
           for (const s of streams.values()) if (s.on === null) start(s, link)
           return
         }
-        if (FINAL.has(link.code)) {
+        if (FINAL.has(link.code) || link.code === DISCONNECTED) {
           for (const s of [...streams.values()]) {
             streams.delete(s.id)
             s.h.onGone?.(link.code, link.message)
@@ -428,6 +437,8 @@ export function openRemoteLink(a: {
       if (closed) return new RemoteError('RUNTIME_OFFLINE', 'the link to the Runtime is closed')
       const link = await ensure()
       if (link instanceof RemoteError) {
+        // Disconnected on purpose meanwhile: no further try. A change that was sent keeps its request id for the person
+        if (link.code === DISCONNECTED) return sent && request !== undefined ? unknown(link.message) : link
         if (FINAL.has(link.code) || losses === 0) return sent && request !== undefined && !FINAL.has(link.code) ? unknown(link.message) : link
         if (now() >= deadline) return sent && request !== undefined ? unknown(link.message) : link
         await sleep(backoff(tries++))

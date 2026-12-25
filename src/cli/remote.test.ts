@@ -364,7 +364,7 @@ describe('answerRemote and --retry', () => {
 
 // Remote status design §7.8: a Runtime this computer disconnected from is not dialled by a command either
 describe('--runtime and a disconnected Runtime', () => {
-  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id Office", or with Reconnect in the app\'s Settings.'
+  const MESSAGE = 'Office is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
   it('a read and a change are refused with the code and how to reconnect, before any link opens', async () => {
     await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
     const h = deps()
@@ -376,6 +376,18 @@ describe('--runtime and a disconnected Runtime', () => {
     expect(h.calls).toEqual([])
     // The step names the Runtime the refusal carries
     expect(nextStepsFor({ code: 'RUNTIME_DISCONNECTED', cmd: 'jobs-list', details: { runtime: 'rt_a' } })).toEqual(['astera runtimes reconnect --id rt_a'])
+  })
+  // Final review M3: a command already running when the person disconnects (`jobs wait`, `runs follow`) loses its
+  // connection and would dial again; its link is given the check to ask before every dial
+  it('hands the link a check that refuses a dial once this computer has disconnected', async () => {
+    const h = deps()
+    let mayDial: (() => Promise<unknown>) | undefined
+    await ask('jobs-list', {}, { ...h.d, link: (t, o) => ((mayDial = o?.mayDial), h.d.link(t, o)) })
+    expect(await mayDial?.()).toBeNull()
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', true)
+    expect(await mayDial?.()).toMatchObject({ code: 'RUNTIME_DISCONNECTED', message: MESSAGE })
+    await (await controllerRegistry(dir)).setDisconnected('rt_a', false)
+    expect(await mayDial?.()).toBeNull()
   })
   it('once reconnected the same command is sent', async () => {
     const reg = await controllerRegistry(dir)

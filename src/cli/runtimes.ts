@@ -286,7 +286,7 @@ async function withLink<T extends object>(
   o: { reconnectForMs?: number } = {}
 ): Promise<T | Result> {
   // Remote status design §7.8: nothing dials a Runtime this computer disconnected from, a ping neither
-  if (p.disconnected) return failure('RUNTIME_DISCONNECTED', disconnectedMessage(p.name), { runtime: p.runtimeId })
+  if (p.disconnected) return failure('RUNTIME_DISCONNECTED', disconnectedMessage(p), { runtime: p.runtimeId })
   const token = await reg.token(p.runtimeId)
   if (token === null) return failure('RUNTIME_NOT_FOUND', `${p.name} has no token on this machine; pair it again with \`astera runtimes add\``)
   const target: RemoteTarget = targetOf(p, token, d.profileDir)
@@ -316,7 +316,7 @@ async function get(args: Record<string, unknown>, d: RuntimesDeps): Promise<Resu
   if (p.disconnected)
     return {
       ok: true,
-      body: runtimeDetail({ profile: p, local, here: d.version, answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(p.name) } })
+      body: runtimeDetail({ profile: p, local, here: d.version, answering: null, refusal: { code: 'RUNTIME_DISCONNECTED', message: disconnectedMessage(p) } })
     }
   const read = await withLink(d, reg, p, async (link, reached) => {
     // Any reply counts as an answer, a refusal too: only a link failure means the Runtime did not answer

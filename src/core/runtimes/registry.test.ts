@@ -266,9 +266,11 @@ describe('facts, snapshot and expected list per Runtime', () => {
         expect((await r.list())[0]).not.toHaveProperty('disconnected')
       }
     })
-    it('the refusal names the command and the app’s button', () => {
-      expect(disconnectedMessage('build-box')).toBe(
-        'build-box is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id build-box", or with Reconnect in the app\'s Settings.'
+    // Final review M6: a name may hold a space ("Office Mac", or whatever the Runtime's own hello said), and a command
+    // pasted with it would be refused. The id never does, and it is what the CLI's own next step prints
+    it('the refusal names the Runtime by its name, the command by its id, and the app’s button', () => {
+      expect(disconnectedMessage({ name: 'Office Mac', runtimeId: 'rt_a' })).toBe(
+        'Office Mac is disconnected on this computer. Reconnect it with "astera runtimes reconnect --id rt_a", or with Reconnect in the app\'s Settings.'
       )
     })
   })
