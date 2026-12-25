@@ -282,4 +282,16 @@ describe('the words and the rules', () => {
     expect(rule).toMatch(/word-break:\s*keep-all/)
     expect(rule).toMatch(/overflow-wrap:\s*anywhere/)
   })
+
+  // Real check, on a computer used as a remote with no project open: under the line, the empty view's own hint left
+  // its last syllable alone on a line ("…만들 수 있습니 / 다"). The empty view and the line of why nothing moves
+  // are Korean sentences in the same narrow column, and break between words too
+  it('the empty view and the line of why nothing moves break between words', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    for (const selector of ['\\.jobs-empty', '\\.jobs-stall']) {
+      const rule = css.match(new RegExp(`(^|\\n)${selector}\\s*\\{[^}]*\\}`))?.[0] ?? ''
+      expect(rule, selector).toMatch(/word-break:\s*keep-all/)
+      expect(rule, selector).toMatch(/overflow-wrap:\s*anywhere/)
+    }
+  })
 })
