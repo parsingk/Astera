@@ -205,3 +205,19 @@ describe('what a held start is told', () => {
     }
   })
 })
+
+describe('a start while the Runtime is about to change version (remote update design §5.4)', () => {
+  const UPDATE: Hold = { why: 'update', version: '1.6.0' }
+
+  it('waits like any held start, and is told that asking again does not help', async () => {
+    const { deps, ids, startWorker, state } = await seeded({ gateFigures: figures({ ...ROOMY, update: '1.6.0' }) })
+    const r = await start(deps, ids[0])
+    expect(r).toEqual({ status: 409, body: { error: holdSentence(UPDATE), code: HOLDS_WORK, hold: UPDATE } })
+    expect(startWorker).not.toHaveBeenCalled()
+    expect(state().tasks.find((t) => t.id === ids[0])).toMatchObject({ status: 'ready', consecutiveFailures: 0 })
+    expect(holdFigure(UPDATE)).toBe('1.6.0')
+    expect(holdSentence(UPDATE)).toMatch(/about to change to 1\.6\.0/)
+    expect(holdSentence(UPDATE)).toMatch(/nothing failed/)
+    expect(holdSentence(UPDATE)).toMatch(/end your turn/i)
+  })
+})

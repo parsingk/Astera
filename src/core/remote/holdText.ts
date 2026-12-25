@@ -20,8 +20,9 @@ export function shortNote(f: GateFigures): string | null {
     : null
 }
 
-/** The figure that says why, as short as a status line needs: `3 GB free`, `15.4 of 16 GB in use`, `6 of 6`. */
+/** The figure that says why, as short as a status line needs: `3 GB free`, `15.4 of 16 GB in use`, `6 of 6`, `1.6.0`. */
 export function holdFigure(h: Hold): string {
+  if (h.why === 'update') return h.version
   if (h.why === 'disk') return `${gbFigure(h.free)} GB free`
   if (h.why === 'memory') return `${gbTenths(h.total - h.available)} of ${gbFigure(h.total)} GB in use`
   return `${h.open} of ${h.limit}`
@@ -29,6 +30,8 @@ export function holdFigure(h: Hold): string {
 
 /** One sentence: why nothing starts, that it is a wait and not a failure, and when asking again is worth it. */
 export function holdSentence(h: Hold): string {
+  if (h.why === 'update')
+    return `this Runtime is about to change to ${h.version}, so a Job's work agent waits to start; nothing failed, and it starts by itself on the new version. End your turn rather than asking again: the change waits for the turns under way`
   if (h.why === 'disk')
     return `this Runtime is short of disk (${holdFigure(h)}, and it keeps ${gbFigure(h.keep)} GB free), so a Job's work agent waits to start; nothing failed, and it starts by itself once there is room. Free some space, then ask again`
   if (h.why === 'memory')

@@ -276,3 +276,43 @@ describe('what is held now', () => {
     expect(await r.gate.now()).toMatchObject({ held: {}, n: 0 })
   })
 })
+
+describe('while the Runtime is about to change version (remote update design §5.4)', () => {
+  const hold = { why: 'update', version: '1.6.0' }
+
+  it('holds every start, a repair included, and says so even when nothing waits', async () => {
+    const r = rig()
+    r.gate.setUpdate('1.6.0')
+    expect(await r.gate.ask()).toEqual({ ok: false, hold })
+    expect(await r.gate.ask({ shortageOnly: true })).toEqual({ ok: false, hold })
+    expect(await r.gate.now()).toMatchObject({ hold, n: 6 })
+    r.set(emptyState())
+    expect(await r.gate.now()).toEqual({ hold, held: {}, n: 0 })
+  })
+
+  it('holds on a computer that is not used as a remote, and still measures nothing there', async () => {
+    const r = rig({ open: false })
+    r.gate.setUpdate('1.6.0')
+    expect(await r.gate.ask()).toEqual({ ok: false, hold })
+    expect(await r.gate.figures()).toEqual({ limits: LIMIT_DEFAULTS, disk: null, memory: null, update: '1.6.0' })
+    expect(r.disk).not.toHaveBeenCalled()
+    expect(await r.gate.limits()).toBeNull()
+  })
+
+  it('opens again when it is called off', async () => {
+    const r = rig({ open: false })
+    r.gate.setUpdate('1.6.0')
+    r.gate.setUpdate(null)
+    expect(await r.gate.ask()).toEqual({ ok: true, room: Infinity })
+    expect(await r.gate.figures()).toBeNull()
+  })
+
+  it('names the Tasks whose restart, repair or reviewer it holds', () => {
+    const r = rig()
+    r.gate.note('a1', 'check')
+    r.gate.note('b1', 'restart')
+    expect([...r.gate.heldTasks()].sort()).toEqual(['a1', 'b1'])
+    r.gate.clear('a1')
+    expect([...r.gate.heldTasks()]).toEqual(['b1'])
+  })
+})

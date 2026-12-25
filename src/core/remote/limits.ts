@@ -62,8 +62,10 @@ export function limitsProblem(patch: unknown): string | null {
   return null
 }
 
-/** Why new Job work is held back, with the figures that say so (bytes for the disk and the memory). */
+/** Why new Job work is held back, with the figures that say so (bytes for the disk and the memory). `update`: the
+ *  Runtime is about to change to the version installed on it (remote update design §5.4). */
 export type Hold =
+  | { why: 'update'; version: string }
   | { why: 'disk'; free: number; keep: number }
   | { why: 'memory'; total: number; available: number; keepPercent: number }
   | { why: 'limit'; limit: number; open: number }
@@ -81,18 +83,22 @@ export interface GateFigures {
   limits: RuntimeLimits
   disk: { free: number } | null
   memory: { total: number; available: number } | null
+  /** The version this Runtime is about to change to; absent while it is not. */
+  update?: string
 }
 
 /** The share of memory that is available, in percent, or null when the figure says nothing. */
 const availablePercent = (m: { total: number; available: number }): number | null =>
   Number.isFinite(m.total) && Number.isFinite(m.available) && m.total > 0 ? (m.available / m.total) * 100 : null
 
-/** May one more work agent of a Job start? The disk is named first, then the memory, then the limit: the first two
- *  are the ones a person must do something about. A figure that could not be read never holds work back.
+/** May one more work agent of a Job start? A change of version comes first and holds repairs and reviewers too: what
+ *  it holds starts on the new version, and the sooner the running work ends the sooner that is. Then the disk is named,
+ *  then the memory, then the limit: the first two of these are the ones a person must do something about. A figure that could not be read never holds work back.
  *  `open` is every work agent already running (or being started). `shortageOnly`: a repair or a reviewer of work
  *  already under way, which waits for disk and memory but is not counted against the limit. */
 export function admit(a: GateFigures & { open: number; shortageOnly?: boolean }): Admission {
   const { limits } = a
+  if (a.update !== undefined) return { ok: false, hold: { why: 'update', version: a.update } }
   const keep = limits.freeDiskGb * GIB
   if (a.disk !== null && limits.freeDiskGb > 0 && Number.isFinite(a.disk.free) && a.disk.free < keep)
     return { ok: false, hold: { why: 'disk', free: a.disk.free, keep } }
@@ -117,6 +123,7 @@ export function holdOf(v: unknown): Hold | null {
     return amount(v.total) && amount(v.available) && amount(v.keepPercent)
       ? { why: 'memory', total: v.total, available: v.available, keepPercent: v.keepPercent }
       : null
+  if (v.why === 'update') return typeof v.version === 'string' && v.version !== '' && v.version.length <= 64 ? { why: 'update', version: v.version } : null
   if (v.why === 'limit') return amount(v.limit) && amount(v.open) ? { why: 'limit', limit: v.limit, open: v.open } : null
   return null
 }

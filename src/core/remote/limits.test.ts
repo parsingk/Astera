@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { holdRulesChanged, LIMIT_DEFAULTS, LIMIT_KEYS, LIMIT_RANGES, admit, holdOf, limitsOf, limitsProblem, type Hold } from './limits'
+import { holdRulesChanged, LIMIT_DEFAULTS, LIMIT_KEYS, LIMIT_RANGES, admit, holdOf, limitsOf, limitsProblem, type GateFigures, type Hold } from './limits'
 import { GIB } from './overview'
 
 const roomy = { disk: { free: 100 * GIB }, memory: { total: 16 * GIB, available: 8 * GIB } }
@@ -142,5 +142,24 @@ describe('whether a read of the settings changed what a Runtime holds work back 
   it('Remote turned on or off is a change: the limits start or stop applying', () => {
     expect(holdRulesChanged(base, { ...base, open: false })).toBe(true)
     expect(holdRulesChanged({ ...base, open: false }, base)).toBe(true)
+  })
+})
+
+describe('a change of version holds everything (remote update design §5.4)', () => {
+  const roomy: GateFigures = { limits: LIMIT_DEFAULTS, disk: { free: 100 * GIB }, memory: { total: 16 * GIB, available: 8 * GIB } }
+  const hold = { why: 'update', version: '1.6.0' }
+
+  it('comes before a short disk, and holds with room for everything', () => {
+    expect(admit({ ...roomy, update: '1.6.0', open: 0 })).toEqual({ ok: false, hold })
+    expect(admit({ ...roomy, disk: { free: 1 }, update: '1.6.0', open: 99 })).toEqual({ ok: false, hold })
+  })
+
+  it('a repair and a reviewer wait for it too, unlike for the limit', () => {
+    expect(admit({ ...roomy, update: '1.6.0', open: 0, shortageOnly: true })).toEqual({ ok: false, hold })
+  })
+
+  it('is read from another computer with its version, a text of at most 64 characters', () => {
+    expect(holdOf({ ...hold, more: 1 })).toEqual(hold)
+    for (const version of ['', 7, undefined, 'x'.repeat(65)]) expect(holdOf({ why: 'update', version })).toBeNull()
   })
 })

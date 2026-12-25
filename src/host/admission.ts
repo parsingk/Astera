@@ -2,7 +2,7 @@
 // new work of a Job waits while the disk or the memory is short, or while as many work agents run as the Runtime may
 // run at once. This file reads the figures and asks the pure decision (`core/remote/limits.ts`); it starts and stops
 // nothing. Nothing about waiting is stored: what is held is worked out from the state each time someone asks.
-import { admit, type Admission, type GateFigures, type Hold, type RuntimeLimits } from '../core/remote/limits'
+import { LIMIT_DEFAULTS, admit, type Admission, type GateFigures, type Hold, type RuntimeLimits } from '../core/remote/limits'
 import { shortNote } from '../core/remote/holdText'
 import { openWorkCount, roomIn, slotsWithin } from '../core/orchestration/schedule'
 import type { OrchState } from '../core/orchestration/state'
@@ -21,6 +21,11 @@ export interface HostAdmission {
    *  which finishes work that already has one. The loop's own slots need no note: they are counted from the state. */
   note(taskId: string, kind: HeldKind): void
   clear(taskId: string): void
+  /** The Tasks whose restart, repair or reviewer is held now: work this gate stopped itself (remote update design §5.2). */
+  heldTasks(): ReadonlySet<string>
+  /** The version this Runtime is about to change to, which holds every new work of a Job, whether or not it is used as
+   *  a remote; null when it is not (remote update design §5.4). */
+  setUpdate(version: string | null): void
   /** What this Runtime is short of right now, as one clause for the record of a work agent that just ended (design
    *  §5.7), or null: a full disk, else memory under what is kept. Null while this computer is not used as a remote. */
   shortNote(): Promise<string | null>
@@ -54,6 +59,7 @@ export function createHostAdmission(d: {
   after?(ms: number, fn: () => void): () => void
 }): HostAdmission {
   const noted = new Map<string, HeldKind>()
+  let update: string | null = null
   const after = d.after ?? afterMs
 
   /** A read's answer, or null when it failed or did not come back within the bound. */
@@ -72,9 +78,10 @@ export function createHostAdmission(d: {
   /** A figure or a setting that cannot be read never holds work back (design §5.2). */
   const figures = async (): Promise<GateFigures | null> => {
     const remote = await within(() => d.remote())
-    if (!remote || !remote.open) return null
+    // Nothing is measured where the limits do not apply: the change alone is the reason
+    if (!remote || !remote.open) return update === null ? null : { limits: LIMIT_DEFAULTS, disk: null, memory: null, update }
     const [disk, memory] = await Promise.all([within(() => d.disk()), within(() => d.memory())])
-    return { limits: remote.limits, disk: disk === null ? null : { free: disk.free }, memory }
+    return { limits: remote.limits, disk: disk === null ? null : { free: disk.free }, memory, ...(update === null ? {} : { update }) }
   }
 
   return {
@@ -93,6 +100,8 @@ export function createHostAdmission(d: {
 
     note: (taskId, kind) => void noted.set(taskId, kind),
     clear: (taskId) => void noted.delete(taskId),
+    heldTasks: () => new Set(noted.keys()),
+    setUpdate: (version) => void (update = version),
 
     async shortNote() {
       const f = await figures()
