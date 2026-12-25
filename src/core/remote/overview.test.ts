@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { GIB, OVERVIEW_CAPABILITY, OVERVIEW_ROWS_MAX, cpuLevel, diskLevel, endable, memoryLevel, parseOverview, type OverviewRow, type RuntimeOverview } from './overview'
+import { GIB, OVERVIEW_CAPABILITY, OVERVIEW_READS, OVERVIEW_ROWS_MAX, cpuLevel, diskLevel, endable, memoryLevel, parseOverview, type OverviewRow, type RuntimeOverview } from './overview'
+import { LIMIT_DEFAULTS, type RuntimeLimits } from './limits'
 import { gbFigure } from './overview'
 
 const row = (over: Partial<OverviewRow> = {}): OverviewRow => ({ kind: 'session', id: 's1', name: 'a session', by: 'you', startedAt: 1_000, cpu: 12, memory: 2048, stop: 'sessions-stop', ...over })
@@ -59,6 +60,48 @@ describe('the overview thresholds', () => {
     expect(cpuLevel(84)).toBe('ok')
     expect(cpuLevel(85)).toBe('warn')
     expect(cpuLevel(95)).toBe('danger')
+  })
+})
+
+// Remote short resources design §5.4: with a Runtime's limits in hand, danger is exactly where it holds work back
+describe('the thresholds of a Runtime that sent its limits', () => {
+  const limits = (over: Partial<RuntimeLimits>): RuntimeLimits => ({ ...LIMIT_DEFAULTS, ...over })
+
+  it('the disk is in danger below what the Runtime keeps free, and the warning stays at 20 GiB', () => {
+    const keep10 = limits({ freeDiskGb: 10 })
+    expect(diskLevel(10 * GIB - 1, keep10)).toBe('danger')
+    expect(diskLevel(10 * GIB, keep10)).toBe('warn')
+    expect(diskLevel(15 * GIB, keep10)).toBe('warn')
+    expect(diskLevel(25 * GIB, keep10)).toBe('ok')
+  })
+  it('a Runtime that keeps more than 20 GiB free has no warning band: short of it is danger, past it is fine', () => {
+    const keep30 = limits({ freeDiskGb: 30 })
+    expect(diskLevel(25 * GIB, keep30)).toBe('danger')
+    expect(diskLevel(31 * GIB, keep30)).toBe('ok')
+  })
+  it('a Runtime that never waits for the disk shows it as before', () => {
+    const off = limits({ freeDiskGb: 0 })
+    expect(diskLevel(4 * GIB, off)).toBe('danger')
+    expect(diskLevel(6 * GIB, off)).toBe('warn')
+  })
+  it('the default limits put the disk where it always was', () => {
+    for (const free of [1, 5 * GIB - 1, 5 * GIB, 20 * GIB - 1, 20 * GIB]) expect(diskLevel(free, LIMIT_DEFAULTS)).toBe(diskLevel(free))
+  })
+  it('memory is in danger when a smaller share is available than the Runtime keeps', () => {
+    const keep20 = limits({ freeMemoryPercent: 20 })
+    expect(memoryLevel({ total: 1000, available: 199 }, keep20)).toBe('danger')
+    expect(memoryLevel({ total: 1000, available: 200 }, keep20)).toBe('ok')
+    const keep10 = limits({ freeMemoryPercent: 10 })
+    expect(memoryLevel({ total: 1000, available: 120 }, keep10)).toBe('warn')
+    expect(memoryLevel({ total: 1000, available: 99 }, keep10)).toBe('danger')
+  })
+  it('a Runtime that never waits for memory shows it as before', () => {
+    const off = limits({ freeMemoryPercent: 0 })
+    expect(memoryLevel({ total: 1000, available: 40 }, off)).toBe('danger')
+    expect(memoryLevel({ total: 1000, available: 120 }, off)).toBe('warn')
+  })
+  it('a machine that reports no memory is not in danger whatever the limits', () => {
+    expect(memoryLevel({ total: 0, available: 0 }, LIMIT_DEFAULTS)).toBe('ok')
   })
 })
 
@@ -136,5 +179,55 @@ describe('gbFigure: free space as a person reads it', () => {
     expect(gbFigure(7.44 * GIB)).toBe(7.4)
     expect(gbFigure(5 * GIB - 1)).toBe(4.9)
     expect(gbFigure(0)).toBe(0)
+  })
+})
+
+// Remote short resources design §5.3, §5.10
+describe('an overview that says what the Runtime holds back', () => {
+  it('reads two for the checks it knows', () => {
+    expect(OVERVIEW_READS).toBe(2)
+  })
+  it('keeps the limits and what waits, with each reason', () => {
+    const limits = { jobWorkers: 4, freeDiskGb: 10, freeMemoryPercent: 0 }
+    for (const hold of [
+      { why: 'disk', free: 3 * GIB, keep: 10 * GIB },
+      { why: 'memory', total: 16 * GIB, available: 1, keepPercent: 5 },
+      { why: 'limit', limit: 4, open: 4 }
+    ] as const) {
+      const read = parseOverview({ ...full(), limits, waiting: { n: 3, hold } })
+      expect(read?.limits).toEqual(limits)
+      expect(read?.waiting).toEqual({ n: 3, hold })
+    }
+    expect(parseOverview({ ...full(), limits, waiting: { n: 0, hold: null } })?.waiting).toEqual({ n: 0, hold: null })
+  })
+  it('an overview with neither reads as before', () => {
+    const read = parseOverview(full())
+    expect(read && 'limits' in read).toBe(false)
+    expect(read && 'waiting' in read).toBe(false)
+  })
+  it('limits that are not whole numbers are not an overview', () => {
+    expect(parseOverview({ ...full(), limits: { jobWorkers: 'x', freeDiskGb: 5, freeMemoryPercent: 5 } })).toBeNull()
+    expect(parseOverview({ ...full(), limits: { jobWorkers: 4, freeDiskGb: 5 } })).toBeNull()
+    expect(parseOverview({ ...full(), limits: { jobWorkers: 4.5, freeDiskGb: 5, freeMemoryPercent: 5 } })).toBeNull()
+  })
+  // A later Runtime may allow more than this version's ranges: the window shows what the Runtime said
+  it('limits past the ranges this version edits within are kept as sent', () => {
+    expect(parseOverview({ ...full(), limits: { jobWorkers: 64, freeDiskGb: 5, freeMemoryPercent: 5 } })?.limits?.jobWorkers).toBe(64)
+  })
+  it('a waiting count that is not a count is not an overview', () => {
+    expect(parseOverview({ ...full(), waiting: { n: -1, hold: null } })).toBeNull()
+    expect(parseOverview({ ...full(), waiting: { n: 1.5, hold: null } })).toBeNull()
+    expect(parseOverview({ ...full(), waiting: 3 })).toBeNull()
+  })
+  // A reason a later Runtime adds must not cost the window the whole overview
+  it('a reason this version has no words for reads as no reason, and the count stands', () => {
+    expect(parseOverview({ ...full(), waiting: { n: 2, hold: { why: 'network' } } })?.waiting).toEqual({ n: 2, hold: null })
+  })
+  it('reads the two checks a Runtime sends to an asker that reads them', () => {
+    const checks = [
+      { id: 'memory', status: 'fail', code: 'memory.holding', params: { used: 15.4, total: 16 } },
+      { id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 2, paths: '/a\n/b' } }
+    ]
+    expect(parseOverview({ ...full(), checks })?.checks).toEqual(checks)
   })
 })

@@ -2,6 +2,8 @@
 // thresholds the window colours by, and the reader the window puts another computer's answer through. Pure: the Host
 // fills the answer in and the window draws it, so both import this file.
 
+import { LIMIT_KEYS, holdOf, type Hold, type RuntimeLimits } from './limits'
+
 /** The hello capability a Host that answers `runtime-overview` and `runtime-stop-all` offers. */
 export const OVERVIEW_CAPABILITY = 'remote.overview'
 
@@ -29,7 +31,21 @@ export interface OverviewRow {
   held?: 'app'
 }
 
-export type OverviewCheckId = 'disk' | 'agents' | 'service' | 'terminal' | 'settings' | 'accounts' | 'sandbox' | 'version' | 'media'
+/** `memory` and `worktrees` came with the limits (remote short resources design §5.10). A Runtime sends them only to
+ *  an asker that says it reads them (`OVERVIEW_READS`): a window from before them takes an id it does not know for a
+ *  broken answer and shows nothing at all. */
+export type OverviewCheckId =
+  | 'disk'
+  | 'agents'
+  | 'service'
+  | 'terminal'
+  | 'settings'
+  | 'accounts'
+  | 'sandbox'
+  | 'version'
+  | 'media'
+  | 'memory'
+  | 'worktrees'
 
 export interface OverviewCheck {
   id: OverviewCheckId
@@ -70,7 +86,16 @@ export interface RuntimeOverview {
   /** The Host and its language servers. */
   own?: { memory: number | null }
   checks?: OverviewCheck[]
+  /** What this Runtime holds new Job work back for (remote short resources design §5.1). Absent from a Runtime
+   *  that is older, and from a computer not used as a remote. */
+  limits?: RuntimeLimits
+  /** How many of the Jobs' work agents wait to start now, and why. `hold` is null when nothing holds work back, and
+   *  when the reason is one this version has no words for. */
+  waiting?: { n: number; hold: Hold | null }
 }
+
+/** What this version's window reads, sent with each ask as `reads`. 2: the `memory` and `worktrees` checks. */
+export const OVERVIEW_READS = 2
 
 /** What the Host keeps as "who asked" for something started on the Runtime itself (its own app, CLI or MCP), beside
  *  the pairing ids it keeps for the rest. No pairing id reads like it. */
@@ -124,13 +149,20 @@ export type Level = 'ok' | 'warn' | 'danger'
 
 const usedLevel = (percent: number): Level => (percent >= USED_DANGER_PERCENT ? 'danger' : percent >= USED_WARN_PERCENT ? 'warn' : 'ok')
 
-export function diskLevel(freeBytes: number): Level {
-  return freeBytes < DISK_DANGER_BYTES ? 'danger' : freeBytes < DISK_WARN_BYTES ? 'warn' : 'ok'
+/** With a Runtime's `limits`, danger is exactly where it holds new Job work back (remote short resources design
+ *  §5.4), so the red figure and the waiting work never disagree. Without them, and for a limit of zero (never wait
+ *  for that reason), the fixed thresholds stand. The warning band does not move. */
+export function diskLevel(freeBytes: number, limits?: RuntimeLimits): Level {
+  const danger = limits && limits.freeDiskGb > 0 ? limits.freeDiskGb * GIB : DISK_DANGER_BYTES
+  return freeBytes < danger ? 'danger' : freeBytes < DISK_WARN_BYTES ? 'warn' : 'ok'
 }
 
-export function memoryLevel(m: { total: number; available: number }): Level {
+export function memoryLevel(m: { total: number; available: number }, limits?: RuntimeLimits): Level {
   if (!(m.total > 0)) return 'ok'
-  return usedLevel(((m.total - m.available) / m.total) * 100)
+  const used = ((m.total - m.available) / m.total) * 100
+  if (!limits || !(limits.freeMemoryPercent > 0)) return usedLevel(used)
+  if ((m.available / m.total) * 100 < limits.freeMemoryPercent) return 'danger'
+  return used >= USED_WARN_PERCENT ? 'warn' : 'ok'
 }
 
 export function cpuLevel(percent: number | null): Level {
@@ -145,7 +177,7 @@ export function endable(row: OverviewRow): boolean {
 const KINDS: readonly string[] = ['job', 'session', 'run', 'terminal']
 const STOPS: readonly string[] = ['runs-stop', 'sessions-stop', 'consoles-stop', 'terminals-close']
 const BYS: readonly string[] = ['you', 'other', 'runtime']
-const CHECK_IDS: readonly string[] = ['disk', 'agents', 'service', 'terminal', 'settings', 'accounts', 'sandbox', 'version', 'media']
+const CHECK_IDS: readonly string[] = ['disk', 'agents', 'service', 'terminal', 'settings', 'accounts', 'sandbox', 'version', 'media', 'memory', 'worktrees']
 const STATUSES: readonly string[] = ['ok', 'warn', 'fail', 'skipped']
 
 const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -187,6 +219,17 @@ function checkOf(v: unknown): OverviewCheck | null {
     ...(typeof b.code === 'string' ? { code: b.code } : {}),
     ...(given ? { params } : {})
   }
+}
+
+const count = (v: unknown): v is number => amount(v) && Number.isInteger(v)
+
+/** The three limits as whole numbers. Not held to this version's ranges: the Runtime decides what it allows, and the
+ *  window shows what it said. */
+function limitsRead(v: unknown): RuntimeLimits | null {
+  const b = obj(v)
+  if (!b) return null
+  for (const key of LIMIT_KEYS) if (!count(b[key])) return null
+  return { jobWorkers: b.jobWorkers as number, freeDiskGb: b.freeDiskGb as number, freeMemoryPercent: b.freeMemoryPercent as number }
 }
 
 function listOf<T>(v: unknown, one: (x: unknown) => T | null): T[] | null {
@@ -250,6 +293,17 @@ export function parseOverview(body: unknown): RuntimeOverview | null {
     const checks = listOf(b.checks, checkOf)
     if (!checks) return null
     out.checks = checks
+  }
+  if (b.limits !== undefined) {
+    const limits = limitsRead(b.limits)
+    if (!limits) return null
+    out.limits = limits
+  }
+  if (b.waiting !== undefined) {
+    const waiting = obj(b.waiting)
+    if (!waiting || !count(waiting.n)) return null
+    // A reason a later Runtime adds reads as none, so the count still shows
+    out.waiting = { n: waiting.n, hold: holdOf(waiting.hold) }
   }
   return out
 }
