@@ -42,6 +42,12 @@ describe('the Host and its overview', () => {
     ])
       expect(wired, part).toContain(part)
   })
+  // Design §7.10: a Runtime shut down from another computer is closed as one with Remote off is. The same reading
+  // decides whether Remote holds this Host from leaving idle and whether it loads its state unattended
+  it('counts Remote as on only while the Runtime is open to other computers', () => {
+    expect(src).toMatch(/const s = await readRemoteSettings\(profileDir\)\s*(\/\/[^\n]*\s*)*remoteEnabled = remoteOpen\(s\)/)
+    expect(src).not.toContain('remoteEnabled = s.enabled')
+  })
   it('hands the orchestration server the overview, the status facts and the note of who asked for a session', () => {
     const made = src.slice(src.indexOf('const orch = createHostOrch({'))
     expect(made).toMatch(/^const orch = createHostOrch\(\{\s*profileDir,\s*overview,/)

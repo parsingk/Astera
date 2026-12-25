@@ -1,7 +1,7 @@
 // `astera runtime serve` (remote runtime design §2.9, X1-13): the foreground supervisor an OS recipe runs so a Runtime
-// keeps a Host while Remote is on. The rule is one sentence: a Host runs exactly while Remote is enabled. It never
-// writes remote-runtime.json (enabling is `astera runtime start`, once), so an automatic restart can never re-enable a
-// Remote the person turned off. When the app or an MCP client already started a Host, it watches that one instead of
+// keeps a Host while Remote is on. The rule is one sentence: a Host runs exactly while Remote is enabled and the Runtime
+// was not shut down (remote status design §7.10). It never writes remote-runtime.json (enabling is `astera runtime
+// start`, once), so an automatic restart can never re-enable a Remote the person turned off. When the app or an MCP client already started a Host, it watches that one instead of
 // starting a second; the bind race decides between two starts, as it always has.
 import type { RemoteSettings } from '../../core/remote/settings'
 
@@ -27,6 +27,9 @@ export interface ServeDeps {
 }
 
 export const SERVE_POLL_MS = 10_000
+/** How often a shut-down Runtime's service looks at the settings (remote status design §7.10): sooner than the usual
+ *  look, so that `astera runtime start` is followed by a Host within seconds. */
+export const SERVE_SHUT_POLL_MS = 2_000
 export const SERVE_BACKOFF_MS = [1_000, 2_000, 5_000]
 export const SERVE_RETRY_MS = 30_000
 const STABLE_MS = 30_000
@@ -70,6 +73,12 @@ export async function runServe(d: ServeDeps): Promise<number> {
       continue
     }
     ranFree = true
+    // Shut down from another computer (design §7.10): no Host from here until `astera runtime start` clears the mark.
+    // A Host somebody on this computer started meanwhile (its app, an MCP client) is theirs and keeps its Gateway closed.
+    if (s.shutDown === true) {
+      await d.sleep(SERVE_SHUT_POLL_MS)
+      continue
+    }
     if (!s.enabled) {
       await d.sleep(SERVE_POLL_MS)
       continue

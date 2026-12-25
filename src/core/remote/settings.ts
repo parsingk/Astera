@@ -9,6 +9,22 @@ export interface RemoteSettings {
   enabled: boolean
   listen: string
   port: number
+  /** A person shut this Runtime down from another computer (remote status design §7.10): `astera runtime shutdown`
+   *  writes it and only `astera runtime start` clears it. While it is set no Gateway opens and the service starts no
+   *  Host; `enabled`, the address and the port stay as they were, so a start brings the Runtime back as it was.
+   *  In the file only while it is true. */
+  shutDown?: boolean
+}
+
+/** Whether other computers may connect: Remote is on and the Runtime was not shut down. */
+export function remoteOpen(s: RemoteSettings): boolean {
+  return s.enabled === true && s.shutDown !== true
+}
+
+/** Only `true` is the mark. A hand-edited "yes" or 1 is not: a mark nobody wrote must not close a Runtime. */
+const marked = (s: RemoteSettings): RemoteSettings => {
+  const { shutDown, ...rest } = s
+  return shutDown === true ? { ...rest, shutDown: true } : rest
 }
 
 /** Off by default, and loopback when on until a private address is chosen (§4.3); the port is DC-10's. */
@@ -43,7 +59,7 @@ export async function readRemoteSettings(profileDir: string): Promise<RemoteSett
   } catch {
     throw new RemoteSettingsUnreadable(`${FILE} is not JSON; fix it or run \`astera runtime stop\` to rewrite it`)
   }
-  const s = { ...REMOTE_DEFAULTS, ...(parsed as Partial<RemoteSettings>) }
+  const s = marked({ ...REMOTE_DEFAULTS, ...(parsed as Partial<RemoteSettings>) })
   const why = problem(s)
   if (why) throw new RemoteSettingsUnreadable(`${FILE}: ${why}`)
   return s
@@ -56,7 +72,7 @@ export async function writeRemoteSettings(profileDir: string, patch: Partial<Rem
     if (e instanceof RemoteSettingsUnreadable) return { ...REMOTE_DEFAULTS }
     throw e
   })
-  const next = { ...current, ...patch }
+  const next = marked({ ...current, ...patch })
   const why = problem(next)
   if (why) throw new Error(why)
   const file = path.join(profileDir, FILE)

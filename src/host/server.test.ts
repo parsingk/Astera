@@ -367,6 +367,16 @@ describe('startHostServer', () => {
     expect(h.stopped).toBe(true)
   })
 
+  // Remote status design §7.10: `astera runtime shutdown` asked first what runs and was told to go on (or found
+  // nothing), so its retire is not asked again here
+  it('a retire for a shutdown is never refused, whatever runs', async () => {
+    const h = await start({ liveCounts: () => ({ sessions: 3, runs: 1 }) })
+    const client = await h.connect()
+    client.send({ t: 'retire', reason: 'shutdown' })
+    expect(await client.next(150)).toBeUndefined()
+    expect(h.stopped).toBe(true)
+  })
+
   // `close()` destroys the sockets it still holds, and each one's 'close' event arrives after
   // `close()` has returned. Without a guard that deferred event re-arms the idle timer and the Host
   // is told to leave a second time, on a server that has already gone.

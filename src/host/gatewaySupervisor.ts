@@ -7,7 +7,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { hostWorkerBaseEnv, type HostCliPaths } from '../core/host/spawn'
-import type { RemoteSettings } from '../core/remote/settings'
+import { remoteOpen, type RemoteSettings } from '../core/remote/settings'
 import { redactSecrets } from '../core/remote/redact'
 import type { GatewayLinkFrame } from '../core/remote/frames'
 import type { GatewayState } from '../core/remote/gatewayState'
@@ -286,7 +286,8 @@ export function createGatewaySupervisor(d: {
           d.log(`remote: remote-runtime.json could not be read; keeping what runs: ${e instanceof Error ? e.message : String(e)}`)
           return
         }
-        if (!s.enabled) {
+        // Off, or shut down from another computer (remote status design §7.10): closed either way
+        if (!remoteOpen(s)) {
           await stopChild()
           applied = null
           return set({ state: 'disabled' })

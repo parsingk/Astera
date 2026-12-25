@@ -760,7 +760,8 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           return
         }
         if (m?.t === 'retire') {
-          // Only a person's own `astera host stop` (reason 'user') can be refused. The default,
+          // Only a person's own `astera host stop` (reason 'user') can be refused. A shutdown ('shutdown', `astera
+          // runtime shutdown`) asked what runs before it came here and is not asked again. The default,
           // 'protocol', is what the app already sends on finding a Host it cannot talk to — that
           // Host's sessions are unreachable to the app asking anyway, and refusing would strand it
           // there instead of letting a Host it can talk to take the address (design §12).

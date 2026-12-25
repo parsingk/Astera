@@ -1,20 +1,38 @@
 import { describe, it, expect } from 'vitest'
-import { runServe, type ServeDeps } from './serve'
+import { SERVE_POLL_MS, SERVE_SHUT_POLL_MS, runServe, type ServeDeps } from './serve'
 import type { RemoteSettings } from '../../core/remote/settings'
 
 /**
  * A fake machine for `serve`: each step of the loop sleeps through `sleep`, which records the wait and, after
  * `stopAfter` sleeps, delivers SIGTERM. A Host child exits with the codes the test lines up.
  */
-const rig = (o: { enabled?: boolean; hostAnswers?: boolean[]; exits?: Array<number | null>; hold?: boolean; holds?: boolean[]; unusable?: string; stopAfter?: number }) => {
+const rig = (o: {
+  enabled?: boolean
+  /** Whether each read of the settings finds the shut-down mark; the last one repeats. */
+  shut?: boolean[]
+  /** How many of the first reads fail. */
+  unreadable?: number
+  hostAnswers?: boolean[]
+  exits?: Array<number | null>
+  hold?: boolean
+  holds?: boolean[]
+  unusable?: string
+  stopAfter?: number
+}) => {
   const waits: number[] = []
   const events: string[] = []
   const answers = [...(o.hostAnswers ?? [])]
   const exits = [...(o.exits ?? [])]
   let onSignal: (() => void) | null = null
   let children = 0
+  const shut = [...(o.shut ?? [])]
+  let unreadable = o.unreadable ?? 0
   const deps: ServeDeps = {
-    settings: async (): Promise<RemoteSettings> => ({ enabled: o.enabled ?? true, listen: '127.0.0.1', port: 47831 }),
+    settings: async (): Promise<RemoteSettings> => {
+      if (unreadable-- > 0) throw new Error('remote-runtime.json is not JSON')
+      const marked = shut.length > 1 ? shut.shift()! : (shut[0] ?? false)
+      return { enabled: o.enabled ?? true, listen: '127.0.0.1', port: 47831, ...(marked ? { shutDown: true } : {}) }
+    },
     hold: () => (o.holds && o.holds.length > 0 ? o.holds.shift()! : (o.hold ?? false)),
     hostAnswers: async () => answers.shift() ?? false,
     startHostChild: () => {
@@ -55,6 +73,47 @@ describe('astera runtime serve (remote runtime design §2.9, X1-13)', () => {
     expect(await runServe(r.deps)).toBe(0)
     expect(r.children()).toBe(0)
     expect(r.waits).toEqual([10_000, 10_000, 10_000])
+  })
+  // Remote status design §7.10: a person shut this Runtime down from another computer. The service keeps running and
+  // starts nothing, looking every 2 s so that `astera runtime start` is picked up soon
+  it('starts no Host while the Runtime is shut down, and looks again every 2 s', async () => {
+    const r = rig({ shut: [true], stopAfter: 4 })
+    expect(await runServe(r.deps)).toBe(0)
+    expect(r.children()).toBe(0)
+    expect(SERVE_SHUT_POLL_MS).toBe(2_000)
+    expect(r.waits).toEqual([SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS])
+  })
+  it('starts a Host on the first look after the mark is cleared', async () => {
+    // The Host it starts leaves with 0, so the loop sleeps a third time and the rig ends it there
+    const r = rig({ shut: [true, true, false], exits: [0], stopAfter: 3 })
+    await runServe(r.deps)
+    expect(r.waits).toEqual([SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS, SERVE_POLL_MS])
+    expect(r.children()).toBe(1)
+  })
+  it('a Host somebody else started on a shut-down Runtime is not watched at the slow pace', async () => {
+    const r = rig({ shut: [true], hostAnswers: [true, true], stopAfter: 2 })
+    await runServe(r.deps)
+    expect(r.children()).toBe(0)
+    expect(r.waits).toEqual([SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS])
+  })
+  it('shut down with Remote off looks every 2 s as well: a start sets both', async () => {
+    const r = rig({ enabled: false, shut: [true], stopAfter: 2 })
+    await runServe(r.deps)
+    expect(r.children()).toBe(0)
+    expect(r.waits).toEqual([SERVE_SHUT_POLL_MS, SERVE_SHUT_POLL_MS])
+  })
+  it('an update hold still comes first on a shut-down Runtime', async () => {
+    const r = rig({ shut: [true], hold: true, stopAfter: 2 })
+    await runServe(r.deps)
+    expect(r.waits).toEqual([SERVE_POLL_MS, SERVE_POLL_MS])
+  })
+  // Review focus 4: the settings file is somebody's hand edit. Nothing is started on a guess
+  it('an unreadable file starts no Host', async () => {
+    const r = rig({ unreadable: 2, stopAfter: 2 })
+    await runServe(r.deps)
+    expect(r.children()).toBe(0)
+    expect(r.waits).toEqual([SERVE_POLL_MS, SERVE_POLL_MS])
+    expect(r.events.filter((e) => e.startsWith('log:remote-runtime.json could not be read'))).toHaveLength(2)
   })
   it('watches a Host someone else started instead of starting a second', async () => {
     const r = rig({ hostAnswers: [true, true], stopAfter: 2 })

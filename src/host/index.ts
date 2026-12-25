@@ -198,7 +198,7 @@ import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
-import { readRemoteSettings } from '../core/remote/settings'
+import { readRemoteSettings, remoteOpen } from '../core/remote/settings'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
 import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
@@ -1192,7 +1192,9 @@ async function main(): Promise<void> {
   const gateway = createGatewaySupervisor({
     settings: async () => {
       const s = await readRemoteSettings(profileDir)
-      remoteEnabled = s.enabled
+      // A Runtime shut down from another computer is closed as one with Remote off is (remote status design §7.10): no
+      // Gateway, and Remote does not hold this Host from leaving idle
+      remoteEnabled = remoteOpen(s)
       if (s.enabled) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
       return s
     },

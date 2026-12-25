@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REMOTE_DEFAULTS, readRemoteSettings, writeRemoteSettings } from './settings'
+import { REMOTE_DEFAULTS, readRemoteSettings, remoteOpen, writeRemoteSettings } from './settings'
 
 let profile: string
 beforeEach(async () => {
@@ -25,6 +25,51 @@ describe('remote-runtime.json (remote runtime design §2.9, §4.6)', () => {
     const fresh = path.join(profile, 'new', 'profile')
     expect((await writeRemoteSettings(fresh, { enabled: false })).enabled).toBe(false)
     expect((await readRemoteSettings(fresh)).enabled).toBe(false)
+  })
+  // Remote status design §7.10: a Runtime a person shut down from another computer. Remote stays enabled and the
+  // address and port are untouched, so turning it on brings it back as it was
+  describe('the shut-down mark', () => {
+    const file = (): string => path.join(profile, 'remote-runtime.json')
+    it('a file without the key reads as not shut down', async () => {
+      await writeRemoteSettings(profile, { enabled: true })
+      const s = await readRemoteSettings(profile)
+      expect(s.shutDown).toBeUndefined()
+      expect(s).toEqual({ enabled: true, listen: '127.0.0.1', port: 47831 })
+      expect(REMOTE_DEFAULTS).not.toHaveProperty('shutDown')
+    })
+    it('setting it keeps enabled, the address and the port', async () => {
+      await writeRemoteSettings(profile, { enabled: true, listen: '100.64.0.5', port: 50000 })
+      expect(await writeRemoteSettings(profile, { shutDown: true })).toEqual({ enabled: true, listen: '100.64.0.5', port: 50000, shutDown: true })
+      expect(await readRemoteSettings(profile)).toEqual({ enabled: true, listen: '100.64.0.5', port: 50000, shutDown: true })
+    })
+    it('clearing it takes the key out of the file', async () => {
+      await writeRemoteSettings(profile, { enabled: true, shutDown: true })
+      expect(await writeRemoteSettings(profile, { shutDown: false })).toEqual({ enabled: true, listen: '127.0.0.1', port: 47831 })
+      expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ enabled: true, listen: '127.0.0.1', port: 47831 })
+    })
+    it('a Runtime is open to other computers while Remote is on and it is not shut down', () => {
+      const base = { listen: '127.0.0.1', port: 47831 }
+      expect(remoteOpen({ ...base, enabled: true })).toBe(true)
+      expect(remoteOpen({ ...base, enabled: true, shutDown: false })).toBe(true)
+      expect(remoteOpen({ ...base, enabled: true, shutDown: true })).toBe(false)
+      expect(remoteOpen({ ...base, enabled: false })).toBe(false)
+      expect(remoteOpen({ ...base, enabled: false, shutDown: true })).toBe(false)
+    })
+    // Review focus 4: a hand-edited file. Only `true` shuts a Runtime down; anything else is not the mark, and the
+    // file still reads (a mark nobody wrote must not lock a person out of their own Runtime)
+    it('"yes" is not shut down', async () => {
+      for (const odd of ['"yes"', '1', 'null', '{}', '"true"']) {
+        await fs.writeFile(file(), `{"enabled":true,"listen":"127.0.0.1","port":47831,"shutDown":${odd}}`)
+        const s = await readRemoteSettings(profile)
+        expect(s.shutDown, odd).toBeUndefined()
+        expect(remoteOpen(s), odd).toBe(true)
+      }
+    })
+    it('a write over an odd mark leaves a clean file', async () => {
+      await fs.writeFile(file(), '{"enabled":true,"listen":"127.0.0.1","port":47831,"shutDown":"yes"}')
+      await writeRemoteSettings(profile, { port: 50001 })
+      expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual({ enabled: true, listen: '127.0.0.1', port: 50001 })
+    })
   })
   it('refuses a broken file by name rather than reading it as off', async () => {
     await fs.writeFile(path.join(profile, 'remote-runtime.json'), '{not json')

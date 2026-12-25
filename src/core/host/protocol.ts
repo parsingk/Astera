@@ -421,8 +421,10 @@ export type ClientMessage =
    *  The default, `'protocol'`, is what the app already sends on finding a Host it cannot talk to
    *  (`main/host/client.ts`'s protocol-mismatch handling, and `retireOlderHosts`) — that Host's
    *  sessions are already unreachable to the app that is asking, so refusing would strand it there
-   *  forever instead of letting a Host it can talk to take the address. */
-  | { t: 'retire'; reason?: 'user' | 'protocol' }
+   *  forever instead of letting a Host it can talk to take the address. `'shutdown'` is `astera runtime
+   *  shutdown` (remote status design §7.10), which asked what runs before it sent this and was told to go
+   *  on: never refused either. */
+  | { t: 'retire'; reason?: 'user' | 'protocol' | 'shutdown' }
   /** The heartbeat. Sent only to a Host whose `hello` named HOST_FEATURE_PING, and answered with a
    *  `pong` carrying the same `seq`. What it asks is not "are you there" — the socket answers that —
    *  but "is your event loop still turning", which is the one thing a stuck pty spawn takes away. */
