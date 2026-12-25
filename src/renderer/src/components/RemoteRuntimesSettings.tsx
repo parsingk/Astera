@@ -8,9 +8,10 @@ import { PROVIDERS, PROVIDER_META } from '../../../core/providers/meta'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
-import { canTurnOnServer, isHostOff, noteServerPing } from '../lib/serverLinks'
+import { canTurnOnServer, isHostOff, noteServerPing, reconnectServer, serverLinkOf } from '../lib/serverLinks'
 import { Select } from './Select'
 import { RuntimeConnectCard } from './RuntimeConnectCard'
+import { RemoteNowSection, type NowPreview } from './RemoteNowSection'
 import { localTime } from './findingsText'
 import { coverageRowLabel, modeLabel } from './securityText'
 import {
@@ -43,7 +44,9 @@ type Made = { pairing: string; expiresAt: string; permission: string; pairingId?
 export function RemoteRuntimesSettings({
   onChanged,
   focusRuntimeId,
-  onOpenProjects
+  onOpenProjects,
+  previewsOf,
+  onClosePreview
 }: {
   /** A Runtime was paired or removed: the Jobs view reads its list again. */
   onChanged?: () => void
@@ -51,6 +54,10 @@ export function RemoteRuntimesSettings({
   focusRuntimeId?: string
   /** 프로젝트 열기 after connecting (remote workspace screens design §2.3): the App shows the explorer's picker there. */
   onOpenProjects?: (runtimeId: string) => void
+  /** This app's own preview tabs of a Runtime, which "지금" lists beside what runs there (remote status design §7.7). */
+  previewsOf?: (runtimeId: string) => NowPreview[]
+  /** Closes one of them. */
+  onClosePreview?: (tabId: string) => void
 } = {}): React.JSX.Element {
   const { t } = useI18n()
   const [mine, setMine] = useState<ThisMachine | undefined>(undefined)
@@ -287,6 +294,31 @@ export function RemoteRuntimesSettings({
       setStarting(null)
     }
   }
+  /** The Runtime being connected to again (remote status design §7.8), one at a time. */
+  const [reconnecting, setReconnecting] = useState<string | null>(null)
+  const reconnect = async (id: string): Promise<void> => {
+    if (reconnecting !== null) return
+    setReconnecting(id)
+    try {
+      await reconnectServer(id, (message) => toast.error(message))
+    } finally {
+      setReconnecting(null)
+      reload()
+      onChanged?.()
+    }
+  }
+  /** "지금" disconnected from the open Runtime or turned its Astera off: the list is read again, and whoever else lists
+   *  the Runtimes is told. A disconnected Runtime has no detail, so the one that was open closes with it. */
+  const nowChanged = (id: string): void => {
+    if (serverLinkOf(id).disconnected && openNow.current === id) {
+      detailRead.current++
+      setOpen(null)
+      setDetail(null)
+      setReading(false)
+    }
+    reload()
+    onChanged?.()
+  }
   const remove = async (r: RemoteRuntimeInfo): Promise<void> => {
     const ok = await confirmModal({
       title: t('settings.remote.paired.remove'),
@@ -426,7 +458,10 @@ export function RemoteRuntimesSettings({
                   : (t as (k: MessageKey, p: Record<string, string | number>) => string)('settings.remote.connect.list.pair', { address: r.address, port: r.port })}{' '}
                 · {r.permission === 'read-only' ? t('settings.remote.paired.readOnly') : t('settings.remote.paired.fullControl')} ·{' '}
                 {r.lastSeenAt ? t('settings.remote.paired.lastSeen', { at: new Date(r.lastSeenAt).toLocaleString() }) : t('settings.remote.paired.neverSeen')}
-                {pings[r.runtimeId] ? (
+                {/* Disconnected on purpose (remote status design §7.8): that, and nothing of a Runtime nobody asked */}
+                {r.disconnected === true ? (
+                  <span className="settings-hint"> · {t('settings.remote.now.disconnected.state')}</span>
+                ) : pings[r.runtimeId] ? (
                   <span className="settings-hint"> · {pings[r.runtimeId]}</span>
                 ) : (
                   pairedStateLine(r, t as never) && <span className="settings-hint"> · {pairedStateLine(r, t as never)}</span>
@@ -437,19 +472,23 @@ export function RemoteRuntimesSettings({
                 )}
               </span>
               <span>
-                <button
-                  className="settings-gen-refresh"
-                  aria-expanded={openId === r.runtimeId}
-                  ref={(el) => {
-                    if (el) detailButtons.current.set(r.runtimeId, el)
-                    else detailButtons.current.delete(r.runtimeId)
-                  }}
-                  onClick={() => toggleDetail(r.runtimeId)}
-                >
-                  {t('settings.remote.detail.open')}
-                </button>{' '}
+                {r.disconnected !== true && (
+                  <>
+                    <button
+                      className="settings-gen-refresh"
+                      aria-expanded={openId === r.runtimeId}
+                      ref={(el) => {
+                        if (el) detailButtons.current.set(r.runtimeId, el)
+                        else detailButtons.current.delete(r.runtimeId)
+                      }}
+                      onClick={() => toggleDetail(r.runtimeId)}
+                    >
+                      {t('settings.remote.detail.open')}
+                    </button>{' '}
+                  </>
+                )}
                 {/* R3 gap 2: its Astera off, turned on from here by a pairing with full control over SSH */}
-                {r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && canTurnOnServer(r) && (
+                {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && canTurnOnServer(r) && (
                   <>
                     <button className="settings-gen-refresh" disabled={starting !== null} onClick={() => void turnOnServer(r.runtimeId)}>
                       {starting === r.runtimeId ? t('workspace.server.link.turningOn') : t('workspace.server.link.turnOn')}
@@ -457,14 +496,21 @@ export function RemoteRuntimesSettings({
                   </>
                 )}
                 {/* One it cannot turn on (read-only, or not over SSH) says the command to run there instead */}
-                {r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && !canTurnOnServer(r) && (
+                {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && !canTurnOnServer(r) && (
                   <>
                     <span className="settings-hint">{t('workspace.server.link.hostOffHelp')}</span>{' '}
                   </>
                 )}
-                <button className="settings-gen-refresh" onClick={() => void ping(r.runtimeId)}>
-                  {t('settings.remote.paired.ping')}
-                </button>{' '}
+                {/* 다시 연결 in the place of 확인: a disconnected Runtime is not asked until it is connected to again */}
+                {r.disconnected === true ? (
+                  <button className="settings-gen-refresh" disabled={reconnecting !== null} onClick={() => void reconnect(r.runtimeId)}>
+                    {t('settings.remote.now.reconnect')}
+                  </button>
+                ) : (
+                  <button className="settings-gen-refresh" onClick={() => void ping(r.runtimeId)}>
+                    {t('settings.remote.paired.ping')}
+                  </button>
+                )}{' '}
                 <button className="ghost danger" onClick={() => void remove(r)}>
                   {t('settings.remote.paired.remove')}
                 </button>
@@ -472,12 +518,23 @@ export function RemoteRuntimesSettings({
             </div>
             {/* One live region for as long as the detail is open, only its text changing: a region mounted with its text
                 already in it is not announced */}
-            {openId === r.runtimeId && (
+            {/* "지금" first (remote status design §7.7), as soon as the detail opens: it reads the Runtime itself. A Runtime
+                whose Astera is off has nothing to say and its row offers 켜기 */}
+            {openId === r.runtimeId && r.disconnected !== true && !(r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) && (
+              <RemoteNowSection
+                runtime={r}
+                previews={previewsOf?.(r.runtimeId) ?? []}
+                onClosePreview={(tabId) => onClosePreview?.(tabId)}
+                onChanged={() => nowChanged(r.runtimeId)}
+              />
+            )}
+            {openId === r.runtimeId && r.disconnected !== true && (
               <p className="settings-hint" role="status">
                 {detail === null ? t('settings.remote.detail.loading') : ''}
               </p>
             )}
             {openId === r.runtimeId &&
+              r.disconnected !== true &&
               detail !== null &&
               ('code' in detail ? (
                 <p className="settings-hint is-warning">{failureLine({ ok: false, ...detail }, t as never)}</p>

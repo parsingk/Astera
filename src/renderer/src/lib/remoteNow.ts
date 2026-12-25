@@ -3,6 +3,7 @@
 // clock and reads are handed in, so the two screens draw the same thing from the same answer.
 import type { MessageKey } from '../../../core/i18n'
 import {
+  GIB,
   OVERVIEW_CASE_CODES,
   diskLevel,
   endable,
@@ -28,6 +29,7 @@ export const BUSY_FROM = 50
 /** How often a paused loop looks whether it may read again: the window was hidden, and reads at once when it is shown. */
 const PAUSED_LOOK_MS = 500
 
+const MIB = 1024 ** 2
 const MIN = 60_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
@@ -52,6 +54,13 @@ export function spanText(ms: number, t: T, units: 1 | 2): string {
 export function gbText(bytes: number): string {
   const gb = gbFigure(bytes)
   return gb >= 10 ? String(gb) : gb.toFixed(1)
+}
+
+/** Bytes as a row and the lines under the table say them, with the unit: whole MB below 1 GiB ("310 MB"), the GB figure
+ *  from there ("2.1 GB"). Cut, as `gbText` cuts; a figure that is no size reads as nothing held. */
+export function sizeText(bytes: number): string {
+  const b = Number.isFinite(bytes) && bytes > 0 ? bytes : 0
+  return b < GIB ? `${Math.floor(b / MIB)} MB` : `${gbText(b)} GB`
 }
 
 /** How long a row has run, by the remote's own clock: the answer's time less the row's start, both the remote's. This

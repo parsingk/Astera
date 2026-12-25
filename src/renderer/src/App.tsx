@@ -10551,6 +10551,12 @@ export default function App(): React.JSX.Element {
                   <RemoteRuntimesSettings
                     onChanged={() => setPairedChanged((n) => n + 1)}
                     onOpenProjects={openServerProjects}
+                    // Remote status design §7.7: "지금" lists this app's own previews of the Runtime, named by the address
+                    // there, and closes one as its tab's own button does
+                    previewsOf={(runtimeId) =>
+                      browserTabs.flatMap((b) => (b.remote?.runtimeId === runtimeId ? [{ tabId: b.id, title: `${b.remote.target}:${b.remote.port}` }] : []))
+                    }
+                    onClosePreview={closeWorkbenchTab}
                     {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})}
                   />
                 )}

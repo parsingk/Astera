@@ -16,6 +16,7 @@ import {
   gbText,
   kindCounts,
   nowStateOf,
+  sizeText,
   spanText,
   stopAllAsk,
   stopArgs,
@@ -78,6 +79,23 @@ describe('gbText', () => {
     expect(gbText(0)).toBe('0.0')
     expect(gbText(4.99 * GIB)).toBe('4.9')
     expect(gbText(10 * GIB)).toBe('10')
+  })
+})
+
+describe('sizeText', () => {
+  it('whole MB below 1 GiB, the GB figure from there, each with its unit', () => {
+    const MIB = 1024 ** 2
+    expect(sizeText(310 * MIB)).toBe('310 MB')
+    expect(sizeText(12.9 * MIB)).toBe('12 MB')
+    expect(sizeText(0)).toBe('0 MB')
+    expect(sizeText(GIB - 1)).toBe('1023 MB')
+    expect(sizeText(GIB)).toBe('1.0 GB')
+    expect(sizeText(2.1 * GIB)).toBe('2.1 GB')
+    expect(sizeText(12.6 * GIB)).toBe('12 GB')
+  })
+  it('a figure that is no size reads as nothing held', () => {
+    expect(sizeText(-5)).toBe('0 MB')
+    expect(sizeText(Number.NaN)).toBe('0 MB')
   })
 })
 

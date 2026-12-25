@@ -50,8 +50,9 @@ vi.mock('../lib/confirm', () => ({ confirmModal: vi.fn(async () => true) }))
 vi.mock('../lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 
 import { RemoteRuntimesSettings, RuntimeDetailView } from './RemoteRuntimesSettings'
+import { RemoteNowSection } from './RemoteNowSection'
 import { toast } from '../lib/toast'
-import { noteServerAnswer, serverLinkOf } from '../lib/serverLinks'
+import { noteServerAnswer, noteServerDisconnected, serverLinkOf } from '../lib/serverLinks'
 
 function elements(node: unknown): ReactElement[] {
   if (Array.isArray(node)) return node.flatMap(elements)
@@ -78,7 +79,7 @@ const DETAIL = {
   runtimeId: 'rt_a', name: 'Office', fingerprint: 'F', permission: 'read-only', createdAt: '2026-09-01T00:00:00.000Z', lastSeenAt: null,
   facts: null, here: '1.5.0', older: false, answering: true, snapshot: null, comparison: []
 }
-let api: { remote: Record<'list' | 'thisMachine' | 'addresses' | 'readReports' | 'detail' | 'expect' | 'startServer', Call>; system: Record<'appVersion', Call> }
+let api: { remote: Record<'list' | 'thisMachine' | 'addresses' | 'readReports' | 'detail' | 'expect' | 'startServer' | 'disconnect' | 'reconnect' | 'shutdownServer', Call>; system: Record<'appVersion', Call> }
 beforeEach(() => {
   hooks.reset()
   api = {
@@ -89,7 +90,10 @@ beforeEach(() => {
       readReports: vi.fn(async () => undefined),
       detail: vi.fn(async () => DETAIL),
       expect: vi.fn(async () => ({ ok: true, expected: [] })),
-      startServer: vi.fn(async () => ({ ok: true, ping: { ok: true, hello: null } }))
+      startServer: vi.fn(async () => ({ ok: true, ping: { ok: true, hello: null } })),
+      disconnect: vi.fn(async () => ({ ok: true })),
+      reconnect: vi.fn(async () => ({ ok: true, ping: { ok: true, hello: null } })),
+      shutdownServer: vi.fn(async () => ({ ok: true, ping: { ok: false, code: 'RUNTIME_OFFLINE', message: 'off', reason: 'gateway-closed' } }))
     },
     system: { appVersion: vi.fn(async () => '1.5.0') }
   }
@@ -286,5 +290,195 @@ describe('Settings › Remote Runtimes: a server whose Astera is off', () => {
     ;(turnOn(hooks.render(RemoteRuntimesSettings, {}))!.props as { onClick(): void }).onClick()
     await settle()
     expect(toast.error).toHaveBeenCalledWith('the Gateway did not listen')
+  })
+})
+
+// Remote status design §7.7, §7.8: "지금" opens a connected Runtime's detail, and a Runtime this computer disconnected
+// from has a row of its own
+describe('Settings › Remote Runtimes: 지금, and a disconnected Runtime', () => {
+  const SSH = { ...RUNTIME, runtimeId: 'rt_s', name: 'build-box', permission: 'full-control', ssh: { destination: 'build-box' } }
+  const CUT = { ...SSH, disconnected: true }
+  const button = (tree: unknown, label: string) => elements(tree).find((e) => e.type === 'button' && (e.props as { children?: unknown }).children === label)
+  const press = (tree: unknown, label: string): void => (button(tree, label)!.props as { onClick(): void }).onClick()
+  const words = (tree: unknown) =>
+    elements(tree).flatMap((e) => {
+      const c = (e.props as { children?: unknown }).children
+      return (Array.isArray(c) ? c : [c]).filter((x): x is string => typeof x === 'string')
+    })
+  const nowShown = (tree: unknown) => elements(tree).find((e) => e.type === RemoteNowSection)?.props as Parameters<typeof RemoteNowSection>[0] | undefined
+  /** The list as given, the screen mounted and the row's detail opened. */
+  const opened = async (props: Parameters<typeof RemoteRuntimesSettings>[0] = {}): Promise<unknown> => {
+    mount(props)
+    await settle()
+    press(hooks.render(RemoteRuntimesSettings, props), 'settings.remote.detail.open')
+    await settle()
+    return hooks.render(RemoteRuntimesSettings, props)
+  }
+  beforeEach(() => {
+    noteServerDisconnected('rt_s', false)
+    vi.mocked(toast.error).mockClear()
+    api.remote.list.mockImplementation(async () => [SSH])
+  })
+
+  it('an open detail draws 지금 before identity', async () => {
+    const all = elements(await opened())
+    const now = all.findIndex((e) => e.type === RemoteNowSection)
+    const detail = all.findIndex((e) => e.type === RuntimeDetailView)
+    expect(now).toBeGreaterThan(-1)
+    expect(detail).toBeGreaterThan(now)
+    expect((all[now]!.props as { runtime: unknown }).runtime).toEqual(SSH)
+  })
+
+  it('지금 does not wait for the detail to be read', async () => {
+    api.remote.detail.mockImplementation(() => new Promise(() => {}))
+    const tree = await opened()
+    expect(detailShown(tree)).toBeUndefined()
+    expect(nowShown(tree)).toBeDefined()
+  })
+
+  it('a closed detail has no 지금', async () => {
+    mount({})
+    await settle()
+    expect(nowShown(hooks.render(RemoteRuntimesSettings, {}))).toBeUndefined()
+  })
+
+  it("hands 지금 this app's previews of that Runtime and the way to close one", async () => {
+    const previewsOf = vi.fn((id: string) => (id === 'rt_s' ? [{ tabId: 'browser:1', title: 'localhost:3000' }] : []))
+    const onClosePreview = vi.fn()
+    const tree = await opened({ previewsOf, onClosePreview })
+    expect(nowShown(tree)!.previews).toEqual([{ tabId: 'browser:1', title: 'localhost:3000' }])
+    nowShown(tree)!.onClosePreview('browser:1')
+    expect(onClosePreview).toHaveBeenCalledWith('browser:1')
+  })
+
+  it('with no previews told, 지금 has none and closing one does nothing', async () => {
+    const tree = await opened()
+    expect(nowShown(tree)!.previews).toEqual([])
+    expect(() => nowShown(tree)!.onClosePreview('browser:1')).not.toThrow()
+  })
+
+  it('a Runtime whose Astera is off has no 지금 in its detail', async () => {
+    api.remote.list.mockImplementation(async () => [{ ...SSH, offline: true, offlineReason: 'gateway-closed' }])
+    const tree = await opened()
+    expect(nowShown(tree)).toBeUndefined()
+    expect(detailShown(tree)).toBeDefined()
+  })
+
+  it('one that only did not answer keeps 지금, which says why it could not be read', async () => {
+    api.remote.list.mockImplementation(async () => [{ ...SSH, offline: true, offlineReason: null }])
+    expect(nowShown(await opened())).toBeDefined()
+  })
+
+  it('what 지금 changed is listed again and told to whoever listens', async () => {
+    const onChanged = vi.fn()
+    const tree = await opened({ onChanged })
+    const lists = api.remote.list.mock.calls.length
+    nowShown(tree)!.onChanged()
+    await settle()
+    expect(api.remote.list.mock.calls.length).toBeGreaterThan(lists)
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    // Still connected: the detail stays open
+    expect(nowShown(hooks.render(RemoteRuntimesSettings, { onChanged }))).toBeDefined()
+  })
+
+  it('a disconnect from 지금 closes the detail, and it is not open again after a reconnect', async () => {
+    let tree = await opened()
+    api.remote.list.mockImplementation(async () => [CUT])
+    noteServerDisconnected('rt_s', true)
+    nowShown(tree)!.onChanged()
+    await settle()
+    tree = hooks.render(RemoteRuntimesSettings, {})
+    expect(nowShown(tree)).toBeUndefined()
+    expect(detailShown(tree)).toBeUndefined()
+    api.remote.list.mockImplementation(async () => [SSH])
+    press(tree, 'settings.remote.now.reconnect')
+    await settle()
+    tree = hooks.render(RemoteRuntimesSettings, {})
+    expect((detailsButton(tree)!.props as { 'aria-expanded': boolean })['aria-expanded']).toBe(false)
+    expect(nowShown(tree)).toBeUndefined()
+  })
+
+  it('a row the list says is disconnected draws no detail even when one was open', async () => {
+    let tree = await opened()
+    expect(detailShown(tree)).toBeDefined()
+    // Disconnected from elsewhere (this computer's CLI), and the list read again
+    api.remote.list.mockImplementation(async () => [CUT])
+    nowShown(tree)!.onChanged()
+    await settle()
+    tree = hooks.render(RemoteRuntimesSettings, {})
+    expect(nowShown(tree)).toBeUndefined()
+    expect(detailShown(tree)).toBeUndefined()
+    expect(elements(tree).some((e) => (e.props as { role?: string }).role === 'status')).toBe(false)
+  })
+
+  it('a disconnected row says so, with 다시 연결 in the place of 확인 and neither 자세히 nor 켜기; 지우기 stays', async () => {
+    api.remote.list.mockImplementation(async () => [{ ...CUT, offline: true, offlineReason: 'gateway-closed' }])
+    mount({})
+    await settle()
+    const tree = hooks.render(RemoteRuntimesSettings, {})
+    expect(words(tree)).toContain('settings.remote.now.disconnected.state')
+    expect(button(tree, 'settings.remote.now.reconnect')).toBeDefined()
+    expect(button(tree, 'settings.remote.paired.ping')).toBeUndefined()
+    expect(detailsButton(tree)).toBeUndefined()
+    expect(button(tree, 'workspace.server.link.turnOn')).toBeUndefined()
+    expect(button(tree, 'settings.remote.paired.remove')).toBeDefined()
+    // Nothing is said of a Runtime nobody asked
+    expect(words(tree)).not.toContain('settings.remote.paired.hostOff')
+    expect(words(tree)).not.toContain('settings.remote.paired.notAnswering')
+    expect(words(tree)).not.toContain('workspace.server.link.hostOffHelp')
+  })
+
+  it('a connected row keeps 확인 and 자세히 and says nothing of a disconnect', async () => {
+    mount({})
+    await settle()
+    const tree = hooks.render(RemoteRuntimesSettings, {})
+    expect(button(tree, 'settings.remote.paired.ping')).toBeDefined()
+    expect(detailsButton(tree)).toBeDefined()
+    expect(button(tree, 'settings.remote.now.reconnect')).toBeUndefined()
+    expect(words(tree)).not.toContain('settings.remote.now.disconnected.state')
+  })
+
+  it('다시 연결 asks main, lists again and tells whoever listens', async () => {
+    api.remote.list.mockImplementation(async () => [CUT])
+    noteServerDisconnected('rt_s', true)
+    const onChanged = vi.fn()
+    mount({ onChanged })
+    await settle()
+    const lists = api.remote.list.mock.calls.length
+    press(hooks.render(RemoteRuntimesSettings, { onChanged }), 'settings.remote.now.reconnect')
+    await settle()
+    expect(api.remote.reconnect).toHaveBeenCalledWith('rt_s')
+    expect(api.remote.list.mock.calls.length).toBeGreaterThan(lists)
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    expect(serverLinkOf('rt_s').disconnected).toBe(false)
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('while one reconnect is on its way the button waits, and a second press asks nothing more', async () => {
+    api.remote.list.mockImplementation(async () => [CUT])
+    let answer = (_: unknown): void => {}
+    api.remote.reconnect.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    mount({})
+    await settle()
+    press(hooks.render(RemoteRuntimesSettings, {}), 'settings.remote.now.reconnect')
+    const tree = hooks.render(RemoteRuntimesSettings, {})
+    expect((button(tree, 'settings.remote.now.reconnect')!.props as { disabled?: boolean }).disabled).toBe(true)
+    press(tree, 'settings.remote.now.reconnect')
+    expect(api.remote.reconnect).toHaveBeenCalledTimes(1)
+    answer({ ok: true, ping: { ok: true, hello: null } })
+    await settle()
+    expect((button(hooks.render(RemoteRuntimesSettings, {}), 'settings.remote.now.reconnect')!.props as { disabled?: boolean }).disabled).toBe(false)
+  })
+
+  it('a reconnect main refuses is said', async () => {
+    api.remote.list.mockImplementation(async () => [CUT])
+    noteServerDisconnected('rt_s', true)
+    api.remote.reconnect.mockImplementation(async () => ({ ok: false, code: 'FAILED', message: 'could not write the pairing' }))
+    mount({})
+    await settle()
+    vi.mocked(toast.error).mockClear()
+    press(hooks.render(RemoteRuntimesSettings, {}), 'settings.remote.now.reconnect')
+    await settle()
+    expect(toast.error).toHaveBeenCalledWith('could not write the pairing')
   })
 })
