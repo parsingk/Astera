@@ -77,6 +77,46 @@ describe('columns', () => {
 })
 
 describe('humanFor', () => {
+  // Remote short resources design §5.5: the mockup's four lines
+  describe('runtime-limits', () => {
+    const GIB = 1024 ** 3
+    const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }
+
+    it('the three limits and what waits now, with the reason and its figure', () => {
+      const text = humanFor('runtime-limits', { limits, enabled: true, waiting: { n: 3, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } } })
+      expect(text?.split('\n')).toEqual(['job workers at once   6', 'free disk kept        5 GB', 'free memory kept      5%', 'waiting now           3 (disk: 3 GB free)'])
+    })
+
+    it('each reason in its own words, and a plain count with none', () => {
+      const last = (waiting: unknown): string | undefined => humanFor('runtime-limits', { limits, enabled: true, waiting })?.split('\n').at(-1)
+      expect(last({ n: 2, hold: { why: 'memory', total: 16 * GIB, available: 0.6 * GIB, keepPercent: 5 } })).toBe('waiting now           2 (memory: 15.4 of 16 GB in use)')
+      expect(last({ n: 4, hold: { why: 'limit', limit: 6, open: 6 } })).toBe('waiting now           4 (limit: 6 of 6)')
+      expect(last({ n: 0, hold: null })).toBe('waiting now           0')
+      expect(last({ n: 0, hold: { why: 'disk', free: 3 * GIB, keep: 5 * GIB } })).toBe('waiting now           0 (disk: 3 GB free)')
+      expect(last({ n: 1, hold: { why: 'weather' } })).toBe('waiting now           1')
+    })
+
+    it('no waiting line when no Host said, zero reads as never waiting, and a change says whether a Host took it', () => {
+      expect(humanFor('runtime-limits', { limits, enabled: true })?.split('\n')).toEqual(['job workers at once   6', 'free disk kept        5 GB', 'free memory kept      5%'])
+      expect(humanFor('runtime-limits', { limits: { jobWorkers: 4, freeDiskGb: 0, freeMemoryPercent: 0 }, enabled: true, host: 'running' })?.split('\n')).toEqual([
+        'job workers at once   4',
+        'free disk kept        0 GB (never waits for disk)',
+        'free memory kept      0% (never waits for memory)',
+        'the running Host read them'
+      ])
+      expect(humanFor('runtime-limits', { limits, enabled: true, host: 'not running' })?.split('\n').at(-1)).toBe('no Host is running; the next one reads them')
+    })
+
+    it('says the limits are not in force while Remote is off', () => {
+      expect(humanFor('runtime-limits', { limits, enabled: false })?.split('\n').at(-1)).toBe('Remote Runtime is off: the limits apply only while other computers may connect (astera runtime start)')
+    })
+
+    it('a body it cannot read keeps the envelope', () => {
+      expect(humanFor('runtime-limits', { limits: { jobWorkers: 'six' } })).toBeNull()
+      expect(humanFor('runtime-limits', {})).toBeNull()
+    })
+  })
+
   it('runtime-status: the Runtime lines, then one line per check, with a fix: line under each warn and fail', () => {
     const text = humanFor('runtime-status', {
       enabled: true,

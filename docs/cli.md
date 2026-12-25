@@ -565,6 +565,7 @@ astera runtime clients                       who is paired
 astera runtime revoke --id <clientId>        unpair one and close its connections now
 astera runtime stop                          stop listening; the Host and its Jobs keep running
 astera runtime shutdown [--force]            turn this Runtime off until the next `runtime start`
+astera runtime limits [--job-workers 4]      show or change what it keeps free and how many Job agents run at once
 astera runtime serve                         for an OS service: keep a Host running while Remote is on
 ```
 
@@ -986,6 +987,7 @@ astera host    start  [--replace]
 astera runtime status | stop | clients | serve
 astera runtime start   [--listen <addr>] [--port <n>]
 astera runtime shutdown [--force]
+astera runtime limits  [--job-workers <n>] [--free-disk <gb>] [--free-memory <percent>]
 astera runtime pair    [--full-control | --read-only] [--name <n>]
 astera runtime revoke  --id <clientId>
 

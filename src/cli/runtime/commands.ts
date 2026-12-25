@@ -8,6 +8,7 @@ import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput
 import type { RemoteSettings } from '../../core/remote/settings'
 import { formatPairing } from '../../core/remote/pairing'
 import { limitsRead } from '../../core/remote/overview'
+import { LIMIT_KEYS, LIMIT_RANGES, holdOf, limitsOf, limitsProblem, limitsSet, type RuntimeLimits } from '../../core/remote/limits'
 import { statusChecks, type StatusCheck, type ToolLookup } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
 import { HOST_STOP_WAIT_MS } from '../../core/host/unresponsive'
@@ -94,6 +95,19 @@ const agentRefusal = (cmd: string): HostCommandResult => ({
 })
 
 const START_WAIT_MS = 10_000
+
+/** `runtime limits`' flags (as the parser names them) and the limit each one sets. */
+const LIMIT_FLAGS: ReadonlyArray<[arg: string, flag: string, key: keyof RuntimeLimits]> = [
+  ['jobWorkers', '--job-workers', 'jobWorkers'],
+  ['freeDisk', '--free-disk', 'freeDiskGb'],
+  ['freeMemory', '--free-memory', 'freeMemoryPercent']
+]
+
+/** What a running Host says waits now (`runtime-status`), or null when it did not say it in a shape this reads. */
+const waitingOf = (v: unknown): { n: number; hold: ReturnType<typeof holdOf> } | null => {
+  const o = v as { n?: unknown; hold?: unknown } | null
+  return typeof o === 'object' && o !== null && typeof o.n === 'number' && Number.isInteger(o.n) && o.n >= 0 ? { n: o.n, hold: holdOf(o.hold) } : null
+}
 const POLL_MS = 250
 /** How long `runtime start` waits for an active service to start the Host before it starts one itself (remote status
  *  design §7.10). The service looks every 2 s while the Runtime is shut down, and a Host takes a few seconds to answer. */
@@ -201,6 +215,36 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       })()
       if (!settingsCreated || started.ok) return started
       return { ok: false, error: { ...started.error, details: { ...(started.error.details ?? {}), settingsCreated: true } } }
+    }
+    // Remote short resources design §5.5: what this Runtime keeps free, shown and changed on the computer itself
+    case 'runtime-limits': {
+      const given: Partial<RuntimeLimits> = {}
+      for (const [arg, flag, key] of LIMIT_FLAGS) {
+        if (args[arg] === undefined) continue
+        if (limitsProblem({ [key]: args[arg] }) !== null)
+          return failure('INVALID_ARGUMENTS', `${flag} needs a whole number from ${LIMIT_RANGES[key][0]} to ${LIMIT_RANGES[key][1]}`)
+        given[key] = args[arg] as number
+      }
+      if (Object.keys(given).length === 0) {
+        const s = await d.readSettings()
+        // What waits is a running Host's to say. One that is down, older, or cannot be asked costs the read nothing
+        const r = await d.hostCall('runtime-status', {}, { start: false })
+        const waiting = 'status' in r && r.status === 200 ? waitingOf((r.body as { waiting?: unknown } | null)?.waiting) : null
+        return { ok: true, body: { limits: limitsOf(s.limits), enabled: s.enabled, ...(waiting ? { waiting } : {}) } }
+      }
+      // Before anything is written: how much of this computer Jobs may use is a person's call, as opening it is
+      if (d.agentSession) return agentRefusal(cmd)
+      // Read first, so a file that cannot be read is refused and not replaced: a replacement starts from Remote off
+      const current = await d.readSettings()
+      const merged = { ...limitsSet(current.limits), ...given }
+      const s = await d.writeSettings({ limits: merged })
+      // A running Host reads the file again now (and wakes its loop); none is started for a change of limits
+      const r = await d.hostCall('runtime-reload', {}, { start: false })
+      if ('error' in r) return { ok: false, error: r.error }
+      const body = { limits: limitsOf(s.limits), enabled: s.enabled }
+      if ('down' in r) return { ok: true, body: { ...body, host: 'not running' } }
+      const done = answered(r)
+      return done.ok ? { ok: true, body: { ...body, host: 'running' } } : done
     }
     case 'runtime-stop': {
       const s = await d.writeSettings({ enabled: false })

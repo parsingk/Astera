@@ -169,6 +169,36 @@ describe('cliUsage — 세 층', () => {
   })
 })
 
+// Remote short resources design §5.5
+describe('runtime limits', () => {
+  it('is a runtime command with its three flags, and says who it is for and what zero means', () => {
+    expect(NOUNS.runtime).toContain('limits')
+    const u = USAGE['runtime-limits']
+    expect(u.flags?.map((f) => [f.name, f.value])).toEqual([
+      ['job-workers', '<n>'],
+      ['free-disk', '<gb>'],
+      ['free-memory', '<percent>']
+    ])
+    expect(u.summary).toBe('show or change what this Runtime keeps free and how many Job work agents it runs at once')
+    expect(u.detail).toContain('1 to 32')
+    expect(u.detail).toContain('0 to 1000')
+    expect(u.detail).toContain('0 to 50')
+    expect(u.detail).toMatch(/0 never waits/)
+    expect(u.detail).toMatch(/only while other computers may connect/)
+  })
+  it('parses each flag as a number, and with none, and refuses a flag it does not take', () => {
+    expect(parseArgs(['runtime', 'limits', '--job-workers', '4', '--free-disk=10', '--free-memory', '0'])).toMatchObject({
+      cmd: 'runtime-limits',
+      args: { jobWorkers: 4, freeDisk: 10, freeMemory: 0 }
+    })
+    expect(parseArgs(['runtime', 'limits'])).toMatchObject({ cmd: 'runtime-limits', args: {} })
+    expect(parseArgs(['runtime', 'limits', '--job-workers', 'many'])).toEqual({ error: '--job-workers must be a number' })
+    expect(unknownFlagError('runtime-limits', ['--free-disk', '10'])).toBeNull()
+    expect(unknownFlagError('runtime-limits', ['--free-cpu', '10'])).not.toBeNull()
+    expect(spelledCommand('runtime-limits')).toBe('runtime limits')
+  })
+})
+
 // Remote status design §7.10
 describe('runtime shutdown', () => {
   it('is a runtime command with --force, and says what it leaves and what brings it back', () => {

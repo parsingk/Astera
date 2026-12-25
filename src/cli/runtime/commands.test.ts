@@ -479,3 +479,80 @@ describe('astera runtime start after a shutdown, and beside the service (remote 
     expect(m.order.filter((x) => x === 'call:runtime-status')).toHaveLength(SERVICE_WAIT_MS / 250 + 1)
   })
 })
+
+// Remote short resources design §5.5: the remote's own command line shows and changes what the Runtime keeps
+describe('astera runtime limits', () => {
+  const GIB = 1024 ** 3
+  const DISK = { why: 'disk', free: 3 * GIB, keep: 5 * GIB }
+
+  it('with no flag: the three limits as they are, nothing written, and no Host started', async () => {
+    const m = machine()
+    const r = await runRuntimeCommand('runtime-limits', {}, m.deps)
+    expect(r).toEqual({ ok: true, body: { limits: { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }, enabled: false } })
+    expect(m.order).toEqual(['call:runtime-status'])
+    expect(m.hostUp()).toBe(false)
+  })
+
+  it('with no flag and a Host running: what waits now and why is passed through', async () => {
+    const m = machine({ hostUp: true, settings: { enabled: true, limits: { jobWorkers: 4 } }, hostExtra: { waiting: { n: 3, hold: DISK } } })
+    const r = await runRuntimeCommand('runtime-limits', {}, m.deps)
+    expect(r).toEqual({ ok: true, body: { limits: { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }, enabled: true, waiting: { n: 3, hold: DISK } } })
+    // An older Host, or one that could not tell, says nothing of what waits, and neither does this
+    const old = await runRuntimeCommand('runtime-limits', {}, machine({ hostUp: true, hostExtra: { waiting: 'three' } }).deps)
+    expect((old as { body: Record<string, unknown> }).body).not.toHaveProperty('waiting')
+  })
+
+  it('a stored value that does not read is shown as its default', async () => {
+    const m = machine({ settings: { limits: { jobWorkers: 99, freeDiskGb: 9 } as never } })
+    expect(await runRuntimeCommand('runtime-limits', {}, m.deps)).toMatchObject({ body: { limits: { jobWorkers: 6, freeDiskGb: 9, freeMemoryPercent: 5 } } })
+  })
+
+  it('with a flag: what was named is written beside what was set before, a running Host is told, and none is started', async () => {
+    const m = machine({ hostUp: true, settings: { limits: { freeDiskGb: 9 } } })
+    const r = await runRuntimeCommand('runtime-limits', { jobWorkers: 4, freeMemory: 0 }, m.deps)
+    expect(r).toEqual({ ok: true, body: { limits: { jobWorkers: 4, freeDiskGb: 9, freeMemoryPercent: 0 }, enabled: false, host: 'running' } })
+    expect(m.order).toEqual(['write:{"limits":{"freeDiskGb":9,"jobWorkers":4,"freeMemoryPercent":0}}', 'call:runtime-reload'])
+    const down = machine()
+    expect(await runRuntimeCommand('runtime-limits', { freeDisk: 10 }, down.deps)).toEqual({
+      ok: true,
+      body: { limits: { jobWorkers: 6, freeDiskGb: 10, freeMemoryPercent: 5 }, enabled: false, host: 'not running' }
+    })
+    expect(down.order).toEqual(['write:{"limits":{"freeDiskGb":10}}', 'call:runtime-reload'])
+    expect(down.hostUp()).toBe(false)
+  })
+
+  it('a value out of range, or no whole number, is refused by the flag’s name before anything is written', async () => {
+    const m = machine()
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ jobWorkers: 0 }, /--job-workers needs a whole number from 1 to 32/],
+      [{ jobWorkers: 33 }, /--job-workers needs a whole number from 1 to 32/],
+      [{ freeDisk: 1001 }, /--free-disk needs a whole number from 0 to 1000/],
+      [{ freeMemory: 2.5 }, /--free-memory needs a whole number from 0 to 50/],
+      [{ freeMemory: true }, /--free-memory needs a whole number from 0 to 50/],
+      [{ jobWorkers: 4, freeDisk: -1 }, /--free-disk needs a whole number from 0 to 1000/]
+    ]
+    for (const [args, said] of cases) {
+      const r = await runRuntimeCommand('runtime-limits', args, m.deps)
+      expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+      expect(r.ok ? '' : r.error.message).toMatch(said)
+    }
+    expect(m.order).toEqual([])
+  })
+
+  it('an agent session may read the limits and may not change them', async () => {
+    const m = machine()
+    const deps = { ...m.deps, agentSession: true }
+    expect(await runRuntimeCommand('runtime-limits', {}, deps)).toMatchObject({ ok: true, body: { limits: { jobWorkers: 6 } } })
+    const r = await runRuntimeCommand('runtime-limits', { jobWorkers: 4 }, deps)
+    expect(r).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+    expect(r.ok ? '' : r.error.message).toMatch(/^astera runtime limits is for a person/)
+    expect(m.order.filter((o) => o.startsWith('write'))).toEqual([])
+  })
+
+  it('a Host that cannot be asked is an error for a change, and costs a read nothing', async () => {
+    const m = machine()
+    const broken = { ...m.deps, hostCall: async () => ({ error: { code: 'FAILED' as const, message: 'the pipe broke' } }) }
+    expect(await runRuntimeCommand('runtime-limits', {}, broken)).toMatchObject({ ok: true, body: { limits: { jobWorkers: 6 } } })
+    expect(await runRuntimeCommand('runtime-limits', { jobWorkers: 4 }, broken)).toMatchObject({ ok: false, error: { message: 'the pipe broke' } })
+  })
+})

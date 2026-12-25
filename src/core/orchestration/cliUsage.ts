@@ -244,6 +244,16 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     flags: [{ name: 'force', about: 'shut down while sessions, runs or terminals are still running; they end' }]
   },
   'runtime-status': { summary: 'whether Remote Runtime is on, the Gateway state, the fingerprint and the paired clients' },
+  'runtime-limits': {
+    summary: 'show or change what this Runtime keeps free and how many Job work agents it runs at once',
+    detail:
+      'For the computer that does the work. With no flag it prints the three limits and, when a Host is running, how many of the Jobs’ work agents wait to start now and why. With a flag it writes remote-runtime.json and a running Host reads it at once; none is started. The limits are in force only while other computers may connect (Remote Runtime is on), and only for the work agents Jobs start: at a limit they wait and start by themselves when there is room, and nothing a person starts is counted or held back. --job-workers takes 1 to 32, --free-disk 0 to 1000 (GB) and --free-memory 0 to 50 (percent); 0 never waits for that reason. Changing them is for a person at their own shell, not an agent session.',
+    flags: [
+      { name: 'job-workers', value: '<n>', about: 'how many of the Jobs’ work agents run at once (default 6)' },
+      { name: 'free-disk', value: '<gb>', about: 'new Job work waits while less disk than this is free (default 5)' },
+      { name: 'free-memory', value: '<percent>', about: 'new Job work waits while less memory than this is available (default 5)' }
+    ]
+  },
   'runtime-serve': {
     summary: 'keep a Host running while Remote Runtime is on (for an OS service, in the foreground)',
     detail:

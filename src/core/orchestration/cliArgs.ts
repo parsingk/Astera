@@ -94,7 +94,9 @@ const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   'files-watch': new Set(['wait']),
   // Server terminal design 1.1: a server shell's size
   'terminals-open': new Set(['cols', 'rows']),
-  'terminals-resize': new Set(['cols', 'rows'])
+  'terminals-resize': new Set(['cols', 'rows']),
+  // Remote short resources design §5.5: what a Runtime keeps free
+  'runtime-limits': new Set(['jobWorkers', 'freeDisk', 'freeMemory'])
 }
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */
 const JSON_ARRAY = new Set(['deps', 'dirs', 'files'])
@@ -213,7 +215,7 @@ export const NOUNS = {
   mcp: ['serve', 'status'],
   // **Remote Runtime on this machine** (remote runtime design §2.9, plan ruling P1): answered in the CLI process,
   // which writes remote-runtime.json and the identity and asks the Host only what it holds (cli/runtime/commands.ts).
-  runtime: ['start', 'stop', 'shutdown', 'status', 'serve', 'pair', 'clients', 'revoke'],
+  runtime: ['start', 'stop', 'shutdown', 'status', 'limits', 'serve', 'pair', 'clients', 'revoke'],
   // **The paired Runtimes of this machine** (remote runtime design §4.4): answered in the CLI process from
   // <profile>/runtimes (cli/runtimes.ts). `add` pairs, `remove` forgets without revoking. `get` and `ping` ask the
   // Runtime itself, and `expect` edits what this machine expects there (remote governance design §10.2).

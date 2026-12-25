@@ -202,7 +202,7 @@ import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
 import { readRemoteSettings, remoteOpen, writeLimits } from '../core/remote/settings'
-import { LIMIT_DEFAULTS, LIMITS_CAPABILITY, limitsOf, type RuntimeLimits } from '../core/remote/limits'
+import { LIMIT_DEFAULTS, LIMIT_KEYS, LIMITS_CAPABILITY, limitsOf, type RuntimeLimits } from '../core/remote/limits'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
 import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
@@ -1209,8 +1209,14 @@ async function main(): Promise<void> {
       const s = await readRemoteSettings(profileDir)
       // A Runtime shut down from another computer is closed as one with Remote off is (remote status design §7.10): no
       // Gateway, and Remote does not hold this Host from leaving idle
+      const wasOpen = remoteEnabled
       remoteEnabled = remoteOpen(s)
-      runtimeLimits = limitsOf(s.limits)
+      // The limits as the file now has them (`astera runtime limits` writes it and asks for this read). The loop is
+      // woken when they, or whether they apply at all, changed: work that waited for the old ones may start now
+      const limits = limitsOf(s.limits)
+      const changed = wasOpen !== remoteEnabled || LIMIT_KEYS.some((k) => limits[k] !== runtimeLimits[k])
+      runtimeLimits = limits
+      if (changed) wiring?.driving.kick('the limits changed')
       if (s.enabled) remoteIdentity = await loadIdentity(remoteStore).catch(() => null)
       return s
     },

@@ -18,6 +18,9 @@ import { t, type MessageKey } from '../i18n'
 import { observeNote, unreadLine } from '../findings/note'
 import type { FindingSource, ObserveHistory } from '../findings/types'
 import type { RuntimeDetail } from '../types'
+import { limitsRead } from '../remote/overview'
+import { holdOf } from '../remote/limits'
+import { holdFigure } from '../remote/holdText'
 import type { ComparisonRow, ComparisonState } from '../controlPlane/compare'
 import { trustWords } from '../plugins/manifest'
 
@@ -683,6 +686,27 @@ export function humanFor(
       return asList(data, 'lines')
         .map((l) => `${str(l.level).padEnd(6)}${str(l.text)}`)
         .join('\n')
+    // Remote short resources design §5.5: the three limits in a column, then what waits now and why when a Host said,
+    // then whether a change reached a running Host. A body with no limits it can read keeps the envelope.
+    case 'runtime-limits': {
+      const limits = limitsRead(data.limits)
+      if (!limits) return null
+      const line = (label: string, value: string): string => `${label.padEnd(22)}${value}`
+      const lines = [
+        line('job workers at once', String(limits.jobWorkers)),
+        line('free disk kept', `${limits.freeDiskGb} GB${limits.freeDiskGb === 0 ? ' (never waits for disk)' : ''}`),
+        line('free memory kept', `${limits.freeMemoryPercent}%${limits.freeMemoryPercent === 0 ? ' (never waits for memory)' : ''}`)
+      ]
+      const waiting = (data.waiting ?? null) as { n?: unknown; hold?: unknown } | null
+      if (waiting !== null && typeof waiting === 'object' && typeof waiting.n === 'number') {
+        const hold = holdOf(waiting.hold)
+        lines.push(line('waiting now', `${waiting.n}${hold ? ` (${hold.why}: ${holdFigure(hold)})` : ''}`))
+      }
+      if (data.host === 'running') lines.push('the running Host read them')
+      if (data.host === 'not running') lines.push('no Host is running; the next one reads them')
+      if (data.enabled === false) lines.push('Remote Runtime is off: the limits apply only while other computers may connect (astera runtime start)')
+      return lines.join('\n')
+    }
     // Headless Host package design §4: the Runtime's own fields (what Remote listens on, its identity, the Host and its
     // Gateway, the paired clients, the health counters that are not zero), then one line per check and its fix under it.
     // A body with no checks (an older CLI's shape) keeps the envelope.
