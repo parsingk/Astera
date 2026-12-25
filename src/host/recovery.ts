@@ -115,10 +115,10 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
   const heldTask = new Map<string, string>()
   /** What a held restart was already said to wait for, by Dispatch id: it is asked about again at every catch-up, so
    *  the log has one line for each reason it is held for and not one a pass. Forgotten once it is no longer held. */
-  const saidHeld = new Map<string, HeldWhy>()
+  const saidHeld = new Map<string, { why: HeldWhy; taskId: string }>()
   const sayHeld = (dispatchId: string, taskId: string, why: HeldWhy): void => {
-    if (saidHeld.get(dispatchId) === why) return
-    saidHeld.set(dispatchId, why)
+    if (saidHeld.get(dispatchId)?.why === why) return
+    saidHeld.set(dispatchId, { why, taskId })
     const reason = why === 'limit' ? 'its limit on work agents at once' : why
     log(`recovery: the restart of task=${taskId} waits for the Runtime (${reason}) — nothing failed, it starts by itself`)
   }
@@ -252,7 +252,12 @@ export function createHostRecovery(d: HostRecoveryDeps): HostRecovery {
           }
           // reconcileOne tells onLeftForLater again when there is still no room.
           await track(reconciler.reconcileOne(id))
-          if (!waiting.has(id)) saidHeld.delete(id)
+          // It was said to wait and was not left for later again: the other half of that line, so the log reads whole
+          const said = saidHeld.get(id)
+          if (said !== undefined && !waiting.has(id)) {
+            saidHeld.delete(id)
+            log(`recovery: the restart of task=${said.taskId} no longer waits for the Runtime`)
+          }
         }
       } catch (err) {
         log(`recovery: catching up failed: ${String(err)}`)
