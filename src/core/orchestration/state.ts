@@ -1971,9 +1971,12 @@ export const settlePendingQuestions = (ms: Message[], dispatchId: string): Messa
  *  it, so refreshing it is correct. No field other than those two is changed. */
 export function closeDispatch(
   s: OrchState,
-  a: { sessionId: string; exitCode: number; limitResetsAt?: number },
+  a: { sessionId: string; exitCode: number; limitResetsAt?: number; note?: string },
   now: string
 ): Res<Dispatch | null> {
+  // What the Runtime was short of when the session ended (remote short resources design §5.7), as the last clause of
+  // the record: the cause is then in the Task's own messages, where a coordinator and a person read it
+  const noted = a.note ? `; ${a.note}.` : '.'
   const dispatch = s.dispatches.find((d) => d.sessionId === a.sessionId && !d.endedAt)
   if (!dispatch) return ok(s, null)
   const task = s.tasks.find((t) => t.id === dispatch.taskId)
@@ -2003,7 +2006,7 @@ export function closeDispatch(
           taskId: task.id,
           dispatchId: dispatch.id,
           subject: 'session ended at a usage limit',
-          body: `exitCode=${a.exitCode}. limitResetsAt=${new Date(a.limitResetsAt).toISOString()}. After that time, a --retry-of on the same account can proceed.`
+          body: `exitCode=${a.exitCode}. limitResetsAt=${new Date(a.limitResetsAt).toISOString()}. After that time, a --retry-of on the same account can proceed${noted}`
         }
       : {
           runId: runIdOf(task),
@@ -2011,7 +2014,7 @@ export function closeDispatch(
           taskId: task.id,
           dispatchId: dispatch.id,
           subject: 'session ended without reporting',
-          body: `exitCode=${a.exitCode}. No worker_done was received.`
+          body: `exitCode=${a.exitCode}. No worker_done was received${noted}`
         },
     now
   ).state

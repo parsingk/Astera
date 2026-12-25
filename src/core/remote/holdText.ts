@@ -1,7 +1,24 @@
 // What a start that was held back is told (remote short resources design §5.2): English, for a command line, an agent
 // and the Host's log. The app words a hold itself, in the person's language, from the same figures.
 import { gbFigure, gbTenths } from './overview'
-import { HOLDS_WORK, holdOf, type Hold } from './limits'
+import { HOLDS_WORK, holdOf, type GateFigures, type Hold } from './limits'
+
+/** Under this much free, a disk is full for the record of a work agent that ended (design §5.7): too little to write
+ *  a commit or a report into. Far under the amount the gate keeps free, which is room to start work in. */
+export const DISK_FULL_BYTES = 100 * 1024 ** 2
+
+/** What the Runtime was short of when a work agent ended, as one clause for the Task's own record, or null when it
+ *  was short of nothing. The disk first, as the gate names it; a figure that says nothing is no reason. */
+export function shortNote(f: GateFigures): string | null {
+  if (f.disk !== null && Number.isFinite(f.disk.free) && f.disk.free >= 0 && f.disk.free < DISK_FULL_BYTES)
+    return `the Runtime's disk was full (${Math.floor(f.disk.free / 1024 ** 2)} MB free)`
+  const m = f.memory
+  if (m === null || f.limits.freeMemoryPercent <= 0) return null
+  if (!Number.isFinite(m.total) || !Number.isFinite(m.available) || m.total <= 0) return null
+  return (m.available / m.total) * 100 < f.limits.freeMemoryPercent
+    ? `the Runtime was short of memory (${gbTenths(m.total - m.available)} of ${gbFigure(m.total)} GB in use)`
+    : null
+}
 
 /** The figure that says why, as short as a status line needs: `3 GB free`, `15.4 of 16 GB in use`, `6 of 6`. */
 export function holdFigure(h: Hold): string {

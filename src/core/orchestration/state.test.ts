@@ -452,6 +452,30 @@ describe('closeDispatch — 세션 exit 반영', () => {
     const msg = closed.state.messages.find((m) => m.type === 'status')!
     expect(msg.body).toContain('137')
   })
+  // Remote short resources design §5.7: what the Runtime was short of goes into the Task's own record
+  describe('a note of what the Runtime was short of', () => {
+    const NOTE = "the Runtime's disk was full (12 MB free)"
+    const bodyOf = (a: { exitCode: number; note?: string; limitResetsAt?: number }): string => {
+      const { s } = seed()
+      const closed = unwrap<unknown>(closeDispatch(s, { sessionId: 'sess1', ...a }, NOW) as never)
+      return closed.state.messages.find((m) => m.type === 'status')!.body
+    }
+    it('ends the record of an exit with no report', () => {
+      expect(bodyOf({ exitCode: 1, note: NOTE })).toBe(`exitCode=1. No worker_done was received; ${NOTE}.`)
+    })
+    it('ends the record of an exit at a usage limit too', () => {
+      const body = bodyOf({ exitCode: 1, note: NOTE, limitResetsAt: 1_700_000_000_000 })
+      expect(body).toBe(`exitCode=1. limitResetsAt=2023-11-14T22:13:20.000Z. After that time, a --retry-of on the same account can proceed; ${NOTE}.`)
+    })
+    it('with no note, or an empty one, the record is the words it always was', () => {
+      expect(bodyOf({ exitCode: 1 })).toBe('exitCode=1. No worker_done was received.')
+      expect(bodyOf({ exitCode: 1, note: '' })).toBe('exitCode=1. No worker_done was received.')
+      expect(bodyOf({ exitCode: 1, limitResetsAt: 1_700_000_000_000 })).toBe(
+        'exitCode=1. limitResetsAt=2023-11-14T22:13:20.000Z. After that time, a --retry-of on the same account can proceed.'
+      )
+    })
+  })
+
   it('이미 닫힌 Dispatch면 null을 돌려주고 상태를 바꾸지 않는다', () => {
     const { s, taskId, dispatchId } = seed()
     const done = unwrap<unknown>(

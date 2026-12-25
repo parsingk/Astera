@@ -2526,6 +2526,141 @@ describe('handleExit — probeLimit 배선과 쓰기 역전 회귀', () => {
   })
 })
 
+// Remote short resources design §5.7: a work agent that ends while the Runtime is short has that in its record
+describe('a work agent that ends while the Runtime is short', () => {
+  const NOTE = "the Runtime's disk was full (12 MB free)"
+  const seed = async (): Promise<{ deps: OrchServerDeps & { state: OrchState }; runId: string; taskId: string; dispatchId: string }> => {
+    const deps = makeDeps()
+    const run = await call(deps, 'run-create', { objective: 'o', cwd: 'D:/p' })
+    const runId = (run.body as { id: string }).id
+    const task = await call(deps, 'task-create', { account: 'acc1', runId, title: 't', spec: 's' })
+    const taskId = (task.body as { id: string }).id
+    await call(deps, 'worker-start', { taskId, agent: 'codex', account: 'acc1', worktree: 'current' })
+    return { deps, runId, taskId, dispatchId: deps.getState().dispatches[0].id }
+  }
+  const statusOf = (deps: { getState(): OrchState }): Array<{ subject: string; body: string }> =>
+    deps.getState().messages.filter((m) => m.type === 'status').map((m) => ({ subject: m.subject, body: m.body }))
+  const failed = (taskId: string, dispatchId: string, outcome = 'failed'): Record<string, unknown> => ({
+    type: 'worker_done',
+    taskId,
+    dispatchId,
+    outcome,
+    subject: 'the worker’s own words',
+    body: 'npm ERR! ENOSPC'
+  })
+
+  it('an exit with no report carries the note at the end of its record', async () => {
+    const { deps } = await seed()
+    deps.shortNote = async () => NOTE
+    await handleExit(deps, { sessionId: 'sess1', exitCode: 1 })
+    expect(statusOf(deps)).toEqual([{ subject: 'session ended without reporting', body: `exitCode=1. No worker_done was received; ${NOTE}.` }])
+  })
+
+  it('an exit with nothing short, or with no such dep, is recorded as it always was', async () => {
+    const plain = [{ subject: 'session ended without reporting', body: 'exitCode=1. No worker_done was received.' }]
+    const a = await seed()
+    a.deps.shortNote = async () => null
+    await handleExit(a.deps, { sessionId: 'sess1', exitCode: 1 })
+    expect(statusOf(a.deps)).toEqual(plain)
+    const b = await seed()
+    await handleExit(b.deps, { sessionId: 'sess1', exitCode: 1 })
+    expect(statusOf(b.deps)).toEqual(plain)
+  })
+
+  it('a note that cannot be read costs the exit nothing: the session is closed, and the failure is logged once', async () => {
+    const { deps } = await seed()
+    const logs: string[] = []
+    deps.log = (m: string): void => void logs.push(m)
+    deps.shortNote = async () => {
+      throw new Error('statfs failed')
+    }
+    await expect(handleExit(deps, { sessionId: 'sess1', exitCode: 1 })).resolves.toBeUndefined()
+    expect(deps.getState().dispatches[0].endedAt).toBeDefined()
+    expect(statusOf(deps)).toEqual([{ subject: 'session ended without reporting', body: 'exitCode=1. No worker_done was received.' }])
+    expect(logs.filter((l) => l.includes('statfs failed'))).toHaveLength(1)
+  })
+
+  it('the exit of a session that is no work agent asks nothing', async () => {
+    const { deps } = await seed()
+    const shortNote = vi.fn(async () => NOTE)
+    deps.shortNote = shortNote
+    await handleExit(deps, { sessionId: 'sess-of-a-user-tab', exitCode: 1 })
+    expect(shortNote).not.toHaveBeenCalled()
+  })
+
+  it('a change made while the note is read is not lost', async () => {
+    const { deps, runId } = await seed()
+    deps.shortNote = async () => {
+      const before = deps.getState()
+      await deps.setState({
+        ...before,
+        messages: [...before.messages, { id: 'msg_meanwhile', runId, type: 'status', subject: 'meanwhile', body: 'another write', answered: false, createdAt: NOW }]
+      })
+      return NOTE
+    }
+    await handleExit(deps, { sessionId: 'sess1', exitCode: 1 })
+    expect(deps.getState().messages.some((m) => m.id === 'msg_meanwhile')).toBe(true)
+    expect(deps.getState().dispatches[0].endedAt).toBeDefined()
+  })
+
+  it('a failed report gets one more message with the note, and the worker’s own words stay as sent', async () => {
+    const { deps, taskId, dispatchId } = await seed()
+    deps.shortNote = async () => NOTE
+    expect((await call(deps, 'send', failed(taskId, dispatchId))).status).toBe(200)
+    expect(statusOf(deps)).toEqual([{ subject: 'failed while the Runtime was short', body: `The work agent reported failed; ${NOTE}.` }])
+    const note = deps.getState().messages.find((m) => m.subject === 'failed while the Runtime was short')!
+    expect(note).toMatchObject({ taskId, dispatchId, type: 'status', answered: false })
+    const own = deps.getState().messages.find((m) => m.type === 'worker_done')!
+    expect(own).toMatchObject({ subject: 'the worker’s own words', body: 'npm ERR! ENOSPC' })
+    expect(deps.getState().dispatches[0].outcome).toBe('failed')
+  })
+
+  it('the same report sent again adds no second message', async () => {
+    const { deps, taskId, dispatchId } = await seed()
+    deps.shortNote = async () => NOTE
+    await call(deps, 'send', failed(taskId, dispatchId))
+    expect((await call(deps, 'send', failed(taskId, dispatchId))).status).toBe(200)
+    expect(statusOf(deps)).toHaveLength(1)
+  })
+
+  it('a report of success asks nothing and adds nothing', async () => {
+    const { deps, taskId, dispatchId } = await seed()
+    const shortNote = vi.fn(async () => NOTE)
+    deps.shortNote = shortNote
+    expect((await call(deps, 'send', failed(taskId, dispatchId, 'succeeded'))).status).toBe(200)
+    expect(shortNote).not.toHaveBeenCalled()
+    expect(statusOf(deps)).toEqual([])
+  })
+
+  it('a failed report with nothing short, with no such dep, or with a note that cannot be read, adds nothing', async () => {
+    const a = await seed()
+    a.deps.shortNote = async () => null
+    await call(a.deps, 'send', failed(a.taskId, a.dispatchId))
+    expect(statusOf(a.deps)).toEqual([])
+    const b = await seed()
+    await call(b.deps, 'send', failed(b.taskId, b.dispatchId))
+    expect(statusOf(b.deps)).toEqual([])
+    const c = await seed()
+    const logs: string[] = []
+    c.deps.log = (m: string): void => void logs.push(m)
+    c.deps.shortNote = async () => {
+      throw new Error('statfs failed')
+    }
+    expect((await call(c.deps, 'send', failed(c.taskId, c.dispatchId))).status).toBe(200)
+    expect(statusOf(c.deps)).toEqual([])
+    expect(c.deps.getState().dispatches[0].outcome).toBe('failed')
+    expect(logs.filter((l) => l.includes('statfs failed'))).toHaveLength(1)
+  })
+
+  it('a usage limit and a short Runtime are both said, each in its own message', async () => {
+    const { deps, taskId, dispatchId } = await seed()
+    deps.probeLimit = async () => 1_700_000_000_000
+    deps.shortNote = async () => NOTE
+    await call(deps, 'send', failed(taskId, dispatchId))
+    expect(statusOf(deps).map((m) => m.subject)).toEqual(['session ended at a usage limit', 'failed while the Runtime was short'])
+  })
+})
+
 describe("send --type worker_done --outcome failed: 한도 탐침", () => {
   /** run + task + 열린 dispatch(sessionId='sess1')를 만든다 — handleExit 블록의 seedOpenDispatch와
    *  같은 모양이다. */
@@ -3380,6 +3515,23 @@ describe('검토 Dispatch 가 스스로 끝나지 못했을 때 — handleExit �
     // 검토 판정 자체는 그대로 반영된다 — 탐침이 그것을 덮지 않는다
     expect(st.tasks[0].status).toBe('failed')
     expect(st.messages.some((m) => m.subject === 'review failed')).toBe(true)
+  })
+
+  // Remote short resources design §5.7: a reviewer that fails on a full disk has that in the Task's record as well
+  it('a reviewer’s failed report while the Runtime is short gets the note too, and the verdict stands', async () => {
+    const { deps, taskId, reviewId } = await seedReviewing()
+    deps.shortNote = async () => "the Runtime's disk was full (12 MB free)"
+    const r = await call(
+      deps,
+      'send',
+      { type: 'worker_done', taskId, dispatchId: reviewId, outcome: 'failed', subject: '반려', body: '부족하다' },
+      'sess_review'
+    )
+    expect(r.status).toBe(200)
+    const st = deps.getState()
+    const note = st.messages.find((m) => m.dispatchId === reviewId && m.subject === 'failed while the Runtime was short')
+    expect(note?.body).toBe("The work agent reported failed; the Runtime's disk was full (12 MB free).")
+    expect(st.tasks[0].status).toBe('failed')
   })
 
   it('검토자가 succeeded 로 보고하면 탐침을 부르지 않는다', async () => {

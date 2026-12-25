@@ -111,6 +111,29 @@ describe('a computer used as a remote', () => {
   })
 })
 
+// Remote short resources design §5.7: what a record of an ended work agent says the Runtime was short of
+describe('what the Runtime is short of, for a record', () => {
+  const MIB = 1024 ** 2
+  it('nothing on a computer that is not used as a remote, and nothing is measured', async () => {
+    const r = rig({ open: false, free: 5 * MIB })
+    expect(await r.gate.shortNote()).toBeNull()
+    expect(r.disk).not.toHaveBeenCalled()
+  })
+  it('a full disk, then short memory, then nothing', async () => {
+    const r = rig({ free: 12 * MIB, available: 0.6 * GIB })
+    expect(await r.gate.shortNote()).toBe("the Runtime's disk was full (12 MB free)")
+    r.setFree(50 * GIB)
+    expect(await r.gate.shortNote()).toBe('the Runtime was short of memory (15.4 of 16 GB in use)')
+    r.setAvailable(8 * GIB)
+    expect(await r.gate.shortNote()).toBeNull()
+  })
+  it('a figure that cannot be read is no reason', async () => {
+    const r = rig({ free: 12 * MIB })
+    r.disk.mockRejectedValueOnce(new Error('statfs failed'))
+    expect(await r.gate.shortNote()).toBeNull()
+  })
+})
+
 describe('what is held now', () => {
   it('nothing, with room for everything', async () => {
     expect(await rig().gate.now()).toEqual({ hold: null, held: {}, n: 0 })

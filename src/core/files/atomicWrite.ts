@@ -43,7 +43,14 @@ export async function writeWithinRoot(
   const target = path.join(realDir, path.basename(filePath))
   const tmp = (deps.tmpName ?? ((p) => `${p}.${randomUUID().slice(0, 8)}.cmtmp`))(target)
   if (await fs.lstat(tmp).then(() => true, () => false)) throw new Error(`${TMP_TAKEN}: ${tmp}`)
-  await fs.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' })
+  try {
+    await fs.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' })
+  } catch (e) {
+    // A write that ends part way (a full disk) leaves what it made, on the very disk that has no room: removed.
+    // EEXIST is the exclusive open finding another call's file at the name, which is never this call's to remove
+    if ((e as NodeJS.ErrnoException | null)?.code !== 'EEXIST') await fs.rm(tmp, { force: true }).catch(() => {})
+    throw e
+  }
   try {
     if (deps.mode !== undefined) await fs.chmod(tmp, deps.mode)
     await deps.beforeRename?.(target)

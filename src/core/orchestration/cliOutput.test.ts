@@ -773,6 +773,10 @@ describe('refusalDetailsOf: a files command refusal', () => {
     for (const code of ['PATH_REFUSED', 'OUTSIDE_ROOT', 'CREDENTIAL_FILE', 'LINK_TARGET', 'FILE_NOT_FOUND', 'FOLDER_NOT_FOUND', 'NOT_A_FILE', 'NOT_A_FOLDER', 'FILE_EXISTS', 'CONTENT_TOO_LARGE', 'FILE_TOO_LARGE', 'ROOT_NOT_FOUND', 'FILE_NOT_CHANGED', 'NOT_A_REPOSITORY', 'QUERY_REFUSED', 'SEARCH_UNAVAILABLE', 'GIT_FAILED', 'FILE_ACCESS_DENIED', 'FILE_BUSY', 'FILE_FAILED'])
       expect(refusalDetailsOf({ error: 'x', code }), code).toEqual({ code })
   })
+  // Remote short resources design §5.6: a script tells a full disk from any other failed write by the code
+  it('passes a full disk’s code', () => {
+    expect(refusalDetailsOf({ error: '"a.txt" could not be written: the disk is full (ENOSPC)', code: 'DISK_FULL' })).toEqual({ code: 'DISK_FULL' })
+  })
   it('still drops a code no rule passes', () => {
     expect(refusalDetailsOf({ error: 'x', code: 'SOMETHING_ELSE', current: 'abc', ids: ['a'] })).toBeUndefined()
   })

@@ -56,6 +56,8 @@ export interface HostDrivingWiring {
     /** The Runtime's gate, for the three commands that start a Job's work agent (remote short resources design
      *  §5.2). */
     gateFigures: NonNullable<OrchServerDeps['gateFigures']>
+    /** What the Runtime is short of right now, for the record of a work agent that just ended (design §5.7). */
+    shortNote: NonNullable<OrchServerDeps['shortNote']>
     /** The armed schedules' next fire times, for `jobs-view` (remote runtime design Phase 6). */
     nextFireOf(runId: string): number | null
     /** The Host's own recovery (remote runtime design §2.6): `onDispatchLost` while it owns recovery. */
@@ -279,7 +281,8 @@ export function composeHostDriving(a: {
         disposed
           ? Promise.resolve({ status: 409, body: { error: 'the Host is leaving and places nothing; try again once a Host is up' } })
           : driving.dispatchOne(taskId),
-      gateFigures: async () => (await a.admission?.()?.figures()) ?? null
+      gateFigures: async () => (await a.admission?.()?.figures()) ?? null,
+      shortNote: async () => (await a.admission?.()?.shortNote()) ?? null
     },
     serverHooks: {
       // Isolated here as well as in the server's own `tellAppsChanged` (constraint 14): this runs inside

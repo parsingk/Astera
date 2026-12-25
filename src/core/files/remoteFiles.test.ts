@@ -497,7 +497,7 @@ describe('disk errors', () => {
       [errno('EBUSY'), 'FILE_BUSY'],
       [errno('ENOENT'), 'FILE_NOT_FOUND'],
       [errno('ENOTDIR'), 'FILE_NOT_FOUND'],
-      [errno('ENOSPC'), 'FILE_FAILED'],
+      [errno('EIO'), 'FILE_FAILED'],
       [new Error(`${OUTSIDE_ROOT}: /home/u/proj/a.txt`), 'OUTSIDE_ROOT'],
       [new Error(`${TMP_TAKEN}: /home/u/proj/a.txt.1.cmtmp`), 'FILE_BUSY']
     ]
@@ -508,6 +508,34 @@ describe('disk errors', () => {
       expect(r?.refused.message).not.toContain('/home/u')
     }
     expect(fileErrorRefusal('a.txt', new TypeError('x is not a function'))).toBeNull()
+  })
+
+  // Remote short resources design §5.6: a full disk, or a quota that is used up, is its own refusal
+  it('names a full disk as DISK_FULL, with the path as sent and the error’s code', () => {
+    for (const code of ['ENOSPC', 'EDQUOT']) {
+      const r = fileErrorRefusal('src/a.txt', Object.assign(new Error(`${code}: no space left on device, write '/home/u/proj/src/a.txt'`), { code }))
+      expect(r?.refused).toEqual({ status: 409, code: 'DISK_FULL', message: `"src/a.txt" could not be written: the disk is full (${code})` })
+    }
+  })
+
+  it('a save the full disk refuses leaves the file as it was, and no temporary file', async () => {
+    const { root } = await mk()
+    await fs.writeFile(path.join(root, 'a.txt'), 'old words')
+    const real = fs.writeFile.bind(fs)
+    // What a full disk does: the temporary file is made, part of it lands, and the write ends ENOSPC
+    const spy = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (p, _data, o) => {
+      await real(p, 'new w', o)
+      throw Object.assign(new Error(`ENOSPC: no space left on device, write '${String(p)}'`), { code: 'ENOSPC' })
+    })
+    try {
+      const r = await writeFile(root, 'a.txt', 'new words', { expect: sha('old words'), ...person })
+      expect(codeOf(r)).toBe('DISK_FULL')
+      expect((r as Refused).refused.message).toBe('"a.txt" could not be written: the disk is full (ENOSPC)')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await fs.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('old words')
+    expect(await fs.readdir(root)).toEqual(['a.txt'])
   })
 
   it.runIf(process.platform === 'win32')('answers a write onto a read-only file with FILE_ACCESS_DENIED', async () => {

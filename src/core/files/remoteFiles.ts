@@ -144,6 +144,9 @@ export function fileErrorRefusal(rel: string, e: unknown): Refused | null {
     return refuse(403, 'FILE_ACCESS_DENIED', `${shown(rel)} cannot be opened: this computer's user has no permission for it`)
   if (code === 'EBUSY') return refuse(409, 'FILE_BUSY', `${shown(rel)} is in use by another program: try again`)
   if (code === 'ENOENT' || code === 'ENOTDIR') return notFound(rel)
+  // A full disk, or a quota that is used up, in its own words (remote short resources design §5.6): the one failure
+  // of a write a person can do something about. 409 as FILE_FAILED is, so nothing reads it as a fault of the Runtime
+  if (code === 'ENOSPC' || code === 'EDQUOT') return refuse(409, 'DISK_FULL', `${shown(rel)} could not be written: the disk is full (${code})`)
   return refuse(409, 'FILE_FAILED', `${shown(rel)} could not be read or written (${code})`)
 }
 

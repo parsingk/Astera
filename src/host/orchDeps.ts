@@ -456,6 +456,7 @@ const NOT_FORWARDED = [
   'coordinatorIdle',
   'dispatchTask',
   'gateFigures',
+  'shortNote',
   'createSession',
   'noteSessionStarter',
   'sessionSandboxed',
@@ -613,6 +614,9 @@ const EFFECTFUL: Record<Classified, boolean> = {
   // NOT_FORWARDED as well (remote short resources design §5.2): this Host's own read of its own disk, memory and
   // limits, never the app's. A read; it leaves nothing outside the call.
   gateFigures: false,
+  // NOT_FORWARDED as well (remote short resources design §5.7): this Host's own read of its own disk and memory for
+  // the record of a work agent that ended, never the app's. A read; it leaves nothing outside the call.
+  shortNote: false,
   // NOT_FORWARDED as well (CLI spec §14, `sessions create`): the Host's own spawner or chat manager,
   // never the app. It starts a session, so it acts; the wrapper marks it unless nothing started.
   createSession: true,
@@ -816,6 +820,9 @@ export function hostOrchDeps(a: {
   /** What this Host's gate for a Job's work agent decides by (admission.ts): its limits and the disk and memory it
    *  measured, or null while the computer is not used as a remote. Absent: every start is admitted. */
   gateFigures?: OrchServerDeps['gateFigures']
+  /** What this Host is short of right now, as one clause for the record of a work agent that just ended
+   *  (admission.ts), or null. Absent: nothing is added to a record. */
+  shortNote?: OrchServerDeps['shortNote']
   /** The Host's own session starter (`sessions create`, sessionCreate.ts). Absent: the command
    *  answers 409, as a caller that is not the Host. */
   createSession?: OrchServerDeps['createSession']
@@ -1682,6 +1689,7 @@ export function hostOrchDeps(a: {
     stopCoordinator,
     ...(a.dispatchTask ? { dispatchTask } : {}),
     ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
+    ...(a.shortNote ? { shortNote: a.shortNote } : {}),
     ...(a.createSession ? { createSession } : {}),
     ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
     ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),

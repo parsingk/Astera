@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -27,6 +27,45 @@ describe('writeWithinRoot', () => {
   // the project. The old write opened `X.cmtmp` with O_TRUNC and followed the link, so saving X in
   // the editor rewrote the file the link named — ~/.zshrc, ~/.ssh/authorized_keys — with the
   // repository's content.
+  // Remote short resources design §5.6: a disk that fills while the temporary file is written must not leave it
+  // behind, on the very disk that has no room
+  it('removes its temporary file when writing it fails, and leaves the target as it was', async () => {
+    const { root } = await mk()
+    const file = path.join(root, 'a.txt')
+    await fs.writeFile(file, 'old')
+    const real = fs.writeFile.bind(fs)
+    const spy = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (p, _data, o) => {
+      await real(p, 'ne', o)
+      throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    })
+    try {
+      await expect(writeWithinRoot(root, file, 'new')).rejects.toMatchObject({ code: 'ENOSPC' })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await fs.readFile(file, 'utf8')).toBe('old')
+    expect(await fs.readdir(root)).toEqual(['a.txt'])
+  })
+
+  it('leaves alone a file another call made at the temporary name between the look and the write', async () => {
+    const { root } = await mk()
+    const file = path.join(root, 'a.txt')
+    await fs.writeFile(file, 'old')
+    const real = fs.writeFile.bind(fs)
+    // The other call's file appears after this call looked: this call's exclusive open then fails EEXIST
+    const spy = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (p, data, o) => {
+      await real(p, 'theirs', { encoding: 'utf8' })
+      await real(p, data, o)
+    })
+    try {
+      await expect(writeWithinRoot(root, file, 'new', { tmpName: (p) => `${p}.cmtmp` })).rejects.toMatchObject({ code: 'EEXIST' })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await fs.readFile(`${file}.cmtmp`, 'utf8')).toBe('theirs')
+    expect(await fs.readFile(file, 'utf8')).toBe('old')
+  })
+
   it('never writes through a link planted at the temporary name', async () => {
     const { root, outside } = await mk()
     const target = path.join(outside, 'zshrc')

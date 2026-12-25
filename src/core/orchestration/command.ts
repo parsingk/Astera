@@ -992,6 +992,12 @@ export interface OrchServerDeps {
    *  once cannot both take the last place. A held start answers 409 `RUNTIME_HOLDS_WORK` with the reason. Absent, or
    *  null, every start is admitted. */
   gateFigures?(): Promise<GateFigures | null>
+  /** What this computer is short of right now, as one English clause for the record of a work agent that just ended
+   *  (remote short resources design §5.7): `the Runtime's disk was full (12 MB free)`, or null. **Only a Host injects
+   *  it**, and it answers null unless the computer is used as a remote. Asked when a work agent's session ends with
+   *  no report and when one reports `failed`, before the state is read; a failure to read it is logged and costs the
+   *  exit or the report nothing (as `probeLimit`'s). Absent, nothing is added. */
+  shortNote?(): Promise<string | null>
   /** Starts an agent session for `sessions create` (CLI spec §14): a terminal one through the Host's
    *  spawner (the path its workers take), a chat one through the Host's chat manager (the path its rolls
    *  take). **Only the Host injects it.** Rejects with the reason when the start fails; answers the new
@@ -6821,6 +6827,39 @@ export async function handleCommand(
             deps.log?.(`limit probe failed dispatch=${reporting.id}: ${String(err)}`)
           }
         }
+        // What the Runtime was short of as this report arrived (remote short resources design §5.7). Above the review
+        // branch for the reason the limit probe is: a reviewer that failed on a full disk is no verdict on the work.
+        let short: string | null = null
+        if (outcome === 'failed' && deps.shortNote && reporting) {
+          try {
+            short = await deps.shortNote()
+          } catch (err) {
+            deps.log?.(`short-of-resources note failed dispatch=${reporting.id}: ${String(err)}`)
+          }
+        }
+        /** The note as one more status message beside the worker's own report, which stays as sent. Only for a report
+         *  that was taken: one sent again changed nothing, and would say it twice. */
+        const withShort = (next: OrchState, taken: boolean): OrchState => {
+          const task = next.tasks.find((t) => t.id === taskId)
+          if (short === null || !taken || !task) return next
+          return {
+            ...next,
+            messages: [
+              ...next.messages,
+              {
+                id: `msg_${randomBytes(8).toString('hex')}`,
+                runId: runIdOf(task),
+                type: 'status' as MessageType,
+                taskId,
+                dispatchId,
+                subject: 'failed while the Runtime was short',
+                body: `The work agent reported failed; ${short}.`,
+                answered: false,
+                createdAt: now
+              }
+            ]
+          }
+        }
         /** limitResetsAt 을 그 Dispatch 에 싣고 같은 소식을 status 메시지로도 남긴다. 두 경로(검토
          *  보고와 구현 보고)가 같은 것을 해야 하므로 한 군데에 둔다 — 복사해 두면 한쪽만 고쳐진다.
          *
@@ -6931,7 +6970,7 @@ export async function handleCommand(
             now
           )
           if (!r.ok) return refused(r)
-          await deps.setState(withLimit(r.state))
+          await deps.setState(withShort(withLimit(r.state), r.value === 'accepted'))
           // 'alreadyReported' 는 아무것도 닫지 않았다(재전송) — 그때 이미 걷혔다
           if (r.value === 'accepted') dropRollingChain()
           // 판정이 repair Dispatch 를 새로 열었으면 그 부수 효과를 시작한다(repair.ts). **커밋 뒤에만
@@ -6979,7 +7018,7 @@ export async function handleCommand(
           now
         )
         if (!result.ok) return refused(result)
-        await deps.setState(withLimit(result.state))
+        await deps.setState(withShort(withLimit(result.state), result.value === 'accepted'))
         if (result.value === 'accepted') dropRollingChain() // 위 검토 경로와 같은 이유·같은 조건
         // 커밋 뒤에 부른다 — 검증이 먼저 끝나면 아직 validating 이 아닌 Task 에 결과를 쓰게 된다.
         // result.value가 'alreadyReported'인 재전송은 상태를 바꾸지 않았다(첫 호출의 커밋을 그대로
@@ -8689,12 +8728,26 @@ export async function handleExit(
       deps.log?.(`limit probe failed dispatch=${open.id}: ${String(err)}`)
     }
   }
-  // getState is read again here — the state may have changed during the await above, and calling
+  // What the Runtime was short of as the session ended (remote short resources design §5.7): asked only for a session
+  // that was a work agent's, and before the state is read, as the probe above is
+  let short: string | null = null
+  if (open && deps.shortNote) {
+    try {
+      short = await deps.shortNote()
+    } catch (err) {
+      deps.log?.(`short-of-resources note failed dispatch=${open.id}: ${String(err)}`)
+    }
+  }
+  // getState is read again here — the state may have changed during the awaits above, and calling
   // setState with the pre-await snapshot would overwrite and lose that change (the write inversion
   // this has caused before). The same snapshot is kept in `before`: closeDispatch bumps
   // consecutiveFailures, and the review branch below needs the value it had before that bump.
   const before = deps.getState()
-  const r = closeDispatch(before, { ...e, ...(limitResetsAt !== null ? { limitResetsAt } : {}) }, now)
+  const r = closeDispatch(
+    before,
+    { ...e, ...(limitResetsAt !== null ? { limitResetsAt } : {}), ...(short !== null ? { note: short } : {}) },
+    now
+  )
   if (!r.ok || r.value === null) return
   const closed = r.value
   const task = r.state.tasks.find((t) => t.id === closed.taskId)

@@ -1354,7 +1354,8 @@ project through a link, is a 5. Every call checks the file's real path, so a lin
 leads out of it is refused, and list, read and write never name its target. A name is taken only as its
 folder lists it, the case included: `readme.md` for `README.md`, or a Windows short name such as `GIT~1`,
 is a 4 even where the disk would open it. A file or folder this computer's user may not open is a 5 with
-`details.code: FILE_ACCESS_DENIED`; one another program holds is a 6 with `FILE_BUSY`.
+`details.code: FILE_ACCESS_DENIED`; one another program holds is a 6 with `FILE_BUSY`; a write the disk has
+no room for (or a used-up quota) is a 6 with `DISK_FULL`, and the file is left as it was.
 
 - `files list` and `files read` answer at most 5000 entries and 1 MiB of text. `files read` gives the
   file's `revision`, the SHA-256 of its bytes. A file with a NUL byte is `binary`, and one that is not

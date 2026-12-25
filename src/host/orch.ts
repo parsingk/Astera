@@ -675,6 +675,9 @@ export function createHostOrch(a: {
    *  `hostOrchDeps`: the limits and the two figures, or null while this computer is not used as a remote. Absent:
    *  nothing is held back. */
   gateFigures?: OrchServerDeps['gateFigures']
+  /** What this Runtime is short of right now, for the record of a work agent that just ended (design §5.7), passed
+   *  through to `hostOrchDeps`. Absent: nothing is added to a record. */
+  shortNote?: OrchServerDeps['shortNote']
   /** `sessions create` (sessionCreate.ts), passed through to `hostOrchDeps`. Absent: the command
    *  answers 409. */
   createSession?: OrchServerDeps['createSession']
@@ -1133,6 +1136,7 @@ export function createHostOrch(a: {
       chatAppAnswers: a.chatAppAnswers,
       ...(a.dispatchTask ? { dispatchTask: a.dispatchTask } : {}),
       ...(a.gateFigures ? { gateFigures: a.gateFigures } : {}),
+      ...(a.shortNote ? { shortNote: a.shortNote } : {}),
       ...(a.createSession ? { createSession: a.createSession } : {}),
       ...(a.noteSessionStarter ? { noteSessionStarter: a.noteSessionStarter } : {}),
       ...(a.sessionSandboxed ? { sessionSandboxed: a.sessionSandboxed } : {}),

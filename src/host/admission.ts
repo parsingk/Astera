@@ -3,6 +3,7 @@
 // run at once. This file reads the figures and asks the pure decision (`core/remote/limits.ts`); it starts and stops
 // nothing. Nothing about waiting is stored: what is held is worked out from the state each time someone asks.
 import { admit, type Admission, type GateFigures, type Hold, type RuntimeLimits } from '../core/remote/limits'
+import { shortNote } from '../core/remote/holdText'
 import { openWorkCount, roomIn, slotsWithin } from '../core/orchestration/schedule'
 import type { OrchState } from '../core/orchestration/state'
 
@@ -20,6 +21,9 @@ export interface HostAdmission {
    *  which finishes work that already has one. The loop's own slots need no note: they are counted from the state. */
   note(taskId: string, kind: HeldKind): void
   clear(taskId: string): void
+  /** What this Runtime is short of right now, as one clause for the record of a work agent that just ended (design
+   *  §5.7), or null: a full disk, else memory under what is kept. Null while this computer is not used as a remote. */
+  shortNote(): Promise<string | null>
   /** What is held now and why. `held`: per Run, the work agents waiting to start. `hold`: a short disk or memory
    *  whenever there is one, since a person must act on it; the limit only while something waits for it. */
   now(): Promise<{ hold: Hold | null; held: Record<string, number>; n: number }>
@@ -62,6 +66,11 @@ export function createHostAdmission(d: {
 
     note: (taskId, kind) => void noted.set(taskId, kind),
     clear: (taskId) => void noted.delete(taskId),
+
+    async shortNote() {
+      const f = await figures()
+      return f ? shortNote(f) : null
+    },
 
     async now() {
       const f = await figures()
