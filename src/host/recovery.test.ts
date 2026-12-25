@@ -226,6 +226,46 @@ describe('createHostRecovery (remote runtime design §2.6, Phase 3R)', () => {
       expect(h.executed).toEqual([])
     })
 
+    // Real check: a work agent that died on a full disk was held and the Host's log said nothing of it, while a held
+    // first start and a held repair each say their wait
+    it('says in the log, once for each reason, that a held restart waits', async () => {
+      const g = gate()
+      const h = rig({ admission: () => g.admission })
+      const said = (): string[] => h.logs.filter((l) => l.includes('waits for the Runtime'))
+      await h.r.sweep('a test')
+      await h.r.catchUp()
+      await h.r.catchUp()
+      expect(said()).toEqual(['recovery: the restart of task=tsk_1 waits for the Runtime (disk) — nothing failed, it starts by itself'])
+      g.admission.ask.mockImplementation(async () => ({ ok: false as const, hold: { why: 'memory' as const, total: 10, available: 1, keepPercent: 20 } }) as never)
+      await h.r.catchUp()
+      expect(said()).toHaveLength(2)
+      expect(said()[1]).toBe('recovery: the restart of task=tsk_1 waits for the Runtime (memory) — nothing failed, it starts by itself')
+    })
+
+    it('a restart held for the limit on work agents says so in the log', async () => {
+      const g = gate()
+      g.admission.ask.mockImplementation(async () => ({ ok: false as const, hold: { why: 'limit' as const, limit: 1, open: 1 } }) as never)
+      const h = rig({ admission: () => g.admission })
+      await h.r.sweep('a test')
+      expect(h.logs.filter((l) => l.includes('waits for the Runtime'))).toEqual([
+        'recovery: the restart of task=tsk_1 waits for the Runtime (its limit on work agents at once) — nothing failed, it starts by itself'
+      ])
+    })
+
+    it('a restart that started and is lost and held again says its wait again', async () => {
+      const g = gate()
+      const h = rig({ admission: () => g.admission })
+      await h.r.sweep('a test')
+      g.box.short = false
+      await h.r.catchUp()
+      expect(h.executed).toHaveLength(1)
+      // the same Dispatch id asked about afresh, as a later loss of it would be
+      g.box.short = true
+      h.set((s) => ({ ...s, dispatches: s.dispatches.filter((d) => d.id !== 'dsp_2') }))
+      await h.r.sweep('a test')
+      expect(h.logs.filter((l) => l.includes('waits for the Runtime'))).toHaveLength(2)
+    })
+
     it('a candidate left only for lack of room in its Run is not noted as held by the Runtime', async () => {
       const g = gate()
       g.box.short = false
