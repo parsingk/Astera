@@ -14,7 +14,13 @@ describe('the Host and its overview', () => {
     expect(hello).toContain('OVERVIEW_CAPABILITY')
   })
   it('samples the disks of the registered projects as the orchestration state has them now', () => {
-    expect(src).toMatch(/createLiveSampler\(\{ platform: process\.platform, profileDir, projectRoots: \(\) => orch\.state\(\)\.projects\.map\(\(p\) => p\.path\) \}\)/)
+    expect(src).toMatch(/createLiveSampler\(\{\s*platform: process\.platform,\s*profileDir,\s*projectRoots: \(\) => orch\.state\(\)\.projects\.map\(\(p\) => p\.path\),/)
+  })
+  // Remote short resources design §5.2: the disk Job worktrees are made on is measured too, and a Host that starts no
+  // agent has none
+  it('samples the disk the Job worktrees are made on', () => {
+    const made = src.slice(src.indexOf('const overviewSampler = createLiveSampler({'))
+    expect(made.slice(0, made.indexOf('\n  })'))).toMatch(/worktreeRoot: \(\) => \(spawner \? worktrees\.root\(\) : null\)\s*$/)
   })
   it('gathers the rows from its own registries, runs, terminals and language servers', () => {
     const rows = src.slice(src.indexOf('const overviewInputs = overviewRowInputs({'), src.indexOf('const overview = createOverview({'))
@@ -28,7 +34,7 @@ describe('the Host and its overview', () => {
   // Final review I1 and M9: `astera runtime status` reads the disk alone and counts what runs from the registries,
   // with no CPU reading and no process table
   it('answers the status command without a machine reading', () => {
-    expect(src).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\) \}\)/)
+    expect(src).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\), memory: await overviewSampler\.memory\(\) \}\)/)
     expect(src).toMatch(/running: async \(\) => overviewRows\(\{ \.\.\.\(await overviewInputs\(\)\), caller: \{ clientId: null, permission: 'full-control' \} \}\)\.counts/)
     expect(src).toMatch(/rowInputs: overviewInputs,/)
     expect(src).not.toMatch(/overviewSampler\.machine\(\)/)
@@ -53,13 +59,13 @@ describe('the Host and its overview', () => {
   // Design §7.10: a Runtime shut down from another computer is closed as one with Remote off is. The same reading
   // decides whether Remote holds this Host from leaving idle and whether it loads its state unattended
   it('counts Remote as on only while the Runtime is open to other computers', () => {
-    expect(src).toMatch(/const s = await readRemoteSettings\(profileDir\)\s*(\/\/[^\n]*\s*)*remoteEnabled = remoteOpen\(s\)/)
+    expect(src).toMatch(/const s = await readRemoteSettings\(profileDir\)\s*(\/\/[^\n]*\s*)*const wasOpen = remoteEnabled\s*remoteEnabled = remoteOpen\(s\)/)
     expect(src).not.toContain('remoteEnabled = s.enabled')
   })
   it('hands the orchestration server the overview, the status facts and the note of who asked for a session', () => {
     const made = src.slice(src.indexOf('const orch = createHostOrch({'))
     expect(made).toMatch(/^const orch = createHostOrch\(\{\s*profileDir,\s*overview,/)
-    expect(made).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\) \}\)/)
+    expect(made).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\), memory: await overviewSampler\.memory\(\) \}\)/)
     expect(made).toMatch(/noteSessionStarter: \(id, by\) => sessionStarters\.note\(id, by\)/)
   })
 })

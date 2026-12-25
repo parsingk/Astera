@@ -191,7 +191,8 @@ describe("the status bar's one-minute read", () => {
     expect(app).toMatch(/const barCapable = [^\n]*capabilities\?\.includes\(OVERVIEW_CAPABILITY\) === true/)
     const effect = between(app, 'const barCapable = ', '}, [barRuntime, barUsable, barCapable])')
     expect(effect).toMatch(/setBarWarning\(null\)\s*if \(barRuntime === null \|\| !barUsable \|\| !barCapable\) return\s*return watchBarWarning\(\{/)
-    expect(effect).toContain("read: () => remoteCall(barRuntime, 'runtime-overview', {}),")
+    // Asked as every overview is (remote short resources design §5.10): with the checks this app can read
+    expect(effect).toContain("read: () => remoteCall(barRuntime, 'runtime-overview', overviewAsk({})),")
     expect(effect).toContain('everyMs: BAR_POLL_MS')
     expect(effect).toContain('hidden: () => document.hidden')
   })
