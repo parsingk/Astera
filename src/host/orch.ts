@@ -63,7 +63,7 @@ import { readAccountsFile } from '../core/accounts/accountsFile'
 import { isLoggedIn } from '../core/accounts/loginCheck'
 import { makeDescriptors } from '../core/providers/descriptor'
 import type { Account, JobRow, NeedsPersonKind, OrchSnapshot } from '../core/types'
-import type { Hold, RuntimeLimits } from '../core/remote/limits'
+import { LIMIT_KEYS, limitsProblem, type Hold, type RuntimeLimits } from '../core/remote/limits'
 import { readRunConfigsFile } from '../core/run/runConfigsFile'
 import type { HostChecks } from './checks'
 import type { HostSessions } from './sessions'
@@ -306,6 +306,16 @@ const OVERVIEW_AGENT_REFUSAL =
 /** And stop-all (§7.9): ending everything on a Runtime is a person's decision. */
 const STOP_ALL_AGENT_REFUSAL =
   "runtime-stop-all is a person's on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** And a change of its limits (remote short resources design §5.5). */
+const LIMITS_AGENT_REFUSAL =
+  "runtime-limits-set is a person's on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** Limits in the log's words: `jobWorkers=4, freeDiskGb=5`. */
+const limitsText = (l: Partial<RuntimeLimits>): string =>
+  LIMIT_KEYS.filter((k) => l[k] !== undefined)
+    .map((k) => `${k}=${l[k]}`)
+    .join(', ')
 
 /** A tally in the log's words: `1 job, 2 sessions, 0 runs, 3 terminals`. */
 const tallyText = (t: StopAllTally): string =>
@@ -808,6 +818,10 @@ export function createHostOrch(a: {
   /** Stop-all on this Runtime (remote status design §7.9): `runtime-stop-all`, below the receipt line, for a person on a
    *  paired computer with full control. Absent: it answers 501. */
   stopAll?: () => Promise<StopAllResult>
+  /** A change of this Runtime's limits (remote short resources design §5.5): `runtime-limits-set`, below the receipt
+   *  line, for a person on a paired computer with full control. It writes the settings file, puts the limits in force
+   *  at once, wakes the dispatch loop and answers all three as they now are. Absent: it answers 501. */
+  setLimits?: (patch: Partial<RuntimeLimits>) => Promise<RuntimeLimits>
   /** Session work units in the Host (E2 §5), asked per call: `index.ts` builds them after this orch (their
    *  in-Run test reads its state). Passed through to `hostOrchDeps` (HOST_TRACKS), and the app only
    *  `work-units-fork`, `-reload`, `-complete`, `-cancel` and `-git-op`. Absent, or null (no spawner, so no
@@ -2588,6 +2602,33 @@ export function createHostOrch(a: {
             // What ended before it broke stays ended; the person reads the overview again to see what is left
             a.log(`stop-all asked by ${from.principal.name} failed: ${e instanceof Error ? e.message : String(e)}`)
             return settled({ status: 500, body: { error: `stop-all could not finish: ${e instanceof Error ? e.message : String(e)}` } })
+          }
+        }
+        // **A change of this Runtime's limits** (remote short resources design §5.5): gated and kept as stop-all is. A
+        // refusal marks nothing, so the same request id is free to carry the corrected value
+        if (cmd === 'runtime-limits-set') {
+          const settled = (answered: { status: number; body: unknown }): { status: number; body: unknown } =>
+            claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+          if (from?.role !== 'controller' || !from.principal)
+            return settled({ status: 400, body: { error: 'runtime-limits-set is for a paired computer; on this computer use astera runtime limits' } })
+          const caller = { sessionId, role: from.role, principal: from.principal }
+          if (agentCaller(caller))
+            return settled({ status: 403, body: { error: withUnsaidNote(caller, LIMITS_AGENT_REFUSAL), code: 'RUNTIME_PERMISSION_DENIED' } })
+          // Only the three limits are read from the call; whatever else it carries is not a limit to refuse
+          const patch: Partial<RuntimeLimits> = {}
+          for (const key of LIMIT_KEYS) if (args[key] !== undefined) (patch as Record<string, unknown>)[key] = args[key]
+          const why = limitsProblem(patch)
+          if (why) return settled({ status: 400, body: { error: why } })
+          if (!a.setLimits) return settled({ status: 501, body: { error: 'this Host does not answer runtime-limits-set' } })
+          try {
+            const limits = await a.setLimits(patch)
+            marks.effects += 1
+            a.log(`limits set by ${from.principal.name}: ${limitsText(patch)}; now ${limitsText(limits)}`)
+            return settled({ status: 200, body: { limits } })
+          } catch (e) {
+            const said = e instanceof Error ? e.message : String(e)
+            a.log(`limits asked by ${from.principal.name} could not be saved: ${said}`)
+            return settled({ status: 500, body: { error: `could not save the limits: ${said}` } })
           }
         }
         // **A remote session's changes** (Phase 9a): below the receipt line, so a retried input, stop or answer replays

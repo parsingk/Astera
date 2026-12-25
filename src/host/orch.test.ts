@@ -1530,6 +1530,90 @@ describe('runtime-overview', () => {
 
 // Stop-all on a Runtime (remote status design §7.9): a person on a paired computer with full control, under one request
 // id, so a resend after a lost answer replays what the first call did instead of doing it again.
+// Remote short resources design §5.5: a person on a paired computer with full control changes what the Runtime keeps
+describe('runtime-limits-set', () => {
+  const NOW_LIMITS = { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }
+  const setting = () => {
+    const asked: unknown[] = []
+    return { asked, setLimits: async (patch: unknown) => (asked.push(patch), NOW_LIMITS) }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' | 'unsaid' = 'person', surface: 'desktop' | 'cli' | 'mcp' = 'desktop'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, kind, surface },
+    toOthers: () => {}
+  })
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, args: Record<string, unknown>, request?: string, retry?: boolean) =>
+    orch.call({ cmd: 'runtime-limits-set', args, sessionId: '', from, ...(request !== undefined ? { request } : {}), ...(retry ? { retry: true } : {}) })
+
+  it('a person with full control sets what was named, is answered the limits in force, and the Host’s log names who asked', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    expect(await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')).toEqual({ status: 200, body: { limits: NOW_LIMITS } })
+    expect(f.asked).toEqual([{ jobWorkers: 4 }])
+    expect(logs.join('\n')).toMatch(/limits set by laptop: jobWorkers=4; now jobWorkers=4, freeDiskGb=5, freeMemoryPercent=5/)
+  })
+
+  it('only the three limits are passed on, whatever else the call carries', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    await ask(orch, controller('full-control'), { freeDiskGb: 10, freeMemoryPercent: 0, project: 'p1', enabled: false }, 'r-1')
+    expect(f.asked).toEqual([{ freeDiskGb: 10, freeMemoryPercent: 0 }])
+  })
+
+  it('the same request again answers what the first call answered, and sets nothing twice', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const first = await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')
+    expect(await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1', true)).toEqual({ ...first, replayed: true })
+    expect(f.asked).toHaveLength(1)
+  })
+
+  it('a value out of range, a value that is no whole number and a call naming none are refused with the range, and nothing is set', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const low = await ask(orch, controller('full-control'), { jobWorkers: 0 }, 'r-1')
+    expect(low.status).toBe(400)
+    expect((low.body as { error: string }).error).toMatch(/1 to 32/)
+    expect((await ask(orch, controller('full-control'), { freeDiskGb: 1001 }, 'r-2')).status).toBe(400)
+    expect((await ask(orch, controller('full-control'), { freeMemoryPercent: 2.5 }, 'r-3')).status).toBe(400)
+    expect((await ask(orch, controller('full-control'), { jobWorkers: '4' }, 'r-4')).status).toBe(400)
+    expect((await ask(orch, controller('full-control'), {}, 'r-5')).status).toBe(400)
+    expect(f.asked).toEqual([])
+    // A refusal leaves no receipt: the same id is free to carry the corrected value
+    expect((await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')).status).toBe(200)
+  })
+
+  it('a read-only pairing and an agent are refused, and nothing is set', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    expect((await ask(orch, controller('read-only'), { jobWorkers: 4 }, 'r-1')).status).toBe(403)
+    for (const from of [controller('full-control', 'agent', 'mcp'), controller('full-control', 'agent', 'cli'), controller('full-control', 'unsaid', 'cli')]) {
+      const r = await ask(orch, from, { jobWorkers: 4 }, 'r-2')
+      expect(r.status).toBe(403)
+      expect(r.body).toMatchObject({ code: 'RUNTIME_PERMISSION_DENIED' })
+      expect((r.body as { error: string }).error).toMatch(/^runtime-limits-set is a person's on another computer/)
+    }
+    expect(f.asked).toEqual([])
+  })
+
+  it('this machine’s own callers are told it is a paired computer’s, and a Host that cannot set them says so', async () => {
+    const f = setting()
+    const orch = orchOver({ setLimits: f.setLimits })
+    for (const from of [{ role: 'app' as const, toOthers: () => {} }, { role: 'cli' as const, toOthers: () => {} }])
+      expect(await ask(orch, from, { jobWorkers: 4 })).toEqual({ status: 400, body: { error: 'runtime-limits-set is for a paired computer; on this computer use astera runtime limits' } })
+    expect(f.asked).toEqual([])
+    expect((await ask(orchOver(), controller('full-control'), { jobWorkers: 4 }, 'r-1')).status).toBe(501)
+  })
+
+  it('a write that fails is told, and leaves no receipt', async () => {
+    const orch = orchOver({ setLimits: async () => Promise.reject(new Error('ENOSPC')) })
+    const r = await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1')
+    expect(r.status).toBe(500)
+    expect((r.body as { error: string }).error).toMatch(/could not save the limits: ENOSPC/)
+    expect((await ask(orch, controller('full-control'), { jobWorkers: 4 }, 'r-1', true)).body).toMatchObject({ code: 'RUNTIME_OUTCOME_UNKNOWN' })
+  })
+})
+
 describe('runtime-stop-all', () => {
   const RESULT = { ended: { job: 1, session: 2, run: 0, terminal: 3 }, left: { job: 0, session: 1, run: 0, terminal: 0 } }
   const NOTHING = { ended: { job: 0, session: 0, run: 0, terminal: 0 }, left: { job: 0, session: 0, run: 0, terminal: 0 } }

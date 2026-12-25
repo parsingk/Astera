@@ -17,6 +17,9 @@ export const LIMIT_RANGES = { jobWorkers: [1, 32], freeDiskGb: [0, 1000], freeMe
 
 export const LIMIT_KEYS = ['jobWorkers', 'freeDiskGb', 'freeMemoryPercent'] as const satisfies readonly (keyof RuntimeLimits)[]
 
+/** The hello capability a Host that answers `runtime-limits-set` offers (design §5.5). */
+export const LIMITS_CAPABILITY = 'remote.limits'
+
 // `overview.ts` reads holds and limits with this file, so its GIB is not imported here (the two would import each
 // other); `limits.test.ts` holds the two to the same figure.
 const GIB = 1024 ** 3

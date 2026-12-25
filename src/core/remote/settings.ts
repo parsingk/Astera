@@ -90,14 +90,14 @@ export async function writeRemoteSettings(profileDir: string, patch: Partial<Rem
 }
 
 /** Changes some of the limits and answers all three as they now are. Strict: a value outside its range is refused
- *  and nothing is written. The file keeps only what was set, and a stored value that no longer reads is dropped. */
+ *  and nothing is written. The file keeps only what was set, and a stored value that no longer reads is dropped.
+ *  **A file that cannot be read is refused, not replaced** (`RemoteSettingsUnreadable`): replacing starts from the
+ *  defaults, which have Remote off, and a change of the limits sent from another computer would then close the
+ *  Runtime it was sent to. */
 export async function writeLimits(profileDir: string, patch: Partial<RuntimeLimits>): Promise<RuntimeLimits> {
   const why = limitsProblem(patch)
   if (why) throw new Error(why)
-  const current = await readRemoteSettings(profileDir).catch((e: unknown) => {
-    if (e instanceof RemoteSettingsUnreadable) return { ...REMOTE_DEFAULTS }
-    throw e
-  })
+  const current = await readRemoteSettings(profileDir)
   const limits = { ...limitsSet(current.limits), ...limitsSet(patch) }
   await writeRemoteSettings(profileDir, { limits })
   return limitsOf(limits)

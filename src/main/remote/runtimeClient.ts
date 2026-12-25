@@ -17,6 +17,7 @@ import { RemoteError } from '../../core/remote/client'
 import type { PtyStreamHandlers, RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
 import { remoteMutation, remoteTarget } from '../../core/remote/targets'
+import { LIMITS_CAPABILITY } from '../../core/remote/limits'
 import { resolveRunId, type OrchState } from '../../core/orchestration/state'
 import { layersOf } from '../../core/orchestration/graph'
 import { timelineFor } from '../../core/orchestration/timeline'
@@ -97,6 +98,8 @@ const CAPABILITY_OF: Record<string, string> = {
   // Remote status design §7.1
   'runtime-overview': OVERVIEW_CAPABILITY,
   'runtime-stop-all': OVERVIEW_CAPABILITY,
+  // Remote short resources design §5.5
+  'runtime-limits-set': LIMITS_CAPABILITY,
   'runs-changed-files': 'remote.changed-files',
   'runs-diff': 'remote.diff',
   'files-list': 'remote.files',

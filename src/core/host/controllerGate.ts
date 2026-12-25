@@ -99,6 +99,9 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   // Remote status design §7.9: every run, session, server run and terminal on the Runtime ended under one request. A
   // person's only (orch.ts)
   'runtime-stop-all',
+  // Remote short resources design §5.5: what the Runtime keeps free and how many of the Jobs' work agents it runs at
+  // once. A person's only (orch.ts)
+  'runtime-limits-set',
   'jobs-create',
   'jobs-run',
   'runs-stop',

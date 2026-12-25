@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { LIMITS_CAPABILITY } from '../../core/remote/limits'
 import { createRemoteRuntimeClient } from './runtimeClient'
 import { RemoteError } from '../../core/remote/client'
 import type { RemoteLink } from '../../core/remote/link'
@@ -395,6 +396,20 @@ describe('remote sessions through the client', () => {
     const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
     await d.command('runtime-stop-all', {})
     expect(f.calls.find((x) => x.cmd === 'runtime-stop-all')).toEqual({ cmd: 'runtime-stop-all', args: {}, request: 'req-1', timeoutMs: 60_000 })
+  })
+  // Remote short resources design §5.5: a change, so it carries a request id, and a Runtime from before the limits is
+  // not asked
+  it('sends a change of the limits with a request id, and only to a Runtime that offers the limits', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { limits: { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 } } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-limits-set', { jobWorkers: 4 })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview', LIMITS_CAPABILITY] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
+    await d.command('runtime-limits-set', { jobWorkers: 4 })
+    expect(f.calls.find((x) => x.cmd === 'runtime-limits-set')).toMatchObject({ cmd: 'runtime-limits-set', args: { jobWorkers: 4 }, request: 'req-1' })
+    expect(LIMITS_CAPABILITY).toBe('remote.limits')
   })
   // Remote render and outputs design §7.5 (review focus 5): each behind its own capability, so an older Host is asked
   // for neither, and one that offers only one is asked for that one

@@ -201,8 +201,8 @@ import { auditWriteTargets } from '../core/review/auditWrites'
 import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
-import { readRemoteSettings, remoteOpen } from '../core/remote/settings'
-import { LIMIT_DEFAULTS, limitsOf, type RuntimeLimits } from '../core/remote/limits'
+import { readRemoteSettings, remoteOpen, writeLimits } from '../core/remote/settings'
+import { LIMIT_DEFAULTS, LIMITS_CAPABILITY, limitsOf, type RuntimeLimits } from '../core/remote/limits'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
 import { languageServersOf, readLanguageServers } from '../core/settings/languageServers'
@@ -1237,7 +1237,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1723,6 +1723,14 @@ async function main(): Promise<void> {
     // `runtime-status`
     holdNow: () => hostAdmission.now(),
     runtimeLimits: () => hostAdmission.limits(),
+    // A change of the limits from a paired computer (design §5.5): the file, then in force at once, without waiting
+    // for the supervisor's next read, then the loop is woken, since work that waited for the old limits may start now
+    setLimits: async (patch) => {
+      const limits = await writeLimits(profileDir, patch)
+      runtimeLimits = limits
+      wiring?.driving.kick('the limits changed')
+      return limits
+    },
     ...(wiring ? { leftover: { retry: () => wiring.driving.retryLeftover(), list: () => wiring.driving.leftover() } } : {}),
     // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
     // shutdown` asks this of a Runtime that may be misbehaving

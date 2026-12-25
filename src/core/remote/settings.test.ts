@@ -123,6 +123,14 @@ describe("a Runtime's limits in remote-runtime.json (remote short resources desi
     await writeLimits(profile, { freeMemoryPercent: 10 })
     expect((await file()).limits).toEqual({ freeDiskGb: 9, freeMemoryPercent: 10 })
   })
+  // A write of the whole file is how a person repairs a broken one, and it starts from the defaults: Remote off. A
+  // change of the limits is not that repair, and from another computer it would close the Runtime it was sent to
+  it('a settings file that cannot be read is left as it is, and the change is refused', async () => {
+    const broken = '{ "enabled": true, "listen": '
+    await fs.writeFile(path.join(profile, 'remote-runtime.json'), broken)
+    await expect(writeLimits(profile, { jobWorkers: 4 })).rejects.toThrow(/remote-runtime\.json is not JSON/)
+    expect(await fs.readFile(path.join(profile, 'remote-runtime.json'), 'utf8')).toBe(broken)
+  })
   it('refuses a value outside its range and writes nothing', async () => {
     await expect(writeLimits(profile, { jobWorkers: 0 })).rejects.toThrow(/1 to 32/)
     await expect(fs.readdir(profile)).resolves.toEqual([])

@@ -28,6 +28,11 @@ describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
     expect(remoteTarget('runtime-stop-all')).toBe('yes')
     expect(remoteMutation('runtime-stop-all')).toBe(true)
   })
+  // Remote short resources design §5.5: a change, so a resend never sets the limits twice
+  it('runtime-limits-set has a remote form and is a change', () => {
+    expect(remoteTarget('runtime-limits-set')).toBe('yes')
+    expect(remoteMutation('runtime-limits-set')).toBe(true)
+  })
   it('control-plane-report has a remote form', () => {
     expect(remoteTarget('control-plane-report')).toBe('yes')
     for (const cmd of ['extensions-list', 'extensions-import', 'agent-profiles-list', 'agent-profiles-create', 'agent-profiles-audit', 'credentials-list', 'credentials-show', 'policies-show', 'audit-list'])
