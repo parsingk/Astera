@@ -1,0 +1,149 @@
+// What a Runtime's status, its checks and its three actions say (remote status design §9). The Korean is the copy the
+// person approved, and the codes are the ones the checks send.
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { CATALOGS, LANGS } from './index'
+import { OVERVIEW_CASE_CODES } from '../runtime/statusChecks'
+
+const P = 'settings.remote.now.'
+const ko = CATALOGS.ko.messages as Record<string, string | undefined>
+const holes = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort()
+
+describe("the words for a Runtime's status", () => {
+  it('has the twenty cases of the table, in its order, each with a title and a line', () => {
+    expect(OVERVIEW_CASE_CODES).toEqual([
+      'disk.low',
+      'disk.critical',
+      'agents.absent',
+      'service.notInstalled',
+      'service.notEnabled',
+      'service.noLinger',
+      'service.notActive',
+      'terminal.unloadable',
+      'settings.missing',
+      'settings.unreadable',
+      'settings.skip',
+      'settings.continuityOff',
+      'accounts.unreadable',
+      'accounts.none',
+      'accounts.folderMissing',
+      'accounts.open',
+      'sandbox.missing',
+      'sandbox.userns',
+      'version.mismatch',
+      'media.noFfprobe'
+    ])
+    for (const code of OVERVIEW_CASE_CODES) {
+      expect(ko[`${P}case.${code}.title`], code).toBeTruthy()
+      expect(ko[`${P}case.${code}.line`], code).toBeTruthy()
+    }
+    // And no case has words that no check sends
+    const worded = Object.keys(ko)
+      .filter((k) => k.startsWith(`${P}case.`))
+      .map((k) => k.slice(`${P}case.`.length).replace(/\.(title|line)$/, ''))
+    expect([...new Set(worded)].filter((c) => !OVERVIEW_CASE_CODES.includes(c))).toEqual([])
+  })
+
+  // The list is what the app has words for. A check that sends a code outside it shows its name and status alone
+  // (design §7.4), which is decided for one case only: a tool the Host finds and an installed service would not
+  it('every case a check sends has words, but the one left to the check’s name', () => {
+    const source = readFileSync(path.join(process.cwd(), 'src/core/runtime/statusChecks.ts'), 'utf8')
+    const checks = source.slice(0, source.indexOf('export const OVERVIEW_CASE_CODES'))
+    const sent = [...new Set([...checks.matchAll(/'((?:disk|agents|service|terminal|settings|accounts|sandbox|version|media)\.[a-zA-Z]+)'/g)].map((m) => m[1]))]
+    expect(sent.filter((c) => !OVERVIEW_CASE_CODES.includes(c))).toEqual(['agents.hidden'])
+    expect(OVERVIEW_CASE_CODES.filter((c) => !sent.includes(c))).toEqual([])
+  })
+
+  it('each case asks for what its check sends, and nothing else', () => {
+    const sends: Record<string, string[]> = {
+      'disk.low': ['free'],
+      'disk.critical': ['free'],
+      'agents.absent': ['tools'],
+      'accounts.folderMissing': ['ids'],
+      'accounts.open': ['ids'],
+      'sandbox.missing': ['tools'],
+      'version.mismatch': ['installed', 'running']
+    }
+    for (const code of OVERVIEW_CASE_CODES) {
+      const asked = [...new Set([...holes(ko[`${P}case.${code}.title`] ?? ''), ...holes(ko[`${P}case.${code}.line`] ?? '')])].sort()
+      expect(asked, code).toEqual(sends[code] ?? [])
+    }
+  })
+
+  it('names the nine checks', () => {
+    const names: Record<string, string> = {
+      disk: '디스크',
+      agents: '에이전트와 Git',
+      service: '서비스',
+      terminal: '터미널',
+      settings: '설정',
+      accounts: '계정',
+      sandbox: '보호',
+      version: '버전',
+      media: 'ffprobe'
+    }
+    for (const [id, name] of Object.entries(names)) expect(ko[`${P}check.${id}`], id).toBe(name)
+    expect(Object.keys(ko).filter((k) => k.startsWith(`${P}check.`))).toHaveLength(9)
+  })
+
+  // The person's rule for Korean: the other computer is 원격. A language server keeps its name
+  it('says 서버 only of the language servers', () => {
+    expect(Object.keys(ko).filter((k) => k.startsWith(P) && (ko[k] ?? '').includes('서버'))).toEqual([`${P}own`])
+  })
+
+  it('keeps the approved Korean', () => {
+    const copy: Record<string, string> = {
+      'disconnect.line': '이 PC 만 떨어집니다. 작업은 거기서 계속됩니다.',
+      'stopAll.line': '돌고 있는 작업 {n}개를 끝냅니다. Astera 는 켜 둡니다.',
+      'turnOff.line': '작업이 모두 끝나고, 다시 켤 때까지 아무도 연결할 수 없습니다.',
+      'stopAll.title': '{name} 의 작업을 모두 멈출까요?',
+      'turnOff.title': '{name} 의 Astera 를 끌까요?',
+      'disconnected.band': '{name} 와의 연결을 끊었습니다 · 작업은 거기서 계속됩니다',
+      'stopAll.ends': '끝나는 것: {list}',
+      'turnOff.appOpen': '그 컴퓨터에서 Astera 앱이 열려 있어 여기서 끌 수 없습니다.',
+      older: '{name} 의 Astera 가 오래되어 지금 상태를 볼 수 없습니다',
+      'span.dayHour': '{n}일 {m}시간',
+      title: '지금',
+      uptime: '{span}째 켜져 있음',
+      running: '돌고 있는 것',
+      'by.you': '이 PC',
+      'by.runtime': '그 컴퓨터',
+      own: 'Astera 와 언어 서버 {size}',
+      busiest: '가장 바쁜 것: {kind} {rowName} · CPU {cpu}% · {size}',
+      'checks.counts': '통과 {ok} · 주의 {warn}',
+      'checks.countsFail': '통과 {ok} · 주의 {warn} · 실패 {fail}',
+      'disconnect.label': '연결 끊기',
+      'disconnected.state': '연결 끊음',
+      reconnect: '다시 연결',
+      'stopAll.label': '모두 멈추기',
+      'stopAll.others': '다른 컴퓨터가 시작한 것 {n}개가 들어 있습니다.',
+      'turnOff.label': 'Astera 끄기',
+      'turnOff.count': '돌고 있는 작업 {n}개가 끝납니다.',
+      'turnOff.jobs': 'Job 은 다시 켜면 이어집니다.',
+      'bar.disk': '디스크 {free} GB 남음',
+      'bar.memory': '메모리 {free} GB 남음',
+      'case.disk.low.line': '렌더 결과와 Job 작업 폴더를 쓸 자리가 모자랄 수 있습니다',
+      'case.service.noLinger.title': '로그아웃하면 멈춤',
+      'case.version.mismatch.line': '실행 중 {running}, 설치된 것 {installed}. 다시 켜야 새 버전이 돕니다'
+    }
+    for (const [key, korean] of Object.entries(copy)) expect(ko[`${P}${key}`], key).toBe(korean)
+  })
+
+  // The setting is named as Settings names it, in each language, so a person can find the switch the line speaks of
+  it('names Job Continuity by the name its setting has', () => {
+    for (const lang of LANGS) {
+      const m = CATALOGS[lang].messages as Record<string, string>
+      const name = m['settings.jobContinuity.label']
+      expect(m[`${P}turnOff.jobsOff`], lang).toContain(name)
+      expect(m[`${P}case.settings.continuityOff.title`], lang).toContain(name)
+    }
+  })
+
+  // A sentence with a count in it is read with any count, one too
+  it('has no count that reads wrong for one', () => {
+    const en = CATALOGS.en.messages as Record<string, string>
+    const counted = Object.keys(en).filter((k) => k.startsWith(P) && /\{(n|m)\} [a-z]+s\b/.test(en[k]))
+    expect(counted).toEqual([])
+  })
+})

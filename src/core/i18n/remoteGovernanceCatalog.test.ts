@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { CATALOGS, LANGS } from './index'
 
-const PREFIXES = ['settings.remote.revoke.', 'jobs.run.pausedRevoked', 'settings.remote.detail.', 'settings.remote.surface.', 'settings.remote.thisMachine.clientSeen', 'settings.remote.link.']
+const PREFIXES = ['settings.remote.revoke.', 'jobs.run.pausedRevoked', 'settings.remote.detail.', 'settings.remote.surface.', 'settings.remote.thisMachine.clientSeen', 'settings.remote.link.', 'settings.remote.now.']
 const keysOf = (): string[] => Object.keys(CATALOGS.ko.messages).filter((k) => PREFIXES.some((p) => k.startsWith(p)))
 
 describe('the remote governance catalog', () => {
@@ -19,7 +19,11 @@ describe('the remote governance catalog', () => {
         'settings.remote.link.protocolMismatch',
         'settings.remote.detail.thereNotRead',
         'settings.remote.detail.noExtensions',
-        'settings.remote.detail.loading'
+        'settings.remote.detail.loading',
+        // Remote status design §9: the status section, its checks and its three actions
+        'settings.remote.now.title',
+        'settings.remote.now.case.disk.low.line',
+        'settings.remote.now.turnOff.appOpen'
       ])
     )
     for (const lang of LANGS) {
