@@ -31,3 +31,21 @@ describe('disconnect and reconnect wiring', () => {
     expect(api).toMatch(/\n  reconnect\(runtimeId: string\): Promise<\{ ok: true; ping: Awaited<ReturnType<RemoteApi\['ping'\]>> \} \| \{ ok: false; code: string; message: string \}>/)
   })
 })
+
+// Remote status design §7.10: the window's "Astera 끄기" reaches main
+describe('turning a Runtime off: wiring', () => {
+  const ipc = read('src/main/ipc.ts')
+  it('main handles it for a string id only, and the preload passes it', () => {
+    const at = ipc.indexOf("ipcMain.handle('remote.shutdownServer', ")
+    expect(at).toBeGreaterThan(0)
+    const body = ipc.slice(at, at + 400)
+    expect(body).toContain("typeof runtimeId === 'string' ? remoteRuntimes.shutdown(runtimeId)")
+    expect(body).toContain("code: 'RUNTIME_NOT_FOUND'")
+    expect(read('src/preload/index.ts')).toContain("shutdownServer: invoke('remote.shutdownServer')")
+  })
+  it('the type the window calls by has it, answering as turning on does', () => {
+    const types = read('src/core/types.ts')
+    const api = types.slice(types.indexOf('export interface RemoteApi {'))
+    expect(api).toMatch(/\n  shutdownServer\(runtimeId: string\): Promise<\{ ok: true; ping: Awaited<ReturnType<RemoteApi\['ping'\]>> \} \| \{ ok: false; code: string; message: string \}>/)
+  })
+})

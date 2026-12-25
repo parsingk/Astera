@@ -90,6 +90,9 @@ function answerOf(r: Ran | RemoteError, what: string, destination: string): Reco
   return env.data
 }
 const isResult = (v: object): v is Result => 'ok' in v && 'error' in v
+/** A step's refusal as the app's buttons answer it, or that it was not one. */
+const refusedBy = (r: Result): { ok: false; code: string; message: string } | { ok: true } =>
+  'error' in r ? { ok: false, code: r.error.code, message: r.error.message } : { ok: true }
 
 /**
  * Turns a paired server's Astera on over its SSH route (R3 gap 2, the app's "켜기"). Only when a person presses it:
@@ -104,8 +107,6 @@ export async function startRuntimeOverSsh(
   target: SshTarget,
   o: { timeoutMs: number }
 ): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
-  const refusedBy = (r: Result): { ok: false; code: string; message: string } | { ok: true } =>
-    'error' in r ? { ok: false, code: r.error.code, message: r.error.message } : { ok: true }
   const destination = target.destination
   const status = answerOf(await run(target, ['runtime', 'status', '--json'], o), 'runtime status', destination)
   if (isResult(status)) return refusedBy(status)
@@ -121,6 +122,22 @@ export async function startRuntimeOverSsh(
     line = [...line, '--listen', '127.0.0.1']
   }
   const r = answerOf(await run(target, line, o), 'runtime start', destination)
+  return isResult(r) ? refusedBy(r) : { ok: true }
+}
+
+/**
+ * Turns a paired Runtime's Astera off over its SSH route (remote status design §7.10, the app's "Astera 끄기"): the
+ * Runtime's own `astera runtime shutdown --force`, which marks it shut down and waits for its Host to leave. Only when a
+ * person presses it, after the app said what ends. One step: the Runtime itself refuses while its own app is open,
+ * `--force` or not, and its refusal comes back as it said it. A Host that did not leave in time there is `TIMEOUT`, an
+ * ssh that did not finish here `REMOTE_TIMEOUT`; the caller asks the Runtime what became of it.
+ */
+export async function shutdownRuntimeOverSsh(
+  run: SshPairDeps['run'],
+  target: SshTarget,
+  o: { timeoutMs: number }
+): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+  const r = answerOf(await run(target, ['runtime', 'shutdown', '--force', '--json'], o), 'runtime shutdown', target.destination)
   return isResult(r) ? refusedBy(r) : { ok: true }
 }
 

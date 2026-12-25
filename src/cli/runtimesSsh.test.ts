@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { controllerRegistry, runRuntimesCommand, type RuntimesDeps } from './runtimes'
-import { pinHostKey, startRuntimeOverSsh, type SshPairDeps } from './runtimesSsh'
+import { pinHostKey, shutdownRuntimeOverSsh, startRuntimeOverSsh, type SshPairDeps } from './runtimesSsh'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
 import { formatPairing } from '../core/remote/pairing'
 import { CLI_PROTOCOL } from '../core/orchestration/cliOutput'
@@ -393,5 +393,45 @@ describe('startRuntimeOverSsh', () => {
     expect((refused as { message: string }).message).toContain('the Gateway did not listen')
     const unreachable = await startRuntimeOverSsh(async () => new RemoteError('RUNTIME_OFFLINE', 'no route', { reason: 'ssh-network' }), target, { timeoutMs: 1 })
     expect(unreachable).toMatchObject({ ok: false, code: 'RUNTIME_OFFLINE' })
+  })
+})
+
+// Remote status design §7.10: the app's "Astera 끄기" runs the Runtime's own shutdown over the pairing's SSH route
+describe('shutdownRuntimeOverSsh', () => {
+  const target = { destination: 'build-box' } as SshTarget
+  it('runs astera runtime shutdown --force --json there, once, with the time it was given', async () => {
+    const ran: Array<{ args: string[]; timeoutMs: number }> = []
+    const run: SshPairDeps['run'] = async (_t, args, o) => (ran.push({ args: [...args], timeoutMs: o.timeoutMs }), ok({ shutDown: true, host: 'stopped' }))
+    expect(await shutdownRuntimeOverSsh(run, target, { timeoutMs: 60_000 })).toEqual({ ok: true })
+    expect(ran).toEqual([{ args: ['runtime', 'shutdown', '--force', '--json'], timeoutMs: 60_000 }])
+  })
+  it("the Runtime's refusal comes back with its code and sentence", async () => {
+    const refusing: SshPairDeps['run'] = async () => ({
+      code: 6,
+      stdout: JSON.stringify({ ok: false, error: { code: 'CONFLICT', message: 'the Astera app is open on this computer and would start a Host again; close it there first' } }),
+      stderr: ''
+    })
+    const r = await shutdownRuntimeOverSsh(refusing, target, { timeoutMs: 60_000 })
+    expect(r).toMatchObject({ ok: false, code: 'CONFLICT' })
+    expect((r as { message: string }).message).toContain('the Astera app is open on this computer')
+  })
+  it('a Host that did not leave in time there is the timeout it said', async () => {
+    const slow: SshPairDeps['run'] = async () => ({
+      code: 7,
+      stdout: JSON.stringify({ ok: false, error: { code: 'TIMEOUT', message: 'the Runtime is marked shut down, but its Host did not leave within 35 s' } }),
+      stderr: ''
+    })
+    expect(await shutdownRuntimeOverSsh(slow, target, { timeoutMs: 60_000 })).toMatchObject({ ok: false, code: 'TIMEOUT' })
+  })
+  it('an ssh that did not finish in time, or did not reach it, is that failure', async () => {
+    const late = await shutdownRuntimeOverSsh(async () => new RemoteError('REMOTE_TIMEOUT', 'runtime shutdown on build-box did not finish within 60 s'), target, { timeoutMs: 60_000 })
+    expect(late).toEqual({ ok: false, code: 'REMOTE_TIMEOUT', message: 'runtime shutdown on build-box did not finish within 60 s' })
+    const unreachable = await shutdownRuntimeOverSsh(async () => new RemoteError('RUNTIME_OFFLINE', 'no route', { reason: 'ssh-network' }), target, { timeoutMs: 1 })
+    expect(unreachable).toMatchObject({ ok: false, code: 'RUNTIME_OFFLINE' })
+  })
+  it('output that is no answer is a failure that quotes none of it', async () => {
+    const r = await shutdownRuntimeOverSsh(async () => ({ code: 127, stdout: 'bash: astera: command not found', stderr: '' }), target, { timeoutMs: 1 })
+    expect(r).toMatchObject({ ok: false, code: 'FAILED' })
+    expect((r as { message: string }).message).not.toContain('command not found')
   })
 })

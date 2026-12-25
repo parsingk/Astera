@@ -5874,6 +5874,10 @@ export function registerIpc(
     if (typeof runtimeId !== 'string') return { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
     return remoteRuntimes.start(runtimeId)
   })
+  // Remote status design §7.10: "Astera 끄기", the Runtime's own shutdown run over its SSH route; refused as 켜기 is
+  ipcMain.handle('remote.shutdownServer', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteRuntimes.shutdown(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
   // Remote status design §7.8: this computer leaves a Runtime on purpose and comes back; nothing on the Runtime stops
   ipcMain.handle('remote.disconnect', (_e, runtimeId: unknown) =>
     typeof runtimeId === 'string' ? remoteRuntimes.disconnect(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }

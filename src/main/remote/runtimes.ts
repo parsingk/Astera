@@ -19,10 +19,16 @@ import { runtimeDetail, runtimeIsOlder } from '../../core/controlPlane/detail'
 import { localReportExtensions } from '../../core/controlPlane/local'
 import type { ReportExtension } from '../../core/controlPlane/report'
 import { createRemoteRuntimeClient, type RemoteRuntimeClient } from './runtimeClient'
-import { sshPairDeps, startRuntimeOverSsh, type SshPairDeps } from '../../cli/runtimesSsh'
+import { shutdownRuntimeOverSsh, sshPairDeps, startRuntimeOverSsh, type SshPairDeps } from '../../cli/runtimesSsh'
 
 /** How long turning a server's Astera on may take (R3 gap 2): the SSH connect, then up to 10 s for its Gateway. */
-const START_TIMEOUT_MS = 30_000
+/** What one step run on a Runtime over SSH gets, for turning its Astera on and for turning it off (remote status design
+ *  §7.10): a Host may take 35 s to leave, and a start may wait 20 s for the service's Host before its own. */
+const START_TIMEOUT_MS = 60_000
+export const SHUTDOWN_TIMEOUT_MS = 60_000
+/** A step that did not come back in time: the ssh here, or the Runtime's own wait for its Host there. What became of it
+ *  is not known from the step, so the Runtime is asked. */
+const TIMED_OUT = new Set(['REMOTE_TIMEOUT', 'TIMEOUT'])
 
 /** How long a lost call from the app keeps trying to reach the Runtime again: a view waiting on it shows offline after
  *  this, where the CLI's one-shot command waits the link's full minute. */
@@ -59,6 +65,12 @@ export interface RemoteRuntimes {
   /** Turns a paired server's Astera on over its SSH route (R3 gap 2, "켜기"), then asks it again. Refused, running
    *  nothing, for a pairing without SSH or without full control: it runs a command on the server. */
   start(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
+  /** Turns a paired Runtime's Astera off over its SSH route (remote status design §7.10, "Astera 끄기"): its own
+   *  `astera runtime shutdown --force`, then the link this app held is let go and the Runtime is asked again, so `ping`
+   *  says what was found (for one that left, that nothing listens on its Gateway). Refused, running nothing, as `start`
+   *  is; the Runtime's own refusal (its app is open there) is answered as it said it. A step that timed out is a success
+   *  only when the Runtime then says its Astera is off. */
+  shutdown(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
   /** Disconnects this computer from a Runtime on purpose (remote status design §7.8): marks the pairing, closes and
    *  forgets its client. From then every lookup of it answers RUNTIME_DISCONNECTED without dialling, until `reconnect`
    *  or a re-pair. Nothing is said to the Runtime, and nothing there stops. */
@@ -193,6 +205,11 @@ export function createRemoteRuntimes(a: {
     if (kept) setTimeout(() => a.onClientChange?.(found.runtimeId), 0)
     return client
   }
+
+  /** Only a pairing that cannot be driven from here is told to run the command there: a disconnected one says how to
+   *  reconnect, an unknown one that it is unknown. */
+  const runThere = <G extends { ok: false; code: string; message: string }>(gate: G, verb: 'start' | 'shutdown'): G =>
+    gate.code === 'RUNTIME_SSH_ONLY' || gate.code === 'RUNTIME_READ_ONLY' ? { ...gate, message: `${gate.message}; run astera runtime ${verb} there` } : gate
 
   const client = (runtimeId: string): Promise<Found> => {
     const inFlight = pending.get(runtimeId)
@@ -419,10 +436,40 @@ export function createRemoteRuntimes(a: {
     },
     start: async (runtimeId) => {
       const gate = await sshGate(runtimeId)
-      // Only a pairing that cannot be started from here is told to start it there: a disconnected one says how to reconnect
-      if (!gate.ok) return gate.code === 'RUNTIME_SSH_ONLY' || gate.code === 'RUNTIME_READ_ONLY' ? { ...gate, message: `${gate.message}; run astera runtime start there` } : gate
+      if (!gate.ok) return runThere(gate, 'start')
       const started = await startRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, gate.ssh, { timeoutMs: START_TIMEOUT_MS })
-      if (!started.ok) return started
+      // Refused there, or not reached: nothing was started
+      if (!started.ok && !TIMED_OUT.has(started.code)) return started
+      const c = await client(runtimeId)
+      if ('code' in c) return { ok: false, code: c.code, message: c.message }
+      const ping = await c.ping()
+      // Design §7.10: on a timeout the app asks and shows what it finds. Answering is started; anything else is the timeout
+      if (!started.ok && !ping.ok) return started
+      // What a read of it failed at while it was off is not what it answers now
+      if (ping.ok) failed.delete(runtimeId)
+      return { ok: true, ping }
+    },
+    shutdown: async (runtimeId) => {
+      const gate = await sshGate(runtimeId)
+      if (!gate.ok) return runThere(gate, 'shutdown')
+      const done = await shutdownRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, gate.ssh, { timeoutMs: SHUTDOWN_TIMEOUT_MS })
+      if (!done.ok) {
+        // Refused there (its own app is open), or not reached: nothing changed, and the link stays
+        if (!TIMED_OUT.has(done.code)) return done
+        // Design §7.10: on a timeout the app asks and shows what it finds. Only "nothing listens on its Gateway" says the
+        // Astera is off; a Runtime that still answers, or cannot be reached to ask, leaves the timeout as what happened
+        const asked = await client(runtimeId)
+        const found = 'code' in asked ? null : await asked.ping()
+        if (!found || found.ok || found.reason !== 'gateway-closed') return done
+      }
+      // Its Host left: the link this app held rides nothing now, and whoever rode it (a terminal's stream, a preview's
+      // forward) is told, as after a re-pair. The next link says why it does not answer, which is what offers 켜기
+      const held = clients.get(runtimeId)
+      if (held) {
+        held.client.close()
+        clients.delete(runtimeId)
+        a.onClientChange?.(runtimeId)
+      }
       const c = await client(runtimeId)
       return 'code' in c ? { ok: false, code: c.code, message: c.message } : { ok: true, ping: await c.ping() }
     },

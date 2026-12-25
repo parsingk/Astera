@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { promises as fs, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRemoteRuntimes } from './runtimes'
+import { createRemoteRuntimes, SHUTDOWN_TIMEOUT_MS } from './runtimes'
 import { controllerRegistry } from '../../cli/runtimes'
 import type { RemoteLink, RemoteTarget } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
@@ -437,6 +437,22 @@ describe('report reads after review (ruling R16-1)', () => {
   const runtimes = (open: ReturnType<typeof reporting>['open'], local: () => Promise<ReportExtension[]> = async () => []) =>
     createRemoteRuntimes({ profileDir: dir, version: '1.5.0', open, now: () => t, localExtensions: local })
 
+  // Remote status design §7.10: 켜기 and 끄기 change what the Runtime answers, so what a read heard before is not kept
+  it('a read that failed before the Runtime was turned on is not answered from memory after it', async () => {
+    await (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission: 'full-control', createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box' } },
+      'tok-s'
+    )
+    const link = reporting({ offline: true })
+    const runSsh = async () => ((link.state.offline = false), { code: 0, stdout: JSON.stringify({ ok: true, data: { enabled: true, host: 'running' } }), stderr: '' })
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.5.0', open: link.open, now: () => t, localExtensions: async () => [], runSsh })
+    expect(await r.detail('rt_s')).toMatchObject({ answering: false, refusal: { code: 'RUNTIME_OFFLINE' } })
+    expect(await r.start('rt_s')).toMatchObject({ ok: true, ping: { ok: true } })
+    const after = await r.detail('rt_s')
+    expect(after).toMatchObject({ answering: true })
+    expect(after).not.toHaveProperty('refusal')
+  })
+
   it('an offline Runtime is dialled once across two detail calls inside the window, and again after it or on refresh', async () => {
     await (await controllerRegistry(dir)).keepSnapshot('rt_a', { readAt: '2026-10-31T00:00:00.000Z', report: REPORT })
     const o = reporting({ offline: true })
@@ -566,10 +582,28 @@ describe('createRemoteRuntimes: turning a server Astera on', () => {
     const t = { destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') }
     // Its state read first, so a press never opens the server to its network (final review)
     expect(s.ran).toEqual([
-      { t, args: ['runtime', 'status', '--json'], timeoutMs: 30_000 },
-      { t, args: ['runtime', 'start', '--json'], timeoutMs: 30_000 }
+      { t, args: ['runtime', 'status', '--json'], timeoutMs: 60_000 },
+      { t, args: ['runtime', 'start', '--json'], timeoutMs: 60_000 }
     ])
     expect(asked).toEqual(['projects-list'])
+  })
+  // Remote status design §7.10: on a timeout the app pings and shows what it finds
+  it('a start that timed out is a success when the Runtime then answers, and that failure when it does not', async () => {
+    await sshPairing('full-control')
+    const late = new RemoteError('REMOTE_TIMEOUT', 'runtime start on build-box did not finish within 60 s')
+    const state = { up: true }
+    const open = (): RemoteLink => ({
+      hello: () => HELLO,
+      call: async () => (state.up ? { status: 200, body: [] } : new RemoteError('RUNTIME_OFFLINE', 'nothing listens on its Gateway', { reason: 'gateway-closed' })),
+      subscribe: () => () => {},
+      close: () => {}
+    })
+    // The status step answers; the start step does not come back in time
+    const runSsh = async (_t: unknown, args: readonly string[]) => (args[1] === 'status' ? { code: 0, stdout: JSON.stringify({ ok: true, data: { enabled: true, host: 'not running' } }), stderr: '' } : late)
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open, runSsh })
+    expect(await r.start('rt_s')).toMatchObject({ ok: true, ping: { ok: true } })
+    state.up = false
+    expect(await r.start('rt_s')).toEqual({ ok: false, code: 'REMOTE_TIMEOUT', message: 'runtime start on build-box did not finish within 60 s' })
   })
   it('says why the start failed', async () => {
     await sshPairing('full-control')
@@ -582,6 +616,137 @@ describe('createRemoteRuntimes: turning a server Astera on', () => {
   it('an unknown Runtime is not found', async () => {
     const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: opener().open, runSsh: runner().runSsh })
     expect(await r.start('rt_none')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
+  })
+})
+
+// Remote status design §7.10: "Astera 끄기" runs the Runtime's own shutdown over the pairing's SSH route, then asks it again
+describe('createRemoteRuntimes: turning a server Astera off', () => {
+  const sshPairing = async (permission: 'full-control' | 'read-only') =>
+    (await controllerRegistry(dir)).add(
+      { runtimeId: 'rt_s', name: 'build-box', address: '127.0.0.1', port: 47831, fingerprint: FP, permission, createdAt: 'x', lastSeenAt: null, ssh: { destination: 'build-box', remoteCommand: '/opt/a' } },
+      'tok-s'
+    )
+  type SshAnswer = { code: number; stdout: string; stderr: string } | RemoteError
+  const LEFT: SshAnswer = { code: 0, stdout: JSON.stringify({ ok: true, data: { shutDown: true, host: 'stopped' } }), stderr: '' }
+  /** A Runtime whose Gateway answers until `state.up` is false, and an ssh step that answers `ssh()` and then, when
+   *  `leaves`, takes the Gateway down. */
+  const rig = (ssh: () => SshAnswer, leaves = true) => {
+    const state = { up: true }
+    const ran: Array<{ args: string[]; timeoutMs: number }> = []
+    const opened: number[] = []
+    const closed: number[] = []
+    const changed: string[] = []
+    const open = (_t: RemoteTarget): RemoteLink => {
+      const n = opened.length
+      opened.push(n)
+      return {
+        hello: () => (state.up ? HELLO : null),
+        call: async () => (state.up ? { status: 200, body: [] } : new RemoteError('RUNTIME_OFFLINE', 'nothing listens on its Gateway', { reason: 'gateway-closed' })),
+        subscribe: () => () => {},
+        close: () => void closed.push(n)
+      }
+    }
+    const runSsh = async (_t: unknown, args: readonly string[], o: { timeoutMs: number }) => {
+      ran.push({ args: [...args], timeoutMs: o.timeoutMs })
+      const answer = ssh()
+      if (leaves) state.up = false
+      return answer
+    }
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open, runSsh, onClientChange: (id) => void changed.push(id) })
+    return { r, state, ran, opened, closed, changed }
+  }
+
+  it('gives a step sixty seconds', () => {
+    expect(SHUTDOWN_TIMEOUT_MS).toBe(60_000)
+  })
+  it('refuses a pairing without SSH or without full control, running nothing, and says where to run it', async () => {
+    const plain = rig(() => LEFT)
+    const noSsh = await plain.r.shutdown('rt_a')
+    expect(noSsh).toMatchObject({ ok: false, code: 'RUNTIME_SSH_ONLY' })
+    expect((noSsh as { message: string }).message).toMatch(/; run astera runtime shutdown there$/)
+    await sshPairing('read-only')
+    const readOnly = await plain.r.shutdown('rt_s')
+    expect(readOnly).toMatchObject({ ok: false, code: 'RUNTIME_READ_ONLY' })
+    expect((readOnly as { message: string }).message).toMatch(/; run astera runtime shutdown there$/)
+    expect(await plain.r.shutdown('rt_none')).toMatchObject({ ok: false, code: 'RUNTIME_NOT_FOUND' })
+    expect(plain.ran).toEqual([])
+  })
+  it('refuses a Runtime this computer disconnected from, saying how to reconnect and nothing else', async () => {
+    await sshPairing('full-control')
+    await (await controllerRegistry(dir)).setDisconnected('rt_s', true)
+    const h = rig(() => LEFT)
+    const refused = await h.r.shutdown('rt_s')
+    expect(refused).toMatchObject({ ok: false, code: 'RUNTIME_DISCONNECTED' })
+    expect((refused as { message: string }).message).not.toContain('run astera runtime shutdown there')
+    expect(h.ran).toEqual([])
+  })
+  it('runs the shutdown, lets go of the link it held, and answers what the Runtime says now', async () => {
+    await sshPairing('full-control')
+    const h = rig(() => LEFT)
+    await h.r.client('rt_s')
+    expect(await h.r.shutdown('rt_s')).toEqual({
+      ok: true,
+      ping: { ok: false, code: 'RUNTIME_OFFLINE', message: 'nothing listens on its Gateway', reason: 'gateway-closed' }
+    })
+    expect(h.ran).toEqual([{ args: ['runtime', 'shutdown', '--force', '--json'], timeoutMs: 60_000 }])
+    // The link that was up is closed, and whoever rode it is told once
+    expect(h.closed).toEqual([0])
+    expect(h.changed).toEqual(['rt_s'])
+    // The row says why it does not answer, which is what offers 켜기
+    expect((await h.r.list()).find((x) => x.runtimeId === 'rt_s')).toMatchObject({ offline: true, offlineReason: 'gateway-closed' })
+  })
+  it('with no link held, nobody is told of a change', async () => {
+    await sshPairing('full-control')
+    const h = rig(() => LEFT)
+    expect(await h.r.shutdown('rt_s')).toMatchObject({ ok: true, ping: { ok: false, reason: 'gateway-closed' } })
+    expect(h.changed).toEqual([])
+  })
+  it("the Runtime's refusal is answered as it is, and the link stays", async () => {
+    await sshPairing('full-control')
+    const refusal: SshAnswer = { code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'CONFLICT', message: 'the Astera app is open on this computer and would start a Host again; close it there first' } }), stderr: '' }
+    const h = rig(() => refusal, false)
+    await h.r.client('rt_s')
+    const answer = await h.r.shutdown('rt_s')
+    expect(answer).toMatchObject({ ok: false, code: 'CONFLICT' })
+    expect((answer as { message: string }).message).toContain('the Astera app is open on this computer')
+    expect(h.closed).toEqual([])
+    expect(h.changed).toEqual([])
+    expect(h.opened).toHaveLength(1)
+  })
+  // Design §7.10: on a timeout the app pings and shows what it finds
+  it('a step that timed out is a success when the Runtime then says its Astera is off', async () => {
+    await sshPairing('full-control')
+    for (const late of [
+      new RemoteError('REMOTE_TIMEOUT', 'runtime shutdown on build-box did not finish within 60 s'),
+      { code: 7, stdout: JSON.stringify({ ok: false, error: { code: 'TIMEOUT', message: 'its Host did not leave within 35 s' } }), stderr: '' }
+    ] as SshAnswer[]) {
+      const h = rig(() => late)
+      await h.r.client('rt_s')
+      expect(await h.r.shutdown('rt_s')).toMatchObject({ ok: true, ping: { ok: false, code: 'RUNTIME_OFFLINE', reason: 'gateway-closed' } })
+      expect(h.closed).toEqual([0])
+      expect(h.changed).toEqual(['rt_s'])
+    }
+  })
+  it('a step that timed out is that failure when the Runtime still answers, and the link stays', async () => {
+    await sshPairing('full-control')
+    const h = rig(() => new RemoteError('REMOTE_TIMEOUT', 'runtime shutdown on build-box did not finish within 60 s'), false)
+    await h.r.client('rt_s')
+    expect(await h.r.shutdown('rt_s')).toEqual({ ok: false, code: 'REMOTE_TIMEOUT', message: 'runtime shutdown on build-box did not finish within 60 s' })
+    expect(h.closed).toEqual([])
+    expect(h.changed).toEqual([])
+  })
+  it('a step that timed out is that failure when the Runtime cannot be reached to ask', async () => {
+    await sshPairing('full-control')
+    const state = { down: false }
+    const open = (): RemoteLink => ({
+      hello: () => null,
+      call: async () => (state.down ? new RemoteError('RUNTIME_OFFLINE', 'ssh: connect to host build-box: Network is unreachable', { reason: 'ssh-network' }) : { status: 200, body: [] }),
+      subscribe: () => () => {},
+      close: () => {}
+    })
+    const runSsh = async () => ((state.down = true), new RemoteError('REMOTE_TIMEOUT', 'runtime shutdown on build-box did not finish within 60 s'))
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open, runSsh })
+    expect(await r.shutdown('rt_s')).toMatchObject({ ok: false, code: 'REMOTE_TIMEOUT' })
   })
 })
 
