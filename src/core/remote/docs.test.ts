@@ -7,6 +7,9 @@ import { REMOTE_ERROR_CODES, exitCodeFor } from '../orchestration/cliOutput'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { COPIED_FILES, COPIES_KEPT } from '../profile/versionCopies'
+import { logFileOf } from '../log/logFiles'
+import { REVIEW_LOG_KEEP, REVIEW_LOG_MAX_AGE_MS, REVIEW_LOG_MAX_BYTES } from '../orchestration/exec/externalReviewIo'
+import { HOST_STDERR_LIVE_MAX, LSP_LOG_KEEP_MS } from '../../host/logBounds'
 
 const root = path.join(__dirname, '../../..')
 const read = (f: string): string => readFileSync(path.join(root, f), 'utf8')
@@ -167,19 +170,19 @@ describe('docs/remote-runtime.md', () => {
 // Final review F9: `ping` exits as `get` does, for the link failures a retry does not mend
 describe('docs/cli.md: runtime status checks (Host package design §5)', () => {
   const cli = read('docs/cli.md')
-  it('says what install and checks hold, with the twelve ids in order, and that status still exits 0', () => {
+  it('says what install and checks hold, with the fourteen ids in order, and that status still exits 0', () => {
     const at = cli.indexOf('`runtime status` also answers `install`')
     expect(at).toBeGreaterThan(0)
-    const para = cli.slice(at, at + 3200)
+    const para = cli.slice(at, at + 4000)
     expect(para).toMatch(
-      /`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`disk`[\s\S]*`memory`[\s\S]*`worktrees`[\s\S]*`media`[\s\S]*`desk`/
+      /`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`login`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`port`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`disk`[\s\S]*`memory`[\s\S]*`worktrees`[\s\S]*`media`[\s\S]*`desk`/
     )
     expect(para).toMatch(/exits 0/)
   })
   // Remote short resources design §5.10: on a computer used as a remote the line is the kept amount, and the case says so
   it('says what the disk and the memory fail by on a computer other computers connect to, and what worktrees warns of', () => {
     const at = cli.indexOf('`runtime status` also answers `install`')
-    const para = cli.slice(at, at + 3200)
+    const para = cli.slice(at, at + 4000)
     expect(para).toMatch(/`disk\.holding`/)
     expect(para).toMatch(/`memory\.holding`/)
     expect(para).toMatch(/`worktrees\.leftover`/)
@@ -188,7 +191,7 @@ describe('docs/cli.md: runtime status checks (Host package design §5)', () => {
   // Remote status design §7.4: the two thresholds are the registry's, and a script is told to read the code
   it('gives the disk thresholds the checks judge by, and says a case has a code', () => {
     const at = cli.indexOf('`runtime status` also answers `install`')
-    const para = cli.slice(at, at + 2200)
+    const para = cli.slice(at, at + 3200)
     expect(para).toContain(`\`warn\` below ${DISK_WARN_BYTES / GIB} GiB, \`fail\` below ${DISK_DANGER_BYTES / GIB} GiB`)
     expect(para).toMatch(/`code`[\s\S]{0,80}`disk\.low`/)
     expect(para).toMatch(/no Host running[\s\S]{0,160}profile folder/)
@@ -478,7 +481,7 @@ describe('docs/cli.md: the three commands of the remote status work', () => {
   })
   it("`runtime status` has its shut-down line beside the ten checks", () => {
     const at = cli.indexOf('`runtime status` also answers `install`')
-    expect(cli.slice(at, at + 2200)).toMatch(/`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`disk`[\s\S]*`media`[\s\S]*`desk`/)
+    expect(cli.slice(at, at + 3200)).toMatch(/`terminal`[\s\S]*`settings`[\s\S]*`accounts`[\s\S]*`login`[\s\S]*`agents`[\s\S]*`service`[\s\S]*`port`[\s\S]*`sandbox`[\s\S]*`version`[\s\S]*`disk`[\s\S]*`media`[\s\S]*`desk`/)
     expect(remote).toMatch(/`runtime status` says `shutDown: true` and one line\s+for it/)
   })
 })
@@ -704,3 +707,53 @@ describe('the command page on a new version', () => {
     for (const text of [/--copy/, /RECORDS_NEWER/, /while\s+no\s+Host\s+runs/]) expect(restore).toMatch(text)
   })
 })
+
+// Remote logs and diagnosis design: what a person is told of the logs, the file, the limits and the addresses tried, held to
+// the code that does each
+describe('docs/remote-runtime.md: logs and diagnosis', () => {
+  const part = (): string => section(read('docs/remote-runtime.md'), '### Logs and diagnosis').replace(/\s+/g, ' ')
+  it('says where to read them, that an Astera that is off can be read over SSH, and what full control is for', () => {
+    for (const text of [/\*\*View logs\*\*/, /every 5 seconds/, /While Astera there is off/, /over SSH/, /full-control pairing/]) expect(part()).toMatch(text)
+  })
+  it('names every log there is', async () => {
+    for (const name of ['host', 'host-stderr', 'gateway', 'mcp-http', 'rolling', 'slack']) {
+      expect(logFileOf('', name), name).not.toBeNull()
+      expect(part(), name).toContain(`\`${name}\``)
+    }
+  })
+  it('says what the file holds, leaves out, hides and keeps, and that it is sent nowhere', () => {
+    for (const text of [/checks, versions, the computer's specs and Astera's own logs/, /logins, keys, source code, conversations and terminal contents/, /login name, the computer's name, e-mail addresses and IP addresses/, /Project and folder names stay/, /what other programs wrote/, /sent nowhere/, /short account name/]) expect(part()).toMatch(text)
+  })
+  it('gives the limits the code has', () => {
+    expect(part()).toContain(`${LSP_LOG_KEEP_MS / 86_400_000} days`)
+    expect(part()).toContain(`${REVIEW_LOG_MAX_AGE_MS / 86_400_000} days`)
+    expect(part()).toContain(`${REVIEW_LOG_KEEP} of them`)
+    expect(part()).toContain(`${REVIEW_LOG_MAX_BYTES / 1024 ** 2} MB together`)
+    expect(part()).toContain(`${HOST_STDERR_LIVE_MAX / 1024 ** 2} MB`)
+  })
+  it('names each address that is tried, when, and that nothing is sent', () => {
+    for (const host of ['api.anthropic.com', 'api.openai.com', 'chatgpt.com', 'github.com']) expect(part(), host).toContain(`\`${host}\``)
+    for (const text of [/when the section opens/, /\*\*Check again\*\*/, /no request/, /`astera runtime status` never/, /HTTPS_PROXY/]) expect(part()).toMatch(text)
+  })
+  it('gives the two commands', () => {
+    for (const text of [/`astera runtime logs --list --human`/, /`astera runtime logs --follow`/, /`astera runtime diagnose`/, /--all-logs/]) expect(part()).toMatch(text)
+  })
+  it('is pointed at where a person looks when something is wrong', () => {
+    expect(section(read('docs/remote-runtime.md'), '## Troubleshooting')).toContain('(#logs-and-diagnosis)')
+    expect(section(read('docs/usage-guide.md'), '### On a remote computer')).toContain('(remote-runtime.md#logs-and-diagnosis)')
+  })
+})
+
+describe('the command page on logs and diagnosis', () => {
+  it('walks through `runtime logs` and `runtime diagnose`', () => {
+    const paras = read('docs/cli.md').split('\n\n')
+    const logs = paras.find((p) => p.startsWith('`logs`')) ?? ''
+    for (const text of [/asks\s+no\s+Host/, /--list/, /--follow/, /--page/, /`start`/, /`end`/, /agent\s+session/, /--human/]) expect(logs).toMatch(text)
+    const diagnose = paras.find((p) => p.startsWith('`diagnose`')) ?? ''
+    for (const text of [/--out/, /--all-logs/, /--stdout/, /40\s+seconds/, /`leftOut`/, /not\s+replaced/, /\(remote-runtime\.md#logs-and-diagnosis\)/]) expect(diagnose).toMatch(text)
+  })
+  it('says what the login check looks at in a login file', () => {
+    expect(read('docs/cli.md')).toMatch(/expiry\s+written\s+in\s+Claude's/)
+  })
+})
+

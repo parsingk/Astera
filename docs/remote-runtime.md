@@ -475,7 +475,10 @@ uses half a core or more, **Disconnect** and **Details**.
   full-control pairing: see [When a Runtime runs short](#when-a-runtime-runs-short).
 - **Checks.** The checks `astera runtime status` runs on that computer, judged by its Host: how many passed, one block
   for each that did not, with what it means, and **Check again**. They are read when the section opens and when you
-  ask, not at every refresh.
+  ask, not at every refresh. With them come whether that computer reaches the internet addresses its agents need, and
+  the versions of Git, Node, ffmpeg and the agents' own programs there: see [Logs and diagnosis](#logs-and-diagnosis).
+- **Logs and diagnosis.** What Astera wrote down there, and one file for whoever helps you with a problem: see
+  [Logs and diagnosis](#logs-and-diagnosis).
 - **Refresh.** The section and the window read the Runtime every 5 seconds while they are open and the app's window is
   shown. The status bar reads it once a minute.
 
@@ -581,6 +584,56 @@ Across versions:
   Tasks that do not start, and the red disk or memory meter is the hint. The two new checks are not sent to it.
 - **A newer app, an older Runtime.** Nothing waits there, so there is no **Limits**, no waiting line and no line at
   the top of Jobs. A save refused for lack of space still shows the full-disk sentence.
+
+### Logs and diagnosis
+
+When something goes wrong on a Runtime, the reason is usually in a file on that computer. In its **Details**, **Logs and
+diagnosis** has two buttons. Both need a full-control pairing, since a log names what other people run there. A Runtime
+from before this shows neither: update Astera there.
+
+**View logs** opens a window with that computer's logs. The last lines come first; **Show earlier lines** goes back, a
+search reads the whole log, and new lines are added every 5 seconds while the window is open. Times are shown in this
+computer's zone. The logs are:
+
+| Log | What is in it |
+|---|---|
+| Astera (`host`) | what the Host did: starts and stops, connections, Jobs, failures |
+| Error output (`host-stderr`) | what the Host's own process printed as it failed |
+| Connection (`gateway`) | the part other computers connect to |
+| MCP server (`mcp-http`) | the entrance for MCP clients over HTTP |
+| Account switching (`rolling`) | sessions moved to another account at a usage limit |
+| Slack (`slack`) | the connection to Slack, not the messages |
+| Plugins, Language servers | one for each plugin, and one for each folder a language server ran in |
+
+Secrets are taken out on that computer before a line leaves it: every value Astera keeps as a secret there, and anything
+with the shape of a token or a private key.
+
+**While Astera there is off**, a Runtime reached over SSH has **View logs** and **Save a diagnostic file** on its row,
+beside **Turn on**: its own command line reads the files, so you can see why it stopped. A computer that does not answer
+at all has neither.
+
+**Save a diagnostic file** asks where, then has that computer make one zip and writes it on this PC. It is sent nowhere:
+you decide who gets it. It holds the checks, versions, the computer's specs and Astera's own logs. Left out are logins, keys,
+source code, conversations and terminal contents, and what other programs wrote (agents, MCP servers, plugins, language
+servers) unless you tick the box for it, since that can hold pieces of code. Hidden are the login name, the computer's
+name, e-mail addresses and IP addresses. Project and folder names stay, and so does a short account name such as `work`,
+which cannot be told from the word; an account named by an e-mail address is hidden. `left-out.txt` in the file lists what
+is not in it.
+
+On the computer itself, `astera runtime logs --list --human` names the logs, `astera runtime logs --follow` prints the
+Host's log as it grows, and `astera runtime diagnose` writes the same file there (`--all-logs` is the box). They work with
+no Host running.
+
+**The addresses that are tried.** To say whether an agent can work, the Runtime tries to connect to the address its
+registered accounts use: `api.anthropic.com` for Claude, `api.openai.com` and `chatgpt.com` for Codex, and `github.com` when
+a registered project is there. It is a connection on port 443 that is closed at once: no request, no login and no name of
+yours is sent. It happens when the section opens, when you press **Check again**, and for a diagnostic file;
+`astera runtime status` never does it. An account that uses another address, Bedrock or Vertex is left out, and
+`HTTPS_PROXY` in the Host's environment counts.
+
+**What is kept.** Each log goes on in a new file at its size limit, and one older file is kept. The Host's error output is
+moved aside at 2 MB while it runs. A language server's log goes 30 days after its last line. The transcripts of reviews
+and work by outside agents go after 14 days, past 200 of them, or past 200 MB together, the oldest first.
 
 ### Disconnect, stop everything, turn off
 
@@ -1059,6 +1112,9 @@ happens to the link. What changes is what this computer can see.
   controller that does not say it is a person (an MCP client, a CLI in an agent session, an older CLI) gets no
   credential file, such as `.env` or a private key. It has no command to run a shell on the Runtime. A Run's changed
   files and diffs come from git, by file ids the Runtime gave.
+- A log and a diagnostic file go to a person with full control, never to a read-only pairing, an agent or a client that
+  does not say it is a person. A log is asked for by a name from a fixed list, never by a path, and its secrets are taken
+  out before it leaves the Runtime ([Logs and diagnosis](#logs-and-diagnosis)).
 - Two reads make the Runtime do a little work for a person at a paired computer, a read-only pairing included. An
   agent, or a client that does not say it is a person, is refused both. The person's computer may ask for the length,
   size and codec the Runtime's own `ffprobe` reads from a video or image of a registered project, under the same file
@@ -1153,6 +1209,8 @@ list the newest Jobs or runs on that Runtime before trying again.
 - **`RUNTIME_AUTH_FAILED`.** The Runtime revoked this controller, or its profile lost the pairing. Pair again.
 - **A pairing string is refused.** It works once, for 10 minutes, and five wrong tries burn it. Run
   `astera runtime pair` again, with `--full-control` if this controller is to change things there.
+- **You cannot tell why.** Read the Runtime's log, also while Astera there is off, or save a diagnostic file for whoever
+  helps: [Logs and diagnosis](#logs-and-diagnosis).
 - **Something is missing on a new Runtime.** `astera runtime status` there lists its checks, each `warn` and `fail` with
   the line that fixes it: the terminal module, settings, accounts, where `claude`, `codex` and `git` are looked up, the
   service, the sandbox, and the running Host's version.

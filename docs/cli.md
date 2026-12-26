@@ -605,6 +605,20 @@ version that wrote them. `--copy <name>` puts one back while no Host runs, keepi
 version that refuses a newer one's records answers `CONFLICT` (6) with `details.code` `RECORDS_NEWER`, `details.installed`
 and `details.writtenBy`, from `host start`, `runtime start`, `runtime update` and `restore` alike.
 
+`logs` reads this computer's Astera logs from their files and asks no Host, so it answers when the Host is what died.
+With `--human` it prints the last 200 lines of the Host's own log, `--lines <n>` as many as you ask for, `--name <log>`
+another one, and `--list` the names there are. `--follow` prints the last lines and then each new one until Ctrl+C.
+Without `--human` the answer is `{ name, text, lines }`. `--page` gives one page of a log with the cursors `start` and
+`end`: `--before <start>` is the page ahead of it and `--after <end>` what came since, over a rotation too, which is how
+the app reads a log over SSH. Secrets are taken out before anything is printed. Refused (5) in an agent session.
+
+`diagnose` writes one zip with the checks, versions and logs into this folder, or where `--out` says; a file that is
+there is not replaced (6). The running Host makes it; with none, an older one, or one that does not answer in 40 seconds,
+this command makes it, and `why` in the answer and in the file says so. `leftOut` lists what is not in it, or not whole:
+what other programs wrote is left out unless `--all-logs`. `--stdout` writes no file and answers its bytes as base64 with
+their `sha256`. It tries the internet addresses this computer's agents need. What goes in, what is hidden and which
+addresses is in [remote-runtime.md](remote-runtime.md#logs-and-diagnosis). Refused (5) in an agent session.
+
 `limits` shows or changes what this Runtime keeps for itself: `--job-workers <n>` is how many of the Jobs' work agents
 run at once (1 to 32, 6 by default), `--free-disk <gb>` how much disk it keeps free (0 to 1000 GiB, 5 by default) and
 `--free-memory <percent>` how much memory it keeps available (0 to 50, 5 by default). Under any of them a Job's next
@@ -695,9 +709,11 @@ skipping permissions stops at it.
 Linux Host package, `app`, or `source`), `version`, `node` and `arch`. `checks` is what a new server still needs, in
 this order, each `{ id, status, message, fix?, code?, params? }` with `status` `ok`, `warn`, `fail` or `skipped`: `terminal` (node-pty
 loads), `settings` (the file, the permission mode and Job Continuity), `accounts` (at least one, each folder there and
-owner-only), `agents` (`git`, and `claude` or `codex` when an account uses it, on the PATH the Runtime uses: the
+owner-only), `login` (each account signed in, one that signs in with a key or through another provider left out: `warn` with
+code `login.none` and their names in `ids`), `agents` (`git`, and `claude` or `codex` when an account uses it, on the PATH the Runtime uses: the
 installed `astera-runtime` unit's, else the running Host's, else the shell's), `service` (the unit installed, enabled,
-running, and lingering), `sandbox` (`bwrap`, `socat` and `rg` there and user namespaces not restricted, on Linux),
+running, and lingering), `port` (another program holds the port other computers connect to: `warn` with code `port.inUse`;
+`skipped` with Remote off), `sandbox` (`bwrap`, `socat` and `rg` there and user namespaces not restricted, on Linux),
 `version` (the running Host is this install's), `disk` (free space on the tightest of the disks the projects and
 Astera's own folders are on: `warn` below 20 GiB, `fail` below 5 GiB), `memory` (how much is in use, as the running
 Host reads it), `worktrees` (the Job worktrees the Runtime gave up removing: `warn` with code `worktrees.leftover`,
@@ -711,7 +727,8 @@ alone and `media` the shell's PATH, each message says so, and `memory` is `skipp
 (`{ "free": 12 }`): a script reads those instead of the sentence.
 `--human` prints the Runtime's own lines (what Remote listens on, its identity, the Host and its Gateway with the reason
 it failed, the paired clients) and then a line per check. Status still exits 0 whatever the checks say: a script reads `checks`. Never a credential: `accounts` reads
-each folder's mode, not what is in it.
+each folder's mode, and `login` whether the login file is there and the expiry written in Claude's, nothing more. It
+tries no address on the internet; `runtime diagnose` does.
 
 `ping` exits 0 whether the Runtime answers or not, and `answers` says which, with the code when it does not. When the
 Runtime no longer accepts this pairing, a different computer answers at that address, or the two Astera versions
