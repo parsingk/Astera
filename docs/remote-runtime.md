@@ -592,7 +592,8 @@ diagnosis** has two buttons. Both need a full-control pairing, since a log names
 from before this shows neither: update Astera there.
 
 **View logs** opens a window with that computer's logs. The last lines come first; **Show earlier lines** goes back, a
-search reads the whole log, and new lines are added every 5 seconds while the window is open. Times are shown in this
+search reads the whole log, and new lines are added every 5 seconds while the window is open (every 20 seconds over SSH).
+Where a log started again while you read it, a ⋯ stands between the old lines and the new. Times are shown in this
 computer's zone. The logs are:
 
 | Log | What is in it |
@@ -605,18 +606,19 @@ computer's zone. The logs are:
 | Slack (`slack`) | the connection to Slack, not the messages |
 | Plugins, Language servers | one for each plugin, and one for each folder a language server ran in |
 
-Secrets are taken out on that computer before a line leaves it: every value Astera keeps as a secret there, and anything
-with the shape of a token or a private key.
+Secrets are taken out on that computer before a line leaves it: every value Astera keeps as a secret there, a value beside
+a name such as `password` or `GITLAB_TOKEN`, and anything with the shape of a token or a private key.
 
 **While Astera there is off**, a Runtime reached over SSH has **View logs** and **Save a diagnostic file** on its row,
-beside **Turn on**: its own command line reads the files, so you can see why it stopped. A computer that does not answer
-at all has neither.
+beside **Turn on**: its own command line reads the files, so you can see why it stopped. An open log goes on through a stop
+and a start. The same way is taken when Astera there hangs and does not answer in 15 seconds. A computer that does not
+answer at all has neither button.
 
 **Save a diagnostic file** asks where, then has that computer make one zip and writes it on this PC. It is sent nowhere:
 you decide who gets it. It holds the checks, versions, the computer's specs and Astera's own logs. Left out are logins, keys,
 source code, conversations and terminal contents, and what other programs wrote (agents, MCP servers, plugins, language
 servers) unless you tick the box for it, since that can hold pieces of code. Hidden are the login name, the computer's
-name, e-mail addresses and IP addresses. Project and folder names stay, and so does a short account name such as `work`,
+name and those of the computers paired with it, e-mail addresses and IP addresses. Project and folder names stay, and so does a short account name such as `work`,
 which cannot be told from the word; an account named by an e-mail address is hidden. `left-out.txt` in the file lists what
 is not in it.
 
@@ -1135,7 +1137,8 @@ happens to the link. What changes is what this computer can see.
   control only a controller you would trust with that user account; the rest keep the read-only default.
 - Logs on both sides never carry tokens or pairing codes. Terminal output is not logged either, with one exception:
   when a session ends with an error within 30 seconds of its start, the last 400 characters of its screen go into
-  that computer's Host log with secrets removed, so that a session that dies as it starts says why. A remote
+  that computer's Host log with secrets removed, so that a session that dies as it starts says why. A diagnostic file
+  leaves them out. A remote
   terminal's screen and a remote run's output are never logged, not even then.
 - **What the report never carries.** A Runtime's report never carries secret values, tokens or keys; paths, command
   lines, an MCP server's command, arguments, folder or URL, environment values, Rule text or the Gateway's error text;

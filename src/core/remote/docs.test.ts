@@ -713,7 +713,7 @@ describe('the command page on a new version', () => {
 describe('docs/remote-runtime.md: logs and diagnosis', () => {
   const part = (): string => section(read('docs/remote-runtime.md'), '### Logs and diagnosis').replace(/\s+/g, ' ')
   it('says where to read them, that an Astera that is off can be read over SSH, and what full control is for', () => {
-    for (const text of [/\*\*View logs\*\*/, /every 5 seconds/, /While Astera there is off/, /over SSH/, /full-control pairing/]) expect(part()).toMatch(text)
+    for (const text of [/\*\*View logs\*\*/, /every 5 seconds/, /While Astera there is off/, /over SSH/, /hangs and does not answer in 15 seconds/, /full-control pairing/]) expect(part()).toMatch(text)
   })
   it('names every log there is', async () => {
     for (const name of ['host', 'host-stderr', 'gateway', 'mcp-http', 'rolling', 'slack']) {
@@ -722,7 +722,7 @@ describe('docs/remote-runtime.md: logs and diagnosis', () => {
     }
   })
   it('says what the file holds, leaves out, hides and keeps, and that it is sent nowhere', () => {
-    for (const text of [/checks, versions, the computer's specs and Astera's own logs/, /logins, keys, source code, conversations and terminal contents/, /login name, the computer's name, e-mail addresses and IP addresses/, /Project and folder names stay/, /what other programs wrote/, /sent nowhere/, /short account name/]) expect(part()).toMatch(text)
+    for (const text of [/checks, versions, the computer's specs and Astera's own logs/, /logins, keys, source code, conversations and terminal contents/, /login name, the computer's name and those of the computers paired with it, e-mail addresses and IP addresses/, /Project and folder names stay/, /what other programs wrote/, /sent nowhere/, /short account name/]) expect(part()).toMatch(text)
   })
   it('gives the limits the code has', () => {
     expect(part()).toContain(`${LSP_LOG_KEEP_MS / 86_400_000} days`)
