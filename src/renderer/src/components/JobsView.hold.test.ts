@@ -101,6 +101,28 @@ describe('JobsView: the line at the top while a Runtime is short', () => {
     expect(topLine(render({ hold: DISK }))).toMatch(/<svg[^>]*aria-hidden="true"/)
   })
 
+  // Remote update design §6: news, not a shortage
+  it('a remote about to change its version: in the tone of news, with its mark and the way to its detail', () => {
+    const html = render({ hold: { why: 'update', version: '1.6.0' }, holdName: 'build-box', onHoldDetails: () => {} })
+    expect(html).toContain('class="jobs-hold is-info"')
+    expect(html).toContain(k('jobs.hold.update', { name: 'build-box' }))
+    expect(html).toContain('jobs.hold.details')
+    expect(html).toContain('lucide-clock')
+    expect(html).not.toContain('jobs-hold-figure')
+    // Said in the view with no Job too: a Job made now would wait
+    expect(render({ snapshot: { runs: [], projectFolderBusy: false }, hold: { why: 'update', version: '1.6.0' }, holdName: 'build-box' })).toContain('jobs-hold is-info')
+  })
+
+  it('its chip is plain, with the reason as its title', () => {
+    const html = render({ hold: { why: 'update', version: '1.6.0' }, held: { run_a: 2 }, holdName: 'build-box' })
+    expect(html).toContain('title="jobs.held.why.update"')
+    expect(html).not.toContain('is-short')
+  })
+
+  it('this computer’s own app says nothing of it: a change is not made while it is open', () => {
+    expect(render({ hold: { why: 'update', version: '1.6.0' } })).not.toContain('jobs-hold')
+  })
+
   it('work that waits for a place among those that run at once draws no line, and neither does nothing held', () => {
     expect(render({ hold: LIMIT, held: { run_a: 2 } })).not.toContain('class="jobs-hold"')
     expect(render({ hold: null })).not.toContain('class="jobs-hold"')

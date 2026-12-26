@@ -14,7 +14,7 @@ import { holdFigureText, holdIsShort, holdReason } from '../lib/remoteNow'
 import { useI18n } from '../i18n/I18nProvider'
 import { PauseIcon, PlayIcon, RunIcon, STATE_KEY, STATUS_COLOR, TaskGlyph, TaskIcon, TrashIcon } from './JobIcons'
 import type { RunIconKind } from './JobIcons'
-import { ArrowUpRight, ChevronDown, ChevronRight, CircleAlert } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, Clock } from 'lucide-react'
 import { SourceChip } from './SourceChip'
 import { AgentProfileChip } from './AgentProfileField'
 import { jobName } from '../lib/jobName'
@@ -845,7 +845,17 @@ export function JobsView({
   // The Runtime is short of disk or memory and starts no new work (short resources design §6). At the top of the list
   // and of the empty view alike: a Job made now would wait too. The sentence is what a reader is told when it appears;
   // the button stands outside it.
-  const holdLine = hold && heldShort && (
+  const holdLine = hold?.why === 'update' ? (
+    // A paired Runtime about to change its version: news, in its own tone. Its own app never sees this, since a change
+    // is refused while that is open
+    holdName !== undefined && (
+      <div className="jobs-hold is-info">
+        <Clock size={14} aria-hidden />
+        <span role="status">{t('jobs.hold.update', { name: holdName })}</span>
+        {onHoldDetails && <button onClick={onHoldDetails}>{t('jobs.hold.details')}</button>}
+      </div>
+    )
+  ) : hold && heldShort && (
     <div className="jobs-hold">
       <CircleAlert size={14} aria-hidden />
       <span role="status">

@@ -3417,6 +3417,11 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
   background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .jobs-hold button:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .jobs-hold button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+/* News, not a shortage: the remote changes to its new version once its work is done (remote update design §6) */
+.jobs-hold.is-info { border-color: color-mix(in srgb, var(--accent) 35%, var(--line-soft)); background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--text); }
+.jobs-hold.is-info > svg { color: var(--accent); }
+.jobs-hold.is-info button { border-color: color-mix(in srgb, var(--accent) 35%, var(--line-soft)); }
+.jobs-hold.is-info button:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* A paired Runtime above the Jobs view (remote runtime design Phase 6): its selectors and its notes. Offline takes
    .jobs-stall's warning colour: something to know, never a failure (a network loss fails no Job). */
 .jobs-runtime { display: flex; flex-direction: column; gap: 6px; margin: 10px 10px 4px; color: var(--text-faint); }
