@@ -102,6 +102,9 @@ export const CONTROLLER_CONTROL_COMMANDS = [
   // Remote short resources design §5.5: what the Runtime keeps free and how many of the Jobs' work agents it runs at
   // once. A person's only (orch.ts)
   'runtime-limits-set',
+  // Remote update design §5.3: the Runtime changes to the version installed on it, when its work is done or now. A
+  // person's only (orch.ts)
+  'runtime-update',
   'jobs-create',
   'jobs-run',
   'runs-stop',

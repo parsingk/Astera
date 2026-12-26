@@ -135,21 +135,6 @@ describe('waiting', () => {
     expect(r.d.handOver).toHaveBeenCalledTimes(1)
   })
 
-  it('a nudge looks at once, and two of them do not make two quiet looks', async () => {
-    const r = rig({ working: [JOB] })
-    await r.up.ask('idle')
-    r.box.working = []
-    const before = r.d.working.mock.calls.length
-    r.up.nudge()
-    await r.flush()
-    r.up.nudge()
-    await r.flush()
-    expect(r.d.working.mock.calls.length).toBeGreaterThan(before)
-    expect(r.d.handOver).not.toHaveBeenCalled()
-    await r.pass(UPDATE_LOOK_MS)
-    expect(r.d.handOver).toHaveBeenCalledTimes(1)
-  })
-
   it('asked again it answers the same, with one look at a time', async () => {
     const r = rig({ working: [JOB] })
     await r.up.ask('idle')

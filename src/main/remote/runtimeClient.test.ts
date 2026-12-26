@@ -411,6 +411,18 @@ describe('remote sessions through the client', () => {
     expect(f.calls.find((x) => x.cmd === 'runtime-limits-set')).toMatchObject({ cmd: 'runtime-limits-set', args: { jobWorkers: 4 }, request: 'req-1' })
     expect(LIMITS_CAPABILITY).toBe('remote.limits')
   })
+  // Remote update design §5.3
+  it('asks for a change of version only of a Runtime that offers it, with a request id', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: { state: 'waiting' } }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview', LIMITS_CAPABILITY] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    expect(await c.command('runtime-update', { when: 'idle' })).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    expect(f.calls).toEqual([])
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.update'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link, mintRequest: () => 'req-1' })
+    await d.command('runtime-update', { when: 'idle' })
+    expect(f.calls.find((x) => x.cmd === 'runtime-update')).toMatchObject({ args: { when: 'idle' }, request: 'req-1' })
+  })
   // Remote render and outputs design §7.5 (review focus 5): each behind its own capability, so an older Host is asked
   // for neither, and one that offers only one is asked for that one
   it('asks a Runtime for media-probe and files-link only when its hello names each', async () => {

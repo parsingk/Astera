@@ -18,6 +18,7 @@ import type { PtyStreamHandlers, RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
 import { remoteMutation, remoteTarget } from '../../core/remote/targets'
 import { LIMITS_CAPABILITY } from '../../core/remote/limits'
+import { UPDATE_CAPABILITY } from '../../core/remote/update'
 import { resolveRunId, type OrchState } from '../../core/orchestration/state'
 import { layersOf } from '../../core/orchestration/graph'
 import { timelineFor } from '../../core/orchestration/timeline'
@@ -100,6 +101,8 @@ const CAPABILITY_OF: Record<string, string> = {
   'runtime-stop-all': OVERVIEW_CAPABILITY,
   // Remote short resources design §5.5
   'runtime-limits-set': LIMITS_CAPABILITY,
+  // Remote update design §5.3
+  'runtime-update': UPDATE_CAPABILITY,
   'runs-changed-files': 'remote.changed-files',
   'runs-diff': 'remote.diff',
   'files-list': 'remote.files',

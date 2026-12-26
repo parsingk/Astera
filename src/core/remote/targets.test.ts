@@ -32,6 +32,8 @@ describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
   it('runtime-limits-set has a remote form and is a change', () => {
     expect(remoteTarget('runtime-limits-set')).toBe('yes')
     expect(remoteMutation('runtime-limits-set')).toBe(true)
+    expect(remoteTarget('runtime-update')).toBe('yes')
+    expect(remoteMutation('runtime-update')).toBe(true)
   })
   it('control-plane-report has a remote form', () => {
     expect(remoteTarget('control-plane-report')).toBe('yes')

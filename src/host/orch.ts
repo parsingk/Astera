@@ -99,6 +99,7 @@ import { createServerGit } from './serverGit'
 import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
 import { HostRetiring } from '../core/host/hostRetiring'
+import type { HostUpdater } from './update/updater'
 
 /** One reply — today's HTTP status and body, the shape `OrchCall.call` already answers with. Named
  *  only because the receipt store below holds one. */
@@ -314,6 +315,10 @@ const STOP_ALL_AGENT_REFUSAL =
 /** And a change of its limits (remote short resources design §5.5). */
 const LIMITS_AGENT_REFUSAL =
   "runtime-limits-set is a person's on another computer: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** And a change to the version installed there (remote update design §5.3): it can end what others work in. */
+const UPDATE_AGENT_REFUSAL =
+  "runtime-update is a person's: the Astera app or a person's own shell, not an MCP client or an agent session"
 
 /** Limits in the log's words: `jobWorkers=4, freeDiskGb=5`. */
 const limitsText = (l: Partial<RuntimeLimits>): string =>
@@ -840,6 +845,9 @@ export function createHostOrch(a: {
    *  line, for a person on a paired computer with full control. It writes the settings file, puts the limits in force
    *  at once, wakes the dispatch loop and answers all three as they now are. Absent: it answers 501. */
   setLimits?: (patch: Partial<RuntimeLimits>) => Promise<RuntimeLimits>
+  /** Changing to the version installed on this computer (remote update design §5.3): `runtime-update`, below the receipt
+   *  line, for a person here or on a paired computer with full control. Absent, on a Host that is no Host package: 501. */
+  updater?: Pick<HostUpdater, 'ask'>
   /** Session work units in the Host (E2 §5), asked per call: `index.ts` builds them after this orch (their
    *  in-Run test reads its state). Passed through to `hostOrchDeps` (HOST_TRACKS), and the app only
    *  `work-units-fork`, `-reload`, `-complete`, `-cancel` and `-git-op`. Absent, or null (no spawner, so no
@@ -2672,6 +2680,25 @@ export function createHostOrch(a: {
             a.log(`limits asked by ${from.principal.name} could not be saved: ${said}`)
             return settled({ status: 500, body: { error: `could not save the limits: ${said}` } })
           }
+        }
+        // **A change to the version installed here** (remote update design §5.3): gated and kept as the limits are, and a
+        // person at this computer's own shell asks it too. The answer goes out before the Host leaves (updater.ts)
+        if (cmd === 'runtime-update') {
+          const settled = (answered: { status: number; body: unknown }): { status: number; body: unknown } =>
+            claimed === null ? answered : settleRequest(claimed, cmd, marks, answered)
+          const refused = (error: string): { status: number; body: unknown } => settled({ status: 403, body: { error, code: 'RUNTIME_PERMISSION_DENIED' } })
+          if (from?.role === 'controller' && from.principal) {
+            const caller = { sessionId, role: from.role, principal: from.principal }
+            if (agentCaller(caller)) return refused(withUnsaidNote(caller, UPDATE_AGENT_REFUSAL))
+          } else if (from?.role !== 'app' && (from?.role !== 'cli' || agentShell(from, sessionId))) return refused(UPDATE_AGENT_REFUSAL)
+          const when = args.when
+          if (when !== 'idle' && when !== 'now' && when !== 'cancel') return settled({ status: 400, body: { error: 'runtime-update needs when: idle, now or cancel' } })
+          if (!a.updater) return settled({ status: 501, body: { error: 'this Host does not answer runtime-update: it was not installed from the Host package' } })
+          const answered = await a.updater.ask(when)
+          const who = from?.role === 'controller' ? (from.principal?.name ?? 'a paired computer') : 'this computer'
+          if (answered.status === 200) marks.effects += 1
+          a.log(`update asked by ${who}: ${when}; ${answered.status === 200 ? answered.body.state : `refused: ${answered.body.error}`}`)
+          return settled(answered)
         }
         // **A remote session's changes** (Phase 9a): below the receipt line, so a retried input, stop or answer replays
         // its answer instead of acting twice. Each marks an effect only when it acted.

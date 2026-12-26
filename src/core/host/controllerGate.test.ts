@@ -201,6 +201,9 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     expect(CONTROLLER_CONTROL_COMMANDS).toContain('runtime-limits-set')
     expect(controllerRefusal('runtime-limits-set', p('read-only'))?.status).toBe(403)
     expect(controllerRefusal('runtime-limits-set', p('full-control'))).toBeNull()
+    expect(CONTROLLER_CONTROL_COMMANDS).toContain('runtime-update')
+    expect(controllerRefusal('runtime-update', p('read-only'))?.status).toBe(403)
+    expect(controllerRefusal('runtime-update', p('full-control'))).toBeNull()
   })
   it('runtime-stop-all needs full control', () => {
     expect(CONTROLLER_CONTROL_COMMANDS).toContain('runtime-stop-all')

@@ -1528,6 +1528,75 @@ describe('runtime-overview', () => {
   })
 })
 
+// Remote update design §5.3: a person asks a Runtime to change to the version installed on it.
+describe('runtime-update', () => {
+  const ANSWER = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [{ kind: 'run', name: 'dev' }], more: 0, ends: { sessions: 1, terminals: 0, coordinated: 0 } }
+  const updating = (reply: unknown = { status: 200, body: ANSWER }) => {
+    const asked: string[] = []
+    return { asked, updater: { ask: async (when: string) => (asked.push(when), reply) } as never }
+  }
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' | 'unsaid' = 'person', surface: 'desktop' | 'cli' | 'mcp' = 'desktop'): OrchCaller => ({
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission, kind, surface },
+    toOthers: () => {}
+  })
+  const shell: OrchCaller = { role: 'cli', toOthers: () => {} }
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, args: Record<string, unknown> = { when: 'idle' }, o: { request?: string; session?: string; retry?: boolean } = {}) =>
+    orch.call({ cmd: 'runtime-update', args, sessionId: o.session ?? '', from, ...(o.request ? { request: o.request } : {}), ...(o.retry ? { retry: true } : {}) })
+
+  it('a person with full control asks, and the Host’s log names who asked for what', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    expect(await ask(orch, controller('full-control'), { when: 'idle' }, { request: 'r-1' })).toEqual({ status: 200, body: ANSWER })
+    expect(u.asked).toEqual(['idle'])
+    expect(logs.join('\n')).toMatch(/update asked by laptop: idle; waiting/)
+  })
+
+  it('a person at a shell on the Runtime itself asks too', async () => {
+    const u = updating()
+    expect((await ask(orchOver({ updater: u.updater }), shell, { when: 'now' }, { request: 'r-1' })).status).toBe(200)
+    expect(u.asked).toEqual(['now'])
+  })
+
+  it('an agent is refused, here and on a paired computer, and so is a read-only pairing', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    const refused = [
+      await ask(orch, { ...shell, agentShell: true }, undefined, { request: 'r-1' }),
+      await ask(orch, shell, undefined, { request: 'r-2', session: 'sess_1' }),
+      await ask(orch, controller('full-control', 'agent', 'cli'), undefined, { request: 'r-3' }),
+      await ask(orch, controller('full-control', 'unsaid', 'mcp'), undefined, { request: 'r-4' }),
+      await ask(orch, controller('read-only'), undefined, { request: 'r-5' })
+    ]
+    for (const r of refused) expect(r.status).toBe(403)
+    expect(u.asked).toEqual([])
+  })
+
+  it('any other word than the three is refused, and marks nothing', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    for (const when of [undefined, 'later', 1]) expect((await ask(orch, controller('full-control'), { when })).status).toBe(400)
+    expect(u.asked).toEqual([])
+  })
+
+  it('a refusal of the Host is passed on as it is', async () => {
+    const no = { status: 409, body: { error: 'no newer version is installed on this computer' } }
+    expect(await ask(orchOver({ updater: updating(no).updater }), controller('full-control'), undefined, { request: 'r-1' })).toMatchObject(no)
+  })
+
+  it('a resend after a lost answer is given the first one, and asks nothing twice', async () => {
+    const u = updating()
+    const orch = orchOver({ updater: u.updater })
+    await ask(orch, controller('full-control'), { when: 'now' }, { request: 'r-1' })
+    expect((await ask(orch, controller('full-control'), { when: 'now' }, { request: 'r-1', retry: true })).body).toEqual(ANSWER)
+    expect(u.asked).toEqual(['now'])
+  })
+
+  it('a Host that is no Host package answers 501', async () => {
+    expect((await ask(orchOver(), controller('full-control'), undefined, { request: 'r-1' })).status).toBe(501)
+  })
+})
+
 // A Host that leaves for a new version (remote update design §5.2): what it already took is let finish, nothing new begins.
 describe('settle', () => {
   const person: OrchCaller = {

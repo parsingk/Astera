@@ -53,7 +53,7 @@ import { createPendingCalls } from '../core/orchestration/commandPluginTools'
 import { readMcpAccess } from '../core/settings/mcpAccess'
 import { hostCompletionChecks } from './completionChecks'
 import { PLUGIN_STOP_CAP_MS, createPluginRuntime } from './plugins/runtime'
-import { existsSync, promises as fsp, readFileSync, rmSync } from 'node:fs'
+import { existsSync, promises as fsp, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { defaultCwdProbe, defaultProbe, findOnPath, setProbeLog } from '../core/sessions/pathProbe'
 import { lookupTools } from '../core/runtime/toolLookup'
 import { usePiAdapter } from '../core/acp/piAdapter'
@@ -206,6 +206,11 @@ import { createMcpHttpSupervisor } from './mcpHttp'
 import { createGatewaySupervisor } from './gatewaySupervisor'
 import { attachGatewayLink } from './gatewayLink'
 import { readRemoteSettings, remoteOpen, writeLimits } from '../core/remote/settings'
+import { UPDATE_CAPABILITY } from '../core/remote/update'
+import { createHostUpdater, type HostUpdater } from './update/updater'
+import { workingReader } from './update/wiring'
+import { handOver } from './update/handOver'
+import { HOST_LAUNCH_ENV } from '../core/host/spawn'
 import { LIMIT_DEFAULTS, LIMITS_CAPABILITY, holdRulesChanged, limitsOf, type RuntimeLimits } from '../core/remote/limits'
 import { loadIdentity, type RuntimeIdentity } from '../core/remote/identity'
 import { readMcpHttp } from '../core/settings/mcpHttp'
@@ -257,6 +262,15 @@ const LEAVE_LOG_FLUSH_CAP_MS = 1_000
 /** How long `leave` waits for a run report's comment still on its way to the pull request. Short: a post that does not
  *  land by then is dropped with the process, and the Run's outcome never depended on it. */
 const RUN_REPORT_IDLE_CAP_MS = 3_000
+
+/** Where a path leads once every link is followed, or null when it leads nowhere. */
+const realOrNull = (p: string): string | null => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return null
+  }
+}
 
 /** A file's text, or null when it is not there or cannot be read. */
 const readOrNull = (p: string): string | null => {
@@ -465,6 +479,8 @@ async function main(): Promise<void> {
   const leave = (why?: string, code: number = 0): void => {
     // The idle and retire paths have already said why in the server's own log line; a signal has not.
     if (why) log.write(`${why} — leaving`)
+    // A wait for a new version ends with this Host, whatever it leaves for. Never throws.
+    updater?.dispose()
     // **The driver stops first** (S4+S5, the review of Task 12): no tick from here on, no commit, load
     // or app coming or going starts a pass, and a pass already under way stops at its next `mayStart`
     // (drivingWiring.ts) — before the spawner's own retiring flag is set below. From here on this Host
@@ -781,6 +797,7 @@ async function main(): Promise<void> {
   /** The Runtime's gate for a Job's work agent (remote short resources design §5.2). Built below, once the sampler
    *  and the orchestration it reads exist; until then, and on a computer not used as a remote, nothing is held back. */
   let admission: HostAdmission | null = null
+  let updater: HostUpdater | null = null
   /** Whether other computers may connect to this Host, as the supervisor's settings read last said (set below, where
    *  that read is). False until then. */
   let remoteOpenNow: () => boolean = () => false
@@ -1288,7 +1305,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1701,6 +1718,45 @@ async function main(): Promise<void> {
     memory: () => overviewSampler.memory(),
     state: () => orch.state()
   }))
+  // **Changing to the version installed over this one** (remote update design): a Host from the Host package only, which is
+  // replaced under a running one. Where it was launched from says what is installed now.
+  const launchedAs = process.env[HOST_LAUNCH_ENV.launchedAs] ?? null
+  if (ownPackage !== null)
+    updater = createHostUpdater({
+      running: hostVersion,
+      installed: async () => installedAt({ launchedAs, ownRoot, realpath: realOrNull, readFile: readOrNull })?.version ?? null,
+      working: workingReader({
+        state: () => orch.state(),
+        sessions: () => hostSessions.listSessions(),
+        conversations: () => acpSessions?.rows() ?? [],
+        sessionTurn: (id) => hostSessions.sessionTurn(id),
+        chatTurn: (id) => {
+          const conversation = acpSessions?.turnOf(id)
+          if (conversation !== undefined) return { status: conversation.status, open: conversation.prompt !== null }
+          const chat = rollingWiring?.chats?.turnOf(id) ?? null
+          return chat === null ? null : { status: chat.status, open: rollingWiring?.chats?.hasOpenRequest(id) ?? false }
+        },
+        heldTasks: () => hostAdmission.heldTasks(),
+        checking: (id) => wiring?.checks.checking(id) ?? false,
+        lastOutputAt: (id) => registry.lastOutput(id),
+        runs: () => serverRuns?.live() ?? [],
+        shells: () => serverShells?.all() ?? [],
+        now: () => Date.now()
+      }),
+      hasApp: () => server.hasApp(),
+      hold: (version) => hostAdmission.setUpdate(version),
+      wake: () => wiring?.driving.kick('the change of version was called off'),
+      settle: (ms) => orch.settle(ms),
+      handOver: () =>
+        handOver({ served: process.env[HOST_LAUNCH_ENV.served] === '1', launchedAs, profileDir, pid: process.pid, env: process.env, spawn: childProcess.spawn, log: (m) => log.write(m) }),
+      leave: () => leave('changing to the installed version', HOST_EXIT.updated),
+      log: (m) => log.write(m),
+      now: () => Date.now(),
+      after: (ms, fn) => {
+        const t = setTimeout(fn, ms)
+        return () => clearTimeout(t)
+      }
+    })
   const ffprobeFound = async (): Promise<boolean> => (await findFfprobe({ loginPath, env: process.env, platform: process.platform })) !== null
   const overviewInputs = overviewRowInputs({
     state: () => orch.state(),
@@ -1782,6 +1838,7 @@ async function main(): Promise<void> {
       wiring?.driving.kick('the limits changed')
       return limits
     },
+    ...(updater ? { updater } : {}),
     ...(wiring ? { leftover: { retry: () => wiring.driving.retryLeftover(), list: () => wiring.driving.leftover() } } : {}),
     // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
     // shutdown` asks this of a Runtime that may be misbehaving

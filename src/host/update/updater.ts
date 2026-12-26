@@ -22,8 +22,6 @@ export interface HostUpdater {
   ask(when: 'idle' | 'now' | 'cancel'): Promise<{ status: 200; body: UpdateAnswer } | Refused>
   /** For the overview: null while no newer version is installed. */
   view(): Promise<RuntimeUpdate | null>
-  /** Something that was at work may have ended: look now rather than at the next look. */
-  nudge(): void
   /** The Host leaves, whatever for: no look from here on. Never throws. */
   dispose(): void
 }
@@ -209,7 +207,6 @@ export function createHostUpdater(d: {
       if (!newer(installed)) return null
       return { installed, running: d.running, waiting: waiting !== null, ...named(await d.working()) }
     },
-    nudge: () => void look(),
     dispose: () => {
       disposed = true
       cancelLook?.()
