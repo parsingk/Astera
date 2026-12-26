@@ -298,9 +298,10 @@ describe('statusChecks: each case names itself with a code', () => {
       status: 'warn',
       code: 'agents.hidden',
       params: { tools: 'claude' },
-      message: "claude is on the astera-runtime unit's PATH but not on the running Host's, which the service did not start",
+      message: "claude is on the astera-runtime unit's PATH but not on the running Host's, which was started with another PATH",
       fix: 'astera host stop, then systemctl --user restart astera-runtime'
     })
+    // The same for a service's own Host, once its unit has another PATH and it was not started again
     // One no account uses is no warning there either
     expect(check({ tools: { shell: ALL, host: { ...ALL, codex: null }, unit: ALL }, accounts: { state: 'ok', list: [account('a1')] } }, 'agents').status).toBe('ok')
   })

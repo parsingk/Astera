@@ -44,6 +44,8 @@ function server(o: {
   checks?: typeof CHECKS
   /** Remote is on, and its Host is not running (killed, R3 gap 2). */
   hostDown?: boolean
+  /** It is an ARM computer with the Host package's tarball on it. */
+  notX64?: boolean
   /** Its `runtime start` waited for the service, which started the Host. */
   startedByService?: boolean
 } = {}) {
@@ -75,6 +77,7 @@ function server(o: {
         return new RemoteError(SSH_REASON_CODE[c.reason], c.message, { reason: c.reason })
       }
       const a = args.join(' ')
+      if (o.notX64) return { code: 78, stdout: '', stderr: 'astera: this package is for x64 computers, and this one is aarch64\n' }
       if (o.notCli) return { code: -1, stdout: '', stderr: 'Missing X server or $DISPLAY\n' }
       if (a === 'version --json') return ok({ cli: '1.5.11', app: null, protocol: o.protocol ?? CLI_PROTOCOL })
       if (a === 'runtime status --json')
@@ -329,13 +332,21 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     expect(s.lines.find((l) => l[1] === 'pair')).toEqual(['runtime', 'pair', '--json', '--name', "Jane's PC"])
   })
   // Release checks design §5.11: a Host this command started is not the service's, which only watches it; restarting the
-  // unit left it as it was, with the short PATH of an SSH command
-  it("after a start, the server's agents and service checks come back, and the two steps that hand the Host to the service when its unit is installed", async () => {
+  // unit left it as it was, with the short PATH of an SSH command. Lingering before the service: without it the service, and
+  // the Host with it, ends at the logout from the very login these are typed in (final review I2)
+  // The package's own word on a computer it is not for (release checks design §5.7): installing it there again is no way out
+  it('a server that is not x64 is told as that, and not sent to install the package', async () => {
+    const r = await add({ ssh: 'pi' }, deps(server({ notX64: true })).d)
+    expect(r).toMatchObject({ ok: false, error: { code: 'RUNTIME_NOT_FOUND', details: { reason: 'not-installed' } } })
+    const { message } = (r as { error: { message: string } }).error
+    expect(message).toBe('Astera does not run on pi: this package is for x64 computers, and this one is aarch64')
+  })
+  it("after a start, the server's agents and service checks come back, and the three steps that hand the Host to the service when its unit is installed", async () => {
     const s = server({ enabled: false })
     const r = await add({ ssh: 'build-box', start: true }, deps(s).d)
     expect(r).toMatchObject({
       ok: true,
-      body: { started: true, server: { checks: [CHECKS[0], CHECKS[1]] }, nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime'] }
+      body: { started: true, server: { checks: [CHECKS[0], CHECKS[1]] }, nextSteps: ['astera host stop', 'loginctl enable-linger $USER', 'systemctl --user enable --now astera-runtime'] }
     })
     // The service started it: there is nothing left to do
     const active = server({ enabled: false, startedByService: true })

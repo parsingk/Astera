@@ -215,6 +215,10 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   // desktop app's deb puts its own on PATH), so the way on is the one for no astera at all.
   if (!(version instanceof RemoteError) && envelopeOf(version) === null) {
     const said = version.stderr.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '')
+    // The Host package's own word on a computer it is not for (scripts/host-package-linux.mjs `shimScript`): installing it
+    // there once more, as below, is no way on
+    if (version.code === 78 && said?.startsWith('astera: this package is for '))
+      return failure('RUNTIME_NOT_FOUND', `Astera does not run on ${destination}: ${said.slice('astera: '.length, 200)}`, { reason: 'not-installed' })
     return failure(
       'RUNTIME_NOT_FOUND',
       `The astera on ${destination} is not Astera's command line (exit ${version.code}${said !== undefined ? `: ${said.slice(0, 200)}` : ''}): install the Host package there or, where the app is installed, turn on its command line (Settings › CLI), and name it with --remote-command ~/.local/bin/astera`,
@@ -309,8 +313,9 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
       listen,
       ...(started && { started: true, server: { checks } }),
       // A Host started by a non-interactive SSH command has its short PATH; the unit's has the person's (design §3 step 3).
-      // The service only watches a Host it did not start, so that one ends first (release checks design §5.11)
-      ...(started && !byService && unitInstalled(status.checks) && { nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime'] })
+      // The service only watches a Host it did not start, so that one ends first; and it ends with the person's last login,
+      // the Host and its Jobs with it, unless they linger (release checks design §5.11)
+      ...(started && !byService && unitInstalled(status.checks) && { nextSteps: ['astera host stop', 'loginctl enable-linger $USER', 'systemctl --user enable --now astera-runtime'] })
     }
   }
 }

@@ -100,11 +100,11 @@ describe('checkRows', () => {
     expect(
       checkRows({
         server: { checks: [{ id: 'agents', status: 'ok', message: 'x' }, { id: 'service', status: 'warn', message: 'y', fix: 'systemctl --user enable --now astera-runtime' }, { id: 7 }] },
-        nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime', 3]
+        nextSteps: ['astera host stop', 'loginctl enable-linger $USER', 'systemctl --user enable --now astera-runtime', 3]
       })
     ).toEqual({
       checks: [{ id: 'agents', status: 'ok' }, { id: 'service', status: 'warn', fix: 'systemctl --user enable --now astera-runtime' }],
-      nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime']
+      nextSteps: ['astera host stop', 'loginctl enable-linger $USER', 'systemctl --user enable --now astera-runtime']
     })
     expect(checkRows({})).toEqual({ checks: [], nextSteps: [] })
   })

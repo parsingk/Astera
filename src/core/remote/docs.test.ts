@@ -63,9 +63,10 @@ describe('docs/remote-runtime.md', () => {
     // Release checks design §5.7, §5.9: a person reads these against what their own computer says
     ["the key's fingerprint", /76DC F5D1 1BF5 0EB7 F759 {2}9EFB D8F7 7D17 A38B 2F09/],
     ['which computers it is for', /`uname -m`[^.]*`x86_64`/],
-    ['where a file came from', /gh attestation verify astera-host_<version>_amd64\.deb --repo parsingk\/Astera/],
+    ['where a file came from', /gh attestation verify astera-host_<version>_amd64\.deb --repo parsingk\/Astera \\\n {2}--signer-workflow parsingk\/Astera\/\.github\/workflows\/release\.yml/],
     ['what is in it', /astera-host-<version>-linux-x64\.spdx\.json/],
     ['the removal, the service first', /systemctl --user disable --now astera-runtime\nastera host stop\nsudo apt remove astera-host/],
+    ['the removal of a tarball', /[Tt]he tarball[^.]*delete its folder, its link/],
     ['the deb install', /apt install \.\/astera-host_/],
     ['the tarball and its link', /tar -xzf astera-host-[\s\S]{0,300}~\/\.local\/bin\/astera/],
     ['what to read next', /astera runtime status/],
@@ -260,6 +261,8 @@ describe('docs: connect over SSH', () => {
   })
   for (const word of ['--ssh', '--host-key', '--start', '--remote-command', '--replace', 'ssh-host-key-unknown', 'ssh-host-key-changed', 'ssh-forwarding-refused', 'remote-off', 'sandboxed', 'ProxyJump'])
     it(`names ${word}`, () => expect(ssh).toContain(word))
+  it('gives the three steps that hand a started Host to the service, lingering before it', () =>
+    expect(ssh).toMatch(/astera host stop\nloginctl enable-linger \$USER\nsystemctl --user enable --now astera-runtime/))
   it('says no port is opened', () => expect(ssh).toMatch(/No port is opened on either computer's\s+network/))
   it("says Astera never writes the person's ~/.ssh files", () => expect(ssh).toMatch(/never writes your `~\/\.ssh`\s+files/))
   it('says an older Astera fails closed and both sides are updated', () => expect(ssh).toMatch(/fails without sending anything\. Update Astera on both\s+computers/))

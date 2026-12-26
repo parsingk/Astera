@@ -179,13 +179,14 @@ function agents(i: StatusCheckInput): StatusCheck {
   const hidden = needed.filter((t) => !seen[t] && shell[t])
   const absent = needed.filter((t) => !seen[t] && !shell[t])
   // A Host a shell or an SSH command started before the service keeps that PATH: the service only watches it, so what the
-  // unit has is not found by anything it runs until that Host has ended (release checks design §5.11)
+  // unit has is not found by anything it runs until that Host has ended (release checks design §5.11). So does the
+  // service's own Host, once its unit was given another PATH
   const outside = unit && host ? needed.filter((t) => unit[t] && !host[t]) : []
   if (hidden.length === 0 && absent.length === 0 && outside.length > 0)
     return warn(
       'agents',
       { code: 'agents.hidden', params: { tools: list(outside) } },
-      `${list(outside)} ${outside.length === 1 ? 'is' : 'are'} on the astera-runtime unit's PATH but not on the running Host's, which the service did not start`,
+      `${list(outside)} ${outside.length === 1 ? 'is' : 'are'} on the astera-runtime unit's PATH but not on the running Host's, which was started with another PATH`,
       'astera host stop, then systemctl --user restart astera-runtime'
     )
   if (hidden.length === 0 && absent.length === 0) return ok('agents', [`found on ${where}: ${list(needed)}`, ...notUsed(seen, ' there')].join('; '))

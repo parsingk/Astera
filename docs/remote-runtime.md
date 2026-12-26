@@ -108,11 +108,13 @@ fingerprint must be:
 76DC F5D1 1BF5 0EB7 F759  9EFB D8F7 7D17 A38B 2F09
 ```
 
-Until a release carries `SHA256SUMS.asc`, the checksum is the check. With GitHub's own command line, any file of a release
-can also be asked where it came from: the answer names this repository, the commit and the workflow that built it.
+Until a release carries `SHA256SUMS.asc`, the checksum is the check. With GitHub's own command line, a file of a release
+(any but `policy.json`) can also be asked where it came from: it verifies only when this repository's release workflow
+built those very bytes.
 
 ```text
-gh attestation verify astera-host_<version>_amd64.deb --repo parsingk/Astera
+gh attestation verify astera-host_<version>_amd64.deb --repo parsingk/Astera \
+  --signer-workflow parsingk/Astera/.github/workflows/release.yml
 ```
 
 `astera-host-<version>-linux-x64.spdx.json` lists everything in the package, in the SPDX format.
@@ -148,7 +150,8 @@ sudo apt remove astera-host
 ```
 
 The profile (`~/.config/astera`), your projects and the Jobs' work folders stay. Installed again and turned on, the
-Runtime is the same one, with its pairings.
+Runtime is the same one, with its pairings. The tarball: the same first two lines, then delete its folder, its link and
+the unit you copied.
 
 ### Upgrading and going back
 
@@ -334,8 +337,17 @@ address, pairs as it is, and the answer says where it listens.
 
 After a start, the answer carries the server's `agents` and `service` checks. A Host started from a command over SSH has
 that command's short PATH, so an agent it cannot find shows here at once. When the `astera-runtime` unit is installed
-there and did not start the Host itself, `nextSteps` gives the two commands that hand the Host to the service, to run on
-the server: `astera host stop`, then `systemctl --user enable --now astera-runtime`. The new Host has the unit's PATH.
+there and did not start the Host itself, `nextSteps` gives the three commands that hand the Host to the service, to run
+on the server:
+
+```text
+astera host stop
+loginctl enable-linger $USER
+systemctl --user enable --now astera-runtime
+```
+
+The new Host has the unit's PATH. The second line is what keeps it: without lingering a service ends when you log out,
+and the Host and its Jobs with it.
 
 A pairing is read-only unless `--full-control` is given, as with `astera runtime pair`. Before any code is made, one
 `ssh -W` proves the server lets Astera reach its Gateway: a server whose administrator turned TCP forwarding off
