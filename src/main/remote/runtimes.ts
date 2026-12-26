@@ -19,7 +19,7 @@ import { runtimeDetail, runtimeIsOlder } from '../../core/controlPlane/detail'
 import { localReportExtensions } from '../../core/controlPlane/local'
 import type { ReportExtension } from '../../core/controlPlane/report'
 import { createRemoteRuntimeClient, type RemoteRuntimeClient } from './runtimeClient'
-import { shutdownRuntimeOverSsh, sshPairDeps, startRuntimeOverSsh, type SshPairDeps } from '../../cli/runtimesSsh'
+import { askRuntimeOverSsh, shutdownRuntimeOverSsh, sshPairDeps, startRuntimeOverSsh, type SshPairDeps } from '../../cli/runtimesSsh'
 
 /** How long turning a server's Astera on may take (R3 gap 2): the SSH connect, then up to 10 s for its Gateway. */
 /** What one step run on a Runtime over SSH gets, for turning its Astera on and for turning it off (remote status design
@@ -71,6 +71,11 @@ export interface RemoteRuntimes {
    *  is; the Runtime's own refusal (its app is open there) is answered as it said it. A step that timed out is a success
    *  only when the Runtime then says its Astera is off. */
   shutdown(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
+  /** Runs a read of the Runtime's own command line over its SSH route (remote logs and diagnosis design §5.7), refused as
+   *  `start` is. Nothing there is started or changed by it. */
+  askOverSsh(runtimeId: string, args: readonly string[], o: { timeoutMs: number }): Promise<{ ok: true; data: unknown } | { ok: false; code: string; message: string }>
+  /** Whether the last call of this app says that nothing listens on the Runtime's Gateway: its Astera is off. */
+  isOff(runtimeId: string): boolean
   /** Disconnects this computer from a Runtime on purpose (remote status design §7.8): marks the pairing, closes and
    *  forgets its client. From then every lookup of it answers RUNTIME_DISCONNECTED without dialling, until `reconnect`
    *  or a re-pair. Nothing is said to the Runtime, and nothing there stops. */
@@ -472,6 +477,14 @@ export function createRemoteRuntimes(a: {
       }
       const c = await client(runtimeId)
       return 'code' in c ? { ok: false, code: c.code, message: c.message } : { ok: true, ping: await c.ping() }
+    },
+    askOverSsh: async (runtimeId, args, o) => {
+      const gate = await sshGate(runtimeId)
+      return gate.ok ? askRuntimeOverSsh(a.runSsh ?? sshPairDeps().run, gate.ssh, args, o) : { ok: false, code: gate.code, message: gate.message }
+    },
+    isOff: (runtimeId) => {
+      const s = clients.get(runtimeId)?.client.status()
+      return s?.offline === true && s.offlineReason === 'gateway-closed'
     },
     previewTarget: async (runtimeId) => {
       const gate = await sshGate(runtimeId)

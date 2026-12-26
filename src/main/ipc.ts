@@ -193,6 +193,8 @@ import { defaultSshRunner, openSshPortForward } from '../core/remote/sshTranspor
 import { createRemoteStreams, type RemoteStreams } from './remote/remoteStreams'
 import { createOrchRouter, isLocalRuntime } from './remote/orchRouter'
 import { createServerDownloads, registerServerDownloads } from './remote/serverDownloads'
+import { createRemoteDiagnostics } from './remote/diagnostics'
+import { diagnosticsName } from '../core/diagnostics/types'
 import { registerRemoteMediaCall } from './media/remoteProtocol'
 import type { Handoff } from '../core/handoff/types'
 import { WorkUnitCollector, type CollectorSession } from '../core/workUnit/collector'
@@ -5878,6 +5880,33 @@ export function registerIpc(
   ipcMain.handle('remote.shutdownServer', (_e, runtimeId: unknown) =>
     typeof runtimeId === 'string' ? remoteRuntimes.shutdown(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
   )
+  // A Runtime's logs and its diagnostic file (remote logs and diagnosis design §5.6, §5.7). The renderer never holds the file
+  const remoteDiagnostics = createRemoteDiagnostics({
+    command: (runtimeId, cmd, args) => (isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)),
+    isOff: (runtimeId) => remoteRuntimes.isOff(runtimeId),
+    ssh: (runtimeId, args, o) => remoteRuntimes.askOverSsh(runtimeId, args, o)
+  })
+  ipcMain.handle('remote.logs', (_e, runtimeId: unknown) =>
+    typeof runtimeId === 'string' ? remoteDiagnostics.logs(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }
+  )
+  ipcMain.handle('remote.log', (_e, runtimeId: unknown, ask: unknown) => {
+    const a = ask as { name?: unknown; before?: unknown; after?: unknown } | null
+    if (typeof runtimeId !== 'string' || typeof a?.name !== 'string') return { ok: false, code: 'INVALID_ARGUMENTS', message: 'a log is asked for by a runtime id and a name' }
+    return remoteDiagnostics.log(runtimeId, { name: a.name, ...(typeof a.before === 'string' ? { before: a.before } : {}), ...(typeof a.after === 'string' ? { after: a.after } : {}) })
+  })
+  ipcMain.handle('remote.saveDiagnostics', (_e, runtimeId: unknown, o: unknown) => {
+    if (typeof runtimeId !== 'string') throw new Error('a runtime id is a string')
+    const allLogs = (o as { allLogs?: unknown } | null)?.allLogs === true
+    return serverDownloads.save({
+      runtimeId,
+      name: diagnosticsName(new Date()),
+      make: async () => {
+        const r = await remoteDiagnostics.bytes(runtimeId, { allLogs })
+        if (r.ok) return r.value
+        throw Object.assign(new Error(r.message), { reason: r.code === 'RUNTIME_OFFLINE' || r.code === 'REMOTE_TIMEOUT' ? 'offline' : 'failed' })
+      }
+    })
+  })
   // Remote status design §7.8: this computer leaves a Runtime on purpose and comes back; nothing on the Runtime stops
   ipcMain.handle('remote.disconnect', (_e, runtimeId: unknown) =>
     typeof runtimeId === 'string' ? remoteRuntimes.disconnect(runtimeId) : { ok: false, code: 'RUNTIME_NOT_FOUND', message: 'a runtime id is a string' }

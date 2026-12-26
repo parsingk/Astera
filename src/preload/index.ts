@@ -715,6 +715,9 @@ const api = {
     ping: invoke('remote.ping'),
     startServer: invoke('remote.startServer'),
     shutdownServer: invoke('remote.shutdownServer'),
+    logs: invoke('remote.logs'),
+    log: invoke('remote.log'),
+    saveDiagnostics: invoke('remote.saveDiagnostics'),
     disconnect: invoke('remote.disconnect'),
     reconnect: invoke('remote.reconnect'),
     preview: {

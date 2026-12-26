@@ -12,7 +12,7 @@ import { sizeText } from '../remote/outputs'
 import { reportText, type ReportFacts } from './report'
 import { createScrubber, scrubLines, type ScrubNames } from './scrub'
 import { zipOf } from './zip'
-import type { DiagnosticsAnswer, LogEntry } from './types'
+import { diagnosticsName, type DiagnosticsAnswer, type LogEntry } from './types'
 
 /** Its base64 passes what an SSH step keeps of a command's output (4 MiB, core/remote/sshTransport.ts). */
 export const ZIP_MAX_BYTES = 2.5 * 1024 * 1024
@@ -20,9 +20,6 @@ export const ZIP_MAX_BYTES = 2.5 * 1024 * 1024
 export const LOG_SHARE_BYTES = 4 * 1024 * 1024
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const two = (n: number): string => String(n).padStart(2, '0')
-/** Named by the maker's own clock, and by no computer: the file's name is read before the file. */
-const nameAt = (at: Date): string => `astera-diagnostics-${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}.zip`
 /** A log's name as a file's on any system. */
 const fileName = (log: string): string => `logs/${log.replace(/[:<>"|?*\\/]/g, '-')}.log`
 
@@ -134,7 +131,7 @@ export async function buildDiagnostics(d: {
     last = await made(share)
   }
   return {
-    name: nameAt(d.at),
+    name: diagnosticsName(d.at),
     size: last.zip.length,
     sha256: createHash('sha256').update(last.zip).digest('hex'),
     base64: last.zip.toString('base64'),

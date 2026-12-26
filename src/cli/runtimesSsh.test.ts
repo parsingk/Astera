@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { controllerRegistry, runRuntimesCommand, type RuntimesDeps } from './runtimes'
-import { pinHostKey, shutdownRuntimeOverSsh, startRuntimeOverSsh, type SshPairDeps } from './runtimesSsh'
+import { askRuntimeOverSsh, pinHostKey, shutdownRuntimeOverSsh, startRuntimeOverSsh, type SshPairDeps } from './runtimesSsh'
 import { RemoteError, type RuntimeLink } from '../core/remote/client'
 import { formatPairing } from '../core/remote/pairing'
 import { CLI_PROTOCOL } from '../core/orchestration/cliOutput'
@@ -361,6 +361,23 @@ describe('pinHostKey (managed SSH design §2)', () => {
 
 // R3 gap 2 (2026-12-22 design): the app's "켜기" turns a paired server's Astera on over its SSH route, at the address
 // saved there
+// Remote logs and diagnosis design §5.7: a read of the server's own command line, while its Astera is off
+describe('askRuntimeOverSsh', () => {
+  const target = { destination: 'srv' } as SshTarget
+  const ARGS = ['runtime', 'logs', '--list', '--json']
+  const ask = (ran: Awaited<ReturnType<SshPairDeps['run']>>, seen: unknown[] = []) => askRuntimeOverSsh(async (_t, args, o) => (seen.push([args, o.timeoutMs]), ran), target, ARGS, { timeoutMs: 5 })
+  it('gives what the command answered, and its refusal with the code it has', async () => {
+    const seen: unknown[] = []
+    expect(await ask({ code: 0, stdout: JSON.stringify({ ok: true, data: { logs: [], total: 0 } }), stderr: '' }, seen)).toEqual({ ok: true, data: { logs: [], total: 0 } })
+    expect(seen).toEqual([[ARGS, 5]])
+    expect(await ask({ code: 4, stdout: JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'no log is named "x"' } }), stderr: '' })).toMatchObject({ ok: false, code: 'NOT_FOUND', message: expect.stringContaining('no log is named') })
+  })
+  it('says why when ssh or the command gave nothing to read', async () => {
+    expect(await ask(new RemoteError('RUNTIME_OFFLINE', 'no route'))).toMatchObject({ ok: false, code: 'RUNTIME_OFFLINE', message: 'no route' })
+    expect(await ask({ code: 1, stdout: 'Welcome!', stderr: '' })).toMatchObject({ ok: false, code: 'FAILED' })
+  })
+})
+
 describe('startRuntimeOverSsh', () => {
   // Remote update design §5.6: an older version was installed there over a newer one's records
   it('a start refused over a newer version’s records says both versions apart from the sentence', async () => {

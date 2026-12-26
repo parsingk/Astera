@@ -155,6 +155,20 @@ export async function shutdownRuntimeOverSsh(
   return isResult(r) ? refusedBy(r) : { ok: true }
 }
 
+/** The answer of the Runtime's own `astera <args>` over its SSH route (remote logs and diagnosis design §5.7), for reads the
+ *  app makes while the Astera there is off. */
+export async function askRuntimeOverSsh(
+  run: SshPairDeps['run'],
+  target: SshTarget,
+  args: readonly string[],
+  o: { timeoutMs: number }
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; code: string; message: string }> {
+  const r = answerOf(await run(target, args, o), args.slice(0, 2).join(' '), target.destination)
+  if (!isResult(r)) return { ok: true, data: r }
+  const refused = refusedBy(r)
+  return refused.ok ? { ok: false, code: 'FAILED', message: 'no answer' } : { ok: false, code: refused.code, message: refused.message }
+}
+
 /** The service check says the astera-runtime unit is installed there (statusChecks.ts `service`). */
 const unitInstalled = (checks: unknown): boolean =>
   Array.isArray(checks) &&

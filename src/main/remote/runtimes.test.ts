@@ -571,6 +571,22 @@ describe('createRemoteRuntimes: turning a server Astera on', () => {
     expect(await r.start('rt_s')).toMatchObject({ ok: false, code: 'RUNTIME_READ_ONLY' })
     expect(s.ran).toEqual([])
   })
+  // Remote logs and diagnosis design §5.7: a read of its command line goes the same way and is refused the same
+  it('asks its command line over the pairing route, as the pairing allows, and knows it is off by the last call', async () => {
+    const s = runner()
+    const closed = (): RemoteLink => ({ hello: () => HELLO, call: async () => new RemoteError('RUNTIME_OFFLINE', 'nothing listens', { reason: 'gateway-closed' }), subscribe: () => () => {}, close: () => {} })
+    await sshPairing('full-control')
+    const r = createRemoteRuntimes({ profileDir: dir, version: '1.4.8', open: closed, runSsh: s.runSsh })
+    expect(await r.askOverSsh('rt_a', ['runtime', 'logs'], { timeoutMs: 7 })).toMatchObject({ ok: false, code: 'RUNTIME_SSH_ONLY' })
+    expect(s.ran).toEqual([])
+    expect(await r.askOverSsh('rt_s', ['runtime', 'logs', '--list', '--json'], { timeoutMs: 7 })).toEqual({ ok: true, data: { enabled: true, host: 'running' } })
+    expect(s.ran.map((x) => [x.args, x.timeoutMs])).toEqual([[['runtime', 'logs', '--list', '--json'], 7]])
+    expect(r.isOff('rt_s')).toBe(false)
+    const c = await r.client('rt_s')
+    if ('code' in c) throw new Error(c.message)
+    await c.ping()
+    expect(r.isOff('rt_s')).toBe(true)
+  })
   it('runs astera runtime start over the pairing route, then pings it', async () => {
     await sshPairing('full-control')
     const s = runner()

@@ -60,6 +60,15 @@ export interface DiagnosticsAnswer {
   leftOut: string[]
 }
 
+/** One of these as the app's main process gives it to a window: over the link, or over SSH while the remote's Astera is off. */
+export type DiagnosticsReply<T> = { ok: true; value: T; over: 'link' | 'ssh' } | { ok: false; code: string; message: string }
+
+/** What the file is called, by the clock of whoever names it, and by no computer: a file's name is read before the file. */
+export const diagnosticsName = (at: Date): string => {
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `astera-diagnostics-${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}.zip`
+}
+
 const GROUPS: readonly string[] = ['astera', 'plugin', 'lsp']
 const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const amount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0

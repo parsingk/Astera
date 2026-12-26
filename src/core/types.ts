@@ -1,3 +1,4 @@
+import type { DiagnosticsReply, LogAsk, LogList, LogPage } from './diagnostics/types'
 import type { PanelAnswer, PanelAsk } from './plugins/broker'
 import type { Hold } from './remote/limits'
 import type { ModelBillingKind } from './modelProfiles/types'
@@ -2932,6 +2933,9 @@ export type DownloadRow = {
   dest?: string
   reason?: string
   message?: string
+  /** The remote whose diagnostic file this is (remote logs and diagnosis design §5.6): its Settings block shows the row, with
+   *  no total while the remote is making it. Absent for a file downloaded from a project. */
+  about?: string
 }
 /** Server file downloads: main asks where, downloads in checked pieces and tells the strip how each goes. */
 export interface ServerFilesApi {
@@ -2958,6 +2962,13 @@ export interface RemoteApi {
    *  nobody connects until it is turned on. Refused as `startServer` is, and by the Runtime itself while its own app is
    *  open (`CONFLICT`). */
   shutdownServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
+  /** The logs of a Runtime, and one page of one (remote logs and diagnosis design §5.3, §5.7): over the link, or by its own
+   *  command line over SSH while its Astera is off (`over`). Full control only. */
+  logs(runtimeId: string): Promise<DiagnosticsReply<LogList>>
+  log(runtimeId: string, ask: LogAsk & { name: string }): Promise<DiagnosticsReply<LogPage>>
+  /** Asks where with the system's save dialog, has the Runtime make its diagnostic file and writes it there. How it goes is
+   *  a download row whose `about` is the Runtime. */
+  saveDiagnostics(runtimeId: string, o: { allLogs: boolean }): Promise<{ id: string } | { cancelled: true }>
   /** Disconnects this computer from a Runtime on purpose (remote status design §7.8): nothing here dials it until
    *  `reconnect`, its preview forwards and downloads end, and its tabs are told. Nothing on the Runtime stops. */
   disconnect(runtimeId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>

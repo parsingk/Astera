@@ -3,7 +3,7 @@
 // rows. The renderer never sees the bytes, and names a finished download only by its id to show it in its folder.
 // Quitting cancels every running download and removes its part file: nothing of the person's is lost.
 import { rmSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { downloadInChunks, partPathOf } from '../../core/files/download'
 import type { DownloadRow } from '../../core/types'
@@ -41,6 +41,10 @@ const abortableSleep = (ms: number, signal: AbortSignal): Promise<void> =>
 
 export type ServerDownloads = {
   download(a: { runtimeId: string; projectId: string; rel: string }): Promise<{ id: string } | { cancelled: true }>
+  /** Writes a file the Runtime makes (its diagnostic file, remote logs and diagnosis design §5.6) where the person picks:
+   *  the same dialog and the same row, with no total while it is being made. `make` gives the whole file; one that throws
+   *  with a `reason` of its own is said by it. */
+  save(a: { runtimeId: string; name: string; make(signal: AbortSignal): Promise<Buffer> }): Promise<{ id: string } | { cancelled: true }>
   cancel(id: string): void
   cancelAll(): void
   /** This computer disconnected from a Runtime (remote status design §7.8): each of its running downloads ends now, as
@@ -64,14 +68,57 @@ export function createServerDownloads(d: {
   const busy = (dest: string): boolean => [...running.values()].some((r) => destKey(r.dest) === destKey(dest))
   const finished = new Map<string, string>()
   let n = 0
+  const nextId = (): string => `dl-${Date.now().toString(36)}-${++n}`
   return {
+    async save(a) {
+      const dest = await d.askDest(defaultSavePath(tried(d.downloadsDir), a.name))
+      if (!dest) return { cancelled: true }
+      const id = nextId()
+      const row = (r: Partial<DownloadRow>): void => d.send({ id, name: basename(dest), done: 0, total: 0, state: 'running', about: a.runtimeId, ...r })
+      if (busy(dest)) {
+        row({ state: 'failed', reason: 'busy' })
+        return { id }
+      }
+      const ac = new AbortController()
+      running.set(id, { ac, dest, runtimeId: a.runtimeId })
+      row({})
+      const part = partPathOf(dest)
+      // The end of it, once, whichever comes first: the person's cancel, the remote disconnected, or the file
+      const stopped = new Promise<null>((r) => ac.signal.addEventListener('abort', () => r(null), { once: true }))
+      void (async () => {
+        try {
+          const bytes = await Promise.race([a.make(ac.signal), stopped])
+          if (bytes === null || ac.signal.aborted) return null
+          await writeFile(part, bytes)
+          if (ac.signal.aborted) return null
+          await rename(part, dest)
+          return bytes.length
+        } finally {
+          await rm(part, { force: true }).catch(() => {})
+        }
+      })().then(
+        (size) => {
+          const why = running.get(id)?.why
+          running.delete(id)
+          if (size === null) return row(why !== undefined ? { state: 'failed', reason: why } : { state: 'cancelled' })
+          finished.set(id, dest)
+          row({ done: size, total: size, state: 'done', dest })
+        },
+        (e: unknown) => {
+          running.delete(id)
+          const reason = (e as { reason?: unknown } | null)?.reason
+          row({ state: 'failed', reason: typeof reason === 'string' ? reason : 'failed', message: e instanceof Error ? e.message : String(e) })
+        }
+      )
+      return { id }
+    },
     async download(a) {
       if (typeof a !== 'object' || a === null || typeof a.runtimeId !== 'string' || typeof a.projectId !== 'string' || typeof a.rel !== 'string' || a.rel === '')
         throw new Error('a download names a runtime, a project and a file')
       // Electron throws when the OS cannot say where Downloads is (a profile without one): the download goes on
       const dest = await d.askDest(defaultSavePath(tried(d.downloadsDir), a.rel))
       if (!dest) return { cancelled: true }
-      const id = `dl-${Date.now().toString(36)}-${++n}`
+      const id = nextId()
       const name = basename(dest)
       const row = (r: Partial<DownloadRow>): void => d.send({ id, name, done: 0, total: 0, state: 'running', ...r })
       if (busy(dest)) {

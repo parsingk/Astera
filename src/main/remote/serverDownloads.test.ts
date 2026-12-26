@@ -197,3 +197,71 @@ describe('serverDownloads: a Runtime this computer disconnected from', () => {
     expect(h.rows[h.rows.length - 1]).toMatchObject({ id: r.id, state: 'cancelled' })
   })
 })
+
+// Remote logs and diagnosis design §5.6: a file made there and written here, shown by the same row
+describe('serverDownloads.save', () => {
+  const NAME = 'astera-diagnostics-20261226-1403.zip'
+  const save = (h: ReturnType<typeof harness>, make: (signal: AbortSignal) => Promise<Buffer>) => h.d.save({ runtimeId: 'rt', name: NAME, make })
+
+  it('asks where first, then makes it, writes it whole and says how it went, for that remote', async () => {
+    const h = harness({ dest: join(dir, 'x.zip') })
+    let made = 0
+    const r = await save(h, async () => (made++, Buffer.from('zip')))
+    expect(h.asked).toEqual([join(dir, 'Downloads', NAME)])
+    await until(() => h.rows.at(-1)?.state === 'done')
+    expect(made).toBe(1)
+    expect(h.rows).toEqual([
+      { id: (r as { id: string }).id, name: 'x.zip', done: 0, total: 0, state: 'running', about: 'rt' },
+      { id: (r as { id: string }).id, name: 'x.zip', done: 3, total: 3, state: 'done', dest: join(dir, 'x.zip'), about: 'rt' }
+    ])
+    expect(readFileSync(join(dir, 'x.zip'), 'utf8')).toBe('zip')
+    expect(existsSync(partPathOf(join(dir, 'x.zip')))).toBe(false)
+    h.d.reveal((r as { id: string }).id)
+    expect(h.revealed).toEqual([join(dir, 'x.zip')])
+  })
+  it('the dialog closed makes nothing', async () => {
+    const h = harness({ dest: null })
+    expect(await save(h, () => Promise.reject(new Error('never asked')))).toEqual({ cancelled: true })
+    expect(h.rows).toEqual([])
+  })
+  it('a failure is the row\u2019s, with why, and leaves no file', async () => {
+    const h = harness({ dest: join(dir, 'x.zip') })
+    await save(h, () => Promise.reject(Object.assign(new Error('nothing listens'), { reason: 'offline' })))
+    await until(() => h.rows.at(-1)?.state === 'failed')
+    expect(h.rows.at(-1)).toMatchObject({ reason: 'offline', message: 'nothing listens', about: 'rt' })
+    const none = harness({ dest: join(dir, 'no', 'such', 'x.zip') })
+    await save(none, async () => Buffer.from('zip'))
+    await until(() => none.rows.at(-1)?.state === 'failed')
+    expect(none.rows.at(-1)).toMatchObject({ reason: 'failed' })
+    expect(existsSync(join(dir, 'x.zip'))).toBe(false)
+  })
+  it('cancelled while it is made, it goes and what comes is not written; so with the remote disconnected', async () => {
+    for (const [end, state] of [
+      [(h: ReturnType<typeof harness>, id: string) => h.d.cancel(id), 'cancelled'],
+      [(h: ReturnType<typeof harness>) => h.d.cancelRuntime('rt'), 'failed']
+    ] as const) {
+      const h = harness({ dest: join(dir, 'x.zip') })
+      let give: (b: Buffer) => void = () => {}
+      let aborted = false
+      const r = (await save(h, (signal) => {
+        signal.addEventListener('abort', () => (aborted = true))
+        return new Promise((ok) => (give = ok))
+      })) as { id: string }
+      end(h, r.id)
+      await until(() => h.rows.at(-1)?.state === state)
+      expect(aborted).toBe(true)
+      give(Buffer.from('late'))
+      await new Promise((ok) => setTimeout(ok, 30))
+      expect(existsSync(join(dir, 'x.zip'))).toBe(false)
+      expect(h.rows).toHaveLength(2)
+    }
+  })
+  it('one place at a time, whatever writes there', async () => {
+    const h = harness({ dest: join(dir, 'x.zip') })
+    void save(h, () => new Promise(() => {}))
+    await until(() => h.rows.length === 1)
+    await save(h, async () => Buffer.from('b'))
+    expect(h.rows.at(-1)).toMatchObject({ state: 'failed', reason: 'busy' })
+    h.d.cancelAll()
+  })
+})
