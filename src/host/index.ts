@@ -73,6 +73,7 @@ import { trustSystemCa } from './systemCa'
 import { openHostLog, logUncaughtExceptions, logUnhandledRejections } from './log'
 import { flushAll, flushAllLogsSync } from '../core/log/logWriter'
 import { hasRecords, openProfileVersion } from '../core/profile/versionFile'
+import { makeCopy } from '../core/profile/versionCopies'
 import { installedAt } from '../core/runtime/installed'
 import { connectHost } from '../core/host/connect'
 import { startHostServer } from './server'
@@ -313,7 +314,10 @@ async function main(): Promise<void> {
       return true
     },
     records: () => hasRecords(profileDir),
-    copy: async (from) => log.write(`version: ${runningVersion} runs here for the first time after ${from ?? 'an earlier version'}`),
+    copy: async (from) => {
+      const made = await makeCopy({ profileDir, writtenBy: from, madeFor: `before ${runningVersion}`, now: new Date() })
+      log.write(`version: ${runningVersion} runs here for the first time after ${from ?? 'an earlier version'}; what that wrote is kept as ${made.name}${made.left ? `, without ${made.left.join(', ')}` : ''}`)
+    },
     log: (m) => log.write(m)
   })
   if (!opened.ok) {
