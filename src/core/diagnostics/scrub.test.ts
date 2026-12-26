@@ -55,7 +55,7 @@ describe('createScrubber (remote logs and diagnosis design §5.5)', () => {
   })
   it('an address goes, and the loopback, the wildcards, versions and times stay', () => {
     expect(linux('10.0.0.4:22, [fe80::1]:47831, fe80::1%eth0, ::ffff:10.0.0.4 and 2001:db8:0:0:0:0:2:1.')).toBe('<ip>:22, [<ip>]:47831, <ip>, <ip> and <ip>.')
-    const stay = '2026-12-26T05:03:21.000Z 127.0.0.1:47831 127.0.1.1 0.0.0.0 :: ::1 1.5.12 v1.5.12.0 6.8.0-51 300.1.1.1 05:03:21 a::b::c'
+    const stay = '2026-12-26T05:03:21.000Z 127.0.0.1:47831 127.0.1.1 0.0.0.0 :: ::1 1.5.12 v1.5.12.0 6.8.0-51 5.15.167.4-microsoft-standard-WSL2 300.1.1.1 05:03:21 a::b::c'
     expect(linux(stay)).toBe(stay)
   })
   // Final review, minor 6: the letter in front is an escape's, or a colour's, not the name's

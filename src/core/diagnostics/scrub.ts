@@ -43,7 +43,8 @@ const tells = (name: string): boolean => name.length >= 3 && (name.length >= 8 |
 const EMAIL = /(?<![\w.%+-])(?!git@)[\w.%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g
 /** What may be an IPv6 address: a run of its characters with two colons. `isIPv6` decides; a time is not one. */
 const V6 = new RegExp(`${after('\\w:.')}(?=[0-9a-f.]*:[0-9a-f.]*:)[0-9a-f:.]{2,45}(?:%\\w{1,16})?(?![\\w:])`, 'gi')
-const V4 = new RegExp(`${after('\\w.')}\\d{1,3}(?:\\.\\d{1,3}){3}(?!\\w|\\.\\d)`, 'g')
+/** Not the kernel of WSL, whose version has four numbers (`5.15.167.4-microsoft-standard-WSL2`). */
+const V4 = new RegExp(`${after('\\w.')}\\d{1,3}(?:\\.\\d{1,3}){3}(?!\\w|\\.\\d|-microsoft)`, 'g')
 
 /** The text with each name replaced by what it is: `~`, `<user>`, `<computer>`, `<account 1>`, `<email>`, `<ip>`. */
 export function createScrubber(c: ScrubNames): (text: string) => string {
