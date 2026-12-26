@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { readAccountEntries } from '../accounts/accountsFile'
+import type { Account } from '../types'
 import { providerOf } from '../providers/meta'
 import { readSettingsSummary } from '../settings/headlessSettings'
 import { readAppSettingsObject } from '../settings/settingsObject'
@@ -18,6 +19,9 @@ import { ubuntuBwrapRestricted } from '../sandbox/startWarnings'
 import { installOf, type InstallInfo } from './installKind'
 import { findTool } from './toolLookup'
 import { defaultProbe } from '../sessions/pathProbe'
+import { isLoggedIn } from '../accounts/loginCheck'
+import { makeDescriptors } from '../providers/descriptor'
+import { signIns, type SignInAccount } from './signIns'
 import { SANDBOX_TOOLS, type SandboxTool, type StatusCheckInput, type ToolLookup, type ToolName } from './statusChecks'
 
 export type LocalProbe = Omit<StatusCheckInput, 'tools' | 'hostVersion' | 'disk' | 'ffprobe'> & {
@@ -54,6 +58,8 @@ export interface ProbeDeps {
   findTool(pathValue: string, name: string): Promise<string | null>
   /** The free and whole size, in bytes, of the disk `p` is on; null when it cannot be read. */
   statfs(p: string): Promise<{ free: number; total: number } | null>
+  /** Who is signed in among these accounts (signIns.ts). Absent: nobody looks. */
+  signIns?(accounts: SignInAccount[]): Promise<{ checked: number; out: string[] }>
 }
 
 const TOOLS: readonly ToolName[] = ['claude', 'codex', 'git']
@@ -132,6 +138,17 @@ async function accounts(d: ProbeDeps): Promise<StatusCheckInput['accounts']> {
   }
 }
 
+/** Null when there is no way to look, or the look failed: the check is then skipped, never a guess. */
+async function whoIsSignedIn(d: ProbeDeps): Promise<{ checked: number; out: string[] } | null> {
+  if (!d.signIns) return null
+  try {
+    const list = await readAccountEntries(path.join(d.profileDir, 'accounts.json'))
+    return await d.signIns(list.map((a) => ({ id: a.id, label: a.label, provider: providerOf(a), configDir: a.configDir })))
+  } catch {
+    return null
+  }
+}
+
 function terminal(d: ProbeDeps): StatusCheckInput['terminal'] {
   try {
     d.loadPty()
@@ -143,14 +160,15 @@ function terminal(d: ProbeDeps): StatusCheckInput['terminal'] {
 
 export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
   const shellPath = d.env.PATH ?? ''
-  const [svc, set, acc, shellTools, sandboxFound, localDisk, ffprobeAt] = await Promise.all([
+  const [svc, set, acc, shellTools, sandboxFound, localDisk, ffprobeAt, signedIn] = await Promise.all([
     probeService(d),
     settings(d),
     accounts(d),
     toolsOn(d, shellPath),
     d.platform === 'linux' ? Promise.all(SANDBOX_TOOLS.map((t) => d.findTool(shellPath, t))) : Promise.resolve(null),
     d.statfs(d.profileDir).catch(() => null),
-    d.findTool(shellPath, 'ffprobe').catch(() => null)
+    d.findTool(shellPath, 'ffprobe').catch(() => null),
+    whoIsSignedIn(d)
   ])
   const sandboxMissing: SandboxTool[] = sandboxFound === null ? [] : SANDBOX_TOOLS.filter((_, n) => sandboxFound[n] === null)
   return {
@@ -164,7 +182,8 @@ export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
     shellTools,
     unitTools: svc.unitPath === null ? null : await toolsOn(d, svc.unitPath),
     localDisk,
-    shellFfprobe: ffprobeAt !== null
+    shellFfprobe: ffprobeAt !== null,
+    signIns: signedIn
   }
 }
 
@@ -215,6 +234,15 @@ export function probeDepsFor(a: { platform: NodeJS.Platform; env: NodeJS.Process
     },
     findTool: (pathValue, name) => findTool(pathValue, name, { platform: a.platform, probe: defaultProbe, pathext: a.env.PATHEXT }),
     // What an unprivileged process may use (`bavail`), as `df` shows it
-    statfs: (p) => fsp.statfs(p).then((s) => ({ free: s.bavail * s.bsize, total: s.blocks * s.bsize }), () => null)
+    statfs: (p) => fsp.statfs(p).then((s) => ({ free: s.bavail * s.bsize, total: s.blocks * s.bsize }), () => null),
+    signIns: (accounts) => {
+      const descriptors = makeDescriptors(a.platform)
+      return signIns(accounts, {
+        env: a.env,
+        readText: (p) => fsp.readFile(p, 'utf8').catch(() => null),
+        exists: (dir) => fsp.stat(dir).then((s) => s.isDirectory(), () => false),
+        isLoggedIn: (x) => isLoggedIn({ id: x.id, label: x.label ?? '', provider: x.provider, configDir: x.configDir } as Account, descriptors)
+      })
+    }
   }
 }

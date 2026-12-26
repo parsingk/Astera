@@ -6,6 +6,7 @@
 import type { HostCommandResult } from '../host'
 import { codeForStatus, type CliError } from '../../core/orchestration/cliOutput'
 import type { RemoteSettings } from '../../core/remote/settings'
+import type { GatewayState } from '../../core/remote/gatewayState'
 import { formatPairing } from '../../core/remote/pairing'
 import { limitsRead } from '../../core/remote/overview'
 import { LIMIT_KEYS, LIMIT_RANGES, holdOf, limitsOf, limitsProblem, type RuntimeLimits } from '../../core/remote/limits'
@@ -38,6 +39,9 @@ export interface RuntimeCommandDeps {
   /** Creates the profile's app-settings.json with the headless defaults when it is missing (headless runtime design §1),
    *  answering whether it did. Never replaces a file. */
   ensureHeadlessSettings(): Promise<boolean>
+  /** Whether another program holds the Gateway's port, tried by binding it for a moment (remote logs and diagnosis design
+   *  §5.9). Asked only with no Host to say. Absent: the port check is skipped then. */
+  portTaken?(listen: string, port: number): Promise<boolean>
   /** This machine's side of `runtime status`'s checks (headless Host package design §4): never throws. Absent (the
    *  app's Settings screen, which polls status and shows no checks): the answer carries no `install` and `checks`. */
   probe?(): Promise<LocalProbe>
@@ -311,10 +315,18 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       const [r, local] = await Promise.all([d.hostCall('runtime-status', { retryLeftover: true }, { start: false }), d.probe?.() ?? null])
       if ('error' in r) return { ok: false, error: r.error }
       const base = { enabled: s.enabled, ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
+      // The Gateway that runs says whether it got its port; with no Host the port is tried here
+      const gateway = async (g: GatewayState | undefined): Promise<{ port: number; inUse: boolean } | null> => {
+        if (!local || !s.enabled || s.shutDown === true) return null
+        if (g !== undefined) return g.state === 'disabled' ? null : { port: s.port, inUse: g.state === 'failed' && g.code === 'BIND_IN_USE' }
+        return d.portTaken ? { port: s.port, inUse: await d.portTaken(s.listen, s.port).catch(() => false) } : null
+      }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.
-      if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report(local, null) : {}) } }
+      if ('down' in r) return { ok: true, body: { ...base, host: 'not running', ...(local ? report({ ...local, gateway: await gateway(undefined) }, null) : {}) } }
       const done = answered(r)
-      return done.ok ? { ok: true, body: { ...base, host: 'running', ...done.body, ...(local ? report(local, done.body) : {}) } } : done
+      if (!done.ok) return done
+      const held = await gateway((done.body as { gateway?: GatewayState }).gateway ?? { state: 'disabled' })
+      return { ok: true, body: { ...base, host: 'running', ...done.body, ...(local ? report({ ...local, gateway: held }, done.body) : {}) } }
     }
     case 'runtime-pair': {
       if (d.agentSession) return agentRefusal(cmd)

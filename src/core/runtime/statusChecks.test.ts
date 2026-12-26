@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { overviewChecks, statusChecks, type StatusCheck, type StatusCheckInput, type ToolLookup } from './statusChecks'
 import { GIB } from '../remote/overview'
 
-const ORDER = ['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media', 'desk']
+const ORDER = ['terminal', 'settings', 'accounts', 'login', 'agents', 'service', 'port', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media', 'desk']
 const ALL: ToolLookup = { claude: '/usr/local/bin/claude', codex: '/usr/local/bin/codex', git: '/usr/bin/git' }
 
 const well = (): StatusCheckInput => ({
@@ -23,7 +23,9 @@ const well = (): StatusCheckInput => ({
   hostVersion: '1.5.11',
   disk: { free: 25 * GIB, total: 100 * GIB, scope: 'host' },
   memory: { total: 32 * GIB, available: 20 * GIB },
-  ffprobe: { found: true, scope: 'host' }
+  ffprobe: { found: true, scope: 'host' },
+  signIns: { checked: 2, out: [] },
+  gateway: { port: 47831, inUse: false }
 })
 
 const run = (patch: Partial<StatusCheckInput>): StatusCheck[] => {
@@ -377,7 +379,8 @@ describe('overviewChecks: what the app is sent', () => {
     expect(overviewChecks(all, 1).map((c) => c.id)).toEqual(BEFORE)
     expect(overviewChecks(all, 0).map((c) => c.id)).toEqual(BEFORE)
     expect(overviewChecks(all, 2).map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media'])
-    expect(overviewChecks(all, 3).map((c) => c.id)).toContain('worktrees')
+    // Remote logs and diagnosis design §5.9: login and port the same way, from 3
+    expect(overviewChecks(all, 3).map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'login', 'agents', 'service', 'port', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media'])
     expect(overviewChecks(all, 2).find((c) => c.id === 'worktrees')).toEqual({ id: 'worktrees', status: 'warn', code: 'worktrees.leftover', params: { n: 1, paths: '/w/a' } })
     expect(sent.find((c) => c.id === 'version')).toEqual({ id: 'version', status: 'warn', code: 'version.mismatch', params: { running: '1.5.10', installed: '1.5.11' } })
     expect(sent.find((c) => c.id === 'terminal')).toEqual({ id: 'terminal', status: 'ok' })
@@ -452,5 +455,21 @@ describe('statusChecks: a computer used as a remote (remote short resources desi
     expect(seven.params).toEqual({ n: 7, paths: '/w/1\n/w/2\n/w/3\n/w/4\n/w/5' })
     expect(seven.message).toBe('7 Job worktrees could not be removed: /w/1, /w/2, /w/3, /w/4, /w/5 and 2 more')
     expect(check({ leftover: ['/w/a'] }, 'worktrees').message).toBe('1 Job worktree could not be removed: /w/a')
+  })
+})
+
+describe('login and port (remote logs and diagnosis design §5.9)', () => {
+  it('login: the accounts that are signed out by their labels, else how many are signed in', () => {
+    expect(check({ signIns: { checked: 3, out: ['회사', 'codex-work'] } }, 'login')).toMatchObject({ status: 'warn', code: 'login.none', params: { ids: '회사, codex-work' } })
+    expect(check({}, 'login')).toEqual({ id: 'login', status: 'ok', message: '2 accounts, each signed in' })
+    expect(check({ signIns: { checked: 1, out: [] } }, 'login').message).toBe('1 account, signed in')
+  })
+  it('login: skipped where none signs in by its CLI, and where nobody looked', () => {
+    for (const signIns of [{ checked: 0, out: [] }, null, undefined]) expect(check({ signIns }, 'login').status).toBe('skipped')
+  })
+  it('port: taken by another program is a warning with its number; Remote off is skipped', () => {
+    expect(check({ gateway: { port: 47831, inUse: true } }, 'port')).toMatchObject({ status: 'warn', code: 'port.inUse', params: { port: 47831 } })
+    expect(check({}, 'port')).toEqual({ id: 'port', status: 'ok', message: 'port 47831 is free for the Gateway or held by it' })
+    for (const gateway of [null, undefined]) expect(check({ gateway }, 'port').status).toBe('skipped')
   })
 })

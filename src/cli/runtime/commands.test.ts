@@ -113,11 +113,29 @@ describe('astera runtime status checks (Host package design §4)', () => {
     const r = await runRuntimeCommand('runtime-status', {}, machine().deps)
     expect(r).toMatchObject({ ok: true, body: { host: 'not running', install: { kind: 'host-package', version: '1.5.11' } } })
     const body = (r as { body: unknown }).body
-    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'agents', 'service', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media', 'desk'])
+    expect((body as { checks: Check[] }).checks.map((c) => c.id)).toEqual(['terminal', 'settings', 'accounts', 'login', 'agents', 'service', 'port', 'sandbox', 'version', 'disk', 'memory', 'worktrees', 'media', 'desk'])
     expect(checkOf(body, 'version').status).toBe('skipped')
     // Nobody told the memory or what was left behind with no Host running
     expect(checkOf(body, 'memory').status).toBe('skipped')
     expect(checkOf(body, 'worktrees').status).toBe('ok')
+  })
+
+  // Remote logs and diagnosis design §5.9: the Gateway says whether it got the port; with no Host the port is tried here
+  it('the port: by the Gateway while a Host runs, by binding it for a moment with none, and not at all with Remote off', async () => {
+    const port = async (o: Parameters<typeof machine>[0], tried: string[] = [], taken = true): Promise<Check> => {
+      const m = machine(o)
+      m.deps.portTaken = async (listen, p) => (tried.push(`${listen}:${p}`), taken)
+      return checkOf((await runRuntimeCommand('runtime-status', {}, m.deps) as { body: unknown }).body, 'port')
+    }
+    const tried: string[] = []
+    const on = { settings: { enabled: true, listen: '127.0.0.1', port: 47831 } }
+    expect(await port({ ...on }, tried)).toMatchObject({ status: 'warn', code: 'port.inUse', params: { port: 47831 } })
+    expect(tried).toEqual(['127.0.0.1:47831'])
+    expect(await port({ ...on }, [], false)).toMatchObject({ status: 'ok' })
+    expect(await port({}, tried)).toMatchObject({ status: 'skipped' })
+    expect(await port({ ...on, hostUp: true, gateway: [{ state: 'failed', code: 'BIND_IN_USE', message: 'in use' }] }, tried)).toMatchObject({ status: 'warn', code: 'port.inUse' })
+    expect(await port({ ...on, hostUp: true, gateway: [{ state: 'ready' }] }, tried)).toMatchObject({ status: 'ok' })
+    expect(tried).toHaveLength(1)
   })
 
   // Remote short resources design §5.10: the Host says its limits (only a computer used as a remote has them), its

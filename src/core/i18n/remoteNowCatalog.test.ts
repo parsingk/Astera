@@ -11,7 +11,7 @@ const ko = CATALOGS.ko.messages as Record<string, string | undefined>
 const holes = (s: string): string[] => [...s.matchAll(/\{(\w+)\}/g)].map((x) => x[1]).sort()
 
 describe("the words for a Runtime's status", () => {
-  it('has the twenty-three cases of the table, in its order, each with a title and a line', () => {
+  it('has the twenty-eight cases of the table, in its order, each with a title and a line', () => {
     expect(OVERVIEW_CASE_CODES).toEqual([
       'disk.low',
       'disk.critical',
@@ -35,7 +35,12 @@ describe("the words for a Runtime's status", () => {
       'sandbox.missing',
       'sandbox.userns',
       'version.mismatch',
-      'media.noFfprobe'
+      'media.noFfprobe',
+      'login.none',
+      'port.inUse',
+      'network.agent',
+      'network.agentSome',
+      'network.github'
     ])
     for (const code of OVERVIEW_CASE_CODES) {
       expect(ko[`${P}case.${code}.title`], code).toBeTruthy()
@@ -54,8 +59,9 @@ describe("the words for a Runtime's status", () => {
     const source = readFileSync(path.join(process.cwd(), 'src/core/runtime/statusChecks.ts'), 'utf8')
     // The list itself lives in core/remote/overview.ts, which the window reads too: nothing here but the checks
     expect(source).not.toContain('OVERVIEW_CASE_CODES')
-    const checks = source
-    const sent = [...new Set([...checks.matchAll(/'((?:disk|memory|worktrees|agents|service|terminal|settings|accounts|sandbox|version|media)\.[a-zA-Z]+)'/g)].map((m) => m[1]))]
+    // The internet's cases are sent apart, by the module that tries the addresses
+    const checks = source + readFileSync(path.join(process.cwd(), 'src/core/runtime/internet.ts'), 'utf8')
+    const sent = [...new Set([...checks.matchAll(/'((?:disk|memory|worktrees|agents|service|terminal|settings|accounts|sandbox|version|media|login|port|network)\.[a-zA-Z]+)'/g)].map((m) => m[1]))]
     expect(sent.filter((c) => !OVERVIEW_CASE_CODES.includes(c))).toEqual(['agents.hidden'])
     expect(OVERVIEW_CASE_CODES.filter((c) => !sent.includes(c))).toEqual([])
   })
@@ -72,7 +78,12 @@ describe("the words for a Runtime's status", () => {
       'accounts.folderMissing': ['ids'],
       'accounts.open': ['ids'],
       'sandbox.missing': ['tools'],
-      'version.mismatch': ['installed', 'running']
+      'version.mismatch': ['installed', 'running'],
+      'login.none': ['ids'],
+      'port.inUse': ['port'],
+      'network.agent': ['agent', 'host'],
+      'network.agentSome': ['agent', 'host'],
+      'network.github': ['host']
     }
     for (const code of OVERVIEW_CASE_CODES) {
       const asked = [...new Set([...holes(ko[`${P}case.${code}.title`] ?? ''), ...holes(ko[`${P}case.${code}.line`] ?? '')])].sort()
@@ -80,7 +91,7 @@ describe("the words for a Runtime's status", () => {
     }
   })
 
-  it('names the eleven checks', () => {
+  it('names the fourteen checks', () => {
     const names: Record<string, string> = {
       disk: '디스크',
       memory: '메모리',
@@ -92,10 +103,13 @@ describe("the words for a Runtime's status", () => {
       accounts: '계정',
       sandbox: '보호',
       version: '버전',
-      media: 'ffprobe'
+      media: 'ffprobe',
+      network: '인터넷',
+      login: '로그인',
+      port: '포트'
     }
     for (const [id, name] of Object.entries(names)) expect(ko[`${P}check.${id}`], id).toBe(name)
-    expect(Object.keys(ko).filter((k) => k.startsWith(`${P}check.`))).toHaveLength(11)
+    expect(Object.keys(ko).filter((k) => k.startsWith(`${P}check.`))).toHaveLength(14)
   })
 
   // The person's rule for Korean: the other computer is 원격. A language server keeps its name

@@ -131,11 +131,12 @@ describe('the checks as the Host itself judges them (remote status design \u00a7
     unitTools: TOOLS,
     localDisk: { free: 1 * GIB, total: 10 * GIB },
     shellFfprobe: false,
+    signIns: { checked: 1, out: [] },
     ...over
   })
   type Deps = Parameters<typeof hostChecks>[0]
   const checks = (
-    o: { probe?: Partial<LocalProbe>; running?: string; disk?: { free: number; total: number } | null; ffprobe?: boolean; remote?: Deps['remote']; memory?: Deps['memory']; leftover?: Deps['leftover']; reads?: number } = {}
+    o: { probe?: Partial<LocalProbe>; running?: string; disk?: { free: number; total: number } | null; ffprobe?: boolean; remote?: Deps['remote']; memory?: Deps['memory']; leftover?: Deps['leftover']; gateway?: Deps['gateway']; reads?: number } = {}
   ) =>
     hostChecks({
       probe: async () => probe(o.probe),
@@ -144,7 +145,8 @@ describe('the checks as the Host itself judges them (remote status design \u00a7
       ffprobe: async () => o.ffprobe ?? true,
       ...(o.remote ? { remote: o.remote } : {}),
       ...(o.memory ? { memory: o.memory } : {}),
-      ...(o.leftover ? { leftover: o.leftover } : {})
+      ...(o.leftover ? { leftover: o.leftover } : {}),
+      ...(o.gateway ? { gateway: o.gateway } : {})
     })(o.reads)
 
   // Remote short resources design §5.10
@@ -193,6 +195,18 @@ describe('the checks as the Host itself judges them (remote status design \u00a7
       expect(got.find((c) => c.id === 'memory')).toEqual({ id: 'memory', status: 'skipped' })
       expect(got.find((c) => c.id === 'worktrees')).toEqual({ id: 'worktrees', status: 'ok' })
     })
+  })
+
+  // Remote logs and diagnosis design §5.9
+  it("an asker that reads them is sent who is signed out, and a port another program holds, by the Gateway's own state", async () => {
+    const got = await checks({ probe: { signIns: { checked: 2, out: ['회사'] } }, gateway: () => ({ state: 'failed', code: 'BIND_IN_USE', message: 'in use', listen: '127.0.0.1', port: 47831 }), reads: 3 })
+    expect(got.find((c) => c.id === 'login')).toEqual({ id: 'login', status: 'warn', code: 'login.none', params: { ids: '회사' } })
+    expect(got.find((c) => c.id === 'port')).toEqual({ id: 'port', status: 'warn', code: 'port.inUse', params: { port: 47831 } })
+    const of = async (gateway: Deps['gateway']) => (await checks({ ...(gateway ? { gateway } : {}), reads: 3 })).find((c) => c.id === 'port')
+    expect(await of(() => ({ state: 'ready', listen: '127.0.0.1', port: 47831, fingerprint: 'f' }))).toEqual({ id: 'port', status: 'ok' })
+    expect(await of(() => ({ state: 'failed', code: 'BIND_DENIED', message: 'x', listen: '127.0.0.1', port: 80 }))).toEqual({ id: 'port', status: 'ok' })
+    for (const g of [() => ({ state: 'disabled' as const }), undefined]) expect(await of(g)).toEqual({ id: 'port', status: 'skipped' })
+    expect((await checks({ reads: 2 })).map((c) => c.id)).not.toContain('login')
   })
 
   it('sends every check but the desk, with no sentence', async () => {

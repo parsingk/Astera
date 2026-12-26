@@ -47,6 +47,10 @@ export type OverviewCheckId =
   | 'media'
   | 'memory'
   | 'worktrees'
+  // Remote logs and diagnosis design §5.9. `network` is never in an overview: it is asked for apart (`runtime-network`)
+  | 'login'
+  | 'port'
+  | 'network'
 
 export interface OverviewCheck {
   id: OverviewCheckId
@@ -54,6 +58,12 @@ export interface OverviewCheck {
   /** Which case it is, for the window to word (§9.3). A code the window has no words for draws the check's name alone. */
   code?: string
   params?: Record<string, string | number>
+}
+
+/** A tool the Jobs' work calls, and its version: null when it is not there, `?` when it does not say. */
+export interface OverviewTool {
+  name: string
+  version: string | null
 }
 
 export interface OverviewCounts {
@@ -99,10 +109,15 @@ export interface RuntimeOverview {
   /** A newer version is installed there than the one that runs (remote update design §5.10). Absent where none is, and
    *  from a Runtime that does not say. */
   update?: RuntimeUpdate
+  /** With the checks (remote logs and diagnosis design §5.9): what is installed for the work here. */
+  tools?: OverviewTool[]
+  /** With the checks, to full control: how much the logs take. A Runtime that sends it can give them. */
+  logs?: { bytes: number }
 }
 
-/** What this version's window reads, sent with each ask as `reads`. 2: the `memory` and `worktrees` checks. */
-export const OVERVIEW_READS = 2
+/** What this version's window reads, sent with each ask as `reads`. 2: the `memory` and `worktrees` checks. 3: `login` and
+ *  `port`. */
+export const OVERVIEW_READS = 3
 
 /** What the Host keeps as "who asked" for something started on the Runtime itself (its own app, CLI or MCP), beside
  *  the pairing ids it keeps for the rest. No pairing id reads like it. */
@@ -138,7 +153,13 @@ export const OVERVIEW_CASE_CODES: readonly string[] = [
   'sandbox.missing',
   'sandbox.userns',
   'version.mismatch',
-  'media.noFfprobe'
+  'media.noFfprobe',
+  // Remote logs and diagnosis design §5.9
+  'login.none',
+  'port.inUse',
+  'network.agent',
+  'network.agentSome',
+  'network.github'
 ]
 
 export const GIB = 1024 ** 3
@@ -194,7 +215,7 @@ export function endable(row: OverviewRow): boolean {
 const KINDS: readonly string[] = ['job', 'session', 'run', 'terminal']
 const STOPS: readonly string[] = ['runs-stop', 'sessions-stop', 'consoles-stop', 'terminals-close']
 const BYS: readonly string[] = ['you', 'other', 'runtime']
-const CHECK_IDS: readonly string[] = ['disk', 'agents', 'service', 'terminal', 'settings', 'accounts', 'sandbox', 'version', 'media', 'memory', 'worktrees']
+const CHECK_IDS: readonly string[] = ['disk', 'agents', 'service', 'terminal', 'settings', 'accounts', 'sandbox', 'version', 'media', 'memory', 'worktrees', 'login', 'port', 'network']
 const STATUSES: readonly string[] = ['ok', 'warn', 'fail', 'skipped']
 
 const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
@@ -236,6 +257,11 @@ function checkOf(v: unknown): OverviewCheck | null {
     ...(typeof b.code === 'string' ? { code: b.code } : {}),
     ...(given ? { params } : {})
   }
+}
+
+function toolOf(v: unknown): OverviewTool | null {
+  const b = obj(v)
+  return b && typeof b.name === 'string' && (b.version === null || typeof b.version === 'string') ? { name: b.name, version: b.version } : null
 }
 
 const count = (v: unknown): v is number => amount(v) && Number.isInteger(v)
@@ -334,5 +360,22 @@ export function parseOverview(body: unknown): RuntimeOverview | null {
     if (!update) return null
     out.update = update
   }
+  if (b.tools !== undefined) {
+    const tools = listOf(b.tools, toolOf)
+    if (!tools) return null
+    out.tools = tools
+  }
+  if (b.logs !== undefined) {
+    const logs = obj(b.logs)
+    if (!logs || !amount(logs.bytes)) return null
+    out.logs = { bytes: logs.bytes }
+  }
   return out
+}
+
+/** What `runtime-network` answered (remote logs and diagnosis design §5.9): the tries of the addresses this Runtime needs,
+ *  one row for each that did not answer, or one for all. Null for anything else. */
+export function parseNetworkChecks(body: unknown): OverviewCheck[] | null {
+  const checks = listOf(obj(body)?.checks, checkOf)
+  return checks !== null && checks.every((c) => c.id === 'network') ? checks : null
 }

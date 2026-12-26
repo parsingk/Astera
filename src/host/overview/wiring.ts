@@ -9,6 +9,7 @@ import { runIsRunning } from '../../core/orchestration/running'
 import type { PtyEntry } from '../../core/host/protocol'
 import type { OverviewCheck } from '../../core/remote/overview'
 import type { RuntimeLimits } from '../../core/remote/limits'
+import type { GatewayState } from '../../core/remote/gatewayState'
 import type { ServerShellsEvery } from '../../core/remote/serverShells'
 import { overviewChecks, statusChecks } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
@@ -78,6 +79,11 @@ export function overviewRowInputs(d: {
   }
 }
 
+/** The Gateway's port and whether another program holds it, or null while there is none (remote logs and diagnosis design
+ *  §5.9). A Gateway that failed for another reason has not lost its port. */
+export const gatewayPort = (g: GatewayState | undefined): { port: number; inUse: boolean } | null =>
+  g === undefined || g.state === 'disabled' || g.port === undefined ? null : { port: g.port, inUse: g.state === 'failed' && g.code === 'BIND_IN_USE' }
+
 /** The checks as the Host itself judges them (§7.4). It reads the same facts `astera runtime status` reads, with its
  *  own environment: its PATH stands where the shell's does, so the agents are judged by the unit's PATH when the unit
  *  is installed and by the Host's own otherwise. */
@@ -96,6 +102,8 @@ export function hostChecks(d: {
   memory?(): Promise<{ total: number; available: number } | null>
   /** The Job worktrees the Runtime gave up removing. Absent, or a read that fails: none. */
   leftover?(): Promise<readonly string[]>
+  /** The Gateway's state, which says whether it got its port. Absent: the port check is skipped. */
+  gateway?(): GatewayState
 }): (reads?: number) => Promise<OverviewCheck[]> {
   return async (reads = 1) => {
     const [local, disk, ffprobe, remote, memory, leftover] = await Promise.all([
@@ -118,7 +126,8 @@ export function hostChecks(d: {
         ffprobe: { found: ffprobe, scope: 'host' },
         remote,
         memory,
-        leftover
+        leftover,
+        gateway: gatewayPort(d.gateway?.())
       }),
       reads
     )

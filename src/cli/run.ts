@@ -45,6 +45,7 @@ import { runMcpHttp } from './mcp/http'
 import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
 import { probeDepsFor, probeLocal, probeService } from '../core/runtime/statusProbe'
+import { portTaken } from '../core/runtime/portTaken'
 import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
 import { runAccountsEdit } from './accountsEdit'
@@ -919,6 +920,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
     agentSession: agentShellOf(a.env),
     ensureHeadlessSettings: () => createHeadlessSettingsIfMissing(path.join(profileDir, 'app-settings.json')),
     probe: () => probeLocal(probeDepsFor({ platform: a.platform, env: a.env, profileDir, version: CLI_VERSION })),
+    portTaken,
     // `runtime shutdown` (remote status design §7.10): the Host is asked to leave for a shutdown, which it never refuses
     retire: async ({ timeoutMs }) => {
       const left = await retireHost({ address, profileDir, reason: 'shutdown', timeoutMs })

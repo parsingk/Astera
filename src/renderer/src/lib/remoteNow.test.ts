@@ -201,8 +201,8 @@ describe('limitValue', () => {
 
 describe('overviewAsk', () => {
   it('sends what this version reads with every ask, whatever else is asked', () => {
-    expect(overviewAsk({})).toEqual({ reads: 2 })
-    expect(overviewAsk({ rows: true, checks: true })).toEqual({ rows: true, checks: true, reads: 2 })
+    expect(overviewAsk({})).toEqual({ reads: 3 })
+    expect(overviewAsk({ rows: true, checks: true })).toEqual({ rows: true, checks: true, reads: 3 })
   })
 
   it('every ask for the overview in the window goes through it', () => {

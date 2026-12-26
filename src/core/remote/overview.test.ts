@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GIB, OVERVIEW_CAPABILITY, OVERVIEW_READS, OVERVIEW_ROWS_MAX, cpuLevel, diskLevel, endable, memoryLevel, parseOverview, type OverviewRow, type RuntimeOverview } from './overview'
+import { GIB, OVERVIEW_CAPABILITY, OVERVIEW_READS, OVERVIEW_ROWS_MAX, cpuLevel, diskLevel, endable, memoryLevel, parseNetworkChecks, parseOverview, type OverviewRow, type RuntimeOverview } from './overview'
 import { LIMIT_DEFAULTS, type RuntimeLimits } from './limits'
 import { gbFigure, gbTenths } from './overview'
 
@@ -28,7 +28,12 @@ const full = (): RuntimeOverview => ({
   checks: [
     { id: 'disk', status: 'ok' },
     { id: 'agents', status: 'warn', code: 'agents.absent', params: { tools: 'codex' } }
-  ]
+  ],
+  tools: [
+    { name: 'Git', version: '2.43.0' },
+    { name: 'Chromium', version: null }
+  ],
+  logs: { bytes: 18_000_000 }
 })
 
 describe('the overview thresholds', () => {
@@ -185,7 +190,7 @@ describe('gbFigure: free space as a person reads it', () => {
 // Remote short resources design §5.3, §5.10
 describe('an overview that says what the Runtime holds back', () => {
   it('reads two for the checks it knows', () => {
-    expect(OVERVIEW_READS).toBe(2)
+    expect(OVERVIEW_READS).toBeGreaterThanOrEqual(2)
   })
   it('keeps the limits and what waits, with each reason', () => {
     const limits = { jobWorkers: 4, freeDiskGb: 10, freeMemoryPercent: 0 }
@@ -271,5 +276,22 @@ describe('a newer version installed on the Runtime (remote update design §5.10)
       { ...update, more: -1 }, { ...update, ends: {} }, { ...update, counts: { job: 1 } }, 'soon'
     ])
       expect(parseOverview({ ...full(), update: bad })).toBeNull()
+  })
+})
+
+// Remote logs and diagnosis design §5.9
+describe('tools, logs and the internet', () => {
+  it('a tool or a size of another kind makes the whole null, as any known field does', () => {
+    for (const bad of [{ tools: {} }, { tools: [{ name: 'Git' }] }, { tools: [{ name: 1, version: null }] }, { logs: { bytes: '1' } }, { logs: 3 }]) expect(parseOverview({ ...full(), ...bad })).toBeNull()
+  })
+  it('reads the new checks by their ids', () => {
+    expect(OVERVIEW_READS).toBe(3)
+    const checks = (['network', 'login', 'port'] as const).map((id) => ({ id, status: 'ok' as const }))
+    expect(parseOverview({ ...full(), checks })?.checks).toEqual(checks)
+  })
+  it('the internet answer is the network checks alone', () => {
+    const down = { id: 'network', status: 'fail', code: 'network.agent', params: { host: 'api.anthropic.com', agent: 'Claude' } }
+    expect(parseNetworkChecks({ checks: [down, { ...down, status: 'warn' }], z: 1 })).toEqual([down, { ...down, status: 'warn' }])
+    for (const bad of [null, {}, { checks: [{ id: 'disk', status: 'ok' }] }, { checks: [{ id: 'network' }] }]) expect(parseNetworkChecks(bad)).toBeNull()
   })
 })

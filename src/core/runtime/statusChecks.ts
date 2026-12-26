@@ -51,9 +51,14 @@ export interface StatusCheckInput {
   memory?: { total: number; available: number } | null
   /** The Job worktrees the Runtime gave up removing, by path. */
   leftover?: readonly string[]
+  /** Who is signed in (remote logs and diagnosis design §5.9): how many accounts were asked, and the labels of those that
+   *  are signed out. Null or absent when nobody looked. */
+  signIns?: { checked: number; out: readonly string[] } | null
+  /** The Gateway's port while Remote is on, and whether another program holds it. Null or absent with Remote off. */
+  gateway?: { port: number; inUse: boolean } | null
 }
 
-export type CheckId = 'terminal' | 'settings' | 'accounts' | 'agents' | 'service' | 'sandbox' | 'version' | 'disk' | 'memory' | 'worktrees' | 'media' | 'desk'
+export type CheckId = 'terminal' | 'settings' | 'accounts' | 'login' | 'agents' | 'service' | 'port' | 'sandbox' | 'version' | 'disk' | 'memory' | 'worktrees' | 'media' | 'desk'
 export interface StatusCheck {
   id: CheckId
   status: 'ok' | 'warn' | 'fail' | 'skipped'
@@ -125,6 +130,23 @@ function accounts(i: StatusCheckInput): StatusCheck {
   if (open.length > 0)
     return warn('accounts', { code: 'accounts.open', params: { ids: list(open.map(shown)) } }, `other users can read the sign-in folder of ${list(open.map((x) => x.id))}`, open.map((x) => `chmod 700 ${x.dir}`).join(' && '))
   return ok('accounts', `${a.list.length} account${a.list.length === 1 ? '' : 's'}, each folder there and owner-only`)
+}
+
+function login(i: StatusCheckInput): StatusCheck {
+  const s = i.signIns
+  if (!s) return skipped('login', 'nobody looked who is signed in')
+  if (s.checked === 0) return skipped('login', 'no account here signs in with its own CLI')
+  if (s.out.length > 0)
+    return warn('login', { code: 'login.none', params: { ids: list(s.out) } }, `not signed in: ${list(s.out)}`, "sign in with the account's own CLI in its folder: CLAUDE_CONFIG_DIR=<folder> claude, or CODEX_HOME=<folder> codex login")
+  return ok('login', `${s.checked} account${s.checked === 1 ? ', signed in' : 's, each signed in'}`)
+}
+
+function port(i: StatusCheckInput): StatusCheck {
+  const g = i.gateway
+  if (!g) return skipped('port', 'Remote is off, so no port is used')
+  if (g.inUse)
+    return warn('port', { code: 'port.inUse', params: { port: g.port } }, `another program holds port ${g.port}, so no computer can connect to it`, 'end that program, or choose another port with astera runtime start --port')
+  return ok('port', `port ${g.port} is free for the Gateway or held by it`)
 }
 
 function agents(i: StatusCheckInput): StatusCheck {
@@ -298,18 +320,24 @@ function desk(i: StatusCheckInput): StatusCheck {
 }
 
 export function statusChecks(i: StatusCheckInput): StatusCheck[] {
-  return [terminal(i), settings(i), accounts(i), agents(i), service(i), sandbox(i), version(i), disk(i), memory(i), worktrees(i), media(i), desk(i)]
+  return [terminal(i), settings(i), accounts(i), login(i), agents(i), service(i), port(i), sandbox(i), version(i), disk(i), memory(i), worktrees(i), media(i), desk(i)]
 }
 
-/** The checks that came with the limits. An asker that reads fewer than 2 does not know their ids. */
-const SINCE_READS_2: readonly CheckId[] = ['memory', 'worktrees']
+/** What an asker has to read for a check that came later: with the limits (2), and with the diagnosis (3). One that reads
+ *  less does not know the id. */
+const SINCE_READS: ReadonlyMap<CheckId, number> = new Map([
+  ['memory', 2],
+  ['worktrees', 2],
+  ['login', 3],
+  ['port', 3]
+])
 
 /** The checks as an overview carries them (remote status design §7.4): the desk left out, since it is always skipped
  *  there, and no sentence, since the app words each case itself. `reads` is what the asker says it reads (remote short
- *  resources design §5.10): below 2 it is a window from before `memory` and `worktrees`, which would drop the whole
- *  overview at an id it does not know, so it is sent neither. */
+ *  resources design §5.10): a window from before a check would drop the whole overview at an id it does not know, so it
+ *  is not sent that check. */
 export function overviewChecks(checks: readonly StatusCheck[], reads = 1): OverviewCheck[] {
   return checks
-    .filter((c): c is StatusCheck & { id: OverviewCheckId } => c.id !== 'desk' && (reads >= 2 || !SINCE_READS_2.includes(c.id)))
+    .filter((c): c is StatusCheck & { id: OverviewCheckId } => c.id !== 'desk' && reads >= (SINCE_READS.get(c.id) ?? 0))
     .map((c) => ({ id: c.id, status: c.status, ...(c.code !== undefined ? { code: c.code } : {}), ...(c.params ? { params: c.params } : {}) }))
 }

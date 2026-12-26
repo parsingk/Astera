@@ -2,7 +2,7 @@
 // rows with the figures of each row's process tree, and the checks. Only what was asked for is read: without `rows` no
 // process table, without `checks` no check.
 
-import type { OverviewCheck, RuntimeOverview } from '../../core/remote/overview'
+import type { OverviewCheck, OverviewTool, RuntimeOverview } from '../../core/remote/overview'
 import type { Hold, RuntimeLimits } from '../../core/remote/limits'
 import type { RuntimeUpdate } from '../../core/remote/update'
 import type { OverviewSampler } from './machine'
@@ -42,6 +42,10 @@ export function createOverview(d: {
   /** The newer version installed here and what a change to it waits for (remote update design §5.10), null where none is.
    *  Absent, or a read that fails: the overview does not say. */
   update?(): Promise<RuntimeUpdate | null>
+  /** The tools the work here calls, and what the logs take (remote logs and diagnosis design §5.9). Absent, or a read that
+   *  fails: the overview does not say. */
+  tools?(): Promise<OverviewTool[]>
+  logBytes?(): Promise<number>
 }): (ask: OverviewAsk) => Promise<RuntimeOverview> {
   return async (ask) => {
     const [machine, inputs, jobContinuity] = await Promise.all([d.sampler.machine(), d.rowInputs(), d.jobContinuity()])
@@ -72,7 +76,13 @@ export function createOverview(d: {
       answer.more = built.more
       answer.own = { memory: trees ? d.ownRss() + (trees.get(OWN)?.memory ?? 0) : null }
     }
-    if (ask.checks) answer.checks = await d.checks(ask.reads ?? 1)
+    if (ask.checks) {
+      const full = ask.caller.permission === 'full-control'
+      const [checks, tools, bytes] = await Promise.all([d.checks(ask.reads ?? 1), d.tools?.().catch(() => null) ?? null, full ? (d.logBytes?.().catch(() => null) ?? null) : null])
+      answer.checks = checks
+      if (tools) answer.tools = tools
+      if (bytes !== null) answer.logs = { bytes }
+    }
     const [limits, waiting, update] = await Promise.all([
       d.limits?.().catch(() => null) ?? null,
       d.waiting?.().catch(() => null) ?? null,

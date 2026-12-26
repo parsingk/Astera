@@ -43,7 +43,7 @@ const inputs = (over: Partial<Inputs> = {}): Inputs => ({
 /** A sampler that answers a tree's figures from the pids asked for: memory is the sum of the pids in MiB, cpu the first
  *  pid over ten. */
 type Deps = Parameters<typeof createOverview>[0]
-const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean; limits?: Deps['limits']; waiting?: Deps['waiting']; update?: Deps['update'] } = {}) => {
+const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean; limits?: Deps['limits']; waiting?: Deps['waiting']; update?: Deps['update']; tools?: Deps['tools']; logBytes?: Deps['logBytes'] } = {}) => {
   const asked: Array<Map<string, readonly number[]>> = []
   let checksAsked = 0
   const checksReads: number[] = []
@@ -71,7 +71,9 @@ const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jo
     checks: async (reads) => (checksAsked++, checksReads.push(reads), CHECKS),
     ...(o.limits ? { limits: o.limits } : {}),
     ...(o.waiting ? { waiting: o.waiting } : {}),
-    ...(o.update ? { update: o.update } : {})
+    ...(o.update ? { update: o.update } : {}),
+    ...(o.tools ? { tools: o.tools } : {}),
+    ...(o.logBytes ? { logBytes: o.logBytes } : {})
   })
   return { overview, asked, checksAsked: () => checksAsked, checksReads }
 }
@@ -140,6 +142,23 @@ describe('a Runtime\u2019s overview, assembled', () => {
     expect(r.checksAsked()).toBe(0)
     expect((await r.overview(ask({ checks: true }))).checks).toEqual(CHECKS)
     expect(r.checksAsked()).toBe(1)
+  })
+
+  // Remote logs and diagnosis design §5.9
+  it('the tools and the size of the logs come with the checks, the logs to full control alone', async () => {
+    const tools = async () => [{ name: 'Git', version: '2.43.0' }]
+    const r = rig({ tools, logBytes: async () => 1234 })
+    expect(await r.overview(ask({ checks: true }))).toMatchObject({ tools: [{ name: 'Git', version: '2.43.0' }], logs: { bytes: 1234 } })
+    const light = await r.overview(ask({ rows: true }))
+    expect(light).not.toHaveProperty('tools')
+    expect(light).not.toHaveProperty('logs')
+    const reader = await r.overview(ask({ checks: true, caller: { clientId: ME, permission: 'read-only' } }))
+    expect(reader).toHaveProperty('tools')
+    expect(reader).not.toHaveProperty('logs')
+    const broken = await rig({ tools: () => Promise.reject(new Error('x')), logBytes: () => Promise.reject(new Error('x')) }).overview(ask({ checks: true }))
+    expect(broken.checks).toEqual(CHECKS)
+    expect(broken).not.toHaveProperty('tools')
+    expect(broken).not.toHaveProperty('logs')
   })
 
   it('says whether the remote\u2019s own app is attached and whether Jobs carry on over a restart', async () => {
