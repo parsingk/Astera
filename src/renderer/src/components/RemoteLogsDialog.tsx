@@ -40,6 +40,10 @@ export function searchOf(a: { typed: string; query: string; view: LogViewState |
   return a.typed !== a.query || !whole ? 'reading' : { ...a.find(a.blocks, a.query), length: a.query.length }
 }
 export const copyText = (selected: string, view: Pick<LogViewState, 'blocks' | 'tail'>): string => (selected !== '' ? selected : textOf(view))
+/** Whether the view goes on following the end of the log after it scrolled, from `before` to where it is now: at the end,
+ *  or not moved up from it. What is under it may have grown meanwhile, which is nobody's scrolling. */
+export const stillPinned = (pinned: boolean, before: number, now: { top: number; height: number; all: number }): boolean =>
+  now.top + now.height >= now.all - BOTTOM_SLACK || (pinned && now.top >= before)
 /** What is selected in the log itself: a selection that goes on outside it is not of the log. */
 const selectedIn = (body: Element | null | undefined): string => {
   const s = window.getSelection()
@@ -84,7 +88,9 @@ const Block = memo(function Block({ block, hits, length, current }: { block: Log
 /** The lines, kept to the bottom while they are there, and where they are when lines come in before them. */
 function Lines(p: { view: LogViewState; found: (Found & { length: number }) | null; hit: number; older: React.ReactNode }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const top = useRef(0)
   /** The block that was first, and where it was: what the view is held by as others are put before it. */
   const held = useRef<{ id: number; top: number } | null>(null)
   const { found } = p
@@ -108,6 +114,16 @@ function Lines(p: { view: LogViewState; found: (Found & { length: number }) | nu
     }
     held.current = first === null ? null : { id: Number(first.dataset.block), top: first.offsetTop }
   }, [blocks, name])
+  // A block drawn for the first time is taller than the place kept for it: at the end, the end is gone to again
+  useEffect(() => {
+    if (inner.current === null) return
+    const seen = new ResizeObserver(() => {
+      const el = box.current
+      if (el !== null && pinned.current) el.scrollTop = el.scrollHeight
+    })
+    seen.observe(inner.current)
+    return () => seen.disconnect()
+  }, [])
   useEffect(() => {
     if (current === null) return
     pinned.current = false
@@ -125,14 +141,17 @@ function Lines(p: { view: LogViewState; found: (Found & { length: number }) | nu
       tabIndex={0}
       onScroll={(e) => {
         const el = e.currentTarget
-        pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK
+        pinned.current = stillPinned(pinned.current, top.current, { top: el.scrollTop, height: el.clientHeight, all: el.scrollHeight })
+        top.current = el.scrollTop
       }}
     >
-      {p.older}
-      {blocks.map((b) => {
-        const hits = found?.of(b.id) ?? NONE
-        return <Block key={b.id} block={b} hits={hits} length={found?.length ?? 0} current={current !== null && current.block === b.id ? current : null} />
-      })}
+      <div ref={inner}>
+        {p.older}
+        {blocks.map((b) => {
+          const hits = found?.of(b.id) ?? NONE
+          return <Block key={b.id} block={b} hits={hits} length={found?.length ?? 0} current={current !== null && current.block === b.id ? current : null} />
+        })}
+      </div>
     </div>
   )
 }

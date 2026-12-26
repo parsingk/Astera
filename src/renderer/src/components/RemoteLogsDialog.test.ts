@@ -13,7 +13,7 @@ vi.mock('../i18n/I18nProvider', () => ({
 }))
 
 import { createFinder } from '../lib/remoteLogs'
-import { RemoteLogsView, copyText, searchOf } from './RemoteLogsDialog'
+import { RemoteLogsView, copyText, searchOf, stillPinned } from './RemoteLogsDialog'
 
 const NOW = Date.parse('2026-12-26T12:00:00.000Z')
 const L = 'settings.remote.logs.'
@@ -150,6 +150,19 @@ describe('copyText', () => {
   it('takes what is selected in the log, else everything read', () => {
     expect(copyText('some words', VIEW)).toBe('some words')
     expect(copyText('', VIEW)).toBe('12-26 14:03:21 Host: <b>failed</b> twice, failed\n    at leave\n')
+  })
+})
+
+// Seen in the real check: a block drawn for the first time is taller than the place kept for it, so the view that had been
+// set to the bottom was a line or two short of it, and took itself for one a person had scrolled up
+describe('stillPinned', () => {
+  const at = (top: number, all = 1_000): { top: number; height: number; all: number } => ({ top, height: 200, all })
+  it('stays at the bottom while the log grows under it, and lets go as soon as somebody scrolls up', () => {
+    expect(stillPinned(true, 800, at(800))).toBe(true)
+    expect(stillPinned(true, 800, at(800, 1_060))).toBe(true)
+    expect(stillPinned(true, 800, at(780))).toBe(false)
+    expect(stillPinned(false, 700, at(760))).toBe(false)
+    expect(stillPinned(false, 700, at(797))).toBe(true)
   })
 })
 
