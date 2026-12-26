@@ -8,6 +8,7 @@ import { withoutForeign } from '../log/foreign'
 import { createHider } from '../log/hider'
 import { listLogs, logFileOf } from '../log/logFiles'
 import { PAGE_BYTES_MAX, readLogPage } from '../log/logPages'
+import { sizeText } from '../remote/outputs'
 import { reportText, type ReportFacts } from './report'
 import { createScrubber, scrubLines, type ScrubNames } from './scrub'
 import { zipOf } from './zip'
@@ -19,7 +20,6 @@ export const ZIP_MAX_BYTES = 2.5 * 1024 * 1024
 export const LOG_SHARE_BYTES = 4 * 1024 * 1024
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const sizeText = (n: number): string => (n < 1024 ? `${n} bytes` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`)
 const two = (n: number): string => String(n).padStart(2, '0')
 /** Named by the maker's own clock, and by no computer: the file's name is read before the file. */
 const nameAt = (at: Date): string => `astera-diagnostics-${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}.zip`

@@ -79,6 +79,31 @@ describe('columns', () => {
 describe('humanFor', () => {
   // Remote short resources design §5.5: the mockup's four lines
   // Remote update design §6: the mockup's lines
+  // Remote logs and diagnosis design §5.8
+  describe('runtime-logs and runtime-diagnose', () => {
+    it('a log is its lines, and a list its columns', () => {
+      expect(humanFor('runtime-logs', { name: 'host', text: 'a\nb\n', lines: 2 })).toBe('a\nb')
+      expect(humanFor('runtime-logs', { name: 'host', text: '', lines: 0 })).toBe('nothing was written to it')
+      expect(humanFor('runtime-logs', { name: 'host', text: 'a\n', lines: 1, unchecked: ['Slack'] })).toBe('a\n(could not be read, so not looked for in these lines: the secrets of Slack)')
+      const list = { logs: [{ name: 'host', group: 'astera', label: null, size: 2_097_152, at: '2026-12-26T05:00:00.000Z' }, { name: 'lsp:typescript-0a1b2c3d', group: 'lsp', label: 'typescript · promo', size: 900, at: 'nonsense' }], total: 2_098_052 }
+      const lines = humanFor('runtime-logs', list)?.split('\n') ?? []
+      expect(lines[0]).toMatch(/^host {24}2\.0 MB {2,}\S/)
+      expect(lines[1]).toBe('lsp:typescript-0a1b2c3d     900 B       nonsense   typescript · promo')
+      expect(humanFor('runtime-logs', { logs: [], total: 0 })).toBe('no log yet')
+    })
+    it('a diagnostic file is where it is and what is not in it', () => {
+      expect(humanFor('runtime-diagnose', { file: '/home/u/a.zip', size: 421_888, leftOut: ['3 review transcripts, 1 MB: conversations and code'], madeBy: 'command line', why: 'no Host is running' })?.split('\n')).toEqual([
+        'wrote /home/u/a.zip (412 KB)',
+        'made by this command: no Host is running',
+        'not in it, or not all of it:',
+        '  3 review transcripts, 1 MB: conversations and code'
+      ])
+      expect(humanFor('runtime-diagnose', { file: 'a.zip', size: 900, leftOut: [], madeBy: 'host' })).toBe('wrote a.zip (900 B)')
+      // With --stdout the answer is the file itself: no text stands for it
+      expect(humanFor('runtime-diagnose', { name: 'a.zip', size: 1, sha256: 'x', base64: 'eA==', leftOut: [] })).toBeNull()
+    })
+  })
+
   describe('runtime-update and runtime-restore', () => {
     const waiting = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [], counts: { job: 1, session: 0, run: 1 }, more: 0, ends: { sessions: 2, terminals: 1, coordinated: 0 } }
 

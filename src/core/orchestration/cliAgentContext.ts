@@ -663,6 +663,8 @@ const NOT_SWITCHED = [
   'runtime-limits',
   'runtime-update',
   'runtime-restore',
+  'runtime-logs',
+  'runtime-diagnose',
   'runtime-status',
   'runtime-serve',
   'runtime-pair',

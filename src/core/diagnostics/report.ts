@@ -9,7 +9,7 @@ export type Part<T> = T | { error: string }
 export interface ReportFacts {
   /** `why`: why the command line made it when it was not the Host. */
   madeBy: { by: 'host' | 'cli'; why?: string }
-  /** `running` null: no Host runs. */
+  /** `running` null: no Host said its version. */
   astera: Part<{ running: string | null; installed: string; kind: string }>
   machine: Part<{
     platform: string
@@ -53,8 +53,8 @@ export function reportText(f: ReportFacts, at: Date): string {
   }
 
   say('Made', `${at.toISOString()} by ${f.madeBy.by === 'host' ? 'the running Host' : `the command line${f.madeBy.why ? `: ${f.madeBy.why}` : ''}`}`)
-  part('Astera', f.astera, '', (a) => `${a.running === null ? 'no Host running' : `${a.running} running`}, ${a.installed} installed (${a.kind})`)
-  part('Host', f.host, 'not running', (h) => `running for ${span(at.getTime() - Date.parse(h.startedAt))}, since ${h.startedAt}`)
+  part('Astera', f.astera, '', (a) => `${a.running === null ? 'no Host answered' : `${a.running} running`}, ${a.installed} installed (${a.kind})`)
+  part('Host', f.host, 'none answered', (h) => `running for ${span(at.getTime() - Date.parse(h.startedAt))}, since ${h.startedAt}`)
   part('System', f.machine, '', (m) => `${m.platform} ${m.release} ${m.arch}, Node ${m.node}`)
   part('Hardware', f.machine, '', (m) =>
     [

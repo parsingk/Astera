@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { appendFileSync, promises as fs, renameSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { runLogs, type LogsDeps } from './logs'
+import { createHider } from '../../core/log/hider'
+import { listLogs, logFileOf } from '../../core/log/logFiles'
+import { readLogPage } from '../../core/log/logPages'
+
+let dir: string
+let file: string
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-clilogs-'))
+  await fs.mkdir(path.join(dir, 'host'))
+  file = path.join(dir, 'host', 'host.log')
+})
+afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+const lines = (a: number, b: number): string => Array.from({ length: b - a }, (_, i) => `line ${a + i}\n`).join('')
+const rig = (over: Partial<LogsDeps> = {}) => {
+  let out = ''
+  const deps: LogsDeps = {
+    agentSession: false,
+    logs: () => listLogs(dir),
+    log: async (ask) => {
+      const at = logFileOf(dir, ask.name)
+      const page = at && (await readLogPage(at, ask, createHider([])))
+      return page ? { name: ask.name, ...page } : null
+    },
+    write: (text) => void (out += text),
+    sleep: async () => {},
+    going: () => false,
+    ...over
+  }
+  return { run: (args: Parameters<typeof runLogs>[0]) => runLogs(args, deps), out: () => out }
+}
+const body = (r: Awaited<ReturnType<typeof runLogs>>): Record<string, unknown> => {
+  if (!r.ok) throw new Error(JSON.stringify(r.error))
+  return r.body as Record<string, unknown>
+}
+
+describe('astera runtime logs (remote logs and diagnosis design §5.8)', () => {
+  it('gives the last 200 lines of the Host log, or as many as asked, over any number of pages', async () => {
+    writeFileSync(`${file}.1`, lines(0, 30_000))
+    writeFileSync(file, lines(30_000, 60_000))
+    const { run } = rig()
+    expect(body(await run({}))).toEqual({ name: 'host', text: lines(59_800, 60_000), lines: 200 })
+    expect(body(await run({ name: 'host', lines: 50_000 }))).toEqual({ name: 'host', text: lines(10_000, 60_000), lines: 50_000 })
+    expect(body(await run({ lines: 100_000 }))).toMatchObject({ lines: 60_000 })
+  })
+  it('lists them', async () => {
+    writeFileSync(file, 'x\n')
+    expect(body(await rig().run({ list: true }))).toMatchObject({ logs: [{ name: 'host', size: 2 }], total: 2 })
+  })
+  it('gives one page with its cursors, as the app reads it', async () => {
+    writeFileSync(file, lines(0, 50_000))
+    const { run } = rig()
+    const last = body(await run({ page: true, name: 'host' })) as { text: string; start: string; end: string; atStart: boolean }
+    expect(last).toMatchObject({ name: 'host', atStart: false, atEnd: true })
+    const before = body(await run({ name: 'host', before: last.start })) as { text: string }
+    expect(lines(0, 50_000).endsWith(before.text + last.text)).toBe(true)
+    appendFileSync(file, 'new\n')
+    expect(body(await run({ name: 'host', after: last.end }))).toMatchObject({ text: 'new\n' })
+  })
+  it('follows: prints the last lines, then what comes, over a rotation, until it is stopped', async () => {
+    writeFileSync(file, lines(0, 3))
+    let turn = 0
+    const r = rig({
+      sleep: async () => {
+        turn++
+        if (turn === 1) appendFileSync(file, 'four\nhalf')
+        if (turn === 2) {
+          appendFileSync(file, ' done\n')
+          renameSync(file, `${file}.1`)
+          writeFileSync(file, 'next\n')
+        }
+      },
+      going: () => turn < 3
+    })
+    expect(await r.run({ follow: true, lines: 2 })).toMatchObject({ ok: true })
+    expect(r.out()).toBe('line 1\nline 2\nfour\nhalf done\nnext\n')
+  })
+  it('says a log it follows started again, and waits for one that is not there yet', async () => {
+    let turn = 0
+    const r = rig({
+      sleep: async () => {
+        turn++
+        if (turn === 1) writeFileSync(file, lines(0, 3))
+        if (turn === 2) writeFileSync(file, 'cut\n')
+      },
+      going: () => turn < 3
+    })
+    await r.run({ follow: true })
+    expect(r.out()).toBe('line 0\nline 1\nline 2\n(the log started again)\ncut\n')
+  })
+  it('refuses what does not go together, a number that is none, and a name that is no log with the names there are', async () => {
+    writeFileSync(file, 'x\n')
+    const { run } = rig()
+    for (const args of [{ lines: 0 }, { lines: 100_001 }, { lines: 1.5 }, { list: true, follow: true }, { follow: true, page: true }, { lines: 3, before: 'x' }, { before: 'x', after: 'y' }, { follow: true, json: true }])
+      expect(await run(args), JSON.stringify(args)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    expect(await run({ name: 'nope' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', message: expect.stringContaining('host') } })
+    expect(await run({ name: 'gateway' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+  })
+  it('an agent session is refused', async () => {
+    writeFileSync(file, 'x\n')
+    const { run } = rig({ agentSession: true })
+    for (const args of [{}, { list: true }, { follow: true }]) expect(await run(args)).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+  })
+})

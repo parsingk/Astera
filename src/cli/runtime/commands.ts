@@ -27,7 +27,7 @@ export interface RuntimeCommandDeps {
   hostCall(
     cmd: string,
     args: Record<string, unknown>,
-    o: { start: boolean }
+    o: { start: boolean; timeoutMs?: number }
   ): Promise<{ status: number; body: unknown } | { down: true } | { error: CliError }>
   sleep(ms: number): Promise<void>
   /** A private address of this machine, for a pairing string while listening on every interface. */

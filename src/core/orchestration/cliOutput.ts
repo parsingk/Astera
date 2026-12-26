@@ -442,7 +442,9 @@ const STEPS: Record<
   // 그 회차의 `check` 가 아직 ack 되지 않은 배치(와 그 deliveryId)를 다시 준다. `--run` 의 회차가
   // 없던 404 는 runId 를 싣지 않으므로 회차 목록(LISTING)으로 간다.
   NOT_FOUND: (cmd, details) =>
-    cmd === 'tasks-add' && typeof details.jobId === 'string'
+    cmd === 'runtime-logs'
+      ? ['astera runtime logs --list']
+      : cmd === 'tasks-add' && typeof details.jobId === 'string'
       ? ['astera run-configs list --job <jobId>']
       : cmd === 'check' && typeof details.runId === 'string'
         ? ['astera check --run <runId>']
@@ -499,6 +501,9 @@ const STEPS: Record<
               : // `runtime restore` is refused over a Host that runs, which its message says how to stop
                 cmd === 'runtime-restore'
                 ? ['astera host status']
+              : // `runtime diagnose` replaces no file: another name
+                cmd === 'runtime-diagnose'
+                ? ['astera runtime diagnose --out <file>']
               : // A refused repair request (Phase 3 Part 1): its reason says what to do instead. A question in the
                 // way is answered; a task that moved on or lost its folder is fixed by a new Job; one at work is
                 // waited for

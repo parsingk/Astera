@@ -46,6 +46,10 @@ import { runRuntimeGateway } from './runtime/gateway'
 import { runRuntimeCommand, type RuntimeCommandDeps } from './runtime/commands'
 import { probeDepsFor, probeLocal, probeService } from '../core/runtime/statusProbe'
 import { portTaken } from '../core/runtime/portTaken'
+import { runDiagnose, type DiagnoseDeps } from './runtime/diagnose'
+import { localDiagnostics } from './runtime/localDiagnostics'
+import { runLogs, type LogsDeps } from './runtime/logs'
+import type { DiagnosticsService } from '../host/diagnostics/service'
 import { createHeadlessSettingsIfMissing } from '../core/settings/headlessSettings'
 import { runSettingsCommand, type HostPresence, type SettingsDeps } from './settings'
 import { runAccountsEdit } from './accountsEdit'
@@ -893,7 +897,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
     writeLimits: (p) => writeLimits(profileDir, p),
     ensureIdentity: (san) => loadOrCreateIdentity(store(), { displayName: os.hostname(), ...(san === '0.0.0.0' || san === '::' ? {} : { san }) }),
     loadIdentity: () => loadIdentity(store()),
-    hostCall: async (cmd, args, o) => {
+    hostCall: async (cmd, args, o: { start: boolean; timeoutMs?: number }) => {
       let conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: logToStderr })
       const startHost = (): ReturnType<typeof runHostCommand> =>
         runHostCommand({ cmd: 'host-start', env: a.env, platform: a.platform, home: a.home, noKeepalive: a.noKeepalive })
@@ -906,7 +910,7 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
       try {
         // The session it runs in, so the Host sees an agent behind it too (security audit SEC-10).
         const token = workloadTokenFor({ env: a.env, platform: a.platform, home: a.home, profileDir, address })
-        const r = await callHost({ conn, cmd, args, sessionId: a.env.ASTERA_SESSION ?? '', timeoutMs: 30_000, agentShell: agentShellOf(a.env), ...(token === undefined ? {} : { token }) })
+        const r = await callHost({ conn, cmd, args, sessionId: a.env.ASTERA_SESSION ?? '', timeoutMs: o.timeoutMs ?? 30_000, agentShell: agentShellOf(a.env), ...(token === undefined ? {} : { token }) })
         if ('unreachable' in r) return { down: true }
         if ('stuck' in r) return { error: { code: 'TIMEOUT', message: r.stuck } }
         return { status: r.status, body: r.body }
@@ -987,6 +991,54 @@ const restoreDeps = (a: Parameters<typeof runtimeDeps>[0]): RestoreDeps => {
     },
     holdService: (on) => ownHold(profileDir, on ? UPDATE_HOLD_MS : null),
     now: () => new Date()
+  }
+}
+
+/** This computer's logs and its diagnostic file as this process makes them (cli/runtime/localDiagnostics.ts). `why` says
+ *  why the Host does not; a Host that hangs is not asked again for the status. */
+const ownDiagnostics = (a: Parameters<typeof runtimeDeps>[0], why: string, o: { askHost: boolean }): DiagnosticsService => {
+  const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const d = runtimeDeps(a)
+  return localDiagnostics({
+    profileDir,
+    env: a.env,
+    platform: a.platform,
+    why,
+    status: async () => {
+      const r = await runRuntimeCommand('runtime-status', {}, o.askHost ? d : { ...d, hostCall: async () => ({ down: true }) })
+      if (!r.ok) throw new Error(r.error.message)
+      return r.body
+    },
+    displayName: async () => (await d.loadIdentity())?.displayName ?? null
+  })
+}
+
+/** What `astera runtime logs` runs on (cli/runtime/logs.ts). */
+const logsDeps = (a: Parameters<typeof runtimeDeps>[0]): LogsDeps => {
+  const own = ownDiagnostics(a, '', { askHost: false })
+  return {
+    agentSession: agentShellOf(a.env),
+    logs: own.logs,
+    log: own.log,
+    write: (text) => void process.stdout.write(text),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    going: () => true
+  }
+}
+
+/** What `astera runtime diagnose` runs on (cli/runtime/diagnose.ts). */
+const diagnoseDeps = (a: Parameters<typeof runtimeDeps>[0]): DiagnoseDeps => {
+  const d = runtimeDeps(a)
+  let hangs = false
+  return {
+    agentSession: agentShellOf(a.env),
+    cwd: process.cwd(),
+    hostCall: async (cmd, args, o) => {
+      const r = await d.hostCall(cmd, args, { start: false, ...o })
+      hangs = 'error' in r && r.error.code === 'TIMEOUT'
+      return r
+    },
+    local: (why, o) => ownDiagnostics(a, why, { askHost: !hangs }).diagnose(o)
   }
 }
 
@@ -1689,7 +1741,11 @@ export async function main(): Promise<void> {
         ? await runUpdate(parsed.args, updateDeps(on))
         : parsed.cmd === 'runtime-restore'
           ? await runRestore(parsed.args, restoreDeps(on))
-          : await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps(on))
+          : parsed.cmd === 'runtime-diagnose'
+            ? await runDiagnose(parsed.args, diagnoseDeps(on))
+            : parsed.cmd === 'runtime-logs'
+              ? await runLogs({ ...parsed.args, json: parsed.json }, logsDeps(on))
+              : await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps(on))
     if (!done.ok) fail(done.error)
     out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)

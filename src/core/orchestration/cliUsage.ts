@@ -272,6 +272,30 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       'A copy holds the Job records and settings, never keys, pairings or logins. With --copy it is put back while no Host runs, and what was there before is kept as a copy too. It is how an older version starts again after a newer one ran.',
     flags: [{ name: 'copy', value: '<name>', about: 'the copy to put back (from `astera runtime restore`)' }]
   },
+  'runtime-logs': {
+    summary: "this computer's Astera logs: the last lines of one, or the list of them",
+    detail:
+      "Reads the files itself and asks no Host, so it answers when the Host is what died. Without --name it is the Host's own log. --list names the others: the Host's error output (host-stderr), the connections (gateway), the MCP entrance (mcp-http), account switching (rolling), Slack, and one for each plugin and language server. Secrets are taken out before anything is printed. --human prints the lines as they are; --follow always does, and goes on with new ones until Ctrl+C. --page gives one page with the cursors of the pages beside it, which is how the app reads a log over SSH. Not for an agent session.",
+    flags: [
+      { name: 'list', about: 'the logs there are, with their size and last write' },
+      { name: 'name', value: '<log>', about: 'which log (from --list; default host)' },
+      { name: 'lines', value: '<n>', about: 'how many of the last lines, from 1 to 100000 (default 200)' },
+      { name: 'follow', about: 'print the last lines, then each new one until Ctrl+C' },
+      { name: 'page', about: 'one page and its cursors, in place of --lines' },
+      { name: 'before', value: '<cursor>', about: 'the page ahead of this cursor (a page’s start)' },
+      { name: 'after', value: '<cursor>', about: 'what came after this cursor (a page’s end)' }
+    ]
+  },
+  'runtime-diagnose': {
+    summary: 'one zip with the checks and the logs, for whoever helps with a problem',
+    detail:
+      "Holds the checks, versions, the computer's specs and Astera's own logs. Left out: logins, keys, source code, conversations and terminal contents, and what other programs wrote (agents, MCP servers, plugins, language servers) unless --all-logs. Hidden: secrets, the login name, this computer's name, e-mail and IP addresses; project and folder names stay. It is written here and sent nowhere. The running Host makes it; with none, or one that does not answer in 40 seconds, this command does and says so. It tries to reach the addresses the registered accounts' agents need, and github.com when a project is there: a connection and nothing more. Not for an agent session.",
+    flags: [
+      { name: 'out', value: '<file>', about: 'where to write it: a file or a folder (default this folder); an existing file is not replaced' },
+      { name: 'all-logs', about: 'include what other programs wrote; it may hold pieces of code' },
+      { name: 'stdout', about: 'write no file: the answer carries its bytes as base64' }
+    ]
+  },
   'runtime-serve': {
     summary: 'keep a Host running while Remote Runtime is on (for an OS service, in the foreground)',
     detail:

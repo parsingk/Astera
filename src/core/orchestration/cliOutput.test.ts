@@ -668,6 +668,8 @@ describe('a CONFLICT for runs stop on a finished Run', () => {
     for (const cmd of ['runtime-update', 'runtime-start', 'host-start', 'runtime-restore'])
       expect(nextStepsFor({ code: 'CONFLICT', cmd, details: { code: 'RECORDS_NEWER', installed: '1.5.12', writtenBy: '1.6.0' } })).toEqual(['astera runtime restore'])
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-restore' })).toEqual(['astera host status'])
+    expect(nextStepsFor({ code: 'NOT_FOUND', cmd: 'runtime-logs' })).toEqual(['astera runtime logs --list'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-diagnose' })).toEqual(['astera runtime diagnose --out <file>'])
     expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-update' })).toEqual(['astera host status', 'astera runtime status'])
     expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-shutdown', details: { shutDown: true, waitedMs: 35000 } })).toEqual(['astera runtime status', 'astera host status'])
   })

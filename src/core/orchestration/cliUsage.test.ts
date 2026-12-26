@@ -210,6 +210,19 @@ describe('runtime shutdown', () => {
     expect(unknownFlagError('runtime-restore', ['--id', 'x'])).not.toBeNull()
   })
 
+  // Remote logs and diagnosis design §5.8
+  it('runtime logs and runtime diagnose take the flags their help lists', () => {
+    expect(NOUNS.runtime).toEqual(expect.arrayContaining(['logs', 'diagnose']))
+    expect(parseArgs(['runtime', 'logs', '--name', 'gateway', '--lines', '50'])).toMatchObject({ cmd: 'runtime-logs', args: { name: 'gateway', lines: 50 } })
+    expect(parseArgs(['runtime', 'logs', '--list', '--json'])).toMatchObject({ cmd: 'runtime-logs', json: true, args: { list: true } })
+    expect(parseArgs(['runtime', 'logs', '--follow'])).toMatchObject({ args: { follow: true } })
+    expect(parseArgs(['runtime', 'logs', '--name', 'plugin:@lee+notes', '--page', '--before', '12.0a1b2c3d4e5f:99', '--json'])).toMatchObject({ args: { name: 'plugin:@lee+notes', page: true, before: '12.0a1b2c3d4e5f:99' } })
+    expect(parseArgs(['runtime', 'diagnose', '--all-logs', '--out', 'a.zip'])).toMatchObject({ cmd: 'runtime-diagnose', args: { allLogs: true, out: 'a.zip' } })
+    expect(parseArgs(['runtime', 'diagnose', '--stdout', '--json'])).toMatchObject({ args: { stdout: true } })
+    expect(unknownFlagError('runtime-logs', ['--path', '/etc/passwd'])).not.toBeNull()
+    expect(unknownFlagError('runtime-diagnose', ['--name', 'x'])).not.toBeNull()
+  })
+
   it('is a runtime command with --force, and says what it leaves and what brings it back', () => {
     expect(NOUNS.runtime).toContain('shutdown')
     const u = USAGE['runtime-shutdown']

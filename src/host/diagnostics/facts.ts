@@ -29,7 +29,7 @@ export async function gatherFacts(
     profileDir: string
     madeBy: ReportFacts['madeBy']
     astera: Given<'astera'>
-    /** When the Host started, or null with none running. */
+    /** When the Host started, or null when none says it. */
     startedAt: string | null
     memory(): Promise<{ total: number; available: number } | null>
     disk(): Promise<{ free: number; total: number } | null>
@@ -38,7 +38,8 @@ export async function gatherFacts(
     /** How many computers are paired, null when it cannot be told. */
     paired(): Promise<number | null>
     limits: Given<'limits'>
-    counts: Given<'counts'>
+    /** Null where nobody can say: no Host. */
+    counts: Given<'counts'> | null
   },
   network: readonly InternetCheck[]
 ): Promise<ReportFacts> {
@@ -54,7 +55,7 @@ export async function gatherFacts(
       return { enabled: remoteOpen(s), port: s.port, beyond: !ownAddress(s.listen), paired: await d.paired().catch(() => null) }
     }),
     part(d.limits),
-    part(d.counts),
+    d.counts === null ? null : part(d.counts),
     part(async () => (await readRegistry(pluginsRoot(d.profileDir))).map((p) => ({ id: p.id, version: p.version, state: p.enabled ? 'on' : 'off' })))
   ])
   const cpus = os.cpus()

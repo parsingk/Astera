@@ -97,6 +97,8 @@ const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   'terminals-resize': new Set(['cols', 'rows']),
   // Remote short resources design §5.5: what a Runtime keeps free
   'runtime-limits': new Set(['jobWorkers', 'freeDisk', 'freeMemory']),
+  // Remote logs and diagnosis design §5.8: how many of a log's last lines
+  'runtime-logs': new Set(['lines']),
   // Remote update design §5.5: the process a start waits for
   'host-start': new Set(['after'])
 }
@@ -217,7 +219,7 @@ export const NOUNS = {
   mcp: ['serve', 'status'],
   // **Remote Runtime on this machine** (remote runtime design §2.9, plan ruling P1): answered in the CLI process,
   // which writes remote-runtime.json and the identity and asks the Host only what it holds (cli/runtime/commands.ts).
-  runtime: ['start', 'stop', 'shutdown', 'status', 'limits', 'update', 'restore', 'serve', 'pair', 'clients', 'revoke'],
+  runtime: ['start', 'stop', 'shutdown', 'status', 'limits', 'update', 'restore', 'logs', 'diagnose', 'serve', 'pair', 'clients', 'revoke'],
   // **The paired Runtimes of this machine** (remote runtime design §4.4): answered in the CLI process from
   // <profile>/runtimes (cli/runtimes.ts). `add` pairs, `remove` forgets without revoking. `get` and `ping` ask the
   // Runtime itself, and `expect` edits what this machine expects there (remote governance design §10.2).

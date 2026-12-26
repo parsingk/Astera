@@ -572,6 +572,8 @@ astera runtime shutdown [--force]            turn this Runtime off until the nex
 astera runtime limits [--job-workers 4]      show or change what it keeps free and how many Job agents run at once
 astera runtime update [--now]                change to the newer version installed here, when its work is done
 astera runtime restore                       the copies from before each new version; --copy puts one back
+astera runtime logs --human                  the last lines of the Host's log; --list names the others, --follow goes on
+astera runtime diagnose                      one zip with the checks and the logs, for whoever helps with a problem
 astera runtime serve                         for an OS service: keep a Host running while Remote is on
 ```
 
@@ -1021,6 +1023,8 @@ astera runtime shutdown [--force]
 astera runtime limits  [--job-workers <n>] [--free-disk <gb>] [--free-memory <percent>]
 astera runtime update  [--now] [--cancel]
 astera runtime restore [--copy <name>]
+astera runtime logs    [--list | --name <log>] [--lines <n>] [--follow] [--page] [--before <cursor>] [--after <cursor>]
+astera runtime diagnose [--out <file>] [--all-logs] [--stdout]
 astera runtime pair    [--full-control | --read-only] [--name <n>]
 astera runtime revoke  --id <clientId>
 

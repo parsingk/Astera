@@ -68,7 +68,7 @@ describe('buildDiagnostics (remote logs and diagnosis design §5.5)', () => {
     expect(files.get('logs/host.log')).toBe(`${AT}first\n${AT}second\n${AT}half\n`)
     expect(files.get('left-out.txt')).toMatch(/plugin:notes/)
     expect(files.get('left-out.txt')).toMatch(/lsp:typescript-0a1b2c3d/)
-    expect(files.get('left-out.txt')).toMatch(/1 review transcript, 14 bytes/)
+    expect(files.get('left-out.txt')).toMatch(/1 review transcript, 14 B/)
     expect(JSON.stringify([...files])).not.toMatch(/plugin words|server words|a conversation|kkkk/)
     expect(a.name).toBe('astera-diagnostics-20261226-1403.zip')
     const bytes = Buffer.from(a.base64, 'base64')

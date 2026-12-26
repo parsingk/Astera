@@ -19,6 +19,7 @@ import { observeNote, unreadLine } from '../findings/note'
 import type { FindingSource, ObserveHistory } from '../findings/types'
 import type { RuntimeDetail } from '../types'
 import { limitsRead } from '../remote/overview'
+import { sizeText } from '../remote/outputs'
 import { updateOf } from '../remote/update'
 import { holdOf } from '../remote/limits'
 import { holdFigure } from '../remote/holdText'
@@ -136,6 +137,7 @@ export function columns(rows: readonly (readonly string[])[]): string {
 }
 
 const str = (v: unknown): string => (v === undefined || v === null ? '' : String(v))
+const bytesOf = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? sizeText(v) : '')
 
 /** 한 개체를 이름과 값의 줄로. **목록을 따로 두지 않는다** — 무엇을 내보낼지는 가림막이 이미
  *  정했고(packages/client/src/shape.ts 의 publicFor), 여기서 또 고르면 두 곳이 갈라진다. */
@@ -747,6 +749,29 @@ export function humanFor(
       if (copies.length === 0) return 'no copy yet: one is made the first time a newer version starts'
       const wide = (key: string): number => Math.max(...copies.map((c) => str(c[key]).length)) + 3
       return copies.map((c) => `${str(c.name).padEnd(wide('name'))}${str(c.madeFor).padEnd(wide('madeFor'))}written by ${by(c.writtenBy)}${Array.isArray(c.without) ? `, without ${c.without.join(', ')}` : ''}`).join('\n')
+    }
+    // Remote logs and diagnosis design §5.8: a log's lines as they are, or the list of logs in columns.
+    case 'runtime-logs': {
+      if (typeof data.text === 'string') {
+        const unchecked = Array.isArray(data.unchecked) && data.unchecked.length > 0 ? [`(could not be read, so not looked for in these lines: the secrets of ${data.unchecked.map(str).join(', ')})`] : []
+        const text = data.text.endsWith('\n') ? data.text.slice(0, -1) : data.text
+        return [text === '' ? 'nothing was written to it' : text, ...unchecked].join('\n')
+      }
+      if (!Array.isArray(data.logs)) return null
+      const logs = asList(data, 'logs')
+      if (logs.length === 0) return 'no log yet'
+      const wide = Math.max(...logs.map((l) => str(l.name).length)) + 5
+      const at = (v: unknown): string => (Number.isFinite(Date.parse(str(v))) ? localTime(str(v)) : str(v))
+      return logs.map((l) => `${str(l.name).padEnd(wide)}${bytesOf(l.size).padEnd(12)}${at(l.at)}${typeof l.label === 'string' ? `   ${l.label}` : ''}`).join('\n')
+    }
+    case 'runtime-diagnose': {
+      if (typeof data.file !== 'string') return null
+      const left = Array.isArray(data.leftOut) ? data.leftOut.map(str) : []
+      return [
+        `wrote ${data.file} (${bytesOf(data.size)})`,
+        ...(typeof data.why === 'string' ? [`made by this command: ${data.why}`] : []),
+        ...(left.length > 0 ? ['not in it, or not all of it:', ...left.map((l) => `  ${l}`)] : [])
+      ].join('\n')
     }
     // Headless Host package design §4: the Runtime's own fields (what Remote listens on, its identity, the Host and its
     // Gateway, the paired clients, the health counters that are not zero), then one line per check and its fix under it.
