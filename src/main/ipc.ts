@@ -5884,7 +5884,6 @@ export function registerIpc(
   const remoteDiagnostics = createRemoteDiagnostics({
     command: (runtimeId, cmd, args) => (isLocalRuntime(runtimeId) ? Promise.resolve({ status: 404, body: { code: 'RUNTIME_NOT_FOUND', error: 'this computer is not a remote Runtime' } }) : orchRouter.command('', cmd, args, runtimeId)),
     isOff: (runtimeId) => remoteRuntimes.isOff(runtimeId),
-    knock: (runtimeId) => void remoteRuntimes.client(runtimeId).then((c) => ('code' in c ? null : c.ping())).catch(() => {}),
     ssh: (runtimeId, args, o) => remoteRuntimes.askOverSsh(runtimeId, args, o)
   })
   ipcMain.handle('remote.logs', (_e, runtimeId: unknown) =>

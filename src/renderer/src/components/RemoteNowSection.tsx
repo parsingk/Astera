@@ -844,6 +844,10 @@ export function nowActions(d: NowActionsDeps): {
   }
 }
 
+/** Whether this answer is the first to say that the Astera there is off. Not while it changes its version, which is the
+ *  one time it goes and comes back by itself, and this section says how that goes. */
+export const wentOff = (before: NowState, s: NowState, changing: boolean): boolean => !changing && s.phase === 'failed' && s.off === true && !(before.phase === 'failed' && before.off === true)
+
 /** "지금" for one paired Runtime: reads its status when it opens (the checks too) and every few seconds after, resting
  *  while the window is hidden, and stops reading when it closes. */
 export function RemoteNowSection(p: {
@@ -852,6 +856,8 @@ export function RemoteNowSection(p: {
   onClosePreview(tabId: string): void
   /** This computer disconnected from the Runtime, or turned its Astera off. */
   onChanged(): void
+  /** The remote was found to be off: its row has 켜기 and its logs, and takes this section's place. */
+  onOff(): void
   /** 로그 보기 or 진단 파일 저장 was pressed. Whoever lists the Runtimes holds the window, which outlives this section. */
   onDiagnostics?(what: RemoteDiagnosticsOpen['what']): void
 }): React.JSX.Element {
@@ -893,6 +899,7 @@ export function RemoteNowSection(p: {
         if (next.change !== changeNow.current) noteChange(next.change)
         if (next.done !== null) toast.success((t as unknown as T)('settings.remote.now.update.done', { installed: next.done }))
         if (next.failed !== undefined) toast.error(next.failed)
+        if (wentOff(latest.current, s, changeNow.current !== null)) p.onOff()
         latest.current = s
         setState(s)
       },

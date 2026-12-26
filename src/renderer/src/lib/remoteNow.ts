@@ -20,6 +20,7 @@ import {
   type OverviewRowKind,
   type RuntimeOverview
 } from '../../../core/remote/overview'
+import { isHostOff } from './serverLinks'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 
@@ -238,7 +239,7 @@ export function barWarning(o: RuntimeOverview): BarWarning | null {
 
 /** What a screen shows of the remote's status: still reading, a remote whose Astera is too old to say (§7.11), a read
  *  that failed, or the answer. */
-export type NowState = { phase: 'reading' } | { phase: 'older' } | { phase: 'failed'; code: string; message: string } | { phase: 'ready'; overview: RuntimeOverview }
+export type NowState = { phase: 'reading' } | { phase: 'older' } | { phase: 'failed'; code: string; message: string; /** Its Astera is off, which its row says. */ off?: true } | { phase: 'ready'; overview: RuntimeOverview }
 
 /** One `runtime-overview` reply as a state. The checks are read only now and then (§7.7), so an answer without them keeps
  *  those of `kept`, the last answer shown. An answer this app cannot read has failed: never an empty, healthy remote. */
@@ -253,7 +254,7 @@ export function nowStateOf(answer: { status: number; body: unknown }, kept?: Run
     return { phase: 'ready', overview: { ...overview, checks: kept.checks, ...(kept.tools ? { tools: kept.tools } : {}), ...(kept.logs ? { logs: kept.logs } : {}) } }
   }
   if (answer.status === 501 && code === 'RUNTIME_CAPABILITY_MISSING') return { phase: 'older' }
-  return { phase: 'failed', code, message: typeof body.error === 'string' ? body.error : '' }
+  return { phase: 'failed', code, message: typeof body.error === 'string' ? body.error : '', ...(isHostOff(code, typeof body.reason === 'string' ? body.reason : null) ? { off: true as const } : {}) }
 }
 
 /** Reads the overview now and then every `everyMs`, the turns never two at a time, resting while `paused()` (the window

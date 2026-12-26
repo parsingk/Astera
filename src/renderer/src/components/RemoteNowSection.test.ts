@@ -14,7 +14,7 @@ vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
 }))
 
-import { RemoteNowView, nowActions, type NowActionsDeps, ROW_GONE_LOOK_MS, ROW_GONE_LOOKS } from './RemoteNowSection'
+import { RemoteNowView, nowActions, wentOff, type NowActionsDeps, ROW_GONE_LOOK_MS, ROW_GONE_LOOKS } from './RemoteNowSection'
 
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
@@ -1065,5 +1065,22 @@ describe('when the internet is asked for', () => {
     expect(src).toMatch(/made\.start\(\{ rows: true, checks: true \}\)\s*void askNetwork\.current\(\)/)
     expect(src.match(/d\.network\(\)/g)).toHaveLength(1)
     expect(src).toMatch(/async recheck\(\) \{[\s\S]{0,400}const internet = d\.network\(\)/)
+  })
+
+  // Seen in the real check: a remote that died under its open detail left no 켜기 and no log, only an error in the detail
+  it('tells whoever lists the remotes once its Astera is off, but not while it changes its version', () => {
+    const at = (s: NowState): NowState => s
+    const off = at({ phase: 'failed', code: 'RUNTIME_OFFLINE', message: 'x', off: true })
+    const lost = at({ phase: 'failed', code: 'RUNTIME_OFFLINE', message: 'x' })
+    expect(wentOff(at({ phase: 'reading' }), off, false)).toBe(true)
+    expect(wentOff(lost, off, false)).toBe(true)
+    expect(wentOff(off, off, false)).toBe(false)
+    expect(wentOff(lost, lost, false)).toBe(false)
+    expect(wentOff(at({ phase: 'reading' }), off, true)).toBe(false)
+    const src = readFileSync(path.join(__dirname, 'RemoteNowSection.tsx'), 'utf8')
+    expect(src).toMatch(/if \(wentOff\(latest\.current, s, changeNow\.current !== null\)\) p\.onOff\(\)/)
+    const list = readFileSync(path.join(__dirname, 'RemoteRuntimesSettings.tsx'), 'utf8')
+    expect(list).toMatch(/onOff=\{reload\}/)
+    expect(list).toMatch(/createOffWatch\(\{ ids: offIds\.split\('\\n'\), [\s\S]{0,200}back: reload/)
   })
 })

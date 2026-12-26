@@ -12,11 +12,9 @@ const OFF = { status: 503, body: { error: 'nothing listens', code: 'RUNTIME_OFFL
 const rig = (o: { link?: Record<string, unknown> | ((cmd: string) => { status: number; body: unknown }); ssh?: Awaited<ReturnType<Deps['ssh']>>; off?: boolean } = {}) => {
   const linked: unknown[] = []
   const ran: unknown[] = []
-  const knocks: string[] = []
   let now = 0
   const d = createRemoteDiagnostics({
     now: () => now,
-    knock: (runtimeId) => void knocks.push(runtimeId),
     command: async (runtimeId, cmd, args) => {
       linked.push([runtimeId, cmd, args])
       return typeof o.link === 'function' ? o.link(cmd) : { status: 200, body: o.link }
@@ -24,7 +22,7 @@ const rig = (o: { link?: Record<string, unknown> | ((cmd: string) => { status: n
     isOff: () => o.off ?? false,
     ssh: async (runtimeId, args, opts) => (ran.push([runtimeId, args, opts.timeoutMs]), o.ssh ?? { ok: false, code: 'RUNTIME_SSH_ONLY', message: 'x is not reached over SSH' })
   })
-  return { d, linked, ran, knocks, wait: (ms: number) => void (now += ms) }
+  return { d, linked, ran, wait: (ms: number) => void (now += ms) }
 }
 
 describe('createRemoteDiagnostics (remote logs and diagnosis design §5.6, §5.7)', () => {
@@ -59,17 +57,6 @@ describe('createRemoteDiagnostics (remote logs and diagnosis design §5.6, §5.7
   it('one found to be off by the ask itself goes on over ssh', async () => {
     const r = rig({ link: () => OFF, ssh: { ok: true, data: LIST } })
     expect(await r.d.logs('rt')).toMatchObject({ ok: true, over: 'ssh' })
-  })
-  // Final review I4: nobody else may ask a remote that is off while its log is open, and only an answer says it is on again
-  it('one read over ssh because it was off is asked over the link too, now and then, and never waited for', async () => {
-    const r = rig({ off: true, ssh: { ok: true, data: PAGE } })
-    for (let i = 0; i < 3; i++) await r.d.log('rt', { name: 'host' })
-    expect(r.knocks).toEqual(['rt'])
-    r.wait(16_000)
-    await r.d.log('rt', { name: 'host' })
-    await r.d.log('other', { name: 'host' })
-    expect(r.knocks).toEqual(['rt', 'rt', 'other'])
-    expect(r.linked).toEqual([])
   })
   // Declined by the final review, and fixed: a Host that hangs while its Gateway still takes connections
   it('one whose Host does not answer in time is asked over ssh, and at once for a minute after', async () => {

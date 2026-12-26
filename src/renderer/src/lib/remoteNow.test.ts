@@ -340,6 +340,9 @@ describe('nowStateOf', () => {
   })
   it('an answer this app cannot read has failed, never an empty remote', () => {
     expect(nowStateOf({ status: 200, body: { at: 'yesterday' } })).toMatchObject({ phase: 'failed' })
+    // Its Astera is off, which its row says, with what can still be done there
+    expect(nowStateOf({ status: 503, body: { code: 'RUNTIME_OFFLINE', error: 'x', reason: 'gateway-closed' } })).toEqual({ phase: 'failed', code: 'RUNTIME_OFFLINE', message: 'x', off: true })
+    expect(nowStateOf({ status: 503, body: { code: 'RUNTIME_OFFLINE', error: 'x', reason: 'timeout' } })).toEqual({ phase: 'failed', code: 'RUNTIME_OFFLINE', message: 'x' })
     expect(nowStateOf({ status: 200, body: null })).toMatchObject({ phase: 'failed' })
   })
   it("a remote whose Astera does not have the command is older, and nothing else is", () => {

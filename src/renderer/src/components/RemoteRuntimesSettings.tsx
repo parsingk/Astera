@@ -8,6 +8,7 @@ import { PROVIDERS, PROVIDER_META } from '../../../core/providers/meta'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
+import { createOffWatch } from '../lib/remoteOff'
 import { canTurnOnServer, isHostOff, noteServerPing, reconnectServer, serverLinkOf } from '../lib/serverLinks'
 import { DIAGNOSTICS_CAPABILITY } from '../../../core/diagnostics/types'
 import { RemoteDiagnostics, RemoteDiagnosticsWindows, type RemoteDiagnosticsOpen } from './RemoteDiagnostics'
@@ -103,6 +104,13 @@ export function RemoteRuntimesSettings({
     )
   }, [])
   useEffect(reload, [reload])
+  /** The Runtimes whose Astera is off: asked now and then while they are listed, since nothing else would say they are back. */
+  const offIds = (paired ?? []).filter((r) => r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)).map((r) => r.runtimeId).join('\n')
+  useEffect(() => {
+    if (offIds === '') return
+    const watch = createOffWatch({ ids: offIds.split('\n'), ping: (id) => window.api.remote.ping(id).then((r) => r.ok), back: reload, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), paused: () => document.hidden })
+    return () => watch.stop()
+  }, [offIds, reload])
   // The paired Runtimes' reports, read once when the tab opens (§5.4), never awaited first: the list shows at once and is
   // read again when they are in, for what they changed (an older version, last seen). readReports never rejects.
   useEffect(() => {
@@ -540,6 +548,7 @@ export function RemoteRuntimesSettings({
                 previews={previewsOf?.(r.runtimeId) ?? []}
                 onClosePreview={(tabId) => onClosePreview?.(tabId)}
                 onChanged={() => nowChanged(r.runtimeId)}
+                onOff={reload}
                 onDiagnostics={(what) => setDiagnostics({ what, runtimeId: r.runtimeId, name: r.name })}
               />
             )}
