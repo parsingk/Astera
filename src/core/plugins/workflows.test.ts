@@ -88,13 +88,17 @@ describe('the app’s own workflows (spec §4.4)', () => {
     expect(workflow('.github/workflows/linux-package.yml').permissions).toEqual({ contents: 'read' })
   })
 
-  it('the release grants write to the publish job alone', () => {
+  // The attest job signs statements about the files (release checks design §5.9): it may not write to the repository, and
+  // it runs nothing but GitHub's own actions and one line of shell beside that right
+  it('the release grants writing to the repository to the publish job alone, and signing to the attest job alone', () => {
     const w = workflow('.github/workflows/release.yml')
     expect(w.permissions).toEqual({ contents: 'read' })
     expect(w.jobs.publish.permissions).toEqual({ contents: 'write' })
     expect(w.jobs.windows.permissions).toEqual({ contents: 'read', actions: 'read' })
+    expect(w.jobs.attest.permissions).toEqual({ actions: 'read', 'id-token': 'write', attestations: 'write' })
+    for (const s of w.jobs.attest.steps ?? []) expect(s.uses ?? 'run').toMatch(/^(actions\/(download-artifact|attest)@v\d+|run)$/)
     for (const [name, job] of Object.entries(w.jobs))
-      if (name !== 'publish') expect(Object.values((job.permissions ?? {}) as Record<string, string>), name).not.toContain('write')
+      if (name !== 'publish' && name !== 'attest') expect(Object.values((job.permissions ?? {}) as Record<string, string>), name).not.toContain('write')
   })
 
   it('the release refuses a build whose trust root still holds test keys', () => {
@@ -140,7 +144,7 @@ describe('the official plugin release (PE-F batch A)', () => {
   it('runs the plugin compatibility smoke from CI and before a plugin release, reading only, with no secret', () => {
     const ci = workflow('.github/workflows/ci.yml')
     expect(ci.jobs['plugin-compat']?.uses).toBe('./.github/workflows/plugin-compat.yml')
-    expect(Object.keys(ci.jobs)).toEqual(['build', 'plugin-compat'])
+    expect(Object.keys(ci.jobs)).toEqual(['build', 'linux-package', 'plugin-compat'])
     // Final review I4: only in a CI run started by hand, never on a pull request or a push to main (the design: it does
     // not run on every push; before a release its tag cells are red by design)
     expect(ci.jobs['plugin-compat']?.if).toBe("github.event_name == 'workflow_dispatch'")
