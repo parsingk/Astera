@@ -172,6 +172,8 @@ export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): numbe
   if (cmd === 'runtime-stop-all') return 60_000
   // The diagnostic file reads every log and tries the internet first
   if (cmd === 'runtime-diagnose') return 60_000
+  // One short read: past this its Host hangs, and the app reads the files over SSH (main/remote/diagnostics.ts)
+  if (cmd === 'runtime-logs' || cmd === 'runtime-log') return 15_000
   if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
   return undefined
 }

@@ -11,6 +11,7 @@ import { LIMIT_RANGES, type RuntimeLimits } from '../../../core/remote/limits'
 import { cpuLevel, diskLevel, memoryLevel, parseNetworkChecks, type Level, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
 import type { RuntimeUpdate } from '../../../core/remote/update'
 import { LevelMark } from './RemoteNowMark'
+import { DIAGNOSTICS_CAPABILITY } from '../../../core/diagnostics/types'
 import { RemoteDiagnostics, type RemoteDiagnosticsOpen } from './RemoteDiagnostics'
 import { RemoteNowAction as Action } from './RemoteNowAction'
 import { useI18n } from '../i18n/I18nProvider'
@@ -396,6 +397,10 @@ export function RemoteNowView(p: {
           <p className="settings-hint">{t('settings.remote.now.older', { name: runtime.name })}</p>
         ) : (
           <p className="settings-hint is-warning">{failureLine({ ok: false, code: state.code, message: state.message }, t as never)}</p>
+        )}
+        {/* Its Host hangs: its files and its command line are there all the same, and its log may say why */}
+        {state.phase === 'failed' && state.code === 'REMOTE_TIMEOUT' && canTurnOnServer(runtime) && runtime.capabilities?.includes(DIAGNOSTICS_CAPABILITY) === true && (
+          <RemoteDiagnostics place="detail" bytes={null} onOpen={(what) => p.onDiagnostics?.(what)} />
         )}
         <div className="remote-now-actions">{disconnect}</div>
       </div>

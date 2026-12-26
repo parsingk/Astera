@@ -9,6 +9,7 @@ import type { RemoteRuntimeInfo } from '../../../core/types'
 import type { OverviewCheck, OverviewRow, RuntimeOverview } from '../../../core/remote/overview'
 import type { RuntimeUpdate } from '../../../core/remote/update'
 import type { NowState } from '../lib/remoteNow'
+import { DIAGNOSTICS_CAPABILITY } from '../../../core/diagnostics/types'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
@@ -652,6 +653,18 @@ describe('RemoteNowView: the other faces (§7.11)', () => {
     expect(html).not.toContain('remote-now-card')
     expect(html).toMatch(/<button[^>]*>settings\.remote\.now\.disconnect\.label<\/button>/)
     expect(html).not.toContain('stopAll')
+  })
+
+  // Seen in the real check: a Host that hangs answers nothing, and its log, which says why, went with the rest
+  it('a Host that hangs keeps its logs and its diagnostic file, which are read over SSH; a remote that cannot be reached has none', () => {
+    const able = { ...SSH, capabilities: [DIAGNOSTICS_CAPABILITY] }
+    const slow: NowState = { phase: 'failed', code: 'REMOTE_TIMEOUT', message: 'slow' }
+    const offers = (o: Parameters<typeof draw>[0]): boolean => draw(o).includes('settings.remote.logs.open')
+    expect(offers({ runtime: able, state: slow })).toBe(true)
+    expect(offers({ runtime: able, state: { phase: 'failed', code: 'RUNTIME_OFFLINE', message: 'x' } })).toBe(false)
+    expect(offers({ runtime: SSH, state: slow })).toBe(false)
+    expect(offers({ runtime: { ...able, permission: 'read-only' }, state: slow })).toBe(false)
+    expect(offers({ runtime: { ...PAIRED, capabilities: [DIAGNOSTICS_CAPABILITY] }, state: slow })).toBe(false)
   })
 })
 

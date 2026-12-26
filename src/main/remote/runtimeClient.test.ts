@@ -396,6 +396,8 @@ describe('remote sessions through the client', () => {
     for (const cmd of cmds) await d.command(cmd, {})
     expect(f.calls.map((x) => [x.cmd, x.request])).toEqual(cmds.map((cmd) => [cmd, undefined]))
     expect(callTimeoutOf('runtime-diagnose', {})).toBe(60_000)
+    // A page is one short read: a Host that hangs is not waited for longer than that, and its files are read over SSH
+    for (const cmd of ['runtime-logs', 'runtime-log']) expect(callTimeoutOf(cmd, {}), cmd).toBe(15_000)
   })
   // Remote status design §7.9: stop-all waits up to ten seconds for a worker that is still starting, so its call is
   // given a minute; it is a change, so it carries a request id, and an older Runtime is not asked
