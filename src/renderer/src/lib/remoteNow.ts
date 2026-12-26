@@ -116,6 +116,7 @@ export function kindCounts(o: RuntimeOverview, previews: number): Array<{ kind: 
 
 /** Why work waits, as the screens say it after the count (§6): the disk, the memory, or how many run at once. */
 export function holdReason(hold: Hold, t: T): string {
+  if (hold.why === 'update') return t('jobs.held.why.update')
   return hold.why === 'limit' ? t('jobs.held.why.limit', { n: hold.limit }) : t(hold.why === 'disk' ? 'jobs.held.why.disk' : 'jobs.held.why.memory')
 }
 

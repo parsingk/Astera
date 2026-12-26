@@ -91,6 +91,22 @@ describe('who asked, as the caller sees it', () => {
 })
 
 describe('a job row', () => {
+  // Remote update design §6: a restart always detaches it, which 끄기 and a change of version say
+  it('counts the running Runs a coordinator leads, and says nothing of it where there is none', () => {
+    const led = stateFromLegacy({})
+    const now = '2026-12-26T00:00:00.000Z'
+    const state = {
+      ...led,
+      jobs: [{ id: 'job_1', objective: 'o', cwd: '/p', createdAt: now, concurrency: 1, autoDispatch: true }],
+      runs: [
+        { id: 'run_1', jobId: 'job_1', ordinal: 0, createdAt: now, coordinatorSessionId: 'lead' },
+        { id: 'run_2', jobId: 'job_1', ordinal: 1, createdAt: now, coordinatorSessionId: 'lead2', paused: true }
+      ]
+    } as unknown as typeof led
+    expect(overviewRows(input({ state })).counts.coordinated).toBe(1)
+    expect('coordinated' in overviewRows(input()).counts).toBe(false)
+  })
+
   it('is one row for a running run, rooted at its coordinator and its open workers, and folds their sessions in', () => {
     const state = jobState({ run: { coordinatorSessionId: 'sess-coord' }, job: { createdBy: { kind: 'controller', clientId: ME, name: 'laptop' } } })
     const r = overviewRows(
@@ -101,7 +117,7 @@ describe('a job row', () => {
       })
     )
     expect(r.rows).toEqual([{ kind: 'job', id: 'r1', name: 'Ship the importer', by: 'you', startedAt: Date.parse('2026-12-25T00:10:00.000Z'), cpu: null, memory: null, stop: 'runs-stop', roots: [500, 501] }])
-    expect(r.counts).toEqual({ jobs: 1, sessions: 0, held: 0, runs: 0, terminals: 0 })
+    expect(r.counts).toEqual({ jobs: 1, sessions: 0, held: 0, runs: 0, terminals: 0, coordinated: 1 })
   })
 
   it('says another computer or the remote itself started it, and nothing when its maker is not on record', () => {

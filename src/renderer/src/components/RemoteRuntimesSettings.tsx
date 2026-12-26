@@ -31,6 +31,7 @@ import {
   thisMachineLine,
   versionLine
 } from './remoteRuntimesText'
+import { howToInstallUrl, startFailure } from '../lib/remoteUpdate'
 
 type ThisMachine = Awaited<ReturnType<RemoteApi['thisMachine']>>
 type Choice = Awaited<ReturnType<RemoteApi['addresses']>>[number]
@@ -287,7 +288,7 @@ export function RemoteRuntimesSettings({
         setPings((p) => ({ ...p, [id]: pingLine(r.ping, t as never) }))
         // The banner and status bar for that server say it too (R3 final review)
         noteServerPing(id, r.ping)
-      } else toast.error(r.message)
+      } else toast.error(startFailure(r, paired?.find((x) => x.runtimeId === id)?.name ?? id, t as never))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -626,7 +627,17 @@ export function RuntimeDetailView(p: { detail: RuntimeDetail; busy: boolean; onR
         <div className="settings-field-label">{t('settings.remote.detail.health')}</div>
         <p className="settings-hint">{d.lastSeenAt === null ? t('settings.remote.paired.neverSeen') : t('settings.remote.paired.lastSeen', { at: localTime(d.lastSeenAt) })}</p>
         {answer !== null && <p className={d.answering === true ? 'settings-hint' : 'settings-hint is-warning'}>{answer}</p>}
-        {versions !== null && <p className={d.older && !cannotReport ? 'settings-hint is-warning' : 'settings-hint'}>{versions}</p>}
+        {versions !== null && (
+          <div className="remote-actions">
+            <p className={d.older && !cannotReport ? 'settings-hint is-warning' : 'settings-hint'}>{versions}</p>
+            {/* An older one is installed anew there by a person: the page says how (remote update design §6) */}
+            {d.older && (
+              <button className="settings-gen-refresh" onClick={() => void window.api.system.openExternal(howToInstallUrl)}>
+                {t('settings.remote.detail.howToInstall')}
+              </button>
+            )}
+          </div>
+        )}
         {d.facts !== null && <p className="settings-hint">{t('settings.remote.detail.os', { platform: d.facts.platform })}</p>}
         {freshnessLines(d, t as never).map((line) => (
           <p key={line} className="settings-hint">

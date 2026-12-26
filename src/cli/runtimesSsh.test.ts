@@ -362,6 +362,21 @@ describe('pinHostKey (managed SSH design §2)', () => {
 // R3 gap 2 (2026-12-22 design): the app's "켜기" turns a paired server's Astera on over its SSH route, at the address
 // saved there
 describe('startRuntimeOverSsh', () => {
+  // Remote update design §5.6: an older version was installed there over a newer one's records
+  it('a start refused over a newer version’s records says both versions apart from the sentence', async () => {
+    const target = { destination: 'srv' } as Parameters<typeof startRuntimeOverSsh>[1]
+    const run: SshPairDeps['run'] = async (_t, args) =>
+      args.includes('status')
+        ? { code: 0, stdout: JSON.stringify({ ok: true, data: { enabled: true } }), stderr: '' }
+        : { code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'CONFLICT', message: 'older', details: { code: 'RECORDS_NEWER', installed: '1.5.12', writtenBy: '1.6.0' } } }), stderr: '' }
+    expect(await startRuntimeOverSsh(run, target, { timeoutMs: 30_000 })).toMatchObject({ ok: false, code: 'CONFLICT', recordsNewer: { installed: '1.5.12', writtenBy: '1.6.0' } })
+    const other: SshPairDeps['run'] = async (_t, args) =>
+      args.includes('status')
+        ? { code: 0, stdout: JSON.stringify({ ok: true, data: { enabled: true } }), stderr: '' }
+        : { code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'CONFLICT', message: 'x', details: { code: 'RECORDS_NEWER', installed: 7 } } }), stderr: '' }
+    expect(await startRuntimeOverSsh(other, target, { timeoutMs: 30_000 })).not.toHaveProperty('recordsNewer')
+  })
+
   const target = { destination: 'build-box' } as SshTarget
   /** Answers `runtime status` with `status`, and every other line with ok. */
   const server = (status: Record<string, unknown>) => {

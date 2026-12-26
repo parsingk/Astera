@@ -6,6 +6,7 @@ import { RemoteError } from '../core/remote/client'
 import { sshKnownHostsFile, type SshTarget } from '../core/remote/link'
 import { parsePairing } from '../core/remote/pairing'
 import { destinationError, knownHostsLine, type ScannedKey, type SshConfig } from '../core/remote/sshRoute'
+import { RECORDS_NEWER } from './runtime/recordsNewer'
 import { defaultSshRunner, runOverSsh, scanHostKeys, sshConfigOf, type SshRunner } from '../core/remote/sshTransport'
 import { CLI_ERROR_CODES, CLI_PROTOCOL, remoteCodeOf, type CliError } from '../core/orchestration/cliOutput'
 import type { SshRoute } from '../core/runtimes/registry'
@@ -63,19 +64,28 @@ const refusal = (e: RemoteError): Result => failure(remoteCodeOf({ code: e.code 
 
 /** The server's JSON answer (`{ ok, data }` or `{ ok: false, error }`), or null. The output is never quoted back: the
  *  pairing step's carries the code. */
-function envelopeOf(r: Ran): { ok: true; data: Record<string, unknown> } | { ok: false; code: string; message: string } | null {
+function envelopeOf(r: Ran): { ok: true; data: Record<string, unknown> } | { ok: false; code: string; message: string; details?: unknown } | null {
   const lines = r.stdout.trim().split(/\r?\n/).reverse()
   for (const text of [r.stdout.trim(), ...lines]) {
     if (!text.startsWith('{')) continue
     try {
-      const v = JSON.parse(text) as { ok?: unknown; data?: unknown; error?: { code?: unknown; message?: unknown } }
+      const v = JSON.parse(text) as { ok?: unknown; data?: unknown; error?: { code?: unknown; message?: unknown; details?: unknown } }
       if (v.ok === true && typeof v.data === 'object' && v.data !== null) return { ok: true, data: v.data as Record<string, unknown> }
-      if (v.ok === false && typeof v.error?.code === 'string') return { ok: false, code: v.error.code, message: typeof v.error.message === 'string' ? v.error.message : '' }
+      if (v.ok === false && typeof v.error?.code === 'string') return { ok: false, code: v.error.code, message: typeof v.error.message === 'string' ? v.error.message : '', details: v.error.details }
     } catch {
       // the next line
     }
   }
   return null
+}
+
+/** The two versions when the server's older Astera refused a newer one's records (remote update design §5.6): the app words
+ *  that itself. */
+type RecordsNewer = { installed: string; writtenBy: string }
+type Refused = { ok: false; code: string; message: string; recordsNewer?: RecordsNewer }
+const recordsNewerOf = (details: unknown): RecordsNewer | undefined => {
+  const d = details as { code?: unknown; installed?: unknown; writtenBy?: unknown } | null | undefined
+  return d?.code === RECORDS_NEWER && typeof d.installed === 'string' && typeof d.writtenBy === 'string' ? { installed: d.installed, writtenBy: d.writtenBy } : undefined
 }
 
 /** The server's own answer to `what`, or its refusal as this command's. */
@@ -85,14 +95,18 @@ function answerOf(r: Ran | RemoteError, what: string, destination: string): Reco
   if (env === null) return failure('FAILED', `astera ${what} on ${destination} gave no answer Astera could read (exit ${r.code})`)
   if (!env.ok) {
     const code = (CLI_ERROR_CODES as readonly string[]).includes(env.code) ? (env.code as CliError['code']) : 'FAILED'
-    return failure(code, `astera ${what} on ${destination}: ${env.message}`)
+    const newer = recordsNewerOf(env.details)
+    return failure(code, `astera ${what} on ${destination}: ${env.message}`, newer === undefined ? undefined : { recordsNewer: newer })
   }
   return env.data
 }
 const isResult = (v: object): v is Result => 'ok' in v && 'error' in v
 /** A step's refusal as the app's buttons answer it, or that it was not one. */
-const refusedBy = (r: Result): { ok: false; code: string; message: string } | { ok: true } =>
-  'error' in r ? { ok: false, code: r.error.code, message: r.error.message } : { ok: true }
+const refusedBy = (r: Result): Refused | { ok: true } => {
+  if (!('error' in r)) return { ok: true }
+  const newer = r.error.details?.recordsNewer as RecordsNewer | undefined
+  return { ok: false, code: r.error.code, message: r.error.message, ...(newer !== undefined ? { recordsNewer: newer } : {}) }
+}
 
 /**
  * Turns a paired server's Astera on over its SSH route (R3 gap 2, the app's "켜기"). Only when a person presses it:
@@ -106,7 +120,7 @@ export async function startRuntimeOverSsh(
   run: SshPairDeps['run'],
   target: SshTarget,
   o: { timeoutMs: number }
-): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+): Promise<{ ok: true } | Refused> {
   const destination = target.destination
   const status = answerOf(await run(target, ['runtime', 'status', '--json'], o), 'runtime status', destination)
   if (isResult(status)) return refusedBy(status)

@@ -64,6 +64,9 @@ export interface OverviewCounts {
   runs: number
   /** Null: not told, to a read-only pairing. */
   terminals: number | null
+  /** Of `jobs`, those led by a coordinator, which is started again by hand after any restart (remote update design §6).
+   *  Absent where there is none, and from an older Runtime. */
+  coordinated?: number
 }
 
 export interface RuntimeOverview {
@@ -286,7 +289,14 @@ export function parseOverview(body: unknown): RuntimeOverview | null {
     disk,
     jobContinuity: b.jobContinuity,
     appAttached: b.appAttached,
-    counts: { jobs: counts.jobs, sessions: counts.sessions, held: counts.held, runs: counts.runs, terminals: counts.terminals },
+    counts: {
+      jobs: counts.jobs,
+      sessions: counts.sessions,
+      held: counts.held,
+      runs: counts.runs,
+      terminals: counts.terminals,
+      ...(count(counts.coordinated) && counts.coordinated > 0 ? { coordinated: counts.coordinated } : {})
+    },
     rowUsage: b.rowUsage
   }
   if (b.rows !== undefined) {

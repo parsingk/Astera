@@ -144,6 +144,7 @@ import {
 import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
 import { serverDotClass, serverStatusParts } from './lib/serverStatus'
 import { BAR_POLL_MS, nowWindowFor, overviewAsk, watchBarWarning, type BarWarning } from './lib/remoteNow'
+import { startFailure } from './lib/remoteUpdate'
 import { failureLine } from './components/remoteRuntimesText'
 import { OVERVIEW_CAPABILITY } from '../../core/remote/overview'
 import { RemoteNowPopover } from './components/RemoteNowPopover'
@@ -4671,7 +4672,7 @@ export default function App(): React.JSX.Element {
     try {
       const r = await window.api.remote.startServer(runtimeId)
       if (r.ok) noteServerPing(runtimeId, r.ping)
-      else toast.error(r.message)
+      else toast.error(startFailure(r, pairedRuntimes.find((x) => x.runtimeId === runtimeId)?.name ?? runtimeId, t as never))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {

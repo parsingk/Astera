@@ -7,6 +7,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 import type { OverviewRow, RuntimeOverview } from '../../../core/remote/overview'
+import type { RuntimeUpdate } from '../../../core/remote/update'
 import type { NowState } from '../lib/remoteNow'
 
 vi.mock('../i18n/I18nProvider', () => ({
@@ -535,6 +536,71 @@ describe('RemoteNowView: what waits and the limits (short resources design §5.5
   })
 })
 
+// Remote update design §5.10, §6: the block on top while a newer version is installed there.
+const UPDATE: RuntimeUpdate = {
+  installed: '1.6.0', running: '1.5.12', waiting: false,
+  working: [{ kind: 'job', name: 'promo' }, { kind: 'run', name: 'dev' }], counts: { job: 1, session: 0, run: 1 }, more: 0,
+  ends: { sessions: 1, terminals: 2, coordinated: 0 }
+}
+describe('RemoteNowView: a newer version installed there', () => {
+  const block = (html: string): string => {
+    const at = html.indexOf('remote-now-update')
+    return at < 0 ? '' : html.slice(at, html.indexOf('remote-now-meters'))
+  }
+  const U = 'settings.remote.now.update.'
+
+  it('says what is installed and runs, what is at work and ends, and offers both ways, above the meters', () => {
+    const b = block(draw({ state: ready({ update: UPDATE }) }))
+    for (const text of [k(`${U}title`, { installed: '1.6.0' }), k(`${U}running`, { running: '1.5.12' }), `${U}working`, 'settings.remote.now.kind.job 1 · settings.remote.now.kind.run 1', `${U}ends`, `${U}whenDone`, `${U}now`]) expect(b).toContain(text)
+    expect(b).not.toContain(`${U}cancel`)
+  })
+
+  it('with nothing at work there is one button, and no line for what there is none of', () => {
+    const b = block(draw({ state: ready({ update: { ...UPDATE, working: [], counts: { job: 0, session: 0, run: 0 }, ends: { sessions: 0, terminals: 0, coordinated: 0 } } }) }))
+    expect(b).toContain(`${U}go`)
+    for (const text of [`${U}whenDone`, `>${U}now<`, `${U}working`, `${U}ends`]) expect(b).not.toContain(text)
+  })
+
+  it('while it waits it names what for, and offers to change now or call it off', () => {
+    const b = block(draw({ state: ready({ update: { ...UPDATE, waiting: true } }) }))
+    for (const text of [k(`${U}waiting`, { installed: '1.6.0' }), `${U}waitsFor`, 'settings.remote.now.kind.job promo · settings.remote.now.kind.run dev', `${U}now`, `${U}cancel`]) expect(b).toContain(text)
+    expect(b).not.toContain(`${U}whenDone`)
+  })
+
+  it('a read-only pairing sees it with no button', () => {
+    const b = block(draw({ runtime: READ_ONLY, state: ready({ update: { ...UPDATE, waiting: true } }) }))
+    expect(b).toContain(`${U}waitsFor`)
+    expect(b).not.toContain('<button')
+  })
+
+  it('while it changes it says so, and that the link drops, whatever the link says meanwhile', () => {
+    for (const state of [ready({ update: UPDATE }), { phase: 'failed', code: 'RUNTIME_OFFLINE', message: 'gone' } as NowState]) {
+      const html = draw({ state, changing: true })
+      expect(html).toContain(`${U}changing`)
+      expect(html).toContain(`${U}linkDrops`)
+      expect(html).not.toContain(`${U}whenDone`)
+      expect(html).not.toContain('gone')
+    }
+  })
+
+  it('is not there without a newer version', () => {
+    expect(draw()).not.toContain('remote-now-update')
+  })
+
+  it('its buttons are off while another action runs', () => {
+    expect(block(draw({ state: ready({ update: UPDATE }), busy: 'update' })).match(/<button[^>]*disabled/g)).toHaveLength(2)
+  })
+
+  it('what waits under the list says that it starts on the new version', () => {
+    expect(draw({ state: ready({ waiting: { n: 2, hold: { why: 'update', version: '1.6.0' } } }) })).toContain('jobs.held.why.update')
+  })
+
+  it('its Korean lines break between words', () => {
+    const css = readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8')
+    expect(/\.remote-now-update \{[^}]*word-break: keep-all[^}]*overflow-wrap: anywhere/.test(css.replace(/\n/g, ' '))).toBe(true)
+  })
+})
+
 describe('RemoteNowView: the other faces (§7.11)', () => {
   it('a pairing with no SSH route has no Astera 끄기', () => {
     const html = draw({ runtime: PAIRED })
@@ -616,6 +682,7 @@ describe('nowActions: what the buttons do', () => {
       busy: () => null,
       inFlight: new Set<string>(),
       listed: () => false,
+      changing: vi.fn(),
       sleep: vi.fn(async (ms: number) => void log.push(`sleep ${ms}`)),
       ...over
     }
@@ -799,6 +866,70 @@ describe('nowActions: what the buttons do', () => {
     await actions.stopAll(OVERVIEW)
     await actions.turnOff(OVERVIEW)
     expect(deps.confirm).not.toHaveBeenCalled()
+  })
+
+  // Remote update design §5.10
+  describe('a change to the version installed there', () => {
+    const at = (update: RuntimeUpdate = UPDATE): RuntimeOverview => ({ ...OVERVIEW, update })
+    const reply = (state: string) => vi.fn(async () => ({ status: 200, body: { state } }))
+
+    it('when the work is done: asks nothing first, and the list is read again', async () => {
+      const { deps, log, actions } = setup({ call: reply('waiting') })
+      await actions.update('idle', at())
+      expect(deps.confirm).not.toHaveBeenCalled()
+      expect(deps.call).toHaveBeenCalledWith('runtime-update', { when: 'idle' })
+      expect(log).toEqual(['busy update', 'again false', 'busy null'])
+      expect(deps.changing).not.toHaveBeenCalled()
+    })
+
+    it('now: says what ends first, and does nothing on a no', async () => {
+      const { deps, actions } = setup({ call: reply('leaving'), confirm: vi.fn(async () => false) })
+      await actions.update('now', at())
+      expect(deps.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: t('settings.remote.now.update.confirmTitle', { name: 'build-box' }), confirmLabel: 'settings.remote.now.update.now', cancelFocus: true }))
+      expect(deps.call).not.toHaveBeenCalled()
+    })
+
+    it('now, with nothing that ends, changes at once', async () => {
+      const idle = { ...UPDATE, working: [], counts: { job: 0, session: 0, run: 0 }, ends: { sessions: 0, terminals: 0, coordinated: 0 } }
+      const { deps, actions } = setup({ call: reply('leaving') })
+      await actions.update('now', { ...at(idle), rows: [] })
+      expect(deps.confirm).not.toHaveBeenCalled()
+      expect(deps.changing).toHaveBeenCalledWith(expect.objectContaining({ startedAt: OVERVIEW.startedAt }), '1.6.0')
+    })
+
+    // Its answer travels on the link that ends with the Host (Review Focus 5)
+    it('an answer lost on the way is the change, not a failure', async () => {
+      for (const call of [
+        vi.fn(async () => ({ status: 503, body: { code: 'RUNTIME_OFFLINE', error: 'gone' } })),
+        vi.fn(async () => ({ status: 504, body: { code: 'RUNTIME_OUTCOME_UNKNOWN', error: 'unknown' } })),
+        vi.fn(async () => Promise.reject(new Error('closed')))
+      ]) {
+        const { deps, actions } = setup({ call })
+        await actions.update('now', at())
+        expect(deps.changing).toHaveBeenCalledTimes(1)
+        expect(deps.fail).not.toHaveBeenCalled()
+      }
+    })
+
+    it('a refusal is said, and nothing is taken to be changing', async () => {
+      const { deps, actions } = setup({ call: vi.fn(async () => ({ status: 409, body: { code: 'CONFLICT', error: 'no newer version' } })) })
+      await actions.update('now', at())
+      expect(deps.fail).toHaveBeenCalledWith(t('settings.remote.failed', { code: 'CONFLICT', message: 'no newer version' }))
+      expect(deps.changing).not.toHaveBeenCalled()
+    })
+
+    it('a lost answer to a wait or to calling it off is said: neither ends the link', async () => {
+      const { deps, actions } = setup({ call: vi.fn(async () => ({ status: 503, body: { code: 'RUNTIME_OFFLINE', error: 'gone' } })) })
+      await actions.update('cancel', at())
+      expect(deps.fail).toHaveBeenCalled()
+      expect(deps.changing).not.toHaveBeenCalled()
+    })
+  })
+
+  it('Astera 끄기 says which Jobs need their coordinator again: a restart always detaches it', async () => {
+    const { deps, actions } = setup()
+    await actions.turnOff({ ...OVERVIEW, counts: { ...OVERVIEW.counts, coordinated: 1 } })
+    expect((deps.confirm as ReturnType<typeof vi.fn>).mock.calls[0]![0].body.split('\n').at(-1)).toBe(t('settings.remote.now.update.coordinated', { n: 1 }))
   })
 
   it('Astera 끄기 asks first: how many things end, and that Jobs go on when it is turned on again', async () => {

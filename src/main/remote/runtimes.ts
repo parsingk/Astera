@@ -64,7 +64,7 @@ export interface RemoteRuntimes {
   readReports(): Promise<void>
   /** Turns a paired server's Astera on over its SSH route (R3 gap 2, "켜기"), then asks it again. Refused, running
    *  nothing, for a pairing without SSH or without full control: it runs a command on the server. */
-  start(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string }>
+  start(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteRuntimeClient['ping']>> } | { ok: false; code: string; message: string; recordsNewer?: { installed: string; writtenBy: string } }>
   /** Turns a paired Runtime's Astera off over its SSH route (remote status design §7.10, "Astera 끄기"): its own
    *  `astera runtime shutdown --force`, then the link this app held is let go and the Runtime is asked again, so `ping`
    *  says what was found (for one that left, that nothing listens on its Gateway). Refused, running nothing, as `start`

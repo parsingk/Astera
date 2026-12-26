@@ -4,7 +4,7 @@
 
 import type { HostSession } from '../../core/orchestration/command'
 import { jobNameOf } from '../../core/orchestration/jobName'
-import { outcomeOf } from '../../core/orchestration/running'
+import { runIsLed } from '../../core/orchestration/running'
 import type { OrchState } from '../../core/orchestration/state'
 import type { JobRun } from '../../core/orchestration/types'
 import type { ServerShellHeld } from '../../core/remote/serverShells'
@@ -47,7 +47,6 @@ export function workingNow(a: {
 
   const open = a.state.dispatches.filter((d) => !d.outcome && !d.endedAt)
   const openTasks = new Set(open.map((d) => d.taskId))
-  const leads = (r: JobRun): boolean => r.coordinatorSessionId !== undefined && r.paused !== true && outcomeOf(a.state, r.id) === 'running'
   const runWorks = (r: JobRun): boolean => {
     const lead = r.coordinatorSessionId === undefined ? undefined : live.get(r.coordinatorSessionId)
     if (lead !== undefined && atWork(lead)) return true
@@ -75,5 +74,5 @@ export function workingNow(a: {
     else idle += 1
   }
   for (const r of a.runs) working.push({ kind: 'run', name: oneLine(r.configName) })
-  return { working, ends: { sessions: idle, terminals: a.shells.length, coordinated: a.state.runs.filter(leads).length } }
+  return { working, ends: { sessions: idle, terminals: a.shells.length, coordinated: a.state.runs.filter((r) => runIsLed(a.state, r)).length } }
 }

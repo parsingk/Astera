@@ -192,6 +192,15 @@ describe('RemoteNowPopoverView: a connected Runtime', () => {
   })
 })
 
+// Remote update design §6
+describe('RemoteNowPopoverView: a change of version', () => {
+  const update = { installed: '1.6.0', running: '1.5.12', waiting: true, working: [], counts: { job: 1, session: 0, run: 0 }, more: 0, ends: { sessions: 0, terminals: 0, coordinated: 0 } }
+  it('says in one line that the remote waits to change, and nothing while it only could', () => {
+    expect(draw({ state: { phase: 'ready', overview: { ...OVERVIEW, update } } })).toContain('settings.remote.now.update.waiting')
+    expect(draw({ state: { phase: 'ready', overview: { ...OVERVIEW, update: { ...update, waiting: false } } } })).not.toContain('settings.remote.now.update')
+  })
+})
+
 describe('RemoteNowPopoverView: the other states', () => {
   it('a link that is down shows its existing line with a red dot, 연결 끊기 and 자세히, and no meters', () => {
     const html = draw({ link: DOWN })

@@ -155,6 +155,7 @@ export function RemoteNowPopoverView(p: {
                 })}
               </span>
             )}
+            {o.update?.waiting === true && <span className="remote-now-pop-update">{t('settings.remote.now.update.waiting', { installed: o.update.installed })}</span>}
           </div>
         </>
       )}

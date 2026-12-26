@@ -17,6 +17,8 @@ import {
   nowWindowFor,
   elapsedMs,
   gbText,
+  holdFigureText,
+  holdIsShort,
   holdReason,
   kindCounts,
   limitUnit,
@@ -165,6 +167,13 @@ describe('holdReason', () => {
     expect(holdReason({ why: 'disk', free: 3 * GIB, keep: 5 * GIB }, t)).toBe('jobs.held.why.disk')
     expect(holdReason({ why: 'memory', total: 16 * GIB, available: GIB / 2, keepPercent: 5 }, t)).toBe('jobs.held.why.memory')
     expect(holdReason({ why: 'limit', limit: 6, open: 6 }, t)).toBe('jobs.held.why.limit{"n":6}')
+  })
+
+  it('a change of version: the work starts on the new one, and it is no shortage', () => {
+    const hold = { why: 'update' as const, version: '1.6.0' }
+    expect(holdReason(hold, t)).toBe('jobs.held.why.update')
+    expect(holdFigureText(hold, t)).toBeNull()
+    expect(holdIsShort(hold)).toBe(false)
   })
 })
 

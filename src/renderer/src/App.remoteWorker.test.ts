@@ -72,7 +72,7 @@ describe("turning a server's Astera on", () => {
     const turnOn = between('const turnOnServer = ', '\n  }\n')
     expect(turnOn).toContain('window.api.remote.startServer(runtimeId)')
     expect(turnOn).toContain('if (r.ok) noteServerPing(runtimeId, r.ping)')
-    expect(turnOn).toContain('toast.error(r.message)')
+    expect(turnOn).toContain('toast.error(startFailure(r, ')
     expect(turnOn).toMatch(/finally \{\s*setTurningOnServer\(null\)/)
   })
 })

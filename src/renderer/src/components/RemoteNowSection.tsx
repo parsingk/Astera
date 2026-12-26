@@ -4,10 +4,12 @@
 // `nowActions`, a plain object of functions with every effect handed in; the section joins the two to the reading loop
 // (lib/remoteNow.ts).
 import { useEffect, useId, useRef, useState } from 'react'
+import { CircleArrowUp, Clock } from 'lucide-react'
 import type { RemoteApi, RemoteRuntimeInfo } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
 import { LIMIT_RANGES, type RuntimeLimits } from '../../../core/remote/limits'
 import { cpuLevel, diskLevel, memoryLevel, type Level, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
+import type { RuntimeUpdate } from '../../../core/remote/update'
 import { LevelMark } from './RemoteNowMark'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
@@ -38,11 +40,14 @@ import {
   type LimitKey,
   type NowState
 } from '../lib/remoteNow'
+import { changeFollow, changeOf, endsAsk, endsText, waitsForText, workingText, type Change } from '../lib/remoteUpdate'
 import { failureLine } from './remoteRuntimesText'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 type Ping = Awaited<ReturnType<RemoteApi['ping']>>
 type Reply = { status: number; body: unknown }
+/** What `runtime-update` is asked for (remote update design §5.3). */
+type UpdateWhen = 'idle' | 'now' | 'cancel'
 
 /** One of this app's own preview tabs of the Runtime: the remote does not count them, so the app lists them itself. */
 export interface NowPreview {
@@ -50,7 +55,7 @@ export interface NowPreview {
   title: string
 }
 /** The wide action, the check read or the save of a limit in flight, if any. */
-export type NowBusy = null | 'stopAll' | 'turnOff' | 'checks' | 'limits'
+export type NowBusy = null | 'stopAll' | 'turnOff' | 'checks' | 'limits' | 'update'
 /** The limit whose row is a number field, with what is typed in it. `invalid` once 저장 was pressed on a value outside
  *  the limit's range: the row then says the range, until the value is one that can be sent. */
 export interface LimitEdit {
@@ -253,6 +258,63 @@ function CheckBlock(p: { check: OverviewCheck; t: T }): React.JSX.Element {
   )
 }
 
+/** The newer version installed there (remote update design §6): what a change waits for and ends, and the change itself.
+ *  In the tone of news, not of a warning: nothing is wrong. */
+function UpdateBlock(p: { update: RuntimeUpdate; buttons: boolean; busy: boolean; t: T; onUpdate(when: UpdateWhen): void }): React.JSX.Element {
+  const { t, update: u } = p
+  const working = workingText(u, t as never)
+  const ends = endsText(u, t as never)
+  const button = (when: UpdateWhen, key: string, primary = false): React.JSX.Element => (
+    <button className={primary ? 'remote-now-act is-primary' : 'remote-now-act'} disabled={p.busy} onClick={() => p.onUpdate(when)}>
+      {t(`settings.remote.now.update.${key}` as MessageKey)}
+    </button>
+  )
+  return (
+    <div className="remote-now-update">
+      {u.waiting ? <Clock size={16} aria-hidden /> : <CircleArrowUp size={16} aria-hidden />}
+      <div className="remote-now-update-text">
+        <div className="remote-now-update-head">
+          <b>{t(u.waiting ? 'settings.remote.now.update.waiting' : 'settings.remote.now.update.title', { installed: u.installed })}</b>
+          <span className="remote-now-sub">{t('settings.remote.now.update.running', { running: u.running })}</span>
+        </div>
+        {(working !== null || ends !== null) && (
+          <dl className="remote-now-update-lines">
+            {working !== null && (
+              <div>
+                <dt>{t(u.waiting ? 'settings.remote.now.update.waitsFor' : 'settings.remote.now.update.working')}</dt>
+                <dd>{u.waiting ? waitsForText(u, t as never) : working}</dd>
+              </div>
+            )}
+            {ends !== null && (
+              <div>
+                <dt>{t('settings.remote.now.update.ends')}</dt>
+                <dd>{ends}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+        {p.buttons && (
+          <div className="remote-now-update-actions">
+            {u.waiting ? (
+              <>
+                {button('now', 'now')}
+                {button('cancel', 'cancel')}
+              </>
+            ) : working === null ? (
+              button('now', 'go', true)
+            ) : (
+              <>
+                {button('idle', 'whenDone', true)}
+                {button('now', 'now')}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function RemoteNowView(p: {
   runtime: RemoteRuntimeInfo
   state: NowState
@@ -263,6 +325,9 @@ export function RemoteNowView(p: {
   notice: string | null
   /** The limit being changed, if any. */
   limitEdit?: LimitEdit | null
+  /** The Runtime is changing to a new version (remote update design §5.10): the link drops and comes back. */
+  changing?: boolean
+  onUpdate?(when: UpdateWhen): void
   onRowStop(row: OverviewRow): void
   onClosePreview(tabId: string): void
   onRecheck(): void
@@ -300,11 +365,29 @@ export function RemoteNowView(p: {
     />
   )
 
+  const changing = p.changing === true && (
+    <div className="remote-now-update" role="status">
+      <Clock size={16} aria-hidden />
+      <div className="remote-now-update-head">
+        <b>{t('settings.remote.now.update.changing')}</b>
+        <span className="remote-now-sub">{t('settings.remote.now.update.linkDrops')}</span>
+      </div>
+    </div>
+  )
+
   if (state.phase === 'reading')
     return (
       <div className="remote-now">
         {title}
         <p className="settings-hint">{t('settings.remote.now.reading')}</p>
+      </div>
+    )
+  // The link dropped with the old version: that is the change, not a failure to say
+  if (changing && state.phase !== 'ready')
+    return (
+      <div className="remote-now">
+        {title}
+        {changing}
       </div>
     )
   // An older remote says nothing of itself, and a read that failed says why: either way this computer can still leave
@@ -340,6 +423,10 @@ export function RemoteNowView(p: {
     <div className="remote-now">
       <div className="remote-now-block">
         {title}
+        {changing ||
+          (o.update !== undefined && (
+            <UpdateBlock update={o.update} buttons={fullControl} busy={p.busy !== null} t={t} onUpdate={(when) => p.onUpdate?.(when)} />
+          ))}
         <div className="remote-now-meters">
           <Card
             level={cpuLevel(o.cpu.percent)}
@@ -557,12 +644,19 @@ export interface NowActionsDeps {
   /** Whether the status read last still lists the row. */
   listed(key: string): boolean
   sleep(ms: number): Promise<void>
+  /** The Runtime is changing to `installed`: the screen says so until another Host answers (lib/remoteUpdate.ts). */
+  changing(o: RuntimeOverview, installed: string): void
 }
 
 /** After a row's stop was answered, how long until the status is read again while the row is still listed, and how many
  *  times: the Runtime answers when it has ended the row, and the row's processes may take a moment more to leave. */
 export const ROW_GONE_LOOK_MS = 1_000
 export const ROW_GONE_LOOKS = 3
+/** How often the status is asked while the Runtime changes its version. */
+export const CHANGE_LOOK_MS = 2_000
+
+/** The codes of a call whose answer did not come back over the link. */
+const LOST_ANSWER: ReadonlySet<string> = new Set(['RUNTIME_OFFLINE', 'RUNTIME_OUTCOME_UNKNOWN', 'REMOTE_TIMEOUT'])
 
 const answered = (status: number): boolean => status >= 200 && status < 300
 /** The sum of a tally the Runtime sent (`{ job, session, run, terminal }`), nothing for anything else. */
@@ -579,6 +673,8 @@ export function nowActions(d: NowActionsDeps): {
   recheck(): Promise<void>
   /** Sets one limit on the Runtime. True when it was saved. */
   setLimit(key: LimitKey, value: number): Promise<boolean>
+  /** Changes the Runtime to the version installed on it: when its work is done, now, or not after all. */
+  update(when: UpdateWhen, o: RuntimeOverview): Promise<void>
 } {
   const { t } = d
   const refusal = (r: Reply): string => {
@@ -649,7 +745,8 @@ export function nowActions(d: NowActionsDeps): {
       const ask = turnOffAsk(o)
       const lines = [
         ...(ask.total > 0 ? [t('settings.remote.now.turnOff.count', { n: ask.total })] : []),
-        ...(ask.jobs === null ? [] : [t(ask.jobs === 'resume' ? 'settings.remote.now.turnOff.jobs' : 'settings.remote.now.turnOff.jobsOff')])
+        ...(ask.jobs === null ? [] : [t(ask.jobs === 'resume' ? 'settings.remote.now.turnOff.jobs' : 'settings.remote.now.turnOff.jobsOff')]),
+        ...(o.counts.coordinated ? [t('settings.remote.now.update.coordinated', { n: o.counts.coordinated })] : [])
       ]
       const yes = await d.confirm({
         title: t('settings.remote.now.turnOff.title', { name: d.runtime.name }),
@@ -703,6 +800,29 @@ export function nowActions(d: NowActionsDeps): {
       if (saved) await d.again(true)
       d.setBusy(null)
       return saved
+    },
+
+    async update(when, o) {
+      if (d.busy() !== null || o.update === undefined) return
+      const installed = o.update.installed
+      const ask = when === 'now' ? endsAsk(o, d.runtime.name, t as never) : null
+      if (ask !== null && !(await d.confirm({ ...ask, confirmLabel: t('settings.remote.now.update.now'), cancelFocus: true }))) return
+      d.setBusy('update')
+      /** What was asked for ends the Host, and the link its answer travels on: no answer is the change under way. */
+      const lost = (): boolean => when === 'now'
+      try {
+        const r = await d.call('runtime-update', { when })
+        const body = typeof r.body === 'object' && r.body !== null ? (r.body as { state?: unknown; code?: unknown }) : {}
+        if (answered(r.status)) {
+          if (body.state === 'leaving') d.changing(o, installed)
+        } else if (lost() && typeof body.code === 'string' && LOST_ANSWER.has(body.code)) d.changing(o, installed)
+        else d.fail(refusal(r))
+      } catch (err) {
+        if (lost()) d.changing(o, installed)
+        else d.fail(thrown(err))
+      }
+      await d.again(false)
+      d.setBusy(null)
     }
   }
 }
@@ -722,6 +842,13 @@ export function RemoteNowSection(p: {
   const [busy, setBusy] = useState<NowBusy>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [limitEdit, setLimitEdit] = useState<LimitEdit | null>(null)
+  /** A change of version under way there (lib/remoteUpdate.ts), and the same for the loop, which reads it between renders. */
+  const [change, setChange] = useState<Change | null>(null)
+  const changeNow = useRef<Change | null>(null)
+  const noteChange = (c: Change | null): void => {
+    changeNow.current = c
+    setChange(c)
+  }
   /** What is in flight, for a press that comes before the next render. */
   const busyNow = useRef<NowBusy>(null)
   const inFlight = useRef(new Set<string>())
@@ -734,6 +861,9 @@ export function RemoteNowSection(p: {
     const made = createNowLoop({
       read: (args) => remoteCall(runtimeId, 'runtime-overview', overviewAsk(args)),
       onState: (s) => {
+        const next = changeFollow(changeNow.current, latest.current, s, Date.now())
+        if (next.change !== changeNow.current) noteChange(next.change)
+        if (next.done !== null) toast.success((t as unknown as T)('settings.remote.now.update.done', { installed: next.done }))
         latest.current = s
         setState(s)
       },
@@ -747,6 +877,7 @@ export function RemoteNowSection(p: {
     made.start({ rows: true, checks: true })
     // Another Runtime's limits are not this one's: a row left open closes
     setLimitEdit(null)
+    noteChange(null)
     return () => {
       made.stop()
       loop.current = null
@@ -782,8 +913,15 @@ export function RemoteNowSection(p: {
       }
     },
     listed: (key) => latest.current.phase === 'ready' && (latest.current.overview.rows ?? []).some((r) => `${r.kind}:${r.id}` === key),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    changing: (o, installed) => noteChange(changeOf(o, installed, Date.now()))
   })
+  // While it changes the status is asked sooner than a failed read's pace, so the screen follows the new version's start
+  useEffect(() => {
+    if (change === null) return
+    const timer = setInterval(() => void loop.current?.again({ rows: true, checks: true }), CHANGE_LOOK_MS)
+    return () => clearInterval(timer)
+  }, [change])
   const overview = state.phase === 'ready' ? state.overview : null
   const saveLimit = (): void => {
     if (limitEdit === null) return
@@ -807,6 +945,8 @@ export function RemoteNowSection(p: {
       onLimitText={(text) => setLimitEdit((e) => (e === null ? e : { ...e, text, invalid: e.invalid && limitValue(e.key, text) === null }))}
       onLimitSave={saveLimit}
       onLimitCancel={() => setLimitEdit(null)}
+      changing={change !== null}
+      onUpdate={(when) => overview && void actions.update(when, overview)}
       onRowStop={(row) => void actions.rowStop(row)}
       onClosePreview={p.onClosePreview}
       onRecheck={() => void actions.recheck()}

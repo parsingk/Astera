@@ -2952,7 +2952,7 @@ export interface RemoteApi {
   ping(runtimeId: string): Promise<{ ok: true; hello: { runtimeId: string; displayName: string; asteraVersion: string; platform: string; bootId: string } | null } | { ok: false; code: string; message: string; reason?: string }>
   /** Turns a paired server's Astera on over its SSH route, then asks it again (R3 gap 2). Refused, running nothing, for
    *  a pairing without SSH (`RUNTIME_SSH_ONLY`) or without full control (`RUNTIME_READ_ONLY`). */
-  startServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string }>
+  startServer(runtimeId: string): Promise<{ ok: true; ping: Awaited<ReturnType<RemoteApi['ping']>> } | { ok: false; code: string; message: string; recordsNewer?: { installed: string; writtenBy: string } }>
   /** Turns a paired Runtime's Astera off over its SSH route, then asks it again (remote status design §7.10): `ping`
    *  says what was found, which for a Runtime that left is that nothing listens. Everything running there ends, and
    *  nobody connects until it is turned on. Refused as `startServer` is, and by the Runtime itself while its own app is

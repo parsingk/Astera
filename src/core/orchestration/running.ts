@@ -163,6 +163,9 @@ export function runIsRunning(s: OrchState, run: JobRun): boolean {
   return runHasWork(s, run, openDispatchTasks(s))
 }
 
+/** Whether a coordinator leads this run and has work left to lead: what a restart of the Host leaves without one. */
+export const runIsLed = (s: OrchState, run: JobRun): boolean => run.coordinatorSessionId !== undefined && run.paused !== true && outcomeOf(s, run.id) === 'running'
+
 /** The Tasks that have an open Dispatch. */
 const openDispatchTasks = (s: OrchState): ReadonlySet<string> => new Set(s.dispatches.filter((d) => !d.outcome && !d.endedAt).map((d) => d.taskId))
 
@@ -171,7 +174,7 @@ const runHasWork = (s: OrchState, run: JobRun, open: ReadonlySet<string>): boole
   // `runsRunning: 0` beside a coordinator planning a Task-less Run). That coordinator is the work in
   // flight: it plans and places. Not once the Run is paused (`runs stop` stopped it) or finished
   // (a manual Run keeps its coordinator for a grace after its Tasks end, and that is not work).
-  (run.coordinatorSessionId !== undefined && run.paused !== true && outcomeOf(s, run.id) === 'running') ||
+  runIsLed(s, run) ||
   s.tasks.some(
     (t) => t.runId === run.id && (t.status === 'validating' || t.status === 'reviewing' || (t.status === 'dispatched' && open.has(t.id)))
   )

@@ -1591,6 +1591,19 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-now-head { display: flex; align-items: baseline; gap: 10px; }
 .remote-now-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
 .remote-now-sub { font-size: 12px; color: var(--text-dim); }
+.remote-now-update { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line-soft));
+  border-radius: var(--radius-lg); background: color-mix(in srgb, var(--accent) 9%, var(--bg)); font-size: 13px; color: var(--text); word-break: keep-all; overflow-wrap: anywhere; }
+.remote-now-update > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.remote-now-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.remote-now-update-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.remote-now-update-head > b { font-weight: 600; }
+.remote-now-update-lines { display: flex; flex-direction: column; gap: 3px; margin: 0; }
+.remote-now-update-lines > div { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.remote-now-update-lines dt { flex: 0 0 84px; color: var(--text-dim); }
+.remote-now-update-lines dd { flex: 1 1 160px; min-width: 0; margin: 0; }
+.remote-now-update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.remote-now-act.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.remote-now-act.is-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
 .remote-now-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .remote-now-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px;
   border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--bg); }
@@ -4946,6 +4959,7 @@ button.plugin-icon-btn.plugin-catalog-copy { flex: none; width: 24px; height: 24
 .remote-now-pop-kind.is-danger { color: var(--danger); }
 .remote-now-pop-kind .remote-now-mark { margin-left: 4px; }
 .remote-now-pop-busy { font-size: 12px; color: var(--text-dim); word-break: keep-all; overflow-wrap: anywhere; }
+.remote-now-pop-update { font-size: 12px; color: var(--accent); word-break: keep-all; overflow-wrap: anywhere; }
 .remote-now-pop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .remote-now-pop-foot .remote-now-act { min-width: 0; }
 .remote-now-pop-link { margin-left: auto; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent);

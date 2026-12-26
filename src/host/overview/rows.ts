@@ -10,7 +10,7 @@
 import { OVERVIEW_ROWS_MAX, SESSION_BY_HERE, type OverviewBy, type OverviewCounts, type OverviewRow } from '../../core/remote/overview'
 import type { HostSession } from '../../core/orchestration/command'
 import { jobNameOf } from '../../core/orchestration/jobName'
-import { runIsRunning } from '../../core/orchestration/running'
+import { runIsLed, runIsRunning } from '../../core/orchestration/running'
 import type { OrchState } from '../../core/orchestration/state'
 import type { PtyEntry } from '../../core/host/protocol'
 import type { ServerShellHeld } from '../../core/remote/serverShells'
@@ -171,7 +171,8 @@ export function overviewRows(a: {
     }
 
   const count = (kind: OverviewRow['kind']): number => rows.filter((r) => r.kind === kind).length
-  const counts: OverviewCounts = { jobs: count('job'), sessions: count('session'), held, runs: count('run'), terminals: may ? count('terminal') : null }
+  const led = a.state.runs.filter((r) => runIsLed(a.state, r)).length
+  const counts: OverviewCounts = { jobs: count('job'), sessions: count('session'), held, runs: count('run'), terminals: may ? count('terminal') : null, ...(led > 0 ? { coordinated: led } : {}) }
 
   // Oldest first inside a kind, an unknown start last; the sort is stable, so equal starts keep the registries' order
   rows.sort((x, y) => KIND_ORDER[x.kind] - KIND_ORDER[y.kind] || (x.startedAt ?? Infinity) - (y.startedAt ?? Infinity))
