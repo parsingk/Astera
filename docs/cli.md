@@ -102,6 +102,10 @@ asks an older Host to leave first and then starts one. **The sessions that Host 
 which is why this is a flag you choose and not what happens on its own. Opening Astera does the
 same. A Host of a newer protocol is never replaced.
 
+`astera host start --after 4242` first waits, at most two minutes, for the process of that number to end. A Host that
+changes to a newly installed version with no `astera runtime serve` over it starts the next one this way ([Upgrading and
+going back](remote-runtime.md#upgrading-and-going-back)).
+
 `astera host stop` refuses while the Host still holds sessions or running **runs**, and says how many.
 That refusal is the Host protecting work in progress. Stop the work first, then stop the Host. The
 refusal is exit 6 (`CONFLICT`), and the counts are in `error.details.sessions` and
@@ -995,7 +999,7 @@ astera version                           CLI, app and protocol versions
 astera status                            is the orchestrator there, and what is running
 
 astera host    status | stop
-astera host    start  [--replace]
+astera host    start  [--replace] [--after <n>]
 
 astera runtime status | stop | clients | serve
 astera runtime start   [--listen <addr>] [--port <n>]

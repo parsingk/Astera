@@ -21,6 +21,8 @@ import { HOST_PROTOCOL } from '../core/host/protocol'
 import { ensureHostKey, hostProof } from '../core/host/hostKey'
 import { HOST_STOP_WAIT_MS, HOST_UNRESPONSIVE_MS, SPAWN_DEADLINE_MS } from '../core/host/unresponsive'
 import { encodeLine } from '../host/framing'
+import { AFTER_WAIT_MS, waitForExit } from './host'
+import { IN_FLIGHT_MAX_MS } from '../host/update/updater'
 import { exitCodeFor } from '../core/orchestration/cliOutput'
 import { hostRuntimePaths } from '../core/host/runtime'
 import { errEnvelope, type CliError } from '../core/orchestration/cliOutput'
@@ -646,6 +648,30 @@ describe('cliHostTarget', () => {
       const withBackslash = `/home/me/dir${String.fromCharCode(92)}`
       expect(of(withBackslash, 'linux').profileDir).toBe(withBackslash)
     })
+  })
+})
+
+// `astera host start --after <pid>` (remote update design §5.5): the program a Host with no service leaves behind.
+describe('waitForExit', () => {
+  const clock = (livesFor: number) => {
+    let at = 0
+    return { lives: () => at < livesFor, sleep: async (ms: number) => void (at += ms), now: () => at }
+  }
+  it('answers once the process is gone', async () => {
+    const c = clock(1_000)
+    expect(await waitForExit({ pid: 7, maxMs: 120_000, ...c })).toBe(true)
+    expect(c.now()).toBeLessThan(1_500)
+  })
+  it('gives up on one that stays, and does not wait for one that is gone already', async () => {
+    const c = clock(Infinity)
+    expect(await waitForExit({ pid: 7, maxMs: 120_000, ...c })).toBe(false)
+    expect(c.now()).toBeGreaterThanOrEqual(120_000)
+    const gone = clock(0)
+    expect(await waitForExit({ pid: 7, maxMs: 120_000, ...gone })).toBe(true)
+    expect(gone.now()).toBe(0)
+  })
+  it('waits longer than a Host takes on its way out: its commands, then its spawns', () => {
+    expect(AFTER_WAIT_MS).toBeGreaterThan(IN_FLIGHT_MAX_MS + HOST_STOP_WAIT_MS)
   })
 })
 

@@ -212,7 +212,10 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
     summary: 'start a Host if none is running (already running is success)',
     detail:
       'Refused with 9 while a Host of another protocol serves the profile. With --replace an older one is asked to leave first, and the sessions it holds end with it.',
-    flags: [{ name: 'replace', about: 'ask a Host of an older protocol serving this profile to leave first; its sessions end' }]
+    flags: [
+      { name: 'replace', about: 'ask a Host of an older protocol serving this profile to leave first; its sessions end' },
+      { name: 'after', value: '<n>', about: 'wait for this process to end first, at most two minutes; a Host that changes to a new version starts it this way' }
+    ]
   },
   'host-status': { summary: 'is a Host running, and on which profile' },
   'host-stop': {

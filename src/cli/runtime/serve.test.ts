@@ -17,6 +17,8 @@ const rig = (o: {
   hold?: boolean
   holds?: boolean[]
   unusable?: string
+  /** Each look for a version installed over this one; the last one repeats. */
+  elsewhere?: boolean[]
   stopAfter?: number
 }) => {
   const waits: number[] = []
@@ -26,6 +28,7 @@ const rig = (o: {
   let onSignal: (() => void) | null = null
   let children = 0
   const shut = [...(o.shut ?? [])]
+  const elsewhere = [...(o.elsewhere ?? [])]
   let unreadable = o.unreadable ?? 0
   const deps: ServeDeps = {
     settings: async (): Promise<RemoteSettings> => {
@@ -35,6 +38,7 @@ const rig = (o: {
     },
     hold: () => (o.holds && o.holds.length > 0 ? o.holds.shift()! : (o.hold ?? false)),
     hostAnswers: async () => answers.shift() ?? false,
+    installedElsewhere: () => (elsewhere.length > 1 ? elsewhere.shift()! : (elsewhere[0] ?? false)),
     startHostChild: () => {
       if (o.unusable) return { unusable: o.unusable }
       children++
@@ -187,5 +191,46 @@ describe('astera runtime serve (remote runtime design §2.9, X1-13)', () => {
     expect(await runServe(r.deps)).toBe(78)
     expect(r.children()).toBe(0)
     expect(r.events.some((e) => e.includes('CLI paths are missing'))).toBe(true)
+  })
+
+  describe('a new version (remote update design §5.5, §5.6)', () => {
+    const steps = (r: ReturnType<typeof rig>): string[] => r.events.filter((e) => !e.startsWith('log:'))
+
+    it('a Host that left for it ends serve with 75 at once, so its supervisor starts the new one', async () => {
+      const r = rig({ exits: [75] })
+      expect(await runServe(r.deps)).toBe(75)
+      expect(steps(r)).toEqual(['start'])
+      expect(r.waits).toEqual([])
+    })
+
+    it('a Host that refused the records of a newer version ends serve with 78, and says what helps', async () => {
+      const r = rig({ exits: [5] })
+      expect(await runServe(r.deps)).toBe(78)
+      expect(steps(r)).toEqual(['start'])
+      expect(r.events.at(-1)).toMatch(/newer version.*astera runtime restore/)
+    })
+
+    it('found installed over this one it leaves with 75 before it starts a Host', async () => {
+      const r = rig({ elsewhere: [true] })
+      expect(await runServe(r.deps)).toBe(75)
+      expect(steps(r)).toEqual([])
+    })
+
+    it('a Host that crashed after it was installed is followed by the new version', async () => {
+      const r = rig({ exits: [70], elsewhere: [false, true] })
+      expect(await runServe(r.deps)).toBe(75)
+      expect(steps(r)).toEqual(['start'])
+    })
+
+    it('never while a Host answers: a new version waits until someone asks for it', async () => {
+      const r = rig({ elsewhere: [true], hostAnswers: [true, true, true], stopAfter: 3 })
+      expect(await runServe(r.deps)).toBe(0)
+      expect(r.waits).toEqual([10_000, 10_000, 10_000])
+    })
+
+    it('never while Remote is off: nothing is started either way', async () => {
+      const r = rig({ enabled: false, elsewhere: [true], stopAfter: 2 })
+      expect(await runServe(r.deps)).toBe(0)
+    })
   })
 })

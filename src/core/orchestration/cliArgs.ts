@@ -96,7 +96,9 @@ const NUMERIC_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   'terminals-open': new Set(['cols', 'rows']),
   'terminals-resize': new Set(['cols', 'rows']),
   // Remote short resources design §5.5: what a Runtime keeps free
-  'runtime-limits': new Set(['jobWorkers', 'freeDisk', 'freeMemory'])
+  'runtime-limits': new Set(['jobWorkers', 'freeDisk', 'freeMemory']),
+  // Remote update design §5.5: the process a start waits for
+  'host-start': new Set(['after'])
 }
 /** Flags to interpret as JSON arrays. ask's --options is CSV, so it is not here */
 const JSON_ARRAY = new Set(['deps', 'dirs', 'files'])

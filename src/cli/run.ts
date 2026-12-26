@@ -24,6 +24,8 @@ import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATU
 import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
 import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, retireHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
+import { installedAt } from '../core/runtime/installed'
+import { LAUNCHED_AS } from '../core/host/spawn'
 import { higgsfieldCommand } from './higgsfield'
 import { agentsCapabilities } from './agentsCapabilities'
 import { installFailureOf, resolveSkillsDir, skillsCommand } from './skills'
@@ -808,9 +810,27 @@ export function callHost(a: {
  *  Gateway listens on every interface. */
 const privateAddress = (): string | null => privateIPv4s(os.networkInterfaces())[0]?.address ?? null
 
+const realpathOrNull = (p: string): string | null => {
+  try {
+    return fsSync.realpathSync(p)
+  } catch {
+    return null
+  }
+}
+const textOrNull = (p: string): string | null => {
+  try {
+    return fsSync.readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+
 /** What `astera runtime serve` runs on (cli/runtime/serve.ts): this profile's settings, its update hold, its Host. */
 const serveDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home: string }): ServeDeps => {
   const { address, profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  // Which package this `serve` is, read once: a deb puts another version's files in the same place
+  const looks = { ownRoot: path.join(path.dirname(process.argv[1] ?? ''), '..', '..', '..'), realpath: realpathOrNull, readFile: textOrNull }
+  const own = installedAt({ ...looks, launchedAs: null })
   // A signal wakes whatever wait is under way, so `serve` leaves at once rather than after its 30 s backoff.
   let wake = (): void => {}
   return {
@@ -821,6 +841,10 @@ const serveDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home:
       if ('error' in conn) return false
       conn.close()
       return true
+    },
+    installedElsewhere: () => {
+      const now = own === null ? null : installedAt({ ...looks, launchedAs: a.env[LAUNCHED_AS] ?? null })
+      return own !== null && now !== null && now.version !== own.version
     },
     startHostChild: () => {
       const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env, served: true })
@@ -1585,7 +1609,8 @@ export async function main(): Promise<void> {
       // `--no-keepalive` silences that the same way it silences every other keepalive.
       noKeepalive: parsed.noKeepalive,
       // `host start --replace`: the person chooses to have an older protocol's Host leave (host.ts)
-      replace: parsed.args.replace === true
+      replace: parsed.args.replace === true,
+      ...(typeof parsed.args.after === 'number' ? { after: parsed.args.after } : {})
     })
     // A failure is a `CliError` and goes out like every other one (review I1): `ok: false`, its code,
     // its nextSteps, and the `error:` sentence under `--human`. `host stop`'s refusal keeps its counts

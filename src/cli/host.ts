@@ -481,6 +481,29 @@ export function hostSpawnPlanFor(a: {
   return { plan, logPath: targets.logPath }
 }
 
+/** How long `host start --after` waits for that process: longer than a Host takes on its way out (the commands it took,
+ *  then the spawns it took). */
+export const AFTER_WAIT_MS = 120_000
+
+/** True once no process has this pid, false when one still does after `maxMs`. */
+export async function waitForExit(a: { pid: number; maxMs: number; lives(pid: number): boolean; sleep(ms: number): Promise<void>; now(): number }): Promise<boolean> {
+  const end = a.now() + a.maxMs
+  while (a.lives(a.pid)) {
+    if (a.now() >= end) return false
+    await a.sleep(200)
+  }
+  return true
+}
+
+const pidLives = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 export async function runHostCommand(a: {
   cmd: string
   env: NodeJS.ProcessEnv
@@ -495,6 +518,8 @@ export async function runHostCommand(a: {
   /** `host start --replace`: a Host of an older protocol serving this profile is asked to leave, and
    *  the sessions it holds end with it. The person's choice, never the default. */
   replace?: boolean
+  /** `host start --after <pid>`: only once that process has ended (remote update design §5.5). */
+  after?: number
   /** The notice's timing and its writer. Test injection only. */
   notice?: { firstMs?: number; everyMs?: number; write?: (line: string) => void }
 }): Promise<HostCommandResult> {
@@ -513,6 +538,7 @@ async function runHostCommandNow(a: {
   home: string
   stopTimeoutMs?: number
   replace?: boolean
+  after?: number
 }): Promise<HostCommandResult> {
   if (a.cmd !== 'host-status' && a.cmd !== 'host-start' && a.cmd !== 'host-stop')
     return { ok: false, error: { code: 'FAILED', message: `${a.cmd} is not implemented yet` } }
@@ -562,6 +588,9 @@ async function runHostCommandNow(a: {
     const left = await retireHost({ address, profileDir, reason: 'user', timeoutMs: a.stopTimeoutMs ?? HOST_STOP_WAIT_MS })
     return left.outcome === 'impostor' ? { ok: false, error: impostorError(address, profileDir) } : hostStopResult(left)
   }
+
+  if (a.after !== undefined && !(await waitForExit({ pid: a.after, maxMs: AFTER_WAIT_MS, lives: pidLives, sleep, now: Date.now })))
+    return { ok: false, error: { code: 'TIMEOUT', message: `process ${a.after} is still there after ${AFTER_WAIT_MS / 1000} s, so no Host was started`, details: { pid: a.after } } }
 
   // host-start: a Host that is already there is success, not an error — the person asked for a Host
   // to be running, and one is.

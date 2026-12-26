@@ -462,7 +462,7 @@ async function main(): Promise<void> {
    *  reached the promise. The Host then sat there with its pipe closed and its sessions still running,
    *  and the rejection went nowhere because the promise was only `void`ed. The registry guards each
    *  kill now, and this guards the rest of the path. */
-  const leave = (why?: string): void => {
+  const leave = (why?: string, code: number = 0): void => {
     // The idle and retire paths have already said why in the server's own log line; a signal has not.
     if (why) log.write(`${why} — leaving`)
     // **The driver stops first** (S4+S5, the review of Task 12): no tick from here on, no commit, load
@@ -606,7 +606,9 @@ async function main(): Promise<void> {
           // Both deferred, and both unref'd: see EXIT_SETTLE_MS. Unref'd so that a Host whose loop
           // empties on its own is not held open by its own way out. Armed after the settle, so the
           // hammer never lands while a spawn is still being waited for.
-          setTimeout(() => process.exit(0), EXIT_SETTLE_MS).unref()
+          // A loop that empties before the timer ends the process too, with the same code
+          process.exitCode = code
+          setTimeout(() => process.exit(code), EXIT_SETTLE_MS).unref()
           setTimeout(() => process.kill(process.pid, 'SIGKILL'), EXIT_HAMMER_MS).unref()
         })
     })()

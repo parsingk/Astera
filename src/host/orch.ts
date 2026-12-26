@@ -98,6 +98,7 @@ import { createFilesPort } from '../core/files/filesPort'
 import { createServerGit } from './serverGit'
 import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
+import { HostRetiring } from '../core/host/hostRetiring'
 
 /** One reply — today's HTTP status and body, the shape `OrchCall.call` already answers with. Named
  *  only because the receipt store below holds one. */
@@ -293,6 +294,9 @@ const isUnitShaped = (u: unknown): u is SessionWorkUnit => {
  *  agent Astera hands no session, which says so (`agentShell`, Hermes). Opening this machine to the network and handing out
  *  a pairing are for a person at their own shell or in the app, so an agent talked into it is refused. A speed bump, not a
  *  wall: an agent that clears the variable reads as a shell, as with every role check in this CLI. */
+/** What a leaving Host answers a command that would change something (`settle`). */
+const LEAVING = 'this Host is leaving so that a new version can start; send the same command again once it runs (astera host status shows when)'
+
 const agentShell = (from: OrchCaller | undefined, sessionId: string): boolean => from?.role === 'cli' && (sessionId !== '' || from.agentShell === true)
 const AGENT_REFUSAL = (cmd: string): string =>
   `${cmd} is for a person at their own shell or in the Astera app, not an agent session (an Astera agent session or agent shell)`
@@ -462,6 +466,9 @@ export interface HostOrch extends OrchCall {
   /** Cancels the timers this orch owns (a revoke's retried pause, remote governance R7-2): the Host is leaving. Never
    *  throws. */
   dispose(): void
+  /** This Host leaves for a new version (remote update design §5.2): from here on a command that changes something is
+   *  answered as a leaving Host answers, and those already taken are waited for, for at most `ms`. Never rejects. */
+  settle(ms: number): Promise<void>
   /** Loads with no app attached (GitHub lifecycle G6, host/earlyLoad.ts): the Host drives and runs the resume sweep itself
    *  at the load's handover, so the load's findings are spent here — an app attaching later does not act on them
    *  again, and the Host's own journal already recorded the load. */
@@ -1915,6 +1922,11 @@ export function createHostOrch(a: {
       return () => clearTimeout(t)
     })
 
+  /** Set once this Host leaves for a new version, and the commands under way that change something (`settle`). */
+  let settling = false
+  let inFlight = 0
+  const settledBy: Array<() => void> = []
+
   /** HostOrch.handle: a command the Host issues for itself. Here so that `clients-revoke` issues its pauses the same way. */
   const hostHandle = async (cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }> => {
     const marks: CallMarks = { appRefused: false, commits: 0, effects: 0 }
@@ -2072,6 +2084,17 @@ export function createHostOrch(a: {
       return true
     },
     handle: hostHandle,
+    settle: (ms) => {
+      settling = true
+      if (inFlight === 0) return Promise.resolve()
+      return new Promise((resolve) => {
+        const off = setTimer(() => resolve(), ms)
+        settledBy.push(() => {
+          off()
+          resolve()
+        })
+      })
+    },
     internalDeps: () => depsFor(throwaway(), HOST_ACTOR),
     loaded: () => loaded,
     drainOnce: async () => {
@@ -2112,6 +2135,10 @@ export function createHostOrch(a: {
       // is the app's first message after it connects. The HTTP shell has always turned a throw into
       // a 500 the same way.
       const marks: CallMarks = { appRefused: false, commits: 0, effects: 0 }
+      // Whatever changes something carries a request id; one that then waits on a person (OBSERVED) is not waited for
+      if (settling && request !== undefined) return { status: 409, body: { error: LEAVING, retry: HostRetiring.RETRY } }
+      const changing = request !== undefined && !Object.hasOwn(OBSERVED, cmd)
+      if (changing) inFlight += 1
       /** The claim this call took, released on **every** way out below — including the catch, which
        *  is why it is declared out here. A claim nobody releases is a request that answers `pending`
        *  forever. */
@@ -2922,6 +2949,10 @@ export function createHostOrch(a: {
         // of a minute ago behind it (ruling R8-1). Effects only: a Run's commits come with every step it takes, and the
         // report would then never be kept at all (Review Focus 5).
         if (marks.effects > 0) a.findings?.forget()
+        if (changing) {
+          inFlight -= 1
+          if (inFlight === 0) for (const done of settledBy.splice(0)) done()
+        }
       }
     }
   }

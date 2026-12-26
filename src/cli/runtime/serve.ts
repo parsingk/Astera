@@ -4,6 +4,7 @@
 // start`, once), so an automatic restart can never re-enable a Remote the person turned off. When the app or an MCP client already started a Host, it watches that one instead of
 // starting a second; the bind race decides between two starts, as it always has.
 import type { RemoteSettings } from '../../core/remote/settings'
+import { HOST_EXIT } from '../../host/exitCodes'
 
 export interface ServeHostChild {
   /** Settles with the child's exit code (null when it was ended by a signal). */
@@ -16,6 +17,8 @@ export interface ServeDeps {
   /** Whether an update hold is valid now (core/remote/updateHold.ts). */
   hold(): boolean
   hostAnswers(): Promise<boolean>
+  /** Whether another version than this `serve`'s own is installed where it was launched from (remote update design §5.5). */
+  installedElsewhere(): boolean
   /** A Host in the foreground: a child of this process, not detached, logging to host.log; or why this machine's
    *  configuration cannot start one at all (no CLI paths), which no retry would change. */
   startHostChild(): ServeHostChild | { unusable: string }
@@ -35,7 +38,8 @@ export const SERVE_RETRY_MS = 30_000
 const STABLE_MS = 30_000
 
 /** What `serve` exits with (design §2.9): 0 after SIGTERM or SIGINT; 75 when an update began while it ran, so its
- *  supervisor starts it again on the new version; 78 for a configuration it cannot use. */
+ *  supervisor starts it again on the new version, or when its Host left for one; 78 for a configuration it cannot use,
+ *  or records it cannot read. */
 export const SERVE_EXIT = { stopped: 0, updated: 75, unusable: 78 } as const
 
 /** Runs until SIGTERM or SIGINT (0), an update that begins while it runs (75), or a configuration it cannot use (78). */
@@ -88,6 +92,12 @@ export async function runServe(d: ServeDeps): Promise<number> {
       continue
     }
     if (stopping) break
+    // Another version is installed now, and no Host runs: the one that is started is that version's, by its own `serve`.
+    // Never while a Host answers: changing under it is a person's to ask for
+    if (d.installedElsewhere()) {
+      d.log('another version is installed now; leaving so that it can start (exit 75)')
+      return SERVE_EXIT.updated
+    }
     const startedAt = d.now()
     const started = d.startHostChild()
     if ('unusable' in started) {
@@ -98,6 +108,14 @@ export async function runServe(d: ServeDeps): Promise<number> {
     const code = await child.wait
     child = null
     if (stopping) break
+    if (code === HOST_EXIT.updated) {
+      d.log('the Host left for the version installed over it; leaving so that it can start (exit 75)')
+      return SERVE_EXIT.updated
+    }
+    if (code === HOST_EXIT.newerRecords) {
+      d.log('the records here were written by a newer version than this one: install it again, or put a copy back with `astera runtime restore` (exit 78)')
+      return SERVE_EXIT.unusable
+    }
     if (d.now() - startedAt >= STABLE_MS) failures = 0
     // 0: another Host won the bind race, so there is one to watch. Anything else is a crash or a start failure (exit
     // 3 for a listen failure, 4 for a missing profile, 70 for an uncaught exception; src/host/exitCodes.ts), and it backs off.

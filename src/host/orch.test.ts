@@ -1528,6 +1528,65 @@ describe('runtime-overview', () => {
   })
 })
 
+// A Host that leaves for a new version (remote update design §5.2): what it already took is let finish, nothing new begins.
+describe('settle', () => {
+  const person: OrchCaller = {
+    role: 'controller',
+    principal: { clientId: 'cli_x', name: 'laptop', permission: 'full-control', kind: 'person', surface: 'desktop' },
+    toOthers: () => {}
+  }
+  const slow = () => {
+    let done = (): void => {}
+    const held = new Promise<void>((r) => { done = r })
+    const setLimits = vi.fn(async () => (await held, { jobWorkers: 4, freeDiskGb: 5, freeMemoryPercent: 5 }))
+    return { setLimits, done: () => done() }
+  }
+  const change = (orch: ReturnType<typeof orchOver>, request: string) =>
+    orch.call({ cmd: 'runtime-limits-set', args: { jobWorkers: 4 }, sessionId: '', from: person, request })
+  const later = (ms: number): Promise<'later'> => new Promise((r) => setTimeout(() => r('later'), ms))
+
+  it('waits for a change under way, and answers a new one that this Host is leaving', async () => {
+    const f = slow()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const first = change(orch, 'r-1')
+    await vi.waitFor(() => expect(f.setLimits).toHaveBeenCalledTimes(1))
+    const settled = orch.settle(20_000).then(() => 'settled')
+    expect(await change(orch, 'r-2')).toMatchObject({ status: 409, body: { retry: HostRetiring.RETRY } })
+    expect(await Promise.race([settled, later(50)])).toBe('later')
+    f.done()
+    expect((await first).status).toBe(200)
+    expect(await settled).toBe('settled')
+    expect(f.setLimits).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends at once with nothing under way, and after its time with something that does not end', async () => {
+    await orchOver().settle(20_000)
+    const f = slow()
+    const orch = orchOver({ setLimits: f.setLimits })
+    const first = change(orch, 'r-1')
+    await vi.waitFor(() => expect(f.setLimits).toHaveBeenCalledTimes(1))
+    const at = Date.now()
+    await orch.settle(80)
+    expect(Date.now() - at).toBeGreaterThanOrEqual(70)
+    f.done()
+    await first
+  })
+
+  it('still answers a read', async () => {
+    const orch = orchOver()
+    await orch.settle(0)
+    expect((await orch.call({ cmd: 'jobs-list', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status).toBe(200)
+  })
+
+  it('a refused change leaves no receipt: the same request id runs on the next Host', async () => {
+    const orch = orchOver({ setLimits: slow().setLimits })
+    await orch.settle(0)
+    await change(orch, 'r-9')
+    const shown = await orch.call({ cmd: 'requests-show', args: { id: 'r-9' }, sessionId: '', from: person })
+    expect(shown.body).toMatchObject({ state: 'absent' })
+  })
+})
+
 // Stop-all on a Runtime (remote status design §7.9): a person on a paired computer with full control, under one request
 // id, so a resend after a lost answer replays what the first call did instead of doing it again.
 // Remote short resources design §5.5: a person on a paired computer with full control changes what the Runtime keeps

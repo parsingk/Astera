@@ -32,3 +32,11 @@ describe('the Host asks which version wrote the profile', () => {
     expect(main).toMatch(/const hostVersion = runningVersion/)
   })
 })
+
+describe('leaving for a new version', () => {
+  it('ends the process with the code it was given, 0 unless told otherwise', () => {
+    expect(main).toMatch(/const leave = \(why\?: string, code: number = 0\): void =>/)
+    expect(main).toMatch(/setTimeout\(\(\) => process\.exit\(code\), EXIT_SETTLE_MS\)/)
+    expect(HOST_EXIT.updated).toBe(75)
+  })
+})
