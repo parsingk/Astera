@@ -10,7 +10,7 @@ import { pluginRegistryCommand } from './pluginRegistry'
 import { randomBytes, randomUUID } from 'node:crypto'
 import fsSync, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import os, { homedir } from 'node:os'
 import { leadingGlobals, parseArgs } from '../core/orchestration/cliArgs'
 import { publicFor } from '../core/orchestration/cliPublic'
@@ -23,8 +23,11 @@ import { connectLoopback, loopbackUrl } from '../core/publicContract'
 import { HOST_FEATURE_ORCH, HOST_FEATURE_PING, HOST_FEATURE_REQUESTS, HOST_FEATURE_REQUEST_RETRY, HOST_PROTOCOL } from '../core/host/protocol'
 import { hostStderr } from '../core/host/spawn'
 import { privateIPv4s } from '../core/remote/addresses'
-import { cliHostTarget, hostSpawnPlanFor, impostorError, logToStderr, otherProtocolHost, retireHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
+import { cliHostTarget, hostSpawnPlanFor, impostorError, ownPackageVersion, ownRoot, textOrNull, logToStderr, otherProtocolHost, retireHost, runHostCommand, siblingHostError, workloadTokenFor } from './host'
 import { installedAt } from '../core/runtime/installed'
+import { runUpdate, type UpdateDeps } from './runtime/update'
+import { runRestore, type RestoreDeps } from './runtime/restore'
+import { readProfileVersion } from '../core/profile/versionFile'
 import { LAUNCHED_AS } from '../core/host/spawn'
 import { higgsfieldCommand } from './higgsfield'
 import { agentsCapabilities } from './agentsCapabilities'
@@ -56,7 +59,7 @@ export { clientTimeoutMs, followRun, type FollowEnd, type HostAnswer } from './f
 import { remoteTarget } from '../core/remote/targets'
 import { connectRuntime } from '../core/remote/client'
 import { runServe, type ServeDeps } from './runtime/serve'
-import { readValidHold } from '../core/remote/updateHold'
+import { UPDATE_HOLD_MS, clearUpdateHold, readValidHold, writeUpdateHold } from '../core/remote/updateHold'
 import { readRemoteSettings, writeLimits, writeRemoteSettings } from '../core/remote/settings'
 import { loadIdentity, loadOrCreateIdentity } from '../core/remote/identity'
 import { openSecretStore } from '../core/secrets/secretStore'
@@ -817,19 +820,12 @@ const realpathOrNull = (p: string): string | null => {
     return null
   }
 }
-const textOrNull = (p: string): string | null => {
-  try {
-    return fsSync.readFileSync(p, 'utf8')
-  } catch {
-    return null
-  }
-}
 
 /** What `astera runtime serve` runs on (cli/runtime/serve.ts): this profile's settings, its update hold, its Host. */
 const serveDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; home: string }): ServeDeps => {
   const { address, profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
   // Which package this `serve` is, read once: a deb puts another version's files in the same place
-  const looks = { ownRoot: path.join(path.dirname(process.argv[1] ?? ''), '..', '..', '..'), realpath: realpathOrNull, readFile: textOrNull }
+  const looks = { ownRoot: ownRoot(), realpath: realpathOrNull, readFile: textOrNull }
   const own = installedAt({ ...looks, launchedAs: null })
   // A signal wakes whatever wait is under way, so `serve` leaves at once rather than after its 30 s backoff.
   let wake = (): void => {}
@@ -939,6 +935,47 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
         return false
       }
     }
+  }
+}
+
+/** `systemctl --user <verb> astera-runtime`, and whether it succeeded. Never throws. */
+const unitVerb = (verb: 'stop' | 'start'): Promise<boolean> =>
+  new Promise((resolve) => execFile('systemctl', ['--user', verb, 'astera-runtime'], { timeout: 60_000 }, (err) => resolve(err === null)))
+
+/** What `astera runtime update` runs on (cli/runtime/update.ts). */
+const updateDeps = (a: Parameters<typeof runtimeDeps>[0]): UpdateDeps => {
+  const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  const d = runtimeDeps(a)
+  return {
+    agentSession: d.agentSession === true,
+    installed: ownPackageVersion(),
+    recordsVersion: () => readProfileVersion(profileDir),
+    hostCall: d.hostCall,
+    unitActive: d.unitActive!,
+    unit: unitVerb,
+    retire: d.retire!,
+    startHost: () => runHostCommand({ cmd: 'host-start', env: a.env, platform: a.platform, home: a.home, noKeepalive: a.noKeepalive }),
+    sleep: d.sleep,
+    now: Date.now
+  }
+}
+
+/** What `astera runtime restore` runs on (cli/runtime/restore.ts). */
+const restoreDeps = (a: Parameters<typeof runtimeDeps>[0]): RestoreDeps => {
+  const { address, profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
+  return {
+    profileDir,
+    agentSession: agentShellOf(a.env),
+    installed: ownPackageVersion() ?? CLI_VERSION,
+    hostAnswers: async () => {
+      const conn = await connectHost({ address, profileDir, app: CLI_VERSION, log: () => {} })
+      // Anything that answers there holds this profile, whatever it speaks
+      if ('error' in conn) return conn.error !== 'unreachable'
+      conn.close()
+      return true
+    },
+    holdService: (on) => (on ? writeUpdateHold(profileDir, { pid: process.pid, until: Date.now() + UPDATE_HOLD_MS }) : clearUpdateHold(profileDir)),
+    now: () => new Date()
   }
 }
 
@@ -1635,7 +1672,13 @@ export async function main(): Promise<void> {
     if (parsed.cmd === 'runtime-serve') {
       process.exit(await runServe(serveDeps({ env: process.env, platform: process.platform, home: homedir() })))
     }
-    const done = await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps({ env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }))
+    const on = { env: process.env, platform: process.platform, home: homedir(), noKeepalive: parsed.noKeepalive }
+    const done =
+      parsed.cmd === 'runtime-update'
+        ? await runUpdate(parsed.args, updateDeps(on))
+        : parsed.cmd === 'runtime-restore'
+          ? await runRestore(parsed.args, restoreDeps(on))
+          : await runRuntimeCommand(parsed.cmd, parsed.args, runtimeDeps(on))
     if (!done.ok) fail(done.error)
     out(renderOk(parsed.cmd, done.body, mode))
     process.exit(0)

@@ -257,6 +257,21 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
       { name: 'free-memory', value: '<percent>', about: 'new Job work waits while less memory than this is available (default 5)' }
     ]
   },
+  'runtime-update': {
+    summary: 'change this Runtime to the newer version installed on it, when its work is done or now',
+    detail:
+      'For the computer that does the work, after a newer Host package was installed over the running one. It waits for Jobs, for sessions making an answer and for runs; new Job work is held meanwhile and starts on the new version, and idle sessions and terminals end with the change. The Runtime does the waiting: this command and the computer that asked may go. A Host from before this command cannot wait, and is changed only with --now.',
+    flags: [
+      { name: 'now', about: 'change at once; sessions, runs and terminals end, and Jobs go on after it with Job Continuity on' },
+      { name: 'cancel', about: 'call a waiting change off' }
+    ]
+  },
+  'runtime-restore': {
+    summary: 'list the copies made before each new version, or put one back',
+    detail:
+      'A copy holds the Job records and settings, never keys, pairings or logins. With --copy it is put back while no Host runs, and what was there before is kept as a copy too. It is how an older version starts again after a newer one ran.',
+    flags: [{ name: 'copy', value: '<name>', about: 'the copy to put back (from `astera runtime restore`)' }]
+  },
   'runtime-serve': {
     summary: 'keep a Host running while Remote Runtime is on (for an OS service, in the foreground)',
     detail:

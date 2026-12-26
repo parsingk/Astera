@@ -662,6 +662,13 @@ describe('a CONFLICT for runs stop on a finished Run', () => {
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown', details: { running: { jobs: 1 } } })).toEqual(['astera runtime status'])
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown' })).toEqual(['astera runtime status'])
     expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-shutdown', details: { appAttached: true } })).toEqual([])
+    // Remote update design §5.6, §5.9
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-update', details: { running: { jobs: 1 } } })).toEqual(['astera runtime status'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-update', details: { appAttached: true } })).toEqual([])
+    for (const cmd of ['runtime-update', 'runtime-start', 'host-start', 'runtime-restore'])
+      expect(nextStepsFor({ code: 'CONFLICT', cmd, details: { code: 'RECORDS_NEWER', installed: '1.5.12', writtenBy: '1.6.0' } })).toEqual(['astera runtime restore'])
+    expect(nextStepsFor({ code: 'CONFLICT', cmd: 'runtime-restore' })).toEqual(['astera host status'])
+    expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-update' })).toEqual(['astera host status', 'astera runtime status'])
     expect(nextStepsFor({ code: 'TIMEOUT', cmd: 'runtime-shutdown', details: { shutDown: true, waitedMs: 35000 } })).toEqual(['astera runtime status', 'astera host status'])
   })
 })

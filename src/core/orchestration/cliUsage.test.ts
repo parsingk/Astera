@@ -201,6 +201,15 @@ describe('runtime limits', () => {
 
 // Remote status design §7.10
 describe('runtime shutdown', () => {
+  it('runtime update and runtime restore take the flags their help lists', () => {
+    expect(parseArgs(['runtime', 'update', '--now'])).toMatchObject({ cmd: 'runtime-update', args: { now: true } })
+    expect(parseArgs(['runtime', 'update', '--cancel'])).toMatchObject({ cmd: 'runtime-update', args: { cancel: true } })
+    expect(parseArgs(['runtime', 'restore'])).toMatchObject({ cmd: 'runtime-restore', args: {} })
+    expect(parseArgs(['runtime', 'restore', '--copy', '2026-12-26-0410'])).toMatchObject({ cmd: 'runtime-restore', args: { copy: '2026-12-26-0410' } })
+    expect(unknownFlagError('runtime-update', ['--force'])).not.toBeNull()
+    expect(unknownFlagError('runtime-restore', ['--id', 'x'])).not.toBeNull()
+  })
+
   it('is a runtime command with --force, and says what it leaves and what brings it back', () => {
     expect(NOUNS.runtime).toContain('shutdown')
     const u = USAGE['runtime-shutdown']

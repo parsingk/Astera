@@ -19,6 +19,7 @@ import { observeNote, unreadLine } from '../findings/note'
 import type { FindingSource, ObserveHistory } from '../findings/types'
 import type { RuntimeDetail } from '../types'
 import { limitsRead } from '../remote/overview'
+import { updateOf } from '../remote/update'
 import { holdOf } from '../remote/limits'
 import { holdFigure } from '../remote/holdText'
 import type { ComparisonRow, ComparisonState } from '../controlPlane/compare'
@@ -706,6 +707,45 @@ export function humanFor(
       if (data.host === 'not running') lines.push('no Host is running; the next one reads them')
       if (data.enabled === false) lines.push('Remote Runtime is off: the limits apply only while other computers may connect (astera runtime start)')
       return lines.join('\n')
+    }
+    // Remote update design §6: what a change waits for and ends, or what became of it.
+    case 'runtime-update': {
+      const line = (label: string, value: string): string => `${label.padEnd(14)}${value}`
+      if (data.state === 'changed') return `changed to ${str(data.installed)}`
+      if (data.state === 'none')
+        return data.host === 'not running'
+          ? `no Host is running; the next one is ${str(data.installed)}`
+          : typeof data.running === 'string' ? `not changing; ${data.running} goes on running` : 'not changing'
+      const update = updateOf({ ...data, waiting: true })
+      if (!update) return null
+      const many = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+      const some = (parts: Array<[number | null, string]>): string => parts.filter(([n]) => n !== null && n > 0).map(([n, word]) => many(n!, word)).join(', ')
+      const ends = [
+        some([[update.ends.sessions, 'idle session'], [update.ends.terminals, 'terminal']]),
+        update.ends.coordinated > 0 ? `${many(update.ends.coordinated, 'coordinator')} (start ${update.ends.coordinated === 1 ? 'it' : 'them'} again after it)` : ''
+      ].filter((x) => x !== '')
+      return [
+        line('installed', update.installed),
+        line('running', update.running),
+        line('waiting for', some([[update.counts.job, 'job'], [update.counts.session, 'session'], [update.counts.run, 'run']])),
+        ...(ends.length > 0 ? [line('ends', ends.join(', '))] : []),
+        `new Job work starts on ${update.installed}`
+      ].join('\n')
+    }
+    case 'runtime-restore': {
+      const line = (label: string, value: string): string => `${label.padEnd(14)}${value}`
+      const by = (v: unknown): string => (typeof v === 'string' ? v : 'an earlier version')
+      if (typeof data.restored === 'string')
+        return [
+          line('put back', `${data.restored}, written by ${by(data.writtenBy)}`),
+          line('kept', `what was there, as ${str(data.keptAs)}`),
+          line('not undone', str(data.notUndone)),
+          'start it with `astera runtime start`, or `systemctl --user start astera-runtime` for the service'
+        ].join('\n')
+      const copies = asList(data, 'copies')
+      if (copies.length === 0) return 'no copy yet: one is made the first time a newer version starts'
+      const wide = (key: string): number => Math.max(...copies.map((c) => str(c[key]).length)) + 3
+      return copies.map((c) => `${str(c.name).padEnd(wide('name'))}${str(c.madeFor).padEnd(wide('madeFor'))}written by ${by(c.writtenBy)}`).join('\n')
     }
     // Headless Host package design §4: the Runtime's own fields (what Remote listens on, its identity, the Host and its
     // Gateway, the paired clients, the health counters that are not zero), then one line per check and its fix under it.

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -22,6 +22,7 @@ import { ensureHostKey, hostProof } from '../core/host/hostKey'
 import { HOST_STOP_WAIT_MS, HOST_UNRESPONSIVE_MS, SPAWN_DEADLINE_MS } from '../core/host/unresponsive'
 import { encodeLine } from '../host/framing'
 import { AFTER_WAIT_MS, waitForExit } from './host'
+import { writeProfileVersion } from '../core/profile/versionFile'
 import { IN_FLIGHT_MAX_MS } from '../host/update/updater'
 import { exitCodeFor } from '../core/orchestration/cliOutput'
 import { hostRuntimePaths } from '../core/host/runtime'
@@ -648,6 +649,32 @@ describe('cliHostTarget', () => {
       const withBackslash = `/home/me/dir${String.fromCharCode(92)}`
       expect(of(withBackslash, 'linux').profileDir).toBe(withBackslash)
     })
+  })
+})
+
+// Remote update design §5.6: an older package on a newer version's records says so and starts nothing.
+describe('host start on records a newer version wrote', () => {
+  let dir: string
+  const argv = process.argv[1]
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'astera-start-'))
+    await fs.mkdir(path.join(dir, 'pkg', 'app', 'out', 'main'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'pkg', 'host-manifest.json'), JSON.stringify({ kind: 'host-package', version: '1.5.12' }))
+    process.argv[1] = path.join(dir, 'pkg', 'app', 'out', 'main', 'cli.js')
+  })
+  afterEach(async () => {
+    process.argv[1] = argv
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('is refused with both versions, and a source build is not', async () => {
+    const profile = path.join(dir, 'profile')
+    await writeProfileVersion(profile, '1.6.0')
+    const start = () => runHostCommand({ cmd: 'host-start', env: { ASTERA_PROFILE_DIR: profile }, platform: process.platform, home: dir, noKeepalive: true })
+    expect(await start()).toMatchObject({ ok: false, error: { code: 'CONFLICT', details: { code: 'RECORDS_NEWER', installed: '1.5.12', writtenBy: '1.6.0' } } })
+    await fs.rm(path.join(dir, 'pkg', 'host-manifest.json'))
+    // No host.js beside this cli.js: past the check, that is what stops it
+    expect(await start()).toMatchObject({ ok: false, error: { code: 'HOST_NOT_RUNNING' } })
   })
 })
 

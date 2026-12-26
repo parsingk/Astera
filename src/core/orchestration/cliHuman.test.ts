@@ -78,6 +78,47 @@ describe('columns', () => {
 
 describe('humanFor', () => {
   // Remote short resources design §5.5: the mockup's four lines
+  // Remote update design §6: the mockup's lines
+  describe('runtime-update and runtime-restore', () => {
+    const waiting = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [], counts: { job: 1, session: 0, run: 1 }, more: 0, ends: { sessions: 2, terminals: 1, coordinated: 0 } }
+
+    it('a wait says what it waits for and what ends', () => {
+      expect(humanFor('runtime-update', waiting)?.split('\n')).toEqual([
+        'installed     1.6.0',
+        'running       1.5.12',
+        'waiting for   1 job, 1 run',
+        'ends          2 idle sessions, 1 terminal',
+        'new Job work starts on 1.6.0'
+      ])
+      expect(humanFor('runtime-update', { ...waiting, ends: { sessions: 0, terminals: 0, coordinated: 2 } })).toContain('ends          2 coordinators (start them again after it)')
+      expect(humanFor('runtime-update', { ...waiting, ends: { sessions: 0, terminals: 0, coordinated: 0 } })).not.toContain('ends')
+    })
+
+    it('says that it changed, that nothing changes, and that no Host runs', () => {
+      expect(humanFor('runtime-update', { state: 'changed', installed: '1.6.0', running: '1.6.0' })).toBe('changed to 1.6.0')
+      expect(humanFor('runtime-update', { state: 'none', installed: '1.6.0', running: '1.5.12' })).toBe('not changing; 1.5.12 goes on running')
+      expect(humanFor('runtime-update', { state: 'none', installed: '1.6.0', host: 'not running' })).toBe('no Host is running; the next one is 1.6.0')
+    })
+
+    it('lists the copies in columns, and says what a restore did', () => {
+      const copies = [
+        { name: '2026-12-26-0410', writtenBy: '1.5.12', madeFor: 'before 1.6.0', at: 'x' },
+        { name: '2026-12-01-0900-2', writtenBy: null, madeFor: 'before a restore', at: 'x' }
+      ]
+      expect(humanFor('runtime-restore', { copies })?.split('\n')).toEqual([
+        '2026-12-26-0410     before 1.6.0       written by 1.5.12',
+        '2026-12-01-0900-2   before a restore   written by an earlier version'
+      ])
+      expect(humanFor('runtime-restore', { copies: [] })).toBe('no copy yet: one is made the first time a newer version starts')
+      expect(humanFor('runtime-restore', { restored: 'a', writtenBy: '1.5.12', keptAs: 'b', notUndone: 'work folders stay' })?.split('\n')).toEqual([
+        'put back      a, written by 1.5.12',
+        'kept          what was there, as b',
+        'not undone    work folders stay',
+        'start it with `astera runtime start`, or `systemctl --user start astera-runtime` for the service'
+      ])
+    })
+  })
+
   describe('runtime-limits', () => {
     const GIB = 1024 ** 3
     const limits = { jobWorkers: 6, freeDiskGb: 5, freeMemoryPercent: 5 }

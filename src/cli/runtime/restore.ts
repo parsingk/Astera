@@ -5,6 +5,7 @@ import { listCopies, putBack } from '../../core/profile/versionCopies'
 import { withProfileVersionLock } from '../../core/profile/versionFile'
 import { compareVersions } from '../../core/versions'
 import type { HostCommandResult } from '../host'
+import { recordsNewer } from './recordsNewer'
 
 export interface RestoreDeps {
   profileDir: string
@@ -16,14 +17,6 @@ export interface RestoreDeps {
   holdService(on: boolean): void
   now(): Date
 }
-
-/** The detail of a refusal over records a newer version wrote, for a start as for a restore (design §5.6). */
-export const RECORDS_NEWER = 'RECORDS_NEWER'
-export const recordsNewer = (installed: string, writtenBy: string): CliError => ({
-  code: 'CONFLICT',
-  message: `Astera ${installed} is installed, and these records were written by the newer version ${writtenBy}, which it cannot read. Install ${writtenBy} or later, or put back a copy from before it with \`astera runtime restore\``,
-  details: { code: RECORDS_NEWER, installed, writtenBy }
-})
 
 const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): HostCommandResult => ({
   ok: false,

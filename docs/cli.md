@@ -1005,6 +1005,8 @@ astera runtime status | stop | clients | serve
 astera runtime start   [--listen <addr>] [--port <n>]
 astera runtime shutdown [--force]
 astera runtime limits  [--job-workers <n>] [--free-disk <gb>] [--free-memory <percent>]
+astera runtime update  [--now] [--cancel]
+astera runtime restore [--copy <name>]
 astera runtime pair    [--full-control | --read-only] [--name <n>]
 astera runtime revoke  --id <clientId>
 

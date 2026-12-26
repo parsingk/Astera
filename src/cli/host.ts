@@ -19,6 +19,10 @@ import net from 'node:net'
 import { resolveSkillsDir } from './skills'
 import { hostTarget, profilePath } from '../core/publicContract'
 import type { CliError } from '../core/orchestration/cliOutput'
+import { installedAt } from '../core/runtime/installed'
+import { readProfileVersion } from '../core/profile/versionFile'
+import { compareVersions } from '../core/versions'
+import { recordsNewer } from './runtime/recordsNewer'
 import { HOST_WAIT_EVERY_MS, HOST_WAIT_NOTICE_MS, hostWaitLine } from '../core/orchestration/cliKeepalive'
 
 /** What `astera host status` reports. **Answers without a Host**: the content says what is there and
@@ -495,6 +499,18 @@ export async function waitForExit(a: { pid: number; maxMs: number; lives(pid: nu
   return true
 }
 
+/** The tree root of the Host package this CLI would be in: cli.js is at <root>/app/out/main. */
+export const ownRoot = (): string => path.join(path.dirname(process.argv[1] ?? ''), '..', '..', '..')
+export const textOrNull = (p: string): string | null => {
+  try {
+    return readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+/** The version of the Host package this CLI is from, or null when it is from none. */
+export const ownPackageVersion = (): string | null => installedAt({ launchedAs: null, ownRoot: ownRoot(), realpath: () => null, readFile: textOrNull })?.version ?? null
+
 const pidLives = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
@@ -616,6 +632,11 @@ async function runHostCommandNow(a: {
         }
       }
   }
+
+  // Said here, where the person reads it: the Host would refuse the same and be gone (remote update design §5.6)
+  const mine = ownPackageVersion()
+  const writtenBy = mine === null ? null : await readProfileVersion(profileDir)
+  if (mine !== null && writtenBy !== null && compareVersions(writtenBy, mine) > 0) return { ok: false, error: recordsNewer(mine, writtenBy) }
 
   const planned = hostSpawnPlanFor({ profileDir, platform: a.platform, env: a.env })
   if ('error' in planned) return { ok: false, error: planned.error }

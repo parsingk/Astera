@@ -172,6 +172,8 @@ const NOT_SWITCHED = [
   'runtime-stop',
   'runtime-shutdown',
   'runtime-limits',
+  'runtime-update',
+  'runtime-restore',
   'runtime-status',
   'runtime-serve',
   'runtime-pair',

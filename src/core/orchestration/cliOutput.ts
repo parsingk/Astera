@@ -466,6 +466,9 @@ const STEPS: Record<
     typeof details.requestId === 'string'
       ? // A Runtime's receipt is asked of that Runtime (remote runtime design §3.9).
         [typeof details.runtime === 'string' ? `astera --runtime ${details.runtime} requests show --id <requestId>` : 'astera requests show --id <requestId>']
+      : // Records a newer version wrote (remote update design §5.6): the copies say whether one can go back
+        details.code === 'RECORDS_NEWER'
+        ? ['astera runtime restore']
       : typeof details.repair === 'string' || details.cancelled === true
         ? // (or a person cancelled the install themselves, PE-E part 1: nothing to look at or run)
           []
@@ -489,10 +492,13 @@ const STEPS: Record<
               ? []
               : // `runtime shutdown` (remote status design §7.10): refused over the app open on that computer, which no
                 // command closes; else over what runs, which `runtime status` lists (the message names --force)
-                cmd === 'runtime-shutdown'
+                cmd === 'runtime-shutdown' || cmd === 'runtime-update'
                 ? details.appAttached === true
                   ? []
                   : ['astera runtime status']
+              : // `runtime restore` is refused over a Host that runs, which its message says how to stop
+                cmd === 'runtime-restore'
+                ? ['astera host status']
               : // A refused repair request (Phase 3 Part 1): its reason says what to do instead. A question in the
                 // way is answered; a task that moved on or lost its folder is fixed by a new Job; one at work is
                 // waited for
@@ -518,6 +524,8 @@ const STEPS: Record<
       return ['astera sessions read --id <sessionId>', 'astera host status']
     // `runtime shutdown` wrote its mark and the Host did not leave: the Runtime says it is shut down, the Host whether it is there
     if (cmd === 'runtime-shutdown') return ['astera runtime status', 'astera host status']
+    // The old Host left and the new one did not answer: whether one runs comes first
+    if (cmd === 'runtime-update') return ['astera host status', 'astera runtime status']
     if (cmd !== 'ask' || typeof details.questionId !== 'string') return ['astera host status']
     const resume =
       typeof details.timeoutMs === 'number'
