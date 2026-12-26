@@ -28,6 +28,15 @@ export interface DiagnosticsService {
 }
 
 const readText = (p: string): Promise<string | null> => fs.readFile(p, 'utf8').catch(() => null)
+/** What the computers paired with this one are called here (host/controllers.ts `clients.json`): the log says who asked. */
+async function pairedNames(profileDir: string): Promise<string[]> {
+  try {
+    const kept = JSON.parse((await readText(path.join(profileDir, 'remote', 'clients.json'))) ?? '') as { clients?: unknown } | null
+    return (Array.isArray(kept?.clients) ? kept.clients : []).flatMap((c: { name?: unknown } | null) => (typeof c?.name === 'string' && c.name.trim() !== '' ? [c.name.trim()] : []))
+  } catch {
+    return []
+  }
+}
 
 export function createDiagnosticsService(d: {
   profileDir: string
@@ -80,13 +89,14 @@ export function createDiagnosticsService(d: {
     },
     async diagnose({ allLogs }) {
       await flushAll()
-      const list = await accounts()
+      const [list, paired] = await Promise.all([accounts(), pairedNames(d.profileDir)])
+      const here = d.names()
       return buildDiagnostics({
         profileDir: d.profileDir,
         at: d.now(),
         facts: async () => d.facts(await tries()),
         secrets: () => profileSecretValues(d.profileDir),
-        scrub: { ...d.names(), accounts: list.map((a) => ({ dir: a.configDir, label: a.label ?? '' })) },
+        scrub: { ...here, computers: [...here.computers, ...paired], accounts: list.map((a) => ({ dir: a.configDir, label: a.label ?? '' })) },
         labels: await labels(),
         allLogs
       })

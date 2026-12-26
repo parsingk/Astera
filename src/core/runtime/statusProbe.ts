@@ -21,7 +21,7 @@ import { findTool } from './toolLookup'
 import { defaultProbe } from '../sessions/pathProbe'
 import { isLoggedIn } from '../accounts/loginCheck'
 import { makeDescriptors } from '../providers/descriptor'
-import { signIns, type SignInAccount } from './signIns'
+import { signIns, type SignedIn, type SignInAccount } from './signIns'
 import { SANDBOX_TOOLS, type SandboxTool, type StatusCheckInput, type ToolLookup, type ToolName } from './statusChecks'
 
 export type LocalProbe = Omit<StatusCheckInput, 'tools' | 'hostVersion' | 'disk' | 'ffprobe'> & {
@@ -59,7 +59,7 @@ export interface ProbeDeps {
   /** The free and whole size, in bytes, of the disk `p` is on; null when it cannot be read. */
   statfs(p: string): Promise<{ free: number; total: number } | null>
   /** Who is signed in among these accounts (signIns.ts). Absent: nobody looks. */
-  signIns?(accounts: SignInAccount[]): Promise<{ checked: number; out: string[] }>
+  signIns?(accounts: SignInAccount[]): Promise<SignedIn>
 }
 
 const TOOLS: readonly ToolName[] = ['claude', 'codex', 'git']
@@ -139,7 +139,7 @@ async function accounts(d: ProbeDeps): Promise<StatusCheckInput['accounts']> {
 }
 
 /** Null when there is no way to look, or the look failed: the check is then skipped, never a guess. */
-async function whoIsSignedIn(d: ProbeDeps): Promise<{ checked: number; out: string[] } | null> {
+async function whoIsSignedIn(d: ProbeDeps): Promise<SignedIn | null> {
   if (!d.signIns) return null
   try {
     const list = await readAccountEntries(path.join(d.profileDir, 'accounts.json'))

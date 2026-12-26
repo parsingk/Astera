@@ -18,6 +18,9 @@ const TOOLS: ReadonlyArray<{ name: string; files: readonly string[]; args: reado
   { name: 'Chromium', files: ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'], args: ['--version'], only: 'linux' }
 ]
 
+/** How long a tool that did not answer is left alone. */
+const AGAIN_MS = 60_000
+
 export function createToolVersions(d: {
   platform: NodeJS.Platform
   /** The providers with a registered account: the others' CLIs are nobody's concern here. */
@@ -30,18 +33,23 @@ export function createToolVersions(d: {
   run(file: string, args: readonly string[]): Promise<string | null>
   /** Changes when the file at this path does. */
   identity(file: string): Promise<string>
+  /** Test injection. */
+  now?(): number
 }): () => Promise<OverviewTool[]> {
-  const known = new Map<string, { of: string; version: string }>()
+  const now = d.now ?? Date.now
+  const known = new Map<string, { of: string; version: string; until: number }>()
   const versionOf = async (t: (typeof TOOLS)[number]): Promise<string | null> => {
     for (const name of t.files) {
       const at = await d.find(name).catch(() => null)
       if (at === null) continue
       const of = await d.identity(at)
       const kept = known.get(t.name)
-      if (kept?.of === of) return kept.version
+      if (kept?.of === of && now() < kept.until) return kept.version
       // There, whatever it says of itself: a question mark, never "not there"
-      const version = versionIn((await d.run(at, t.args).catch(() => null)) ?? '') ?? '?'
-      known.set(t.name, { of, version })
+      const said = await d.run(at, t.args).catch(() => null)
+      const version = versionIn(said ?? '') ?? '?'
+      // One that failed or was late is asked again before long: a computer under load is not one with a broken tool
+      known.set(t.name, { of, version, until: said === null ? now() + AGAIN_MS : Infinity })
       return version
     }
     return null

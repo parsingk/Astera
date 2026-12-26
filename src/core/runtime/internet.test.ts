@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateKeyPairSync } from 'node:crypto'
+import dgram from 'node:dgram'
 import http from 'node:http'
 import net from 'node:net'
 import tls from 'node:tls'
 import { buildCertificate, certificatePem } from '../remote/cert'
-import { internetChecks, projectOnGitHub, shareTry, tryAddress } from './internet'
+import { internetChecks, lookupWith, projectOnGitHub, shareTry, tryAddress } from './internet'
 
 const open: Array<{ close(): void }> = []
 const sockets = new Set<net.Socket>()
@@ -58,6 +59,37 @@ describe('tryAddress (remote logs and diagnosis design §5.9)', () => {
     expect(await tryAddress('localhost', { env: {}, port: plain, timeoutMs: 2_000 })).toBe(false)
     expect(await tryAddress('no-such-host.invalid', { env: {}, timeoutMs: 2_000 })).toBe(false)
   })
+  // Final review, minor 12: the system's own lookup cannot be called off. A name server that says nothing held a thread of
+  // the pool for each address, which a Host reads its files with, and kept a command from ending
+  it('a name server that never answers is given up on, and the system is not asked after it', async () => {
+    const silent = dgram.createSocket('udp4')
+    open.push({ close: () => silent.close() })
+    let asked = 0
+    silent.on('message', () => asked++)
+    await new Promise<void>((r) => silent.bind(0, '127.0.0.1', r))
+    const system = vi.fn()
+    const look = lookupWith({ servers: [`127.0.0.1:${silent.address().port}`], hosts: async () => null, system: system as never })
+    const started = Date.now()
+    expect(await tryAddress('api.anthropic.com', { env: {}, timeoutMs: 600, lookup: look })).toBe(false)
+    expect(Date.now() - started).toBeLessThan(3_000)
+    expect(asked).toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(system).not.toHaveBeenCalled()
+  })
+  it("the hosts file comes first, and a name server that refuses leaves it to the system", async () => {
+    const s = await tlsServer()
+    const none = dgram.createSocket('udp4')
+    await new Promise<void>((r) => none.bind(0, '127.0.0.1', r))
+    const dead = `127.0.0.1:${none.address().port}`
+    await new Promise<void>((r) => none.close(() => r()))
+    const system = vi.fn((_h: string, _o: unknown, cb: (e: null, a: Array<{ address: string; family: number }>) => void) => cb(null, [{ address: '127.0.0.1', family: 4 }]))
+    const fromFile = lookupWith({ servers: [dead], hosts: async () => '# mine\n127.0.0.1  other api.example.test # here\n', system: system as never })
+    expect(await tryAddress('api.example.test', { env: {}, port: s.port, lookup: fromFile })).toBe(true)
+    expect(system).not.toHaveBeenCalled()
+    const look = lookupWith({ servers: [dead], hosts: async () => null, system: system as never })
+    expect(await tryAddress('api.example.test', { env: {}, port: s.port, timeoutMs: 10_000, lookup: look })).toBe(true)
+    expect(system).toHaveBeenCalled()
+  }, 20_000)
   it('goes through the proxy the environment names, and not for a name in NO_PROXY', async () => {
     const s = await tlsServer()
     const asked: string[] = []

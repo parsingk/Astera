@@ -73,4 +73,9 @@ describe('astera runtime diagnose (remote logs and diagnosis design §5.8)', () 
     expect(r.asked).toEqual([])
     expect(await rig({ down: true }, { local: () => Promise.reject(new Error('boom')) }).run({})).toMatchObject({ ok: false, error: { code: 'FAILED', message: expect.stringContaining('boom') } })
   })
+  // Final review, minor 9
+  it('--out with nothing after it is refused before anything is made', async () => {
+    const r = rig({ down: true })
+    expect(await r.run({ out: true } as never)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: '--out needs a value' } })
+  })
 })

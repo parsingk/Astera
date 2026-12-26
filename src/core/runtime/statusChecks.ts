@@ -53,9 +53,9 @@ export interface StatusCheckInput {
   leftover?: readonly string[]
   /** Who is signed in (remote logs and diagnosis design §5.9): how many accounts were asked, and the labels of those that
    *  are signed out. Null or absent when nobody looked. */
-  signIns?: { checked: number; out: readonly string[] } | null
+  signIns?: { checked: number; out: ReadonlyArray<{ id: string; label?: string }> } | null
   /** The Gateway's port while Remote is on, and whether another program holds it. Null or absent with Remote off. */
-  gateway?: { port: number; inUse: boolean } | null
+  gateway?: { port: number; inUse: boolean } | 'no answer' | null
 }
 
 export type CheckId = 'terminal' | 'settings' | 'accounts' | 'login' | 'agents' | 'service' | 'port' | 'sandbox' | 'version' | 'disk' | 'memory' | 'worktrees' | 'media' | 'desk'
@@ -114,14 +114,15 @@ function settings(i: StatusCheckInput): StatusCheck {
   return warn('settings', codes[0], issues.join('; '), fixes.join(' and '))
 }
 
+/** An account as the app's line names it: by the label the person gave it, and by its id only when it has none. The command
+ *  line's own sentences keep the id, which is what its commands take, and which a diagnostic file may hold. */
+const shown = (x: { id: string; label?: string }): string => x.label?.trim() || x.id
+
 function accounts(i: StatusCheckInput): StatusCheck {
   const a = i.accounts
   if (a.state === 'unreadable') return fail('accounts', 'accounts.unreadable', `accounts.json cannot be read: ${a.error}`, 'repair the file, or remove it and add the accounts again')
   if (a.list.length === 0)
     return warn('accounts', 'accounts.none', 'no account is registered, so no agent can sign in', 'astera accounts add --provider claude --label <name> (or --provider codex)')
-  /** An account as the app's line names it: by the label the person gave it, and by its id only when it has none. The
-   *  command line's own sentences keep the id, which is what its commands take. */
-  const shown = (x: { id: string; label?: string }): string => x.label?.trim() || x.id
   const missing = a.list.filter((x) => !x.exists)
   if (missing.length > 0)
     return fail('accounts', { code: 'accounts.folderMissing', params: { ids: list(missing.map(shown)) } }, `the folder of ${list(missing.map((x) => x.id))} is missing`, 'astera accounts remove --id <id>, then add the account again')
@@ -137,13 +138,14 @@ function login(i: StatusCheckInput): StatusCheck {
   if (!s) return skipped('login', 'nobody looked who is signed in')
   if (s.checked === 0) return skipped('login', 'no account here signs in with its own CLI')
   if (s.out.length > 0)
-    return warn('login', { code: 'login.none', params: { ids: list(s.out) } }, `not signed in: ${list(s.out)}`, "sign in with the account's own CLI in its folder: CLAUDE_CONFIG_DIR=<folder> claude, or CODEX_HOME=<folder> codex login")
+    return warn('login', { code: 'login.none', params: { ids: list(s.out.map(shown)) } }, `not signed in: ${list(s.out.map((x) => x.id))}`, "sign in with the account's own CLI in its folder: CLAUDE_CONFIG_DIR=<folder> claude, or CODEX_HOME=<folder> codex login")
   return ok('login', `${s.checked} account${s.checked === 1 ? ', signed in' : 's, each signed in'}`)
 }
 
 function port(i: StatusCheckInput): StatusCheck {
   const g = i.gateway
   if (!g) return skipped('port', 'Remote is off, so no port is used')
+  if (g === 'no answer') return skipped('port', 'the Host that holds the port did not answer')
   if (g.inUse)
     return warn('port', { code: 'port.inUse', params: { port: g.port } }, `another program holds port ${g.port}, so no computer can connect to it`, 'end that program, or choose another port with astera runtime start --port')
   return ok('port', `port ${g.port} is free for the Gateway or held by it`)

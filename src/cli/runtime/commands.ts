@@ -42,6 +42,8 @@ export interface RuntimeCommandDeps {
   /** Whether another program holds the Gateway's port, tried by binding it for a moment (remote logs and diagnosis design
    *  §5.9). Asked only with no Host to say. Absent: the port check is skipped then. */
   portTaken?(listen: string, port: number): Promise<boolean>
+  /** A Host is there and did not answer a moment ago: its Gateway holds the port, and `hostCall` is not to say so. */
+  hostHangs?: boolean
   /** This machine's side of `runtime status`'s checks (headless Host package design §4): never throws. Absent (the
    *  app's Settings screen, which polls status and shows no checks): the answer carries no `install` and `checks`. */
   probe?(): Promise<LocalProbe>
@@ -316,9 +318,10 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
       if ('error' in r) return { ok: false, error: r.error }
       const base = { enabled: s.enabled, ...(s.shutDown === true ? { shutDown: true } : {}), listen: s.listen, port: s.port, ...identity }
       // The Gateway that runs says whether it got its port; with no Host the port is tried here
-      const gateway = async (g: GatewayState | undefined): Promise<{ port: number; inUse: boolean } | null> => {
+      const gateway = async (g: GatewayState | undefined): Promise<{ port: number; inUse: boolean } | 'no answer' | null> => {
         if (!local || !s.enabled || s.shutDown === true) return null
         if (g !== undefined) return g.state === 'disabled' ? null : { port: s.port, inUse: g.state === 'failed' && g.code === 'BIND_IN_USE' }
+        if (d.hostHangs) return 'no answer'
         return d.portTaken ? { port: s.port, inUse: await d.portTaken(s.listen, s.port).catch(() => false) } : null
       }
       // Exit stays 0 whatever the checks say: status is a report, and a script reads `checks`.

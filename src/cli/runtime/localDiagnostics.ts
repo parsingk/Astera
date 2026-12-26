@@ -11,7 +11,7 @@ import type { SignInAccount } from '../../core/runtime/signIns'
 import type { StatusCheck } from '../../core/runtime/statusChecks'
 import { toolVersionsHere } from '../../core/runtime/toolVersions'
 import { cliVersionProbe } from '../../core/sessions/cliVersion'
-import { gatherFacts, scrubNamesHere } from '../../host/diagnostics/facts'
+import { gatherFacts, loginName, scrubNamesHere } from '../../host/diagnostics/facts'
 import { createDiagnosticsService, type DiagnosticsService } from '../../host/diagnostics/service'
 
 /** The folders of the registered projects, from the state file alone: with no Host nobody else says them. */
@@ -21,15 +21,6 @@ export async function projectRootsOf(profileDir: string): Promise<string[]> {
     return (Array.isArray(state.projects) ? state.projects : []).flatMap((p: { path?: unknown } | null) => (typeof p?.path === 'string' ? [p.path] : []))
   } catch {
     return []
-  }
-}
-
-/** The login name; a uid with no passwd entry (some containers) has none. */
-const loginName = (): string => {
-  try {
-    return os.userInfo().username
-  } catch {
-    return ''
   }
 }
 

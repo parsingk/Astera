@@ -85,6 +85,15 @@ export async function gatherFacts(
 
 /** Who and where this is, for the file to leave out. `displayName`: what Remote calls this computer, which is its name
  *  unless a person chose another. */
+/** The login name; a uid with no passwd entry (some containers) has none. */
+export const loginName = (of: () => { username: string } = os.userInfo): string => {
+  try {
+    return of().username
+  } catch {
+    return ''
+  }
+}
+
 export function scrubNamesHere(a: { home: string; user: string; hostname: string; displayName: string | null; platform: NodeJS.Platform }): Omit<ScrubNames, 'accounts'> {
   const names = [a.hostname, a.hostname.split('.')[0], a.displayName ?? '']
   return { home: a.home, user: a.user, computers: [...new Set(names.map((n) => n.trim()).filter((n) => n !== ''))], windows: a.platform === 'win32' }

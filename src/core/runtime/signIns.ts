@@ -48,12 +48,18 @@ export async function elsewhere(a: Pick<SignInAccount, 'provider' | 'configDir'>
   return { address, signIn: address || set(d.env, CODEX_SIGN_IN) }
 }
 
-/** How many accounts were asked, and the ones that are signed out by the label a person gave them. An account whose folder
+export interface SignedIn {
+  /** How many accounts were asked. */
+  checked: number
+  /** The ones that are signed out. */
+  out: Array<{ id: string; label?: string }>
+}
+/** Who is signed in. An account whose folder
  *  is gone is the accounts check's to name; one that could not be asked is not called signed out. */
 export async function signIns(
   accounts: readonly SignInAccount[],
   d: Readers & { exists(dir: string): Promise<boolean>; isLoggedIn(a: SignInAccount): Promise<boolean> }
-): Promise<{ checked: number; out: string[] }> {
+): Promise<SignedIn> {
   const asked = await Promise.all(
     accounts.map(async (a) => {
       if (!(await d.exists(a.configDir)) || (await elsewhere(a, d)).signIn) return null
@@ -62,6 +68,6 @@ export async function signIns(
   )
   return {
     checked: asked.filter((x) => x !== null).length,
-    out: accounts.filter((_, i) => asked[i] === false).map((a) => a.label?.trim() || a.id)
+    out: accounts.filter((_, i) => asked[i] === false).map((a) => ({ id: a.id, ...(a.label !== undefined ? { label: a.label } : {}) }))
   }
 }

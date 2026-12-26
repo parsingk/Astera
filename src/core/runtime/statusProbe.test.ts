@@ -53,8 +53,8 @@ describe('probeLocal: the facts runtime status judges (Host package design §4)'
   it('says who is signed in, by the accounts file; with none to ask, or no way to, it does not say', async () => {
     await fs.writeFile(path.join(profile, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'a1', label: '회사', provider: 'claude', configDir: '/c1', color: '#fff', createdAt: '2026-12-01T00:00:00.000Z' }] }))
     const asked: unknown[] = []
-    const { deps } = rig({ signIns: async (accounts) => (asked.push(accounts), { checked: 1, out: ['회사'] }) })
-    expect((await probeLocal(deps)).signIns).toEqual({ checked: 1, out: ['회사'] })
+    const { deps } = rig({ signIns: async (accounts) => (asked.push(accounts), { checked: 1, out: [{ id: 'a1', label: '회사' }] }) })
+    expect((await probeLocal(deps)).signIns).toEqual({ checked: 1, out: [{ id: 'a1', label: '회사' }] })
     expect(asked).toEqual([[{ id: 'a1', label: '회사', provider: 'claude', configDir: '/c1' }]])
     expect((await probeLocal(rig().deps)).signIns).toBeNull()
     expect((await probeLocal(rig({ signIns: () => Promise.reject(new Error('EIO')) }).deps)).signIns).toBeNull()

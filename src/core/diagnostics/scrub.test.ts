@@ -39,6 +39,11 @@ describe('createScrubber (remote logs and diagnosis design §5.5)', () => {
     expect(linux('build-box.corp.example and BUILD-BOX: ready, build-boxes')).toBe('<computer> and <computer>: ready, build-boxes')
     expect(win('desktop-ab12cd3')).toBe('<computer>')
   })
+  // Final review I8: a paired computer has the name a person gave it
+  it('a name that says no more than what the thing is stays, since it is a word of every path', () => {
+    const s = createScrubber({ home: '/home/leejh', user: 'leejh', computers: ['Office', 'home', 'laptop', "Minsu's Air"], accounts: [], windows: false })
+    expect(s("/home/x on laptop in office by Minsu's Air")).toBe('/home/x on laptop in office by <computer>')
+  })
   it("an account's folder goes as a path but the provider's own, and its name where it tells who", () => {
     expect(linux('synced /home/leejh/.claude-accounts/lee-example-com/skills, /home/leejh/.codex-accounts/side and /home/leejh/.claude/x')).toBe('synced <account 2>/skills, <account 3> and ~/.claude/x')
     expect(linux('account lee@example.com in lee-example-com')).toBe('account <account 2> in <account 2>')
@@ -52,6 +57,12 @@ describe('createScrubber (remote logs and diagnosis design §5.5)', () => {
     expect(linux('10.0.0.4:22, [fe80::1]:47831, fe80::1%eth0, ::ffff:10.0.0.4 and 2001:db8:0:0:0:0:2:1.')).toBe('<ip>:22, [<ip>]:47831, <ip>, <ip> and <ip>.')
     const stay = '2026-12-26T05:03:21.000Z 127.0.0.1:47831 127.0.1.1 0.0.0.0 :: ::1 1.5.12 v1.5.12.0 6.8.0-51 300.1.1.1 05:03:21 a::b::c'
     expect(linux(stay)).toBe(stay)
+  })
+  // Final review, minor 6: the letter in front is an escape's, or a colour's, not the name's
+  it('a name, a folder and an address go after an escape too', () => {
+    expect(linux('{"out":"\\nleejh\\tleejh\\n/home/leejh/x\\nbuild-box\\n10.0.0.4\\nfe80::1\\nkim@example.com"}')).toBe('{"out":"\\n<user>\\t<user>\\n~/x\\n<computer>\\n<ip>\\n<ip>\\<email>"}')
+    expect(linux('file:%2Fhome%2Fleejh%2Fwork')).toBe('file:%2Fhome%2F<user>%2Fwork')
+    expect(linux('\u001b[32mleejh\u001b[0m \u001b[1;32m10.0.0.4')).toBe('\u001b[32m<user>\u001b[0m \u001b[1;32m<ip>')
   })
   it('text of megabytes is no trouble', () => {
     const started = Date.now()

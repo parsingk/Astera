@@ -1,3 +1,4 @@
+import { sizeText } from '../remote/outputs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -113,6 +114,13 @@ describe('buildDiagnostics (remote logs and diagnosis design §5.5)', () => {
     expect(log).toContain(' 2999 '.trimEnd())
     expect(files.get('left-out.txt')).toMatch(/host: only its last/)
     expect(a.leftOut.some((l) => l.startsWith('host: only its last'))).toBe(true)
+  })
+  // Final review, minor 7: characters are not bytes
+  it('says the size of what it kept in bytes', async () => {
+    await put('host/host.log', `${AT}${'가'.repeat(100)}\n`.repeat(400))
+    const a = await build({ maxLog: 60_000 })
+    const kept = Buffer.byteLength(opened(a).get('logs/host.log') as string)
+    expect(a.leftOut.find((l) => l.startsWith('host: only its last'))).toContain(`only its last ${sizeText(kept)} of`)
   })
   it('gives no more than a log\'s share at first', async () => {
     await put('host/host.log', `${AT}a line that repeats itself\n`.repeat(4_000))

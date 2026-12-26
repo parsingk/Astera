@@ -90,6 +90,14 @@ describe('createDiagnosticsService (remote logs and diagnosis design §5.3, §5.
     expect(files.get('logs/host.log')?.toString()).toBe('2026-12-26T05:00:00.000Z <user> at <account 1> on <computer>\n')
     expect(a.name).toBe('astera-diagnostics-20261226-1403.zip')
   })
+  // Final review I8: `stop-all asked by <name>` names the other computer, by its own name when nobody gave it another
+  it('takes out the names of the computers paired with this one', async () => {
+    await fs.mkdir(path.join(dir, 'remote'))
+    await fs.writeFile(path.join(dir, 'remote', 'clients.json'), JSON.stringify({ clients: [{ clientId: 'c1', name: 'MINSU-PC' }, { clientId: 'c2' }, null] }))
+    await fs.writeFile(path.join(dir, 'host', 'host.log'), '2026-12-26T05:00:00.000Z stop-all asked by minsu-pc: ended 1 run\n')
+    const files = unzip(Buffer.from((await service().s.diagnose({ allLogs: false })).base64, 'base64'))
+    expect(files.get('logs/host.log')?.toString()).toBe('2026-12-26T05:00:00.000Z stop-all asked by <computer>: ended 1 run\n')
+  })
   it('a part that cannot be read costs that part: no accounts, no projects, still a file', async () => {
     const no = () => Promise.reject(new Error('EIO'))
     const { s } = service({ accounts: no, roots: no })

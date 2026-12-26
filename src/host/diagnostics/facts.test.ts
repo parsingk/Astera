@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { gatherFacts, scrubNamesHere } from './facts'
+import { gatherFacts, loginName, scrubNamesHere } from './facts'
 import type { StatusCheck } from '../../core/runtime/statusChecks'
 
 let dir: string
@@ -63,6 +63,14 @@ describe('gatherFacts (remote logs and diagnosis design §5.5)', () => {
     const no = () => Promise.reject(new Error('EIO'))
     const f = await gather({ checks: no, tools: no, counts: no, memory: no, startedAt: null })
     expect(f).toMatchObject({ checks: { error: 'EIO' }, tools: { error: 'EIO' }, counts: { error: 'EIO' }, remote: { error: expect.stringContaining('not JSON') }, host: null, astera: { running: '1.6.0' }, machine: { memory: null, disk: { free: 1, total: 2 } } })
+  })
+})
+
+describe('loginName', () => {
+  // Final review, minor 11: a uid with no passwd entry, as some containers have, makes os.userInfo throw
+  it('is empty where the system knows none', () => {
+    expect(loginName(() => { throw new Error('ENOENT: no such file or directory, uv_os_get_passwd') })).toBe('')
+    expect(loginName()).toBe(os.userInfo().username)
   })
 })
 

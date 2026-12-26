@@ -459,8 +459,14 @@ describe('statusChecks: a computer used as a remote (remote short resources desi
 })
 
 describe('login and port (remote logs and diagnosis design §5.9)', () => {
-  it('login: the accounts that are signed out by their labels, else how many are signed in', () => {
-    expect(check({ signIns: { checked: 3, out: ['회사', 'codex-work'] } }, 'login')).toMatchObject({ status: 'warn', code: 'login.none', params: { ids: '회사, codex-work' } })
+  // Final review I8: the sentence is what a diagnostic file's report holds, and a label can be a person's name
+  it('login: the accounts that are signed out, by their labels in the window and by their ids in the sentence, else how many are signed in', () => {
+    expect(check({ signIns: { checked: 3, out: [{ id: 'a1', label: '회사' }, { id: 'codex-work' }] } }, 'login')).toMatchObject({
+      status: 'warn',
+      code: 'login.none',
+      params: { ids: '회사, codex-work' },
+      message: 'not signed in: a1, codex-work'
+    })
     expect(check({}, 'login')).toEqual({ id: 'login', status: 'ok', message: '2 accounts, each signed in' })
     expect(check({ signIns: { checked: 1, out: [] } }, 'login').message).toBe('1 account, signed in')
   })

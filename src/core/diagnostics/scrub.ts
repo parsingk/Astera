@@ -3,6 +3,7 @@
 // and the window that saves the file says so.
 import { isIPv4, isIPv6 } from 'node:net'
 import path from 'node:path'
+import { AFTER_ESCAPE } from '../remote/redact'
 
 export interface ScrubNames {
   home: string
@@ -18,26 +19,31 @@ export interface ScrubNames {
 
 /** Names that come with the system and say nothing of a person or a computer. */
 const COMMON: ReadonlySet<string> = new Set(['root', 'ubuntu', 'admin', 'user', 'debian', 'ec2-user', 'localhost'])
+/** What a person may call a computer that says no more than what it is, and is a word of every path. */
+const PLAIN: ReadonlySet<string> = new Set(['home', 'work', 'office', 'server', 'host', 'remote', 'laptop', 'desktop', 'pc', 'mac', 'macbook', 'linux', 'windows', 'test', 'dev', 'astera'])
 /** A provider's own folder: taken out, it would leave `~/.claude/settings.json` unreadable and tell nothing more. */
 const OWN_FOLDERS: readonly string[] = ['.claude', '.codex']
 
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+/** Where a name or an address may start: after none of `characters`, or after a letter that is an escape's, as a program's
+ *  output is written in JSON and a path in an address (`\nlee`, `%2Flee`). */
+const after = (characters: string): string => `(?:(?<![${characters}])|${AFTER_ESCAPE}|(?<=%[0-9A-Fa-f]{2}))`
 /** `name` where no letter or digit goes on with it: `lee` in `-home-lee-work`, not in `leeway`. */
-const word = (name: string): RegExp => new RegExp(`(?<![A-Za-z0-9])${escaped(name)}(?![A-Za-z0-9])`, 'gi')
+const word = (name: string): RegExp => new RegExp(`${after('A-Za-z0-9')}${escaped(name)}(?![A-Za-z0-9])`, 'gi')
 /** `folder` as a path starts with it. On Windows a separator is either slash, once or as JSON writes it. */
 const folder = (dir: string, windows: boolean): RegExp | null => {
   const trimmed = dir.replace(/[\\/]+$/, '')
   if (trimmed.length < 2) return null
   const source = windows ? trimmed.split(/[\\/]+/).map(escaped).join('[\\\\/]+') : escaped(trimmed)
-  return new RegExp(`(?<![A-Za-z0-9_.-])${source}(?![\\w-]|\\.\\w)`, windows ? 'gi' : 'g')
+  return new RegExp(`${after('A-Za-z0-9_.-')}${source}(?![\\w-]|\\.\\w)`, windows ? 'gi' : 'g')
 }
 /** Whether an account's label or folder name, taken out wherever it stands as a word, would take out no ordinary word. */
 const tells = (name: string): boolean => name.length >= 3 && (name.length >= 8 || /[\d@.-]/.test(name)) && !COMMON.has(name.toLowerCase())
 
 const EMAIL = /(?<![\w.%+-])(?!git@)[\w.%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g
 /** What may be an IPv6 address: a run of its characters with two colons. `isIPv6` decides; a time is not one. */
-const V6 = /(?<![\w:.])(?=[0-9a-f.]*:[0-9a-f.]*:)[0-9a-f:.]{2,45}(?:%\w{1,16})?(?![\w:])/gi
-const V4 = /(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)/g
+const V6 = new RegExp(`${after('\\w:.')}(?=[0-9a-f.]*:[0-9a-f.]*:)[0-9a-f:.]{2,45}(?:%\\w{1,16})?(?![\\w:])`, 'gi')
+const V4 = new RegExp(`${after('\\w.')}\\d{1,3}(?:\\.\\d{1,3}){3}(?!\\w|\\.\\d)`, 'g')
 
 /** The text with each name replaced by what it is: `~`, `<user>`, `<computer>`, `<account 1>`, `<email>`, `<ip>`. */
 export function createScrubber(c: ScrubNames): (text: string) => string {
@@ -56,7 +62,7 @@ export function createScrubber(c: ScrubNames): (text: string) => string {
   const names = [...accounts.map((a) => ({ name: a.label.trim(), to: a.to })), ...apart.map((a) => ({ name: paths.basename(a.dir), to: a.to }))]
   for (const n of names.filter((x) => tells(x.name)).sort((x, y) => y.name.length - x.name.length)) add(word(n.name), n.to)
   add(EMAIL, '<email>')
-  for (const name of [...new Set(c.computers)].filter((n) => n !== '' && !COMMON.has(n.toLowerCase())).sort((x, y) => y.length - x.length)) add(word(name), '<computer>')
+  for (const name of [...new Set(c.computers)].filter((n) => n !== '' && !COMMON.has(n.toLowerCase()) && !PLAIN.has(n.toLowerCase())).sort((x, y) => y.length - x.length)) add(word(name), '<computer>')
   if (c.user !== '' && !COMMON.has(c.user.toLowerCase())) add(word(c.user), '<user>')
 
   return (text) => {

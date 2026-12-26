@@ -137,6 +137,15 @@ describe('astera runtime status checks (Host package design §4)', () => {
     expect(await port({ ...on, hostUp: true, gateway: [{ state: 'ready' }] }, tried)).toMatchObject({ status: 'ok' })
     expect(tried).toHaveLength(1)
   })
+  // Final review, minor 10: a Host that hangs still has its own Gateway on the port
+  it("the port is not called another program's while a Host is there that did not answer", async () => {
+    const m = machine({ settings: { enabled: true, listen: '127.0.0.1', port: 47831 } })
+    m.deps.portTaken = async () => true
+    m.deps.hostHangs = true
+    expect(checkOf((await runRuntimeCommand('runtime-status', {}, m.deps) as { body: unknown }).body, 'port')).toMatchObject({ status: 'skipped', message: 'the Host that holds the port did not answer' })
+    m.deps.hostHangs = false
+    expect(checkOf((await runRuntimeCommand('runtime-status', {}, m.deps) as { body: unknown }).body, 'port').status).toBe('warn')
+  })
 
   // Remote short resources design §5.10: the Host says its limits (only a computer used as a remote has them), its
   // memory and the worktrees it gave up on, and the checks judge by those

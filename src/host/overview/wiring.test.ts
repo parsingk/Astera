@@ -199,7 +199,7 @@ describe('the checks as the Host itself judges them (remote status design \u00a7
 
   // Remote logs and diagnosis design §5.9
   it("an asker that reads them is sent who is signed out, and a port another program holds, by the Gateway's own state", async () => {
-    const got = await checks({ probe: { signIns: { checked: 2, out: ['회사'] } }, gateway: () => ({ state: 'failed', code: 'BIND_IN_USE', message: 'in use', listen: '127.0.0.1', port: 47831 }), reads: 3 })
+    const got = await checks({ probe: { signIns: { checked: 2, out: [{ id: 'a1', label: '회사' }] } }, gateway: () => ({ state: 'failed', code: 'BIND_IN_USE', message: 'in use', listen: '127.0.0.1', port: 47831 }), reads: 3 })
     expect(got.find((c) => c.id === 'login')).toEqual({ id: 'login', status: 'warn', code: 'login.none', params: { ids: '회사' } })
     expect(got.find((c) => c.id === 'port')).toEqual({ id: 'port', status: 'warn', code: 'port.inUse', params: { port: 47831 } })
     const of = async (gateway: Deps['gateway']) => (await checks({ ...(gateway ? { gateway } : {}), reads: 3 })).find((c) => c.id === 'port')

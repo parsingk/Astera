@@ -4,6 +4,7 @@
 import type { LogAsk, LogList, LogPage } from '../../core/diagnostics/types'
 import { logFileOf } from '../../core/log/logFiles'
 import { PAGE_BYTES_MAX } from '../../core/log/logPages'
+import { terminalSafe } from '../../core/orchestration/cliHuman'
 import type { CliError } from '../../core/orchestration/cliOutput'
 import type { HostCommandResult } from '../host'
 
@@ -49,6 +50,8 @@ export async function runLogs(
   d: LogsDeps
 ): Promise<HostCommandResult> {
   if (d.agentSession) return failure('PERMISSION_DENIED', 'astera runtime logs is for a person at their own shell, not an agent session')
+  for (const flag of ['name', 'before', 'after'] as const)
+    if (args[flag] !== undefined && typeof args[flag] !== 'string') return failure('INVALID_ARGUMENTS', `--${flag} needs a value`)
   const page = args.page === true || args.before !== undefined || args.after !== undefined
   if ([args.list === true, args.follow === true, page].filter(Boolean).length > 1 || (page && args.lines !== undefined) || (args.before !== undefined && args.after !== undefined))
     return failure('INVALID_ARGUMENTS', 'give one of --list, --follow and --page; --before or --after with --page; --lines without them')
@@ -76,14 +79,14 @@ export async function runLogs(
   }
   // A line still being written waits until it is whole; a log that is not there yet is waited for
   let end = begun?.end
-  if (begun) d.write(joined(begun.lines))
+  if (begun) d.write(terminalSafe(joined(begun.lines)))
   while (d.going()) {
     await d.sleep(FOLLOW_MS)
     for (;;) {
       const more = await d.log({ name, ...(end !== undefined ? { after: end } : {}) })
       if (!more) break
       if (more.reset) d.write('(the log started again)\n')
-      if (more.text !== '') d.write(more.text)
+      if (more.text !== '') d.write(terminalSafe(more.text))
       end = more.end
       if (more.atEnd) break
     }

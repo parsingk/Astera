@@ -32,6 +32,7 @@ async function fromHost(d: DiagnoseDeps, allLogs: boolean): Promise<DiagnosticsA
 
 export async function runDiagnose(args: { out?: string; allLogs?: boolean; stdout?: boolean }, d: DiagnoseDeps): Promise<HostCommandResult> {
   if (d.agentSession) return failure('PERMISSION_DENIED', 'astera runtime diagnose is for a person at their own shell, not an agent session')
+  if (args.out !== undefined && typeof args.out !== 'string') return failure('INVALID_ARGUMENTS', '--out needs a value')
   if (args.stdout === true && args.out !== undefined) return failure('INVALID_ARGUMENTS', '--stdout writes no file, so --out does not go with it')
   const allLogs = args.allLogs === true
   const host = await fromHost(d, allLogs)

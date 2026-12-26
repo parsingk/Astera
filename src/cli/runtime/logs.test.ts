@@ -79,6 +79,14 @@ describe('astera runtime logs (remote logs and diagnosis design §5.8)', () => {
     expect(await r.run({ follow: true, lines: 2 })).toMatchObject({ ok: true })
     expect(r.out()).toBe('line 1\nline 2\nfour\nhalf done\nnext\n')
   })
+  // Final review, minor 8: another program's colours and titles are no commands for the terminal that shows them
+  it('follows without the control characters of a terminal', async () => {
+    writeFileSync(file, 'one \u001b]0;title\u0007 \u001b[31mred\u001b[0m\n\u009b2J\n')
+    let turn = 0
+    const r = rig({ sleep: async () => void (turn++ === 0 && appendFileSync(file, 'two\u001b[2J\n')), going: () => turn < 2 })
+    await r.run({ follow: true })
+    expect(r.out()).toBe('one ]0;title [31mred[0m\n2J\ntwo[2J\n')
+  })
   it('says a log it follows started again, and waits for one that is not there yet', async () => {
     let turn = 0
     const r = rig({
@@ -97,6 +105,9 @@ describe('astera runtime logs (remote logs and diagnosis design §5.8)', () => {
     const { run } = rig()
     for (const args of [{ lines: 0 }, { lines: 100_001 }, { lines: 1.5 }, { list: true, follow: true }, { follow: true, page: true }, { lines: 3, before: 'x' }, { before: 'x', after: 'y' }, { follow: true, json: true }])
       expect(await run(args), JSON.stringify(args)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS' } })
+    // Final review, minor 9: a flag with nothing after it
+    for (const flag of ['name', 'before', 'after'] as const)
+      expect(await run({ [flag]: true } as never), flag).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENTS', message: `--${flag} needs a value` } })
     expect(await run({ name: 'nope' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', message: expect.stringContaining('host') } })
     expect(await run({ name: 'gateway' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
   })

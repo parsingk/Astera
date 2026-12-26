@@ -112,7 +112,7 @@ export async function buildDiagnostics(d: {
     const bodies = logs.map((l) => {
       const lines = lastLines(l.lines, share)
       const text = lines.length > 0 ? `${lines.join('\n')}\n` : ''
-      if (!l.whole || lines.length < l.lines.length) left.push(`${l.entry.name}: only its last ${sizeText(text.length)} of ${sizeText(l.entry.size)}`)
+      if (!l.whole || lines.length < l.lines.length) left.push(`${l.entry.name}: only its last ${sizeText(Buffer.byteLength(text))} of ${sizeText(l.entry.size)}`)
       return { name: fileName(l.entry.name), body: Buffer.from(text) }
     })
     for (const u of secrets.unchecked) left.push(`not looked for in the logs, since it could not be read: the secrets of ${u}`)

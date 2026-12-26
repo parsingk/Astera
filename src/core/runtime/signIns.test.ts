@@ -38,8 +38,8 @@ describe('elsewhere (remote logs and diagnosis design §5.9)', () => {
 })
 
 describe('signIns', () => {
-  it('names the accounts that are signed out, by label or by id', async () => {
-    expect(await signIns([claude, codex, { ...claude, id: 'a3', configDir: '/c3' }], deps({ signedOut: ['/c1', '/x1'] }))).toEqual({ checked: 3, out: ['회사', 'a2'] })
+  it('names the accounts that are signed out, each by its id and its label', async () => {
+    expect(await signIns([claude, codex, { ...claude, id: 'a3', configDir: '/c3' }], deps({ signedOut: ['/c1', '/x1'] }))).toEqual({ checked: 3, out: [{ id: 'a1', label: '회사' }, { id: 'a2', label: ' ' }] })
   })
   it('leaves out one whose folder is gone and one that signs in another way', async () => {
     expect(await signIns([claude, codex], deps({ env: { OPENAI_API_KEY: 'k' }, gone: ['/c1'], signedOut: ['/c1', '/x1'] }))).toEqual({ checked: 0, out: [] })

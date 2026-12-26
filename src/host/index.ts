@@ -105,7 +105,7 @@ import { createHostAdmission, type HostAdmission } from './admission'
 import { createSessionStarters } from './overview/starters'
 import { hostChecks, hostStatusChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
 import { overviewRows } from './overview/rows'
-import { gatherFacts, scrubNamesHere } from './diagnostics/facts'
+import { gatherFacts, loginName, scrubNamesHere } from './diagnostics/facts'
 import { createDiagnosticsService } from './diagnostics/service'
 import { keepLogsBounded } from './logBounds'
 import { lspLogFile } from './lsp/session'
@@ -1818,7 +1818,7 @@ async function main(): Promise<void> {
     env: workerEnv,
     accounts: signInAccounts,
     roots: async () => orch.state().projects.map((p) => p.path),
-    names: () => scrubNamesHere({ home: os.homedir(), user: os.userInfo().username, hostname: os.hostname(), displayName: remoteIdentity?.displayName ?? null, platform: process.platform }),
+    names: () => scrubNamesHere({ home: os.homedir(), user: loginName(), hostname: os.hostname(), displayName: remoteIdentity?.displayName ?? null, platform: process.platform }),
     facts: async (network) => {
       const { install } = await probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }))
       return gatherFacts(
