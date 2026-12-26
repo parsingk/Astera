@@ -6,6 +6,7 @@
 // host.log.1. A line is on disk when the Host leaves (`leave` flushes, and so does the process's exit
 // hook, which also covers an uncaught exception); only a SIGKILL can cost the last timer's worth.
 import { logWriterFor } from '../core/log/logWriter'
+import { redactSecrets } from '../core/remote/redact'
 
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 
@@ -21,7 +22,9 @@ export function openHostLog(a: { path: string; maxBytes?: number }): HostLog {
     write(message) {
       // Nowhere left to report a failure: the reporter is what failed. The writer swallows its own.
       try {
-        w.write(`${new Date().toISOString()} ${message}\n`)
+        // Every Host log passes here: its own, the MCP entrance's, the language servers', the Gateway's, the plugins'
+        // (remote logs and diagnosis design §5.2)
+        w.write(`${new Date().toISOString()} ${redactSecrets(message)}\n`)
       } catch {
         /* never */
       }

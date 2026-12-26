@@ -24,6 +24,7 @@
 //
 // Imports only core modules, node builtins and this folder: this bundles into the Host.
 import { lineLog } from '../core/log/logWriter'
+import { redactSecrets } from '../core/remote/redact'
 import path from 'node:path'
 import { HOST_YIELD_SLACK } from '../core/host/protocol'
 import { SlackConfigReader, type SlackConfig } from '../core/slack/config'
@@ -80,7 +81,7 @@ export interface HostSlackWiring {
  *  `[host]` (P16), so one file tells what happened to a session whichever process posted. Never throws. */
 export function hostSlackLog(profileDir: string): (m: string) => void {
   const log = lineLog(path.join(profileDir, 'slack.log'))
-  return (m) => log(`[host] ${m}`)
+  return (m) => log(`[host] ${redactSecrets(m)}`)
 }
 
 function defaultAfter(ms: number, fn: () => void): () => void {

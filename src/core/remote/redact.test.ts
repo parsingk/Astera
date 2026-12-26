@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { redactSecrets, redactTerms, redactionTerms, rememberSecretValues } from './redact'
+import { redactSecrets, redactShapes, redactTerms, redactionTerms, rememberSecretValues } from './redact'
 import { redactAgentText } from '../acp/shared'
 
 const TOKEN = 'q5c2X0p9-wVz8JkR7aLmN1oPqRsTuVwXyZ0123456_A'
@@ -57,5 +57,52 @@ describe('remembered secret values', () => {
     rememberSecretValues(Array.from({ length: 600 }, (_, i) => `cap-val-${String(i).padStart(4, '0')}`))
     expect(redactSecrets('cap-val-0000')).toBe('cap-val-0000')
     expect(redactSecrets('cap-val-0599')).toBe('[redacted]')
+  })
+})
+
+// Remote logs and diagnosis design §5.2: the shapes a credential has wherever it is written, with no name beside it
+describe('credentials by their shape', () => {
+  const run = 'Ab3dEf6hIj9kLmN0pQrStUvWxYz12345'
+  const shapes: Array<[string, string]> = [
+    ['an Anthropic key', `sk-ant-api03-${run}-${run}AA`],
+    ['an OpenAI key', `sk-proj-${run}`],
+    ['a GitHub token', `ghp_${run}`],
+    ['a fine-grained GitHub token', `github_pat_11ABCDEFG0_${run}`],
+    ['a Slack bot token', 'xoxb-123456789012-1234567890123-AbCdEfGhIjKl'],
+    ['a Slack app token', 'xapp-1-A0123456789-1234567890123-abcdef0123456789'],
+    ['an AWS key id', 'AKIAIOSFODNN7EXAMPLE'],
+    ['a JWT', `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${run}`]
+  ]
+  it.each(shapes)('takes out %s and leaves the words around it', (_name, value) => {
+    expect(redactSecrets(`refused ${value} (401)`)).toBe('refused [redacted] (401)')
+    expect(redactSecrets(`{"env":"${value}"}`)).not.toContain(value)
+  })
+  it('takes the user and password out of an address, and leaves one without them', () => {
+    expect(redactSecrets('fetching https://lee:hunter22@git.example.com/a.git failed')).toBe('fetching https://[redacted]@git.example.com/a.git failed')
+    const plain = 'fetching https://git.example.com:8443/a@b.git failed'
+    expect(redactSecrets(plain)).toBe(plain)
+  })
+  it('leaves a commit id, a UUID, a session id, a task name and a path alone', () => {
+    for (const line of [
+      'merge: 8afe3355f2026b3259132d5e3fa8a4d3318bd4b2 is not an ancestor',
+      'agent terminal 3f2504e0-4f89-41d3-9a0c-0305e82c3301: opencode started in pty 12',
+      'startReview failed task=task-fix-the-very-long-name-of-this-task: Error: gone',
+      'media: ffprobe at /home/lee/.local/share/astera/host/risk-assessment-notes-2026.txt'
+    ])
+      expect(redactSecrets(line)).toBe(line)
+  })
+  it('stays linear over megabytes of near misses', () => {
+    const started = Date.now()
+    for (const unit of ['eyJ-', 'sk-', 'xoxb-', 'a.', '://a:', 'ghp_', 'AKIA']) redactSecrets(unit.repeat(500_000))
+    expect(Date.now() - started).toBeLessThan(5_000)
+  })
+})
+
+describe('redactShapes', () => {
+  it('does what redactAgentText does, uncut', () => {
+    const text = 'Authorization: Bearer abc.def-123 password=hunter22 {"clientSecret":"s p a c e","note":"kept"}'
+    expect(redactShapes(text)).toBe(redactAgentText(text, 10_000))
+    expect(redactShapes(text)).not.toMatch(/abc\.def|hunter22|s p a c e/)
+    expect(redactShapes(text)).toContain('"note":"kept"')
   })
 })
