@@ -591,7 +591,8 @@ MCP client) is not held from leaving idle by Remote, and `runtime serve` starts 
 `--force` (6), and without `--force` while anything is still running, saying how many (6). A Host that does not leave
 within 35 seconds is a timeout (7) with the mark already written. `runtime status` says `shutDown: true` and one line
 for it. When the `astera-runtime` service is active and no Host answers, `runtime start` waits up to 20 seconds for the
-service to start the Host, so that it runs inside the unit, and starts one itself only after that.
+service to start the Host, so that it runs inside the unit, and starts one itself only after that. The answer says
+`startedByService: true` when the service did.
 
 `update` changes this Runtime to the newer Host package installed on it. The Runtime waits for Jobs, for sessions making
 an answer and for runs, holds new Job work meanwhile and changes by itself; the command prints what it waits for and what

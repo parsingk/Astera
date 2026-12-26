@@ -306,7 +306,8 @@ address, pairs as it is, and the answer says where it listens.
 
 After a start, the answer carries the server's `agents` and `service` checks. A Host started from a command over SSH has
 that command's short PATH, so an agent it cannot find shows here at once. When the `astera-runtime` unit is installed
-there, `nextSteps` says `systemctl --user restart astera-runtime`, which gives the Host the unit's PATH.
+there and did not start the Host itself, `nextSteps` gives the two commands that hand the Host to the service, to run on
+the server: `astera host stop`, then `systemctl --user enable --now astera-runtime`. The new Host has the unit's PATH.
 
 A pairing is read-only unless `--full-control` is given, as with `astera runtime pair`. Before any code is made, one
 `ssh -W` proves the server lets Astera reach its Gateway: a server whose administrator turned TCP forwarding off
@@ -952,8 +953,13 @@ crashes (after 1, 2, 5, then 30 seconds). It exits 0 when it is stopped (SIGTERM
 while it runs (the app writes an update hold and retires the Host) or its Host left for a newly installed version, so
 nothing of the old version stays open and its supervisor starts the new one; and 78 when this machine cannot start a Host
 at all (Astera's command line was never set up there), or when a newer version wrote the records
-([Upgrading and going back](#upgrading-and-going-back)). A `serve` started during an update waits for it to finish. It never turns Remote on by itself: run
-`astera runtime start` once first. Each recipe below starts `serve` and starts it again after any exit but 0 and 78.
+([Upgrading and going back](#upgrading-and-going-back)). A `serve` started during an update waits for it to finish. It
+never turns Remote on by itself: run `astera runtime start` once, on Linux after the service is on. Each recipe below
+starts `serve` and starts it again after any exit but 0 and 78.
+
+`serve` starts a Host only when none answers. One that already runs when a recipe is turned on is watched, not replaced:
+it keeps the `PATH` it was started with until it ends. End it with `astera host stop`, and `serve` starts its own within
+ten seconds.
 
 On a Runtime supervised this way, run `astera runtime stop` before `astera host stop`: while Remote is on, `serve`
 starts a new Host after a stop.
@@ -1061,7 +1067,11 @@ WantedBy=default.target
 systemctl --user daemon-reload
 systemctl --user enable --now astera-runtime
 loginctl enable-linger $USER      start it at boot, before you log in
+astera runtime start              once: the service starts the Host within seconds
 ```
+
+In this order the Host is the service's from the start. A Host started before the service keeps the `PATH` it was started
+with, whatever the unit says, until it ends: run `astera host stop`, and the service starts its own.
 
 A user unit does not read your shell's profile: add to `PATH` the folders `claude` and `codex` are installed in (the
 npm global folder, for example), or they are not found; the Host and its workers get exactly this `PATH`. Remove it with

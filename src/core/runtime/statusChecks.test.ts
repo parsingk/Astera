@@ -284,9 +284,25 @@ describe('statusChecks: each case names itself with a code', () => {
     expect(coded({ tools: { shell: noCodex, host: ALL, unit: noCodex } }, 'agents')).toMatchObject({ status: 'warn', code: 'agents.absent', params: { tools: 'codex' } })
     const hidden = coded({ tools: { shell: ALL, host: ALL, unit: noCodex } }, 'agents')
     expect(hidden).toMatchObject({ status: 'warn', code: 'agents.hidden', params: { tools: 'codex' } })
+    // A service with another PATH takes the Host over only once the Host that runs has ended (release checks design §5.11)
+    expect(hidden.message).toContain("codex found by the shell but not on the astera-runtime unit's PATH")
     // both at once: absent is the case with words
     const both = coded({ tools: { shell: { ...ALL, git: null }, host: ALL, unit: { ...ALL, git: null, codex: null } } }, 'agents')
     expect(both).toMatchObject({ code: 'agents.absent', params: { tools: 'git' } })
+  })
+
+  // The unit has it, so this check said "found" while no session on the Host that runs could start it
+  it('agents: a tool on the unit’s PATH that the running Host does not find is not found, with the steps that hand the Host over', () => {
+    const outside = check({ tools: { shell: ALL, host: { ...ALL, claude: null }, unit: ALL } }, 'agents')
+    expect(outside).toMatchObject({
+      status: 'warn',
+      code: 'agents.hidden',
+      params: { tools: 'claude' },
+      message: "claude is on the astera-runtime unit's PATH but not on the running Host's, which the service did not start",
+      fix: 'astera host stop, then systemctl --user restart astera-runtime'
+    })
+    // One no account uses is no warning there either
+    expect(check({ tools: { shell: ALL, host: { ...ALL, codex: null }, unit: ALL }, accounts: { state: 'ok', list: [account('a1')] } }, 'agents').status).toBe('ok')
   })
 
   it('service', () => {

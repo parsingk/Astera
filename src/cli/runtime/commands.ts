@@ -184,12 +184,15 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
         // unit's PATH, and the two do not race a start. The service reads the settings just written within seconds;
         // with no Host after the wait, this starts one as it always has.
         let viaService = false
+        let startedByService = false
         if ((await d.unitActive?.().catch(() => false)) === true) {
           for (let waited = 0; ; waited += POLL_MS) {
             const seen = await d.hostCall('runtime-status', {}, { start: false })
             if ('error' in seen) return { ok: false, error: seen.error }
             if (!('down' in seen)) {
               viaService = true
+              // One that answered at the first look ran before this: whose it is, nobody here saw
+              startedByService = waited > 0
               break
             }
             if (waited >= SERVICE_WAIT_MS) break
@@ -211,7 +214,7 @@ export async function runRuntimeCommand(cmd: string, args: Record<string, unknow
           if (r.status !== 200) return answered(r)
           const g = (r.body as { gateway?: { state?: string; code?: string; message?: string } }).gateway
           if (g?.state === 'ready')
-            return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(r.body as object) } }
+            return { ok: true, body: { enabled: true, listen: s.listen, port: s.port, fingerprint: id.spkiSha256, ...(settingsCreated ? { settingsCreated: true } : {}), ...(startedByService ? { startedByService: true } : {}), ...(r.body as object) } }
           if (g?.state === 'failed')
             return failure('FAILED', `the Gateway failed: ${g.code ?? '?'}: ${g.message ?? ''}`, { gateway: g.code ?? 'FAILED' })
           if (waited >= START_WAIT_MS) return failure('TIMEOUT', `the Gateway was not ready after ${START_WAIT_MS / 1000} s`)

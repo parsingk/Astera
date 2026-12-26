@@ -68,6 +68,16 @@ describe('docs/remote-runtime.md', () => {
   ]
   for (const [what, re] of installSays) it(`says ${what}, under ${install.slice(3)}`, () => expect(section(doc, install)).toMatch(re))
   it('the Linux recipe names the unit the deb installs', () => expect(section(doc, '### Linux')).toMatch(/\/usr\/lib\/systemd\/user\/astera-runtime\.service/))
+  // Release checks design §5.11: `serve` only watches a Host a shell started, so the service comes first
+  it('the Linux recipe turns the service on before the Runtime, and says how to hand over a Host that runs already', () => {
+    const linux = section(doc, '### Linux')
+    const [enable, linger, start] = ['systemctl --user enable --now astera-runtime', 'loginctl enable-linger $USER', '\nastera runtime start'].map((s) => linux.indexOf(s))
+    expect(enable).toBeGreaterThan(0)
+    expect(linger).toBeGreaterThan(enable)
+    expect(start).toBeGreaterThan(linger)
+    expect(linux.replace(/\s+/g, ' ')).toMatch(/started before the service keeps the `PATH` it was started with.*`astera host stop`/)
+    expect(doc.replace(/\s+/g, ' ')).not.toMatch(/restart astera-runtime`, which gives the Host the unit's PATH/)
+  })
   it('troubleshooting points at the status checks', () => expect(section(doc, '## Troubleshooting')).toMatch(/`astera runtime status`[^.]*checks/))
 
   // Headless runtime design §7: what a person does on a Runtime where the app never runs, in its own section

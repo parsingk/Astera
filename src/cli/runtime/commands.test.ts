@@ -487,28 +487,32 @@ describe('astera runtime start after a shutdown, and beside the service (remote 
   })
   it('with the service not active it starts a Host at once', async () => {
     const m = machine({ unitActive: false })
-    await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(((await runRuntimeCommand('runtime-start', {}, m.deps)) as { body: object }).body).not.toHaveProperty('startedByService')
     expect(m.order.slice(1, 4)).toEqual(['write:{"enabled":true,"shutDown":false}', 'unit?', 'call:runtime-reload:start'])
     expect(m.slept()).toBe(0)
   })
   // The Host then runs inside the unit, with the unit's PATH, and the service does not race a second one
   it('with the service active it waits for the service’s Host and starts none itself', async () => {
     const m = machine({ unitActive: true, serviceHostAfter: 3 })
-    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true, body: { gateway: { state: 'ready' } } })
+    // It says so: `runtimes add --ssh --start` gives next steps only for a Host the service did not start
+    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true, body: { gateway: { state: 'ready' }, startedByService: true } })
     expect(m.order).not.toContain('call:runtime-reload:start')
     expect(m.order.slice(1)).toEqual(['write:{"enabled":true,"shutDown":false}', 'unit?', 'call:runtime-status', 'call:runtime-status', 'call:runtime-status', 'call:runtime-reload', 'call:journal-reload'])
     expect(m.slept()).toBe(500)
   })
   it('with the service active and a Host already answering it reloads that one without waiting', async () => {
     const m = machine({ unitActive: true, hostUp: true, settingsCreated: false })
-    await runRuntimeCommand('runtime-start', {}, m.deps)
+    // Whose that Host is, this command did not see: a shell may have started it before the service was turned on
+    expect(((await runRuntimeCommand('runtime-start', {}, m.deps)) as { body: object }).body).not.toHaveProperty('startedByService')
     expect(m.order.slice(1)).toEqual(['write:{"enabled":true,"shutDown":false}', 'unit?', 'call:runtime-status', 'call:runtime-reload'])
     expect(m.slept()).toBe(0)
   })
   it('with the service active and no Host for 20 s it starts one itself', async () => {
     const m = machine({ unitActive: true })
     expect(SERVICE_WAIT_MS).toBe(20_000)
-    expect(await runRuntimeCommand('runtime-start', {}, m.deps)).toMatchObject({ ok: true })
+    const r = await runRuntimeCommand('runtime-start', {}, m.deps)
+    expect(r).toMatchObject({ ok: true })
+    expect((r as { body: object }).body).not.toHaveProperty('startedByService')
     expect(m.slept()).toBe(SERVICE_WAIT_MS)
     expect(m.order.at(-2)).toBe('call:runtime-reload:start')
     expect(m.order.filter((x) => x === 'call:runtime-status')).toHaveLength(SERVICE_WAIT_MS / 250 + 1)

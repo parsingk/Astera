@@ -178,6 +178,16 @@ function agents(i: StatusCheckInput): StatusCheck {
   }
   const hidden = needed.filter((t) => !seen[t] && shell[t])
   const absent = needed.filter((t) => !seen[t] && !shell[t])
+  // A Host a shell or an SSH command started before the service keeps that PATH: the service only watches it, so what the
+  // unit has is not found by anything it runs until that Host has ended (release checks design §5.11)
+  const outside = unit && host ? needed.filter((t) => unit[t] && !host[t]) : []
+  if (hidden.length === 0 && absent.length === 0 && outside.length > 0)
+    return warn(
+      'agents',
+      { code: 'agents.hidden', params: { tools: list(outside) } },
+      `${list(outside)} ${outside.length === 1 ? 'is' : 'are'} on the astera-runtime unit's PATH but not on the running Host's, which the service did not start`,
+      'astera host stop, then systemctl --user restart astera-runtime'
+    )
   if (hidden.length === 0 && absent.length === 0) return ok('agents', [`found on ${where}: ${list(needed)}`, ...notUsed(seen, ' there')].join('; '))
   const parts: string[] = []
   const fixes: string[] = []
@@ -186,7 +196,7 @@ function agents(i: StatusCheckInput): StatusCheck {
     const folders = list([...new Set(hidden.map((t) => folderOf(shell[t] as string)))])
     fixes.push(
       unit
-        ? `add ${folders} to the unit's PATH (systemctl --user edit astera-runtime), then systemctl --user restart astera-runtime`
+        ? `add ${folders} to the unit's PATH (systemctl --user edit astera-runtime), then astera host stop and systemctl --user restart astera-runtime`
         : `start the Host again where ${folders} is on PATH: astera runtime stop, astera host stop, then astera runtime start`
     )
   }

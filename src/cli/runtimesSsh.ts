@@ -238,6 +238,7 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
   let status = answerOf(await ssh.run(target, ['runtime', 'status', '--json'], { timeoutMs: ms }), 'runtime status', destination)
   if (isResult(status)) return status
   let started = false
+  let byService = false
   // Remote on and its Host not running (killed, R3 gap 2): started as it was saved, its address kept
   const hostDown = status.enabled === true && status.host === 'not running'
   if (status.enabled !== true || hostDown) {
@@ -263,6 +264,7 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
     )
     if (isResult(start)) return start
     started = true
+    byService = start.startedByService === true
     status = answerOf(await ssh.run(target, ['runtime', 'status', '--json'], { timeoutMs: ms }), 'runtime status', destination)
     if (isResult(status)) return status
   }
@@ -306,8 +308,9 @@ export async function addOverSsh(args: Record<string, unknown>, d: RuntimesDeps)
       ...(done.body as Record<string, unknown>),
       listen,
       ...(started && { started: true, server: { checks } }),
-      // A Host started by a non-interactive SSH command has its short PATH; the unit's has the person's (design §3 step 3)
-      ...(started && unitInstalled(status.checks) && { nextSteps: ['systemctl --user restart astera-runtime'] })
+      // A Host started by a non-interactive SSH command has its short PATH; the unit's has the person's (design §3 step 3).
+      // The service only watches a Host it did not start, so that one ends first (release checks design §5.11)
+      ...(started && !byService && unitInstalled(status.checks) && { nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime'] })
     }
   }
 }

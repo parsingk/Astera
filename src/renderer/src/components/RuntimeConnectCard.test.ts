@@ -98,13 +98,15 @@ describe('RuntimeConnectView', () => {
         name: 'build-box',
         permission: 'read-only',
         ssh: { destination: 'build-box' },
-        server: { checks: [{ id: 'agents', status: 'ok' }, { id: 'service', status: 'warn', fix: 'systemctl --user enable --now astera-runtime' }] },
-        nextSteps: ['systemctl --user restart astera-runtime']
+        server: { checks: [{ id: 'agents', status: 'ok' }, { id: 'service', status: 'warn', fix: 'sudo loginctl enable-linger $USER' }] },
+        nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime']
       }
     })
     expect(h).toContain('settings.remote.connect.check.service.warn')
-    expect(h).toContain('<code>systemctl --user enable --now astera-runtime</code>')
-    expect(h).toContain('<code>systemctl --user restart astera-runtime</code>')
+    expect(h).toContain('<code>sudo loginctl enable-linger $USER</code>')
+    // In the order they are to be run
+    expect(h.indexOf('<code>astera host stop</code>')).toBeGreaterThan(0)
+    expect(h.indexOf('<code>systemctl --user enable --now astera-runtime</code>')).toBeGreaterThan(h.indexOf('<code>astera host stop</code>'))
     expect(h).not.toContain('settings.remote.connect.done.open')
   })
   // Remote workspace screens design §1.3, §2.3: 프로젝트 열기 opens the explorer's picker at that Runtime

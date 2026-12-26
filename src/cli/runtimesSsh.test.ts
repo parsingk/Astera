@@ -44,6 +44,8 @@ function server(o: {
   checks?: typeof CHECKS
   /** Remote is on, and its Host is not running (killed, R3 gap 2). */
   hostDown?: boolean
+  /** Its `runtime start` waited for the service, which started the Host. */
+  startedByService?: boolean
 } = {}) {
   const lines: string[][] = []
   const targets: SshTarget[] = []
@@ -82,7 +84,7 @@ function server(o: {
       if (a.startsWith('runtime start')) {
         enabled = true
         hostDown = false
-        return ok({ enabled: true, host: 'running', gateway: { state: 'listening' } })
+        return ok({ enabled: true, host: 'running', gateway: { state: 'listening' }, ...(o.startedByService && { startedByService: true }) })
       }
       if (a.startsWith('runtime pair')) {
         if (!enabled) return { code: 6, stdout: JSON.stringify({ ok: false, error: { code: 'CONFLICT', message: 'Remote Runtime is off' } }), stderr: '' }
@@ -326,13 +328,20 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
     await add({ ssh: 'build-box', name: 'Box' }, deps(s, { hostname: () => "Jane's PC" }).d)
     expect(s.lines.find((l) => l[1] === 'pair')).toEqual(['runtime', 'pair', '--json', '--name', "Jane's PC"])
   })
-  it("after a start, the server's agents and service checks come back, and the unit's restart when it is installed", async () => {
+  // Release checks design §5.11: a Host this command started is not the service's, which only watches it; restarting the
+  // unit left it as it was, with the short PATH of an SSH command
+  it("after a start, the server's agents and service checks come back, and the two steps that hand the Host to the service when its unit is installed", async () => {
     const s = server({ enabled: false })
     const r = await add({ ssh: 'build-box', start: true }, deps(s).d)
     expect(r).toMatchObject({
       ok: true,
-      body: { started: true, server: { checks: [CHECKS[0], CHECKS[1]] }, nextSteps: ['systemctl --user restart astera-runtime'] }
+      body: { started: true, server: { checks: [CHECKS[0], CHECKS[1]] }, nextSteps: ['astera host stop', 'systemctl --user enable --now astera-runtime'] }
     })
+    // The service started it: there is nothing left to do
+    const active = server({ enabled: false, startedByService: true })
+    const r1 = await add({ ssh: 'build-box', start: true, replace: true }, deps(active).d)
+    expect(r1).toMatchObject({ ok: true, body: { started: true } })
+    expect((r1 as { body: object }).body).not.toHaveProperty('nextSteps')
     const noUnit = server({ enabled: false, checks: [CHECKS[0], { id: 'service', status: 'warn', message: 'the astera-runtime user unit is not installed, so the Runtime does not start on its own' }] })
     const r2 = await add({ ssh: 'build-box', start: true, replace: true }, deps(noUnit).d)
     expect(r2).toMatchObject({ ok: true, body: { started: true } })
