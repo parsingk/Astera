@@ -644,19 +644,24 @@ export function createHostChecksForTest(d: HostChecksDeps): HostChecks & { _vali
       // itself in flight before it awaits, so `checking` never reads false between the two
       for (const [dispatchId, taskId] of [...heldRepairs]) {
         heldRepairs.delete(dispatchId)
-        unnote(taskId)
         if (!unstartedRepair(dispatchId)) {
+          unnote(taskId)
           saidWaiting.delete(`repair dispatch=${dispatchId}`)
           continue
         }
+        // The note stays until it is known that it starts: taken off while the gate is asked, the work held for a change
+        // of version read as work under way (remote update design §5.2)
         await startRepairOnce({ dispatchId }).catch((e) => log(`repair failed dispatch=${dispatchId}: ${String(e)}`))
-        if (!heldRepairs.has(dispatchId)) saidWaiting.delete(`repair dispatch=${dispatchId}`)
+        if (heldRepairs.has(dispatchId)) continue
+        unnote(taskId)
+        saidWaiting.delete(`repair dispatch=${dispatchId}`)
       }
       for (const taskId of [...heldReviews]) {
         if (!heldReviews.delete(taskId)) continue
-        unnote(taskId)
         await reviewBody({ taskId }).catch((e) => log(`startReview failed task=${taskId}: ${String(e)}`))
-        if (!heldReviews.has(taskId)) saidWaiting.delete(`review of task=${taskId}`)
+        if (heldReviews.has(taskId)) continue
+        unnote(taskId)
+        saidWaiting.delete(`review of task=${taskId}`)
       }
     },
     resumeSweep: (why) => sweep.run(why),

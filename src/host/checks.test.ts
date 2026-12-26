@@ -593,7 +593,8 @@ describe('createHostChecks — the Runtime’s gate', () => {
     await h.checks.retryHeld()
     expect(h.startWorker).toHaveBeenCalledTimes(1)
     expect(g.noted.at(-1)).toBe(`-${h.taskId}`)
-    expect(g.noted.filter((n) => n.startsWith('+')).length).toBe(g.noted.filter((n) => n.startsWith('-')).length)
+    // Noted again while it stays held, which is one note, and taken off once, when it starts
+    expect(g.noted.filter((n) => n.startsWith('-'))).toHaveLength(1)
   })
 
   it('says a held repair waits once in the log, not at every retry', async () => {

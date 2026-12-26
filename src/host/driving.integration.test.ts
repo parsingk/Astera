@@ -38,6 +38,7 @@ import { refusedBeforeActing, type OrchCaller } from '../core/host/orchProtocol'
 import { openDispatch, openReviewDispatch, type OrchState } from '../core/orchestration/state'
 import { outcomeOf } from '../core/orchestration/view'
 import type { Provider } from '../core/types'
+import { workingNow } from './update/working'
 
 const NOW = '2026-09-25T00:00:00.000Z'
 /** Every wait is bounded: long enough for real git on a loaded Windows runner, short enough to fail. */
@@ -519,6 +520,7 @@ async function rig(o: RigOpts) {
     cli,
     spawns: () => spawns,
     settle,
+    state: () => state(),
     openGates: () => state().gates.filter((g) => g.status === 'open'),
     runOutcome: () => outcomeOf(state(), latestRunId()),
     runPtys,
@@ -732,12 +734,47 @@ describe('the Host drives with no app (§9.3)', { timeout: 40_000 }, () => {
     expect(h.wiring.checks.checking(h.onlyTaskId)).toBe(true)
     expect(await h.admission.now()).toMatchObject({ hold: { why: 'disk' }, held: { [h.runId]: 1 }, n: 1 })
 
+    // Asked about again it is still held, all through: a change of version counts what is held as nothing at work
+    const seen: boolean[] = []
+    const again = h.wiring.driving.tick()
+    for (let i = 0; i < 20; i++) {
+      seen.push(h.admission.heldTasks().has(h.onlyTaskId))
+      await Promise.resolve()
+    }
+    await again
+    expect(seen).not.toContain(false)
+    expect(h.admission.heldTasks().has(h.onlyTaskId)).toBe(true)
+
     gate.short = false
     await h.wiring.driving.tick()
     await until(() => expect(h.spawns()).toHaveLength(2))
     expect(h.spawns()[1]).toMatchObject({ provider: 'codex', worktree: 'current' })
+    expect(h.admission.heldTasks().size).toBe(0)
     await h.workerReports(h.spawns()[1], 'succeeded')
     await until(() => expect(h.runOutcome()).toBe('completed'))
+  })
+
+  // Remote update design §5.2, final review C1: `checking` is true only until the reviewer runs, so a change of version
+  // read a review under way as nothing at work, and cut it without a word. Over the real checks, step by step
+  it('a Job is at work for a change of version from its worker’s start to the end of its review, the reviewer running included', async () => {
+    const h = await rig({ tasks: 1, review: true, accounts: ['claude', 'codex'] })
+    const working = () =>
+      workingNow({
+        state: h.state(), sessions: [], heldTasks: h.admission.heldTasks(), checking: (id) => h.wiring.checks.checking(id),
+        turnOf: () => ({ state: 'unknown', prompt: false }), lastOutputAt: () => null, runs: [], shells: [], now: 0
+      }).working.map((w) => w.kind)
+    await h.cli('jobs-run', { id: h.jobId })
+    await until(() => expect(h.spawns()).toHaveLength(1))
+    expect(working()).toEqual(['job'])
+    await h.workerReports(h.spawns()[0], 'succeeded')
+    await until(() => expect(h.spawns()).toHaveLength(2))
+    await h.settle()
+    expect(h.task(h.onlyTaskId).status).toBe('reviewing')
+    expect(h.wiring.checks.checking(h.onlyTaskId)).toBe(false)
+    expect(working()).toEqual(['job'])
+    await h.workerReports(h.spawns()[1], 'succeeded')
+    await until(() => expect(h.runOutcome()).toBe('completed'))
+    expect(working()).toEqual([])
   })
 
   it('review with a second provider, headless', async () => {

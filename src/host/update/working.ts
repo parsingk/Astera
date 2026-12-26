@@ -28,7 +28,7 @@ export function workingNow(a: {
   /** The Tasks whose restart, repair or reviewer the gate holds (admission.ts). Work the gate stopped for the change is
    *  never what the change waits for, though a held repair's Dispatch is open and a held review's Task is `reviewing`. */
   heldTasks: ReadonlySet<string>
-  /** Whether this Host validates or reviews the Task now (checks.ts). */
+  /** Whether this Host validates the Task or is starting its review now (checks.ts): false once the reviewer runs. */
   checking(taskId: string): boolean
   turnOf(session: HostSession): SessionTurn
   lastOutputAt(ptyId: string): number | null
@@ -48,7 +48,7 @@ export function workingNow(a: {
   const open = a.state.dispatches.filter((d) => !d.outcome && !d.endedAt)
   const openTasks = new Set(open.map((d) => d.taskId))
   const runWorks = (r: JobRun): boolean => {
-    const lead = r.coordinatorSessionId === undefined ? undefined : live.get(r.coordinatorSessionId)
+    const lead = r.coordinatorSessionId === undefined || !runIsLed(a.state, r) ? undefined : live.get(r.coordinatorSessionId)
     if (lead !== undefined && atWork(lead)) return true
     return a.state.tasks.some(
       (t) =>
@@ -56,7 +56,8 @@ export function workingNow(a: {
         !a.heldTasks.has(t.id) &&
         // GitHub's checks run there: the wait for them is recorded, and the next Host goes on with it
         t.ciWait === undefined &&
-        (t.status === 'dispatched' ? openTasks.has(t.id) : (t.status === 'validating' || t.status === 'reviewing') && a.checking(t.id))
+        // A reviewer that runs is an open Dispatch: `checking` answers only until it is there
+        ((t.status === 'dispatched' || t.status === 'reviewing') && openTasks.has(t.id) || (t.status === 'validating' || t.status === 'reviewing') && a.checking(t.id))
     )
   }
 
@@ -66,7 +67,8 @@ export function workingNow(a: {
     const job = a.state.jobs.find((j) => j.id === r.jobId)
     working.push({ kind: 'job', name: oneLine(job ? jobNameOf(job) : r.id) })
   }
-  const ofJobs = new Set([...open.map((d) => d.sessionId), ...a.state.runs.flatMap((r) => (r.coordinatorSessionId === undefined ? [] : [r.coordinatorSessionId]))])
+  // A coordinator with nothing left to lead is a session like any other: it ends with the change, and is said to
+  const ofJobs = new Set([...open.map((d) => d.sessionId), ...a.state.runs.flatMap((r) => (r.coordinatorSessionId !== undefined && runIsLed(a.state, r) ? [r.coordinatorSessionId] : []))])
   let idle = 0
   for (const s of live.values()) {
     if (ofJobs.has(s.id)) continue

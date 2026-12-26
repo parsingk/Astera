@@ -43,7 +43,13 @@ describe('a Job', () => {
     expect(ask({ state: state([task('a', { status: 'dispatched' })], [dispatch('a', { endedAt: AT })]) }).working).toEqual([])
   })
 
-  it('is at work while this Host validates or reviews a Task of it, and not when nobody does', () => {
+  it('is at work while its reviewer runs, though the Host no longer calls that checking', () => {
+    const s = state([task('a', { status: 'reviewing' })], [dispatch('a', { review: true })])
+    expect(ask({ state: s }).working).toEqual([JOB])
+    expect(ask({ state: s, held: ['a'] }).working).toEqual([])
+  })
+
+  it('is at work while this Host validates a Task of it or starts its review, and not when nobody does', () => {
     for (const status of ['validating', 'reviewing'] as const) {
       const s = state([task('a', { status })])
       expect(ask({ state: s, checking: ['a'] }).working).toEqual([JOB])
@@ -78,6 +84,14 @@ describe('a Job led by a coordinator', () => {
     expect(turn({ state: 'working', prompt: false }).working).toEqual([JOB])
     expect(turn({ state: 'waiting', prompt: true }).working).toEqual([JOB])
     expect(turn({ state: 'waiting', prompt: false }).working).toEqual([])
+  })
+
+  it('done or paused with its coordinator still open, that is an idle session the change ends', () => {
+    for (const s of [state([task('a', { status: 'completed' })], [], { coordinatorSessionId: 'lead' }), state([task('a')], [], { coordinatorSessionId: 'lead', paused: true })]) {
+      const r = ask({ state: s, sessions: [session('lead')], turns: { lead: { state: 'waiting', prompt: false } } })
+      expect(r).toEqual({ working: [], ends: { sessions: 1, terminals: 0, coordinated: 0 } })
+      expect(ask({ state: s, sessions: [session('lead')], turns: { lead: { state: 'working', prompt: false } } }).working.map((w) => w.kind)).toEqual(['session'])
+    }
   })
 
   it('is counted among what a change detaches, and its coordinator is no idle session', () => {
