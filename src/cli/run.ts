@@ -57,11 +57,10 @@ import { AccountRegistry } from '../core/accounts/registry'
 import { makeDescriptors } from '../core/providers/descriptor'
 import { controllerRegistry, runRuntimesCommand } from './runtimes'
 import { localReportExtensions } from '../core/controlPlane/local'
-import { answerRemote, trailingRuntimeError } from './remote'
+import { cliReachesRuntime, answerRemote, trailingRuntimeError } from './remote'
 import { agentShellOf, askCallerSandboxed } from './callerSandboxed'
 import { clientTimeoutMs, followRun, type HostAnswer } from './follow'
 export { clientTimeoutMs, followRun, type FollowEnd, type HostAnswer } from './follow'
-import { remoteTarget } from '../core/remote/targets'
 import { connectRuntime } from '../core/remote/client'
 import { runServe, type ServeDeps } from './runtime/serve'
 import { UPDATE_HOLD_MS, clearUpdateHold, readValidHold, writeUpdateHold } from '../core/remote/updateHold'
@@ -100,6 +99,7 @@ import {
   waitingCommand
 } from '../core/orchestration/cliKeepalive'
 import { agentContext, sessionUsage } from '../core/orchestration/cliAgentContext'
+import { writeAnswer } from './answer'
 import { helloLine, verboseLog, type VerboseLog } from '../core/orchestration/cliVerbose'
 
 /** 빌드가 박아 넣은 이 프로그램의 버전(electron.vite.config.ts). 앱과 CLI 는 한 프로그램이므로
@@ -1005,7 +1005,7 @@ const ownDiagnostics = (a: Parameters<typeof runtimeDeps>[0], why: string, o: { 
     platform: a.platform,
     why,
     status: async () => {
-      const r = await runRuntimeCommand('runtime-status', {}, o.askHost ? d : { ...d, hostCall: async () => ({ down: true }) })
+      const r = await runRuntimeCommand('runtime-status', {}, o.askHost ? d : { ...d, hostCall: async () => ({ down: true }), hostHangs: true })
       if (!r.ok) throw new Error(r.error.message)
       return r.body
     },
@@ -1341,8 +1341,9 @@ function readStdin(): Promise<Buffer> {
   })
 }
 
+/** The answer a command ends with. What a command prints while it goes on is written by itself, never through here. */
 function out(text: string): void {
-  process.stdout.write(ensureTrailingNewline(text))
+  writeAnswer(ensureTrailingNewline(text))
 }
 
 /** Commands whose stdout is another program's link (the Host reads `mcp http` and `runtime gateway`, a higgsfield shim
@@ -1488,7 +1489,7 @@ export async function main(): Promise<void> {
   // (remote runtime design §2.8, X1-14; Phase 4 review M4): the state file, the report queue, `host`, `skills`,
   // `higgsfield` and `mcp` all live below, and none of them has a remote form. What a Runtime does offer is answered at
   // the top of the answer step further down.
-  if (parsed.runtime !== undefined && remoteTarget(parsed.cmd) === 'no')
+  if (parsed.runtime !== undefined && !cliReachesRuntime(parsed.cmd))
     fail({ code: 'RUNTIME_CAPABILITY_MISSING', message: `${spelledCommand(parsed.cmd)} works on this machine only; it has no --runtime form` })
 
   // **스키마도 Host 없이 답한다** — `--help` 와 같은 자리다(cliAgentContext.ts). 물어본 것이 "이
