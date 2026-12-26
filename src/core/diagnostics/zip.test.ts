@@ -27,10 +27,12 @@ describe('zipOf (remote logs and diagnosis design §5.5)', () => {
   it("the system's own tool opens it", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'astera-zip-'))
     try {
-      writeFileSync(path.join(dir, 'a.zip'), await zipOf(entries, at))
+      // By the names a diagnostic file has. A tar on a Windows of another language cannot print a Korean one, and fails
+      const plain = entries.filter((e) => /^[ -~]*$/.test(e.name))
+      writeFileSync(path.join(dir, 'a.zip'), await zipOf(plain, at))
       const run = (file: string, args: string[]): string | null => {
         try {
-          return execFileSync(file, args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+          return execFileSync(file, args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
           throw e
