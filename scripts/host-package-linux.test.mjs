@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
-import { NODE_LINUX, cliProtocol, debControl, hostManifest, hostProtocol, maintainerOf, sha256sums, shimScript, unitFile } from './host-package-linux.mjs'
+import { NODE_LINUX, cliProtocol, debControl, hostManifest, hostProtocol, maintainerOf, outFolder, packageFiles, sha256sums, shimScript, unitFile } from './host-package-linux.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -138,6 +138,17 @@ describe('the Linux Host package (Host package design §1, §2)', () => {
 
   it('SHA256SUMS is the sha256sum format, sorted by name', () => {
     expect(sha256sums([{ name: 'b', sha256: '2' }, { name: 'a', sha256: '1' }])).toBe('1  a\n2  b\n')
+  })
+
+  it('writes where it is told, and lists the SBOM beside the two packages (release checks design §5.1, §5.8)', () => {
+    expect(outFolder(['--force'], '/repo')).toBe(join('/repo', 'dist-installer'))
+    expect(outFolder(['--out', 'dist-next'], '/repo')).toBe(join('/repo', 'dist-next'))
+    expect(() => outFolder(['--out'], '/repo')).toThrow(/--out/)
+    expect(packageFiles('1.5.12')).toEqual({
+      tar: 'astera-host-1.5.12-linux-x64.tar.gz',
+      deb: 'astera-host_1.5.12_amd64.deb',
+      sbom: 'astera-host-1.5.12-linux-x64.spdx.json'
+    })
   })
 
   it("the manifest's protocol is the one `astera version` reports", () => {

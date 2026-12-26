@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { isNoise } from './electron.vite.warnings'
 import { enforceHookPlugin } from './electron.vite.enforceHook'
+import { bundledPackagesPlugin } from './electron.vite.bundled'
 import { xtermPatchPlugin } from './electron.vite.xtermPatch'
 import { cspPlugin } from './electron.vite.csp'
 
@@ -19,8 +20,9 @@ const pluginSdkVersion = (createRequire(import.meta.url)('./packages/plugin-sdk/
 export default defineConfig({
   main: {
     define: { __ASTERA_VERSION__: JSON.stringify(version), __PLUGIN_SDK_VERSION__: JSON.stringify(pluginSdkVersion) },
-    // Enforce's hook, bundled into one file the sessions' settings point at (electron.vite.enforceHook.ts)
-    plugins: [externalizeDepsPlugin(), enforceHookPlugin()],
+    // Enforce's hook, bundled into one file the sessions' settings point at (electron.vite.enforceHook.ts), and the list
+    // of what is compiled into each file, for the Host package's SBOM (electron.vite.bundled.ts)
+    plugins: [externalizeDepsPlugin(), enforceHookPlugin(), bundledPackagesPlugin()],
     build: {
       rollupOptions: {
         // zod's prose about @__PURE__ reads to Rollup as a misplaced annotation on every build: see electron.vite.warnings.ts

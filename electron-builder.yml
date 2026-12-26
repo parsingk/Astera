@@ -4,6 +4,8 @@ directories:
   output: dist-installer
 files:
   - out/**
+  # What each bundle holds, read by the Host package's SBOM at build time (electron.vite.bundled.ts) and by nothing after.
+  - '!out/main/bundled-packages.json'
   # The ?asset icons imported by main (resources/icon.png, resources/tray.png) are resolved at
   # runtime through __dirname/../../resources, so resources must ship inside the package.
   - resources/**

@@ -35,6 +35,24 @@ export function pruneUnshipped(dir) {
   return removed.sort()
 }
 
+/** The files `entry` loads by a relative require, itself first: the bundle and the chunks it reaches. */
+export function reachableFiles(entry) {
+  const seen = new Set()
+  const stack = [entry]
+  while (stack.length > 0) {
+    const file = stack.pop()
+    if (seen.has(file)) continue
+    seen.add(file)
+    // Both quote styles here too. A single-quoted relative require the walk cannot see ends the
+    // walk at host.js, the package scan below then reads one file, and a runtime ships without the
+    // packages its chunks need: the failure this whole block exists to prevent, arrived by the
+    // one path that looks like it is covered.
+    for (const m of readFileSync(file, 'utf8').matchAll(/(?<!["'`])require\(\s*(?:"(\.[^"]*)"|'(\.[^']*)')\s*\)/g))
+      stack.push(join(dirname(file), m[1] ?? m[2]))
+  }
+  return [...seen]
+}
+
 /**
  * **Every package the Host bundle loads, read out of the bundle itself.**
  *
@@ -51,24 +69,8 @@ export function pruneUnshipped(dir) {
  * Returns the bare, non-builtin names, sorted. Which of them to copy, and how, is the caller's.
  */
 export function bundlePackages(entry) {
-  const reachable = () => {
-    const seen = new Set()
-    const stack = [entry]
-    while (stack.length > 0) {
-      const file = stack.pop()
-      if (seen.has(file)) continue
-      seen.add(file)
-      // Both quote styles here too. A single-quoted relative require the walk cannot see ends the
-      // walk at host.js, the package scan below then reads one file, and a runtime ships without the
-      // packages its chunks need: the failure this whole block exists to prevent, arrived by the
-      // one path that looks like it is covered.
-      for (const m of readFileSync(file, 'utf8').matchAll(/(?<!["'`])require\(\s*(?:"(\.[^"]*)"|'(\.[^']*)')\s*\)/g))
-        stack.push(join(dirname(file), m[1] ?? m[2]))
-    }
-    return [...seen]
-  }
   const packages = new Set()
-  for (const file of reachable())
+  for (const file of reachableFiles(entry))
     // Both quote styles: which one the bundler emits is its own business, and a scan that sees only
     // one of them fails silently, because the package is simply never shipped. **And both ways of
     // loading**: a dynamic `import("…")` stays an import in the bundle, and src/host/sessions.ts loads

@@ -7,10 +7,17 @@ import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'vite'
 
 const ID = 'virtual:astera-enforce-hook'
-const RESOLVED = `\0${ID}`
+/** The hook's text as a module of whoever imports it. */
+export const ENFORCE_HOOK_MODULE = `\0${ID}`
+const RESOLVED = ENFORCE_HOOK_MODULE
 const ENTRY = fileURLToPath(new URL('./src/core/audit/hook/enforceMain.ts', import.meta.url))
 
 let built: Promise<string> | null = null
+let modules: string[] = []
+
+/** The files compiled into the hook, once it is built: a package among them does not show in
+ *  main's own modules, so electron.vite.bundled.ts adds these to the file that carries the text. */
+export const enforceHookModules = (): string[] => [...modules]
 
 /** The bundled hook's text. */
 export function buildEnforceHook(): Promise<string> {
@@ -32,7 +39,10 @@ export function buildEnforceHook(): Promise<string> {
     for (const o of outputs) {
       if (!('output' in o)) continue
       const chunk = o.output.find((c) => c.type === 'chunk' && c.isEntry)
-      if (chunk && chunk.type === 'chunk') return chunk.code
+      if (chunk && chunk.type === 'chunk') {
+        modules = [...chunk.moduleIds]
+        return chunk.code
+      }
     }
     throw new Error('the enforce hook bundle has no entry chunk')
   })()

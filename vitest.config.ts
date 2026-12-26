@@ -42,7 +42,8 @@ export default defineConfig({
       'vitest.config.test.ts',
       'electron.vite.warnings.test.ts',
       'electron.vite.xtermPatch.test.ts',
-      'electron.vite.csp.test.ts'
+      'electron.vite.csp.test.ts',
+      'electron.vite.bundled.test.ts'
     ],
     // The UA-49 soak runs for minutes on purpose: its own run (`npm run test:soak`, vitest.soak.config.ts, soak.yml)
     exclude: [...configDefaults.exclude, '**/*.soak.test.ts'],

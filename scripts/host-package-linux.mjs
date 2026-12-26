@@ -10,19 +10,20 @@
 //
 //   node scripts/host-package-linux.mjs            # skips unless on Linux
 //   node scripts/host-package-linux.mjs --force    # assemble anyway
+//   node scripts/host-package-linux.mjs --out dir  # write to dir, not dist-installer
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 import { isMain } from './build-packages.mjs'
 import { fetchPinned } from './fetch-pinned.mjs'
-import { bundlePackages, dependencyClosure } from './host-runtime-scan.mjs'
+import { bundlePackages, dependencyClosure, reachableFiles } from './host-runtime-scan.mjs'
+import { sbomOf, sbomProblems, shippedPackages } from './host-package-sbom.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CACHE = join(ROOT, 'build', '.cache')
-const OUT = join(ROOT, 'dist-installer')
 const STAGE = join(ROOT, 'build', 'host-package')
 
 /** The Windows Host runtime's Node (scripts/host-runtime.mjs `NODE`), for Linux: both Hosts run one Node. The hash is
@@ -134,6 +135,23 @@ export function hostManifest({ version, node, glibc, hostProtocol, cliProtocol }
   return { kind: 'host-package', version, node, arch: 'x64', glibc, hostProtocol, cliProtocol }
 }
 
+/** Where the packages go: dist-installer, or the folder `--out` names (the checks' second build, release checks design
+ *  §5.1), under `root`. */
+export function outFolder(argv, root) {
+  const at = argv.indexOf('--out')
+  if (at < 0) return join(root, 'dist-installer')
+  const dir = argv[at + 1]
+  if (!dir || dir.startsWith('--')) throw new Error('--out needs a folder')
+  return join(root, dir)
+}
+
+/** The files this script writes beside SHA256SUMS. */
+export const packageFiles = (version) => ({
+  tar: `astera-host-${version}-linux-x64.tar.gz`,
+  deb: `astera-host_${version}_amd64.deb`,
+  sbom: `astera-host-${version}-linux-x64.spdx.json`
+})
+
 export function sha256sums(entries) {
   return [...entries]
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -171,8 +189,10 @@ const sizeOf = (dir) => {
 }
 
 async function main() {
+  const OUT = outFolder(process.argv.slice(2), ROOT)
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
   const version = pkg.version
+  const files = packageFiles(version)
   const built = join(ROOT, 'out', 'main')
   // Failing here rather than shipping a package whose Host cannot start (host-runtime.mjs's rule).
   for (const f of ENTRIES) {
@@ -251,8 +271,29 @@ async function main() {
     })
     writeFileSync(join(tree, 'host-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 
+    // The SBOM, from the tree as it stands and from what each shipped bundle holds (host-package-sbom.mjs)
+    const compiled = JSON.parse(readFileSync(join(built, 'bundled-packages.json'), 'utf8'))
+    const bundled = new Set()
+    for (const f of new Set(ENTRIES.flatMap((e) => reachableFiles(join(built, e))))) {
+      const rel = relative(built, f).split('\\').join('/')
+      if (!compiled[rel]) throw new Error(`${rel} is in the package and out/main/bundled-packages.json does not know it`)
+      for (const p of compiled[rel]) bundled.add(p)
+    }
+    const shipped = shippedPackages(modules)
+    const sbom = sbomOf({
+      version,
+      node: NODE_LINUX,
+      shipped,
+      bundled: [...bundled],
+      lock: JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')),
+      created: `${new Date().toISOString().slice(0, 19)}Z`
+    })
+    const problems = sbomProblems(sbom, shipped)
+    if (problems.length > 0) throw new Error(`the SBOM is not whole: ${problems.join('; ')}`)
+
     mkdirSync(OUT, { recursive: true })
-    const tarName = `${name}.tar.gz`
+    writeFileSync(join(OUT, files.sbom), `${JSON.stringify(sbom, null, 2)}\n`)
+    const tarName = files.tar
     execFileSync('tar', ['--owner=0', '--group=0', '--numeric-owner', '-czf', join(OUT, tarName), '-C', STAGE, name], { stdio: 'inherit' })
 
     // The deb: the same tree at /opt/astera-host, the CLI on PATH, and the unit with the /usr/bin path.
@@ -268,14 +309,15 @@ async function main() {
       join(debRoot, 'DEBIAN', 'control'),
       debControl({ version, installedSizeKb, maintainer: maintainerOf(readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8')) })
     )
-    const debName = `astera-host_${version}_amd64.deb`
+    const debName = files.deb
     execFileSync('dpkg-deb', ['--root-owner-group', '--build', debRoot, join(OUT, debName)], { stdio: 'inherit' })
 
     writeFileSync(
       join(OUT, 'SHA256SUMS'),
-      sha256sums([tarName, debName].map((n) => ({ name: n, sha256: sha256Of(join(OUT, n)) })))
+      sha256sums([tarName, debName, files.sbom].map((n) => ({ name: n, sha256: sha256Of(join(OUT, n)) })))
     )
-    console.log(`host-package: ${tarName}, ${debName} and SHA256SUMS in dist-installer/ (${(sizeOf(tree) / 1048576).toFixed(1)} MB unpacked)`)
+    console.log(`host-package: an SBOM of ${sbom.packages.length} packages, ${shipped.length} of them folders of the tree`)
+    console.log(`host-package: ${tarName}, ${debName} and SHA256SUMS in ${relative(ROOT, OUT)}/ (${(sizeOf(tree) / 1048576).toFixed(1)} MB unpacked)`)
   })
 }
 
