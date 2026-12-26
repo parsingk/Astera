@@ -8,6 +8,8 @@ export async function handOver(d: {
   served: boolean
   /** Where this Astera was launched from; what is installed there now is the new version. */
   launchedAs: string | null
+  /** This Host's own command line (`hostCliPaths`), for one that does not know how it was launched. */
+  cli: { exec: string; entry: string } | null
   profileDir: string
   pid: number
   env: NodeJS.ProcessEnv
@@ -15,18 +17,19 @@ export async function handOver(d: {
   log(message: string): void
 }): Promise<boolean> {
   if (d.served) return true
-  if (d.launchedAs === null) {
+  const line = d.launchedAs !== null ? [d.launchedAs] : d.cli !== null ? [d.cli.exec, d.cli.entry] : null
+  if (line === null) {
     d.log('update: how this Astera was launched is not known, so nothing could start the new version')
     return false
   }
-  const file = d.launchedAs
+  const [file, ...before] = line
   return new Promise((resolve) => {
     const failed = (e: unknown): void => {
       d.log(`update: ${file} could not be started: ${e instanceof Error ? e.message : String(e)}`)
       resolve(false)
     }
     try {
-      const child = d.spawn(file, ['host', 'start', '--after', String(d.pid), '--json'], {
+      const child = d.spawn(file, [...before, 'host', 'start', '--after', String(d.pid), '--json'], {
         detached: true,
         stdio: 'ignore',
         cwd: d.profileDir,

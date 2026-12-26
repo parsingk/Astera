@@ -1748,8 +1748,10 @@ async function main(): Promise<void> {
       hold: (version) => hostAdmission.setUpdate(version),
       wake: () => wiring?.driving.kick('the change of version was called off'),
       settle: (ms) => orch.settle(ms),
-      handOver: () =>
-        handOver({ served: process.env[HOST_LAUNCH_ENV.served] === '1', launchedAs, profileDir, pid: process.pid, env: process.env, spawn: childProcess.spawn, log: (m) => log.write(m) }),
+      handOver: () => {
+        const own = hostCliPaths(process.env, existsSync)
+        return handOver({ served: process.env[HOST_LAUNCH_ENV.served] === '1', launchedAs, cli: 'missing' in own ? null : own, profileDir, pid: process.pid, env: process.env, spawn: childProcess.spawn, log: (m) => log.write(m) })
+      },
       leave: () => leave('changing to the installed version', HOST_EXIT.updated),
       log: (m) => log.write(m),
       now: () => Date.now(),

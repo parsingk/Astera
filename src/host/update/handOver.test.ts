@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { handOver } from './handOver'
 
-const rig = (o: { served?: boolean; launchedAs?: string | null; fails?: boolean; throws?: boolean } = {}) => {
+const rig = (o: { served?: boolean; launchedAs?: string | null; cli?: { exec: string; entry: string } | null; fails?: boolean; throws?: boolean } = {}) => {
   const child = Object.assign(new EventEmitter(), { unref: vi.fn() })
   const spawn = vi.fn((..._a: unknown[]) => {
     if (o.throws) throw new Error('EMFILE')
@@ -17,6 +17,7 @@ const rig = (o: { served?: boolean; launchedAs?: string | null; fails?: boolean;
       handOver({
         served: o.served ?? false,
         launchedAs: o.launchedAs === undefined ? '/home/u/.local/bin/astera' : o.launchedAs,
+        cli: o.cli ?? null,
         profileDir: '/home/u/.config/astera',
         pid: 4242,
         env: { HOME: '/home/u', PATH: '/usr/bin', ASTERA_HOST_VERSION: '1.5.12', ASTERA_HOST_SERVED: '1', ELECTRON_RUN_AS_NODE: '1' },
@@ -42,6 +43,13 @@ describe('handing over to the new version', () => {
     expect(options).toMatchObject({ detached: true, stdio: 'ignore', cwd: '/home/u/.config/astera' })
     expect(options.env).toEqual({ HOME: '/home/u', PATH: '/usr/bin', ASTERA_PROFILE_DIR: '/home/u/.config/astera' })
     expect(r.child.unref).toHaveBeenCalled()
+  })
+
+  // An older `serve` starts the new host.js a deb put in its place, and says neither how it was launched nor that it serves
+  it('with no launch path, its own command line is started: a package replaced in place is the new version there', async () => {
+    const r = rig({ launchedAs: null, cli: { exec: '/opt/astera-host/node/bin/node', entry: '/opt/astera-host/app/out/main/cli.js' } })
+    expect(await r.done()).toBe(true)
+    expect(r.spawn.mock.calls[0].slice(0, 2)).toEqual(['/opt/astera-host/node/bin/node', ['/opt/astera-host/app/out/main/cli.js', 'host', 'start', '--after', '4242', '--json']])
   })
 
   it('says false when the program cannot be started, or is not known', async () => {
