@@ -130,6 +130,10 @@ const agentWords = (text: string): string => oneLine(redactAgentText(text, Numbe
 export const reviewLogsDir = (specsDir: string): string => path.join(path.dirname(specsDir), 'review-logs')
 /** The transcript of one external attempt or review: written by its driver, read back by `tasks-output`. One place names it. */
 export const transcriptFileOf = (specsDir: string, taskId: string, dispatchId: string): string => path.join(reviewLogsDir(specsDir), `${taskId}-${dispatchId}.log`)
+/** The file names of the transcripts that are being written, or will be: an open Dispatch's (remote logs and diagnosis
+ *  design §5.10). */
+export const openTranscripts = (s: OrchState): Set<string> =>
+  new Set(s.dispatches.filter((d) => !d.outcome && !d.endedAt).map((d) => path.basename(transcriptFileOf('', d.taskId, d.id))))
 
 /** The summary, then one line per finding: `- [severity] title (file:line): description`, each part only when present. */
 function bodyWithIssues(summary: string, issues: ExternalVerdict['issues']): string {
@@ -321,7 +325,7 @@ export function createExternalReviews(c: {
       // Nothing of the run's own is going yet, so a closed Dispatch is simply not started
       if (!isOpenIn(c.getState(), d.id)) return
       try {
-        ext.pruneReviewLogs(reviewLogsDir(c.specsDir))
+        ext.pruneReviewLogs(reviewLogsDir(c.specsDir), openTranscripts(c.getState()))
       } catch (e) {
         c.log(`external review transcripts could not be pruned: ${String(e)}`)
       }

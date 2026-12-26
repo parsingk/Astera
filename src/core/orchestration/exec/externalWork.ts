@@ -49,7 +49,7 @@ import { repairSectionOf } from './repair'
 import { mergeUsage, recordExternalUsage } from './externalUsage'
 import { observeStopEnd } from '../cancelTask'
 import { dispatchesWorkingIn } from '../integrate'
-import { EXTERNAL_OPEN_POLL_MS, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
+import { EXTERNAL_OPEN_POLL_MS, openTranscripts, reviewLogsDir, TRANSCRIPT_MESSAGE_MAX, transcriptFileOf } from './externalReview'
 import { attemptEnv, attemptProfile, withModelBinding } from './externalProfile'
 import type { ExternalReviewDeps } from './review'
 
@@ -460,7 +460,7 @@ export function createExternalWorks(c: {
     try {
       if (!isOpenIn(c.getState(), d.id)) return
       try {
-        ext.pruneReviewLogs(reviewLogsDir(c.specsDir))
+        ext.pruneReviewLogs(reviewLogsDir(c.specsDir), openTranscripts(c.getState()))
       } catch (e) {
         c.log(`external agent transcripts could not be pruned: ${String(e)}`)
       }

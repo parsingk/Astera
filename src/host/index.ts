@@ -107,6 +107,8 @@ import { hostChecks, hostStatusChecks, overviewRowInputs, stopAllOver } from './
 import { overviewRows } from './overview/rows'
 import { gatherFacts, scrubNamesHere } from './diagnostics/facts'
 import { createDiagnosticsService } from './diagnostics/service'
+import { keepLogsBounded } from './logBounds'
+import { lspLogFile } from './lsp/session'
 import { DIAGNOSTICS_CAPABILITY } from '../core/diagnostics/types'
 import { toolVersionsHere } from '../core/runtime/toolVersions'
 import { stopAll } from './overview/stopAll'
@@ -2523,6 +2525,13 @@ async function main(): Promise<void> {
   // never keeps the Host alive, and by the writes between. Never rejects, and a profile that never observed has no folder
   // to read.
   keepPruning(profileDir, { log: (m) => log.write(m) })
+  // And its own stderr and the language servers' logs (remote logs and diagnosis design §5.10): here at the start, then on
+  // timers that never keep the Host alive
+  keepLogsBounded({
+    profileDir,
+    log: (m) => log.write(m),
+    inUse: () => lspManager.status().filter((s) => s.status === 'starting' || s.status === 'running').map((s) => lspLogFile(profileDir, s.server, s.root))
+  })
 
   // An older app is not shown the agent terminals' ptys: its hello leaves HOST_YIELD_AGENT_TERMINALS out (S5b Task 8)
   handlePty = attachPtyHost({ registry, broadcast: (m, to) => server.broadcast(m, to), yieldsOf: (socket) => server.yieldsOf(socket) })

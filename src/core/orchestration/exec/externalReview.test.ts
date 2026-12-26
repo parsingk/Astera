@@ -201,6 +201,7 @@ function rig(o: RigOpts = {}) {
   const logs: string[] = []
   const acpLines: { path: string; line: string }[] = []
   const pruned: string[] = []
+  const keptOpen: string[][] = []
   const kills: number[] = []
   const repairs: string[] = []
   const handled: { cmd: string; args: Record<string, unknown> }[] = []
@@ -278,7 +279,10 @@ function rig(o: RigOpts = {}) {
     clientVersion: '0.0.0-test',
     writeFile: async (p, text) => void fs.writeFileSync(p, text),
     appendLog: (p, line) => void acpLines.push({ path: p, line }),
-    pruneReviewLogs: (d) => void pruned.push(d),
+    pruneReviewLogs: (d, keep) => {
+      pruned.push(d)
+      keptOpen.push([...(keep ?? [])])
+    },
     ...(o.realIo ? externalReviewIo((m) => logs.push(m)) : {}),
     treeState: o.treeState ?? (async () => trees[Math.min(treeCalls++, trees.length - 1)]),
     timeoutMs: o.timeoutMs ?? 20_000,
@@ -337,6 +341,7 @@ function rig(o: RigOpts = {}) {
     repairs,
     acpLines,
     pruned,
+    keptOpen,
     /** Where this review's transcript is kept (final fix wave C1) */
     /** The review Dispatch may be gone (a failure removes it): its id is read from the states committed on the way */
     logFile: (): string => path.join(dir, 'review-logs', `${taskId}-${history.flatMap((s) => s.dispatches).find((x) => x.review)!.id}.log`),
@@ -394,6 +399,8 @@ describe('createReviewStarter with an external reviewer', () => {
     }
     // the old transcripts are pruned when a review starts
     expect(h.pruned).toEqual([path.join(path.dirname(h.specsDir), 'review-logs')])
+    // but never the one this very review writes, whose Dispatch is open
+    expect(h.keptOpen[0]).toContain(`${h.taskId}-${d.id}.log`)
   })
 
   it('records the usage the reviewer reported on its Dispatch, with its agent id (Task 21c)', async () => {
