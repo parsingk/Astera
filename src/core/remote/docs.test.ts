@@ -699,7 +699,7 @@ describe('the command page on a new version', () => {
   it('walks through `runtime update` and `runtime restore`', () => {
     const paras = read('docs/cli.md').split('\n\n')
     const update = paras.find((p) => p.startsWith('`update`')) ?? ''
-    for (const text of [/--now/, /--cancel/, /60\s+seconds/, /agent\s+session/, /\(remote-runtime\.md#upgrading-and-going-back\)/]) expect(update).toMatch(text)
+    for (const text of [/--now/, /--cancel/, /two\s+minutes/, /agent\s+session/, /\(remote-runtime\.md#upgrading-and-going-back\)/]) expect(update).toMatch(text)
     const restore = paras.find((p) => p.startsWith('`restore`')) ?? ''
     for (const text of [/--copy/, /RECORDS_NEWER/, /while\s+no\s+Host\s+runs/]) expect(restore).toMatch(text)
   })

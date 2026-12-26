@@ -155,7 +155,8 @@ a waiting change off.
 `orchestration.json`, `orch/continuity.sqlite`, `worktrees.json`, `accounts.json`, `app-settings.json`,
 `agent-profiles.json`, `agent-profile-conversations.json`, `model-profiles.json`, `audit-policy.json`, `run-configs.json`,
 `workUnits.json` and `host/rolling.json`. It never holds keys, pairings, logins or secrets, `remote-runtime.json`, logs or
-conversations, so a copy put back does not bring back a computer you unpaired or open a Runtime you closed.
+conversations, so a copy put back does not bring back a computer you unpaired or open a Runtime you closed. A value you
+typed into a run configuration's environment is in the copy as it is in the configuration.
 
 **Going back.** An older version does not start on records a newer one wrote: it would drop what it does not know. It
 says which version wrote them, on the command line and in the app when you turn it on. Install that version or a later one

@@ -561,6 +561,10 @@ describe('RemoteNowView: a newer version installed there', () => {
     for (const text of [`${U}whenDone`, `>${U}now<`, `${U}working`, `${U}ends`]) expect(b).not.toContain(text)
   })
 
+  it('says under the lines which Jobs need their coordinator again', () => {
+    expect(block(draw({ state: ready({ update: { ...UPDATE, waiting: true, ends: { ...UPDATE.ends, coordinated: 1 } } }) }))).toContain(k(`${U}coordinated`, { n: 1 }))
+  })
+
   it('while it waits it names what for, and offers to change now or call it off', () => {
     const b = block(draw({ state: ready({ update: { ...UPDATE, waiting: true } }) }))
     for (const text of [k(`${U}waiting`, { installed: '1.6.0' }), `${U}waitsFor`, 'settings.remote.now.kind.job promo · settings.remote.now.kind.run dev', `${U}now`, `${U}cancel`]) expect(b).toContain(text)
@@ -908,6 +912,8 @@ describe('nowActions: what the buttons do', () => {
         await actions.update('now', at())
         expect(deps.changing).toHaveBeenCalledTimes(1)
         expect(deps.fail).not.toHaveBeenCalled()
+        // What the link said goes along, to be said if the same Host is still there at the end
+        expect((deps.changing as ReturnType<typeof vi.fn>).mock.calls[0]![2]).toMatch(/settings\.remote\.failed/)
       }
     })
 
@@ -918,8 +924,13 @@ describe('nowActions: what the buttons do', () => {
       expect(deps.changing).not.toHaveBeenCalled()
     })
 
-    it('a lost answer to a wait or to calling it off is said: neither ends the link', async () => {
-      const { deps, actions } = setup({ call: vi.fn(async () => ({ status: 503, body: { code: 'RUNTIME_OFFLINE', error: 'gone' } })) })
+    // With nothing at work by then the Host leaves on `idle` too, and its answer goes with the link
+    it('a lost answer to a wait may be the change as well; one to calling it off is said', async () => {
+      const lost = vi.fn(async () => ({ status: 503, body: { code: 'RUNTIME_OFFLINE', error: 'gone' } }))
+      const idle = setup({ call: lost })
+      await idle.actions.update('idle', at())
+      expect(idle.deps.changing).toHaveBeenCalledTimes(1)
+      const { deps, actions } = setup({ call: lost })
       await actions.update('cancel', at())
       expect(deps.fail).toHaveBeenCalled()
       expect(deps.changing).not.toHaveBeenCalled()

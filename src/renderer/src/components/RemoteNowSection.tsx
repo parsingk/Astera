@@ -40,7 +40,7 @@ import {
   type LimitKey,
   type NowState
 } from '../lib/remoteNow'
-import { changeFollow, changeOf, endsAsk, endsText, waitsForText, workingText, type Change } from '../lib/remoteUpdate'
+import { changeFollow, changeOf, coordinatedText, endsAsk, endsText, waitsForText, workingText, type Change } from '../lib/remoteUpdate'
 import { failureLine } from './remoteRuntimesText'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
@@ -264,6 +264,7 @@ function UpdateBlock(p: { update: RuntimeUpdate; buttons: boolean; busy: boolean
   const { t, update: u } = p
   const working = workingText(u, t as never)
   const ends = endsText(u, t as never)
+  const coordinated = coordinatedText(u, t as never)
   const button = (when: UpdateWhen, key: string, primary = false): React.JSX.Element => (
     <button className={primary ? 'remote-now-act is-primary' : 'remote-now-act'} disabled={p.busy} onClick={() => p.onUpdate(when)}>
       {t(`settings.remote.now.update.${key}` as MessageKey)}
@@ -293,6 +294,7 @@ function UpdateBlock(p: { update: RuntimeUpdate; buttons: boolean; busy: boolean
             )}
           </dl>
         )}
+        {coordinated !== null && <p className="remote-now-sub">{coordinated}</p>}
         {p.buttons && (
           <div className="remote-now-update-actions">
             {u.waiting ? (
@@ -645,7 +647,7 @@ export interface NowActionsDeps {
   listed(key: string): boolean
   sleep(ms: number): Promise<void>
   /** The Runtime is changing to `installed`: the screen says so until another Host answers (lib/remoteUpdate.ts). */
-  changing(o: RuntimeOverview, installed: string): void
+  changing(o: RuntimeOverview, installed: string, lost?: string): void
 }
 
 /** After a row's stop was answered, how long until the status is read again while the row is still listed, and how many
@@ -808,17 +810,18 @@ export function nowActions(d: NowActionsDeps): {
       const ask = when === 'now' ? endsAsk(o, d.runtime.name, t as never) : null
       if (ask !== null && !(await d.confirm({ ...ask, confirmLabel: t('settings.remote.now.update.now'), cancelFocus: true }))) return
       d.setBusy('update')
-      /** What was asked for ends the Host, and the link its answer travels on: no answer is the change under way. */
-      const lost = (): boolean => when === 'now'
+      /** What was asked for ends the Host, at once or when nothing is at work by then, and the link its answer travels on: no
+       *  answer is taken for the change, and the loop finds out (changeFollow). */
+      const lost = (): boolean => when !== 'cancel'
       try {
         const r = await d.call('runtime-update', { when })
         const body = typeof r.body === 'object' && r.body !== null ? (r.body as { state?: unknown; code?: unknown }) : {}
         if (answered(r.status)) {
           if (body.state === 'leaving') d.changing(o, installed)
-        } else if (lost() && typeof body.code === 'string' && LOST_ANSWER.has(body.code)) d.changing(o, installed)
+        } else if (lost() && typeof body.code === 'string' && LOST_ANSWER.has(body.code)) d.changing(o, installed, refusal(r))
         else d.fail(refusal(r))
       } catch (err) {
-        if (lost()) d.changing(o, installed)
+        if (lost()) d.changing(o, installed, thrown(err))
         else d.fail(thrown(err))
       }
       await d.again(false)
@@ -864,6 +867,7 @@ export function RemoteNowSection(p: {
         const next = changeFollow(changeNow.current, latest.current, s, Date.now())
         if (next.change !== changeNow.current) noteChange(next.change)
         if (next.done !== null) toast.success((t as unknown as T)('settings.remote.now.update.done', { installed: next.done }))
+        if (next.failed !== undefined) toast.error(next.failed)
         latest.current = s
         setState(s)
       },
@@ -914,7 +918,7 @@ export function RemoteNowSection(p: {
     },
     listed: (key) => latest.current.phase === 'ready' && (latest.current.overview.rows ?? []).some((r) => `${r.kind}:${r.id}` === key),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    changing: (o, installed) => noteChange(changeOf(o, installed, Date.now()))
+    changing: (o, installed, lost) => noteChange(changeOf(o, installed, Date.now(), lost))
   })
   // While it changes the status is asked sooner than a failed read's pace, so the screen follows the new version's start
   useEffect(() => {

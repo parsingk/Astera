@@ -593,7 +593,7 @@ service to start the Host, so that it runs inside the unit, and starts one itsel
 
 `update` changes this Runtime to the newer Host package installed on it. The Runtime waits for Jobs, for sessions making
 an answer and for runs, holds new Job work meanwhile and changes by itself; the command prints what it waits for and what
-ends. `--now` changes at once and waits up to 60 seconds for the new version to answer; `--cancel` calls a waiting change
+ends. `--now` changes at once and waits up to two minutes for the new version to answer; `--cancel` calls a waiting change
 off. It is refused in an agent session (5), and with 6 when no newer version is installed, while the Astera app is open on
 that computer, and, without `--now`, when the running Host is from before this command. What is waited for and what ends:
 [Upgrading and going back](remote-runtime.md#upgrading-and-going-back).

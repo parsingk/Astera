@@ -50,7 +50,8 @@ describe('astera runtime update', () => {
     expect(r.steps[0]).toBe('update now')
   })
 
-  it('a new version that does not come up in a minute is a timeout that says where to look', async () => {
+  it('a new version that does not come up in two minutes is a timeout that says where to look', async () => {
+    expect(CHANGE_WAIT_MS).toBe(120_000)
     const r = rig({ update: { status: 200, body: { ...ANSWER, state: 'leaving' } }, status: [{ down: true }] })
     const e = errorOf(await runUpdate({ now: true }, r.deps))
     expect(e.code).toBe('TIMEOUT')

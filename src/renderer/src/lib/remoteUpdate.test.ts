@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { RuntimeOverview } from '../../../core/remote/overview'
 import type { RuntimeUpdate } from '../../../core/remote/update'
 import type { NowState } from './remoteNow'
-import { CHANGE_SHOWN_MS, WAITS_NAMED, changeFollow, endsAsk, endsText, howToInstallUrl, startFailure, waitsForText, workingText } from './remoteUpdate'
+import { CHANGE_SHOWN_MS, WAITS_NAMED, changeFollow, coordinatedText, endsAsk, endsText, howToInstallUrl, startFailure, waitsForText, workingText } from './remoteUpdate'
 
 const t = (key: string, p?: Record<string, unknown>): string => (p ? `${key}${JSON.stringify(p)}` : key)
 const UPDATE: RuntimeUpdate = {
@@ -29,6 +29,12 @@ describe('the lines of the block', () => {
   it('says what ends though nothing waits for it, and nothing where nothing does', () => {
     expect(endsText(UPDATE, t)).toBe(`${t(`${K}update.idleSessions`, { n: 1 })} · ${K}kind.terminal 1`)
     expect(endsText({ ...UPDATE, ends: { sessions: 0, terminals: null, coordinated: 0 } }, t)).toBeNull()
+  })
+
+  // Final review minor 4: such a Job is not waited for, and its coordinator is gone after the change
+  it('says which Jobs need their coordinator again, whichever way it changes', () => {
+    expect(coordinatedText({ ...UPDATE, ends: { sessions: 0, terminals: 0, coordinated: 2 } }, t)).toBe(t(`${K}update.coordinated`, { n: 2 }))
+    expect(coordinatedText(UPDATE, t)).toBeNull()
   })
 
   it('names what it waits for, a few of them and how many more', () => {
@@ -95,10 +101,22 @@ describe('following a change', () => {
     expect(changeFollow(at, failed, ready({ startedAt: 'B' }), 30_000)).toEqual({ change: null, done: null })
   })
 
-  it('is let go after a minute, whatever answers', () => {
-    expect(CHANGE_SHOWN_MS).toBe(60_000)
+  it('is let go after two minutes: commands, the leaving, the service’s wait and a first start with its copy take one', () => {
+    expect(CHANGE_SHOWN_MS).toBe(120_000)
     expect(changeFollow(at, failed, failed, 60_001)).toEqual({ change: null, done: null })
     expect(changeFollow(at, failed, ready(), 60_001)).toEqual({ change: null, done: null })
+  })
+
+  // Final review minor 9
+  it('asked for with no answer, and the same Host is still there at the end: what the link said is said', () => {
+    const lost = { ...at, lost: 'RUNTIME_OFFLINE: gone' }
+    expect(changeFollow(lost, failed, ready(), 60_001)).toEqual({ change: null, done: null, failed: 'RUNTIME_OFFLINE: gone' })
+    // Nothing answers at all: the row says that itself
+    expect(changeFollow(lost, failed, failed, 60_001)).toEqual({ change: null, done: null })
+  })
+
+  it('the same Host that answers that it waits is waiting, not changing', () => {
+    expect(changeFollow(at, failed, waiting, 30_000)).toEqual({ change: null, done: null })
   })
 })
 

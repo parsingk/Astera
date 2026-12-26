@@ -1601,6 +1601,7 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-now-update-lines > div { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .remote-now-update-lines dt { flex: 0 0 84px; color: var(--text-dim); }
 .remote-now-update-lines dd { flex: 1 1 160px; min-width: 0; margin: 0; }
+.remote-now-update-text > p { margin: 0; }
 .remote-now-update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .remote-now-act.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .remote-now-act.is-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
@@ -4254,7 +4255,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .toast.success { border-left-color: var(--ok); }
 .toast.info { border-left-color: var(--accent); }
 /* alert messages contain \n, so line breaks are preserved */
-.toast-msg { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.toast-msg { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .toast-close { width: 20px; height: 20px; flex: none; border-radius: var(--radius); }
 /* Shortcut editing — change and default buttons on the right of the row. Key labels are kept from wrapping. */
 /* The edit buttons hold a single icon each. With text buttons (Change, Default) in a narrow modal (600px)

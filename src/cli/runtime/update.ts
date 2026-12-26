@@ -22,9 +22,9 @@ export interface UpdateDeps {
   now(): number
 }
 
-/** How long the new version may take to answer once the old one leaves: its commands in flight, the service's wait
- *  before it starts again, and the start. */
-export const CHANGE_WAIT_MS = 60_000
+/** How long the new version may take to answer once the old one leaves: its commands in flight (20 s), the spawns it
+ *  took (20 s), the service's wait before it starts again, and a first start with its copy. */
+export const CHANGE_WAIT_MS = 120_000
 const LOOK_MS = 500
 
 const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): HostCommandResult => ({

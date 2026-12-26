@@ -21,6 +21,9 @@ export const workingText = (u: RuntimeUpdate, t: T): string | null =>
 export const endsText = (u: RuntimeUpdate, t: T): string | null =>
   joined([...(u.ends.sessions > 0 ? [t(`${NOW}update.idleSessions`, { n: u.ends.sessions })] : []), ...counted([['terminal', u.ends.terminals]], t)])
 
+/** Which Jobs need their coordinator started again after the change, whichever way it comes; null for none. */
+export const coordinatedText = (u: RuntimeUpdate, t: T): string | null => (u.ends.coordinated > 0 ? t(`${NOW}update.coordinated`, { n: u.ends.coordinated }) : null)
+
 /** How many of the things waited for are named; the rest are `+n`. */
 export const WAITS_NAMED = 5
 export function waitsForText(u: RuntimeUpdate, t: T): string {
@@ -44,27 +47,37 @@ export function endsAsk(o: RuntimeOverview, name: string, t: T): { title: string
   return body.length === 0 ? null : { title: t(`${NOW}update.confirmTitle`, { name }), body: body.join('\n') }
 }
 
-/** How long the screen says that a remote is changing before it goes back to what the link says. */
-export const CHANGE_SHOWN_MS = 60_000
+/** How long the screen says that a remote is changing before it goes back to what the link says: as long as the remote's
+ *  own command waits (cli/runtime/update.ts). */
+export const CHANGE_SHOWN_MS = 120_000
 
 /** A change under way: to what, which Host it leaves (by when that one started), and until when it is shown. */
 export interface Change {
   installed: string
   startedAt: string
   until: number
+  /** What the link said when the answer to the ask was lost: said to the person if nothing changed after all. */
+  lost?: string
 }
-export const changeOf = (o: RuntimeOverview, installed: string, now: number): Change => ({ installed, startedAt: o.startedAt, until: now + CHANGE_SHOWN_MS })
+export const changeOf = (o: RuntimeOverview, installed: string, now: number, lost?: string): Change => ({
+  installed,
+  startedAt: o.startedAt,
+  until: now + CHANGE_SHOWN_MS,
+  ...(lost !== undefined ? { lost } : {})
+})
 
-/** The next step of a change: `done` is the version it changed to, once. A remote asked to change when its work is done
+/** The next step of a change: `done` is the version it changed to, once; `failed` what to say when
+ *  the ask's answer was lost and the same Host is still there at the end. A remote asked to change when its work is done
  *  gives no sign but the link that drops, so one that waited and stops answering is taken to be changing. */
-export function changeFollow(change: Change | null, before: NowState, now: NowState, at: number): { change: Change | null; done: string | null } {
+export function changeFollow(change: Change | null, before: NowState, now: NowState, at: number): { change: Change | null; done: string | null; failed?: string } {
   const waited = before.phase === 'ready' && before.overview.update?.waiting === true ? changeOf(before.overview, before.overview.update.installed, at) : null
   const c = change ?? waited
   if (c === null) return { change: null, done: null }
   if (now.phase === 'ready' && now.overview.startedAt !== c.startedAt) return { change: null, done: now.overview.update === undefined ? c.installed : null }
   // Still the Host that waits: nothing has begun
-  if (change === null && now.phase === 'ready') return { change: null, done: null }
-  return { change: at > c.until ? null : c, done: null }
+  if (now.phase === 'ready' && (change === null || now.overview.update?.waiting === true)) return { change: null, done: null }
+  if (at <= c.until) return { change: c, done: null }
+  return { change: null, done: null, ...(now.phase === 'ready' && c.lost !== undefined ? { failed: c.lost } : {}) }
 }
 
 /** Why a remote's Astera did not start when 켜기 was pressed. An older version that refused a newer one's records (§5.6) is
