@@ -60,7 +60,7 @@ import { usePiAdapter } from '../core/acp/piAdapter'
 import { defaultSpawnChecks } from '../core/sessions/manager'
 import { createRequire } from 'node:module'
 import os from 'node:os'
-import { createLoginPathCache } from '../core/sessions/loginPath'
+import { createLoginPathCache, withLoginPath } from '../core/sessions/loginPath'
 import path from 'node:path'
 import tls from 'node:tls'
 import * as pty from 'node-pty'
@@ -103,8 +103,12 @@ import { createOverview } from './overview/answer'
 import { createLiveSampler } from './overview/live'
 import { createHostAdmission, type HostAdmission } from './admission'
 import { createSessionStarters } from './overview/starters'
-import { hostChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
+import { hostChecks, hostStatusChecks, overviewRowInputs, stopAllOver } from './overview/wiring'
 import { overviewRows } from './overview/rows'
+import { gatherFacts, scrubNamesHere } from './diagnostics/facts'
+import { createDiagnosticsService } from './diagnostics/service'
+import { DIAGNOSTICS_CAPABILITY } from '../core/diagnostics/types'
+import { toolVersionsHere } from '../core/runtime/toolVersions'
 import { stopAll } from './overview/stopAll'
 import { OVERVIEW_CAPABILITY } from '../core/remote/overview'
 import { probeDepsFor, probeLocal } from '../core/runtime/statusProbe'
@@ -1309,7 +1313,7 @@ async function main(): Promise<void> {
           bootId,
           platform: process.platform,
           pathStyle: process.platform === 'win32' ? 'windows' : 'posix',
-          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
+          capabilities: ['remote.jobs', 'remote.retry', 'remote.changed-files', 'remote.diff', 'pty.seq', 'pty.checkpoint', 'remote.files', 'remote.files-find', 'remote.files-image', 'remote.files-ops', 'remote.files-watch', 'remote.files-chunk', SERVER_SHELL_CAPABILITY, SERVER_GIT_CAPABILITY, SERVER_LSP_CAPABILITY, SERVER_RUN_CAPABILITY, SERVER_TESTS_CAPABILITY, SERVER_MEDIA_CAPABILITY, SERVER_LINK_CAPABILITY, DIAGNOSTICS_CAPABILITY, REPORT_CAPABILITY, OVERVIEW_CAPABILITY, LIMITS_CAPABILITY, ...(ownPackage !== null ? [UPDATE_CAPABILITY] : [])]
         }),
         log: (m) => log.write(m),
         onReady: events.ready,
@@ -1780,6 +1784,59 @@ async function main(): Promise<void> {
     serverShells,
     lsp: lspManager
   })
+  /** What the checks are judged by, for the window (`hostChecks`) and with their sentences for the diagnostic file. */
+  const checkDeps: Parameters<typeof hostStatusChecks>[0] = {
+    probe: () => probeLocal({ ...probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }), installedVersion }),
+    runningVersion: hostVersion,
+    disk: () => overviewSampler.disk(),
+    ffprobe: ffprobeFound,
+    // On a computer used as a remote the disk and the memory are judged by the gate's own limits (design §5.10)
+    remote: async () => {
+      const limits = await hostAdmission.limits()
+      return limits ? { limits } : null
+    },
+    memory: () => overviewSampler.memory(),
+    // The worktrees it gave up removing, after one more try at each (bounded, design §5.10)
+    leftover: async () => {
+      await wiring?.driving.retryLeftover()
+      return wiring?.driving.leftover() ?? []
+    },
+    gateway: () => gateway.status()
+  }
+  /** The environment a worker of this Host gets: what the tools and the addresses are looked for with. */
+  const workerEnv = (): NodeJS.ProcessEnv => withLoginPath(hostWorkerBaseEnv(process.env), loginPath.current())
+  const signInAccounts = async (): Promise<Array<{ id: string; label: string; provider: 'claude' | 'codex'; configDir: string }>> =>
+    (await readAccountEntries(path.join(profileDir, 'accounts.json'), readFileRetrying)).map((a) => ({ id: a.id, label: a.label, provider: providerOf(a), configDir: a.configDir }))
+  const toolVersions = toolVersionsHere({ platform: process.platform, env: workerEnv, accounts: signInAccounts, cli: claudeVersions })
+  const runningCounts = async (): Promise<ReturnType<typeof overviewRows>['counts']> => overviewRows({ ...(await overviewInputs()), caller: { clientId: null, permission: 'full-control' } }).counts
+  // The logs, the diagnostic file and the internet check (remote logs and diagnosis design §5.3, §5.5, §5.9)
+  const diagnostics = createDiagnosticsService({
+    profileDir,
+    now: () => new Date(),
+    env: workerEnv,
+    accounts: signInAccounts,
+    roots: async () => orch.state().projects.map((p) => p.path),
+    names: () => scrubNamesHere({ home: os.homedir(), user: os.userInfo().username, hostname: os.hostname(), displayName: remoteIdentity?.displayName ?? null, platform: process.platform }),
+    facts: async (network) => {
+      const { install } = await probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }))
+      return gatherFacts(
+        {
+          profileDir,
+          madeBy: { by: 'host' },
+          astera: async () => ({ running: hostVersion, installed: installedVersion() ?? install.version, kind: install.kind }),
+          startedAt: server.startedAt,
+          memory: () => overviewSampler.memory(),
+          disk: () => overviewSampler.disk(),
+          checks: hostStatusChecks(checkDeps),
+          tools: toolVersions,
+          paired: async () => controllers.list().length,
+          limits: async () => runtimeLimits,
+          counts: runningCounts
+        },
+        network
+      )
+    }
+  })
   const overview = createOverview({
     now: () => Date.now(),
     hostStartedAt: () => server.startedAt,
@@ -1789,23 +1846,9 @@ async function main(): Promise<void> {
     jobContinuity: async () => (await readContinuitySettings(path.join(profileDir, 'app-settings.json'))).enabled,
     hasApp: () => server.hasApp(),
     ownRss: () => process.memoryUsage().rss,
-    checks: hostChecks({
-      probe: () => probeLocal({ ...probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }), installedVersion }),
-      runningVersion: hostVersion,
-      disk: () => overviewSampler.disk(),
-      ffprobe: ffprobeFound,
-      // On a computer used as a remote the disk and the memory are judged by the gate's own limits (design §5.10)
-      remote: async () => {
-        const limits = await hostAdmission.limits()
-        return limits ? { limits } : null
-      },
-      memory: () => overviewSampler.memory(),
-      // The worktrees it gave up removing, after one more try at each (bounded, design §5.10)
-      leftover: async () => {
-        await wiring?.driving.retryLeftover()
-        return wiring?.driving.leftover() ?? []
-      }
-    }),
+    checks: hostChecks(checkDeps),
+    tools: toolVersions,
+    logBytes: () => diagnostics.logBytes(),
     // The limits and what waits (remote short resources design §5.3): the gate's own answer, so the overview and the
     // Jobs view agree
     limits: () => hostAdmission.limits(),
@@ -1852,7 +1895,8 @@ async function main(): Promise<void> {
     ...(wiring ? { leftover: { retry: () => wiring.driving.retryLeftover(), list: () => wiring.driving.leftover() } } : {}),
     // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
     // shutdown` asks this of a Runtime that may be misbehaving
-    running: async () => overviewRows({ ...(await overviewInputs()), caller: { clientId: null, permission: 'full-control' } }).counts,
+    running: runningCounts,
+    diagnostics,
     noteSessionStarter: (id, by) => sessionStarters.note(id, by),
     runReports: { finished: (id) => runReportPoster?.finished(id) },
     useRecorder,

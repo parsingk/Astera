@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { controllerKind, controllerRefusal, CONTROLLER_READ_COMMANDS, CONTROLLER_CONTROL_COMMANDS, UNSAID_CLI_NOTE } from './controllerGate'
+import { controllerKind, controllerRefusal, CONTROLLER_FULL_READS, CONTROLLER_READ_COMMANDS, CONTROLLER_CONTROL_COMMANDS, UNSAID_CLI_NOTE } from './controllerGate'
 import { SERVER_SHELL_COMMANDS } from '../remote/serverShells'
 import { SERVER_GIT_READS, SERVER_GIT_WRITES } from '../remote/serverGit'
 import type { ControllerKind } from './orchProtocol'
@@ -209,6 +209,19 @@ describe('controllerRefusal (remote runtime design §3.4)', () => {
     expect(CONTROLLER_CONTROL_COMMANDS).toContain('runtime-stop-all')
     expect(controllerRefusal('runtime-stop-all', p('read-only'))?.status).toBe(403)
     expect(controllerRefusal('runtime-stop-all', p('full-control'))).toBeNull()
+  })
+
+  // Remote logs and diagnosis design §5.3: a log names other people's work, so it needs full control, but reading one is no
+  // change: a change carries a request id, and its receipt would keep a whole diagnostic file
+  it('the logs and the diagnostic file need full control and are no change; the internet check is open at read-only', () => {
+    expect(CONTROLLER_FULL_READS).toEqual(['runtime-logs', 'runtime-log', 'runtime-diagnose'])
+    for (const cmd of CONTROLLER_FULL_READS) {
+      expect(controllerRefusal(cmd, p('read-only')), cmd).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+      expect(controllerRefusal(cmd, p('full-control')), cmd).toBeNull()
+      expect(CONTROLLER_CONTROL_COMMANDS as readonly string[], cmd).not.toContain(cmd)
+      expect(CONTROLLER_READ_COMMANDS as readonly string[], cmd).not.toContain(cmd)
+    }
+    expect(controllerRefusal('runtime-network', p('read-only'))).toBeNull()
   })
 
   it('runtime-overview is open at read-only', () => {

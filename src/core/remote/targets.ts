@@ -1,10 +1,10 @@
 // What a paired Runtime offers a controller at all (remote runtime design §3.4, X1-14): exactly what its controller
 // gate lets through, at either permission. The CLI and MCP refuse everything else with RUNTIME_CAPABILITY_MISSING
 // before any local call or file read, so `--runtime` never falls back to this machine.
-import { CONTROLLER_CONTROL_COMMANDS, CONTROLLER_READ_COMMANDS } from '../host/controllerGate'
+import { CONTROLLER_CONTROL_COMMANDS, CONTROLLER_FULL_READS, CONTROLLER_READ_COMMANDS } from '../host/controllerGate'
 import { SERVER_GIT_READS, SERVER_GIT_WRITES } from './serverGit'
 
-const OFFERED: ReadonlySet<string> = new Set<string>([...CONTROLLER_READ_COMMANDS, ...CONTROLLER_CONTROL_COMMANDS])
+const OFFERED: ReadonlySet<string> = new Set<string>([...CONTROLLER_READ_COMMANDS, ...CONTROLLER_FULL_READS, ...CONTROLLER_CONTROL_COMMANDS])
 const CONTROL: ReadonlySet<string> = new Set<string>(CONTROLLER_CONTROL_COMMANDS)
 
 export const remoteTarget = (cmd: string): 'yes' | 'no' => (OFFERED.has(cmd) ? 'yes' : 'no')

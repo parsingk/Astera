@@ -51,6 +51,7 @@ import type { GatewayState } from '../core/remote/gatewayState'
 import type { ToolLookup } from '../core/runtime/statusChecks'
 import type { OverviewCounts, RuntimeOverview } from '../core/remote/overview'
 import type { OverviewAsk } from './overview/answer'
+import type { DiagnosticsService } from './diagnostics/service'
 import type { StopAllResult, StopAllTally } from './overview/stopAll'
 import type { ControllerRegistry } from './controllers'
 import { readMcpAccess } from '../core/settings/mcpAccess'
@@ -320,6 +321,12 @@ const LIMITS_AGENT_REFUSAL =
 /** And a change to the version installed there (remote update design §5.3): it can end what others work in. */
 const UPDATE_AGENT_REFUSAL =
   "runtime-update is a person's: the Astera app or a person's own shell, not an MCP client or an agent session"
+
+/** And the logs, the diagnostic file and the internet check (remote logs and diagnosis design §5.3): a log names what
+ *  other people run here. */
+const DIAGNOSTIC_READS: ReadonlySet<string> = new Set(['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network'])
+const DIAGNOSTICS_AGENT_REFUSAL = (cmd: string): string =>
+  `${cmd} answers a person: the Astera app or a person's own shell, not an MCP client or an agent session`
 
 /** Limits in the log's words: `jobWorkers=4, freeDiskGb=5`. */
 const limitsText = (l: Partial<RuntimeLimits>): string =>
@@ -839,6 +846,9 @@ export function createHostOrch(a: {
    *  machine, so a status asked of a Runtime whose disk stopped answering still says it. Absent: `runtime-status`
    *  says nothing of what runs. */
   running?: () => Promise<OverviewCounts>
+  /** The logs, the diagnostic file and the internet check (remote logs and diagnosis design §5.3, §5.9), above the receipt
+   *  line. Reading a log writes none. Absent: the four commands answer 501. */
+  diagnostics?: Pick<DiagnosticsService, 'logs' | 'log' | 'diagnose' | 'network'>
   /** Stop-all on this Runtime (remote status design §7.9): `runtime-stop-all`, below the receipt line, for a person on a
    *  paired computer with full control. Absent: it answers 501. */
   stopAll?: () => Promise<StopAllResult>
@@ -2246,6 +2256,7 @@ export function createHostOrch(a: {
             cmd === 'clients-revoke' ||
             cmd === 'control-plane-report' ||
             cmd === 'runtime-overview' ||
+            DIAGNOSTIC_READS.has(cmd) ||
             cmd === 'caller-sandboxed' ||
             WORKTREE_CALLS.has(cmd)) &&
           request !== undefined
@@ -2341,6 +2352,31 @@ export function createHostOrch(a: {
             return { status: 200, body: await a.overview({ rows: args.rows === true, checks: args.checks === true, ...(reads !== null ? { reads } : {}), caller: who }) }
           } catch (e) {
             return { status: 500, body: { error: `the overview could not be read: ${e instanceof Error ? e.message : String(e)}` } }
+          }
+        }
+        // **The logs, the diagnostic file and the internet check** (remote logs and diagnosis design §5.3, §5.9). The gate
+        // above let a controller through by its permission; who asks is judged here, as for the overview.
+        if (DIAGNOSTIC_READS.has(cmd)) {
+          if (from?.role === 'controller') {
+            const caller = { sessionId, role: from.role, principal: from.principal }
+            if (agentCaller(caller) || !from.principal)
+              return { status: 403, body: { error: withUnsaidNote(caller, DIAGNOSTICS_AGENT_REFUSAL(cmd)), code: 'RUNTIME_PERMISSION_DENIED' } }
+          } else if ((from?.role !== 'app' && from?.role !== 'cli') || agentShell(from, sessionId)) return { status: 403, body: { error: DIAGNOSTICS_AGENT_REFUSAL(cmd) } }
+          if (!a.diagnostics) return { status: 501, body: { error: `this Host does not answer ${cmd}` } }
+          try {
+            if (cmd === 'runtime-logs') return { status: 200, body: await a.diagnostics.logs() }
+            if (cmd === 'runtime-network') return { status: 200, body: await a.diagnostics.network() }
+            if (cmd === 'runtime-diagnose') return { status: 200, body: await a.diagnostics.diagnose({ allLogs: args.allLogs === true }) }
+            if (typeof args.name !== 'string') return { status: 400, body: { error: 'runtime-log needs the name of a log' } }
+            const page = await a.diagnostics.log({
+              name: args.name,
+              ...(typeof args.before === 'string' ? { before: args.before } : {}),
+              ...(typeof args.after === 'string' ? { after: args.after } : {}),
+              ...(typeof args.max === 'number' ? { max: args.max } : {})
+            })
+            return page ? { status: 200, body: page } : { status: 404, body: { error: `no log is named ${args.name.slice(0, 80)}, or nothing was written to it`, code: 'LOG_NOT_FOUND' } }
+          } catch (e) {
+            return { status: 500, body: { error: `${cmd} could not be answered: ${e instanceof Error ? e.message : String(e)}` } }
           }
         }
         // **Whether the calling session runs in its CLI's sandbox** (remote governance design §7.4): this machine's CLI and

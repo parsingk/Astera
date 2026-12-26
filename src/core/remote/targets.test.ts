@@ -23,6 +23,13 @@ describe('remoteTarget (remote runtime design §3.4, X1-14)', () => {
     expect(remoteTarget('runtime-overview')).toBe('yes')
     expect(remoteMutation('runtime-overview')).toBe(false)
   })
+  // Remote logs and diagnosis design §5.3
+  it('the logs, the diagnostic file and the internet check have a remote form and change nothing', () => {
+    for (const cmd of ['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network']) {
+      expect(remoteTarget(cmd), cmd).toBe('yes')
+      expect(remoteMutation(cmd), cmd).toBe(false)
+    }
+  })
   // Remote status design §7.9: a change, so it carries a request id and a resend replays its answer
   it('runtime-stop-all has a remote form and is a change', () => {
     expect(remoteTarget('runtime-stop-all')).toBe('yes')

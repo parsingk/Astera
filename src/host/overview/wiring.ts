@@ -11,7 +11,7 @@ import type { OverviewCheck } from '../../core/remote/overview'
 import type { RuntimeLimits } from '../../core/remote/limits'
 import type { GatewayState } from '../../core/remote/gatewayState'
 import type { ServerShellsEvery } from '../../core/remote/serverShells'
-import { overviewChecks, statusChecks } from '../../core/runtime/statusChecks'
+import { overviewChecks, statusChecks, type StatusCheck } from '../../core/runtime/statusChecks'
 import type { LocalProbe } from '../../core/runtime/statusProbe'
 import type { ServerRunLive } from '../runs/serverRuns'
 import type { overviewRows } from './rows'
@@ -87,7 +87,7 @@ export const gatewayPort = (g: GatewayState | undefined): { port: number; inUse:
 /** The checks as the Host itself judges them (§7.4). It reads the same facts `astera runtime status` reads, with its
  *  own environment: its PATH stands where the shell's does, so the agents are judged by the unit's PATH when the unit
  *  is installed and by the Host's own otherwise. */
-export function hostChecks(d: {
+export function hostStatusChecks(d: {
   probe(): Promise<LocalProbe>
   /** The version this Host process runs. */
   runningVersion: string
@@ -104,8 +104,8 @@ export function hostChecks(d: {
   leftover?(): Promise<readonly string[]>
   /** The Gateway's state, which says whether it got its port. Absent: the port check is skipped. */
   gateway?(): GatewayState
-}): (reads?: number) => Promise<OverviewCheck[]> {
-  return async (reads = 1) => {
+}): () => Promise<StatusCheck[]> {
+  return async () => {
     const [local, disk, ffprobe, remote, memory, leftover] = await Promise.all([
       d.probe(),
       d.disk().catch(() => null),
@@ -115,23 +115,26 @@ export function hostChecks(d: {
       d.leftover ? d.leftover().catch(() => []) : []
     ])
     const { shellTools, unitTools, localDisk: _localDisk, shellFfprobe: _shellFfprobe, ...facts } = local
-    return overviewChecks(
-      statusChecks({
-        ...facts,
-        tools: { shell: shellTools, host: shellTools, unit: unitTools },
-        // Only a Host package has an installed version to read from disk. An app or a source run would compare this
-        // process with itself, so the check is skipped
-        hostVersion: local.install.kind === 'host-package' ? d.runningVersion : null,
-        disk: disk ? { free: disk.free, total: disk.total, scope: 'host' } : null,
-        ffprobe: { found: ffprobe, scope: 'host' },
-        remote,
-        memory,
-        leftover,
-        gateway: gatewayPort(d.gateway?.())
-      }),
-      reads
-    )
+    return statusChecks({
+      ...facts,
+      tools: { shell: shellTools, host: shellTools, unit: unitTools },
+      // Only a Host package has an installed version to read from disk. An app or a source run would compare this
+      // process with itself, so the check is skipped
+      hostVersion: local.install.kind === 'host-package' ? d.runningVersion : null,
+      disk: disk ? { free: disk.free, total: disk.total, scope: 'host' } : null,
+      ffprobe: { found: ffprobe, scope: 'host' },
+      remote,
+      memory,
+      leftover,
+      gateway: gatewayPort(d.gateway?.())
+    })
   }
+}
+
+/** The same as a window is sent them: `reads` is what its asker says it reads, and no sentence goes (overviewChecks). */
+export function hostChecks(d: Parameters<typeof hostStatusChecks>[0]): (reads?: number) => Promise<OverviewCheck[]> {
+  const read = hostStatusChecks(d)
+  return async (reads = 1) => overviewChecks(await read(), reads)
 }
 
 /** Stop-all over the Host's own parts (§7.9). */

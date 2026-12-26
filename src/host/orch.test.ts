@@ -1528,6 +1528,81 @@ describe('runtime-overview', () => {
   })
 })
 
+// Remote logs and diagnosis design §5.3: the logs and the diagnostic file are a person's with full control, the internet
+// check a person's at either permission. All four are reads: no request id, no receipt, no line in the Host's log.
+describe('runtime-logs, runtime-log, runtime-diagnose and runtime-network', () => {
+  const PAGE = { name: 'host', text: 'a\n', start: '1.:0', end: '1.:2', atStart: true, atEnd: true }
+  const answering = () => {
+    const asks: unknown[] = []
+    return {
+      asks,
+      diagnostics: {
+        logs: async () => (asks.push('logs'), { logs: [], total: 0 }),
+        log: async (ask: { name: string }) => (asks.push(ask), ask.name === 'host' ? PAGE : null),
+        diagnose: async (o: { allLogs: boolean }) => (asks.push(o), { name: 'astera-diagnostics-20261226-1403.zip', size: 1, sha256: 'a'.repeat(64), base64: 'eA==', leftOut: [] }),
+        network: async () => (asks.push('network'), { checks: [] })
+      }
+    }
+  }
+  const CMDS = ['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network'] as const
+  const controller = (permission: 'read-only' | 'full-control', kind: 'person' | 'agent' = 'person'): OrchCaller => ({ role: 'controller', principal: { clientId: 'cli_x', name: 'laptop', permission, kind }, toOthers: () => {} })
+  const app: OrchCaller = { role: 'app', toOthers: () => {} }
+  const cli: OrchCaller = { role: 'cli', toOthers: () => {} }
+  const ask = (orch: ReturnType<typeof orchOver>, from: OrchCaller, cmd: string, args: Record<string, unknown> = {}, o: { sessionId?: string; request?: string } = {}) =>
+    orch.call({ cmd, args, sessionId: o.sessionId ?? '', from, ...(o.request !== undefined ? { request: o.request } : {}) })
+
+  it('a person with full control, this machine\u2019s app and its shell are answered', async () => {
+    for (const from of [controller('full-control'), app, cli]) {
+      const f = answering()
+      const orch = orchOver({ diagnostics: f.diagnostics })
+      expect(await ask(orch, from, 'runtime-logs')).toEqual({ status: 200, body: { logs: [], total: 0 } })
+      expect(await ask(orch, from, 'runtime-log', { name: 'host', before: '1.:9', max: 100, path: '/etc/passwd' })).toEqual({ status: 200, body: PAGE })
+      expect((await ask(orch, from, 'runtime-diagnose', { allLogs: true })).status).toBe(200)
+      expect(await ask(orch, from, 'runtime-network')).toEqual({ status: 200, body: { checks: [] } })
+      expect(f.asks).toEqual(['logs', { name: 'host', before: '1.:9', max: 100 }, { allLogs: true }, 'network'])
+    }
+  })
+  it('a read-only pairing gets the internet check alone', async () => {
+    const f = answering()
+    const orch = orchOver({ diagnostics: f.diagnostics })
+    for (const cmd of CMDS) expect((await ask(orch, controller('read-only'), cmd, { name: 'host' })).status, cmd).toBe(cmd === 'runtime-network' ? 200 : 403)
+    expect(f.asks).toEqual(['network'])
+  })
+  it('an agent is refused, over the link, in a session, in its shell, by MCP and by a plugin', async () => {
+    const f = answering()
+    const orch = orchOver({ diagnostics: f.diagnostics })
+    await fs.writeFile(path.join(dir, 'app-settings.json'), JSON.stringify({ mcpAccess: 'control' }))
+    for (const cmd of CMDS) {
+      expect(await ask(orch, controller('full-control', 'agent'), cmd), cmd).toMatchObject({ status: 403, body: { code: 'RUNTIME_PERMISSION_DENIED' } })
+      expect((await ask(orch, cli, cmd, {}, { sessionId: 's1' })).status, cmd).toBe(403)
+      expect((await ask(orch, { ...cli, agentShell: true }, cmd)).status, cmd).toBe(403)
+      expect((await ask(orch, { role: 'mcp', toOthers: () => {} }, cmd)).status, cmd).toBe(403)
+      expect((await ask(orch, { role: 'plugin', plugin: { id: 'x', granted: new Set(['jobs.read']) }, toOthers: () => {} }, cmd)).status, cmd).toBe(403)
+    }
+    expect(f.asks).toEqual([])
+  })
+  it('a request id on one is refused, so no receipt ever keeps a file', async () => {
+    const orch = orchOver({ diagnostics: answering().diagnostics })
+    for (const cmd of CMDS) expect(await ask(orch, controller('full-control'), cmd, { name: 'host' }, { request: 'r-1' })).toEqual({ status: 400, body: { error: `${cmd} does not take a request id` } })
+  })
+  it('a log that is none is 404 with a code, and a name that is no text 400', async () => {
+    const orch = orchOver({ diagnostics: answering().diagnostics })
+    expect(await ask(orch, app, 'runtime-log', { name: '../accounts' })).toMatchObject({ status: 404, body: { code: 'LOG_NOT_FOUND' } })
+    expect((await ask(orch, app, 'runtime-log', { name: 3 })).status).toBe(400)
+  })
+  it('writes no line to the log it may be reading', async () => {
+    const lines: string[] = []
+    const orch = orchOver({ diagnostics: answering().diagnostics, log: (m: string) => void lines.push(m) })
+    for (const cmd of CMDS) await ask(orch, controller('full-control'), cmd, { name: 'host' })
+    expect(lines).toEqual([])
+  })
+  it('one that fails is a 500 with why, and a Host without the part answers 501', async () => {
+    const orch = orchOver({ diagnostics: { ...answering().diagnostics, logs: () => Promise.reject(new Error('EIO: disk')) } })
+    expect(await ask(orch, app, 'runtime-logs')).toMatchObject({ status: 500, body: { error: expect.stringContaining('EIO: disk') } })
+    for (const cmd of CMDS) expect((await ask(orchOver(), app, cmd, { name: 'host' })).status, cmd).toBe(501)
+  })
+})
+
 // Remote update design §5.3: a person asks a Runtime to change to the version installed on it.
 describe('runtime-update', () => {
   const ANSWER = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [{ kind: 'run', name: 'dev' }], more: 0, ends: { sessions: 1, terminals: 0, coordinated: 0 } }

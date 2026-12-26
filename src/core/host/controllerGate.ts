@@ -92,8 +92,15 @@ export const CONTROLLER_READ_COMMANDS = [
   'control-plane-report',
   // Remote status design §7.1: the Runtime's resources, what runs there and its checks. A read at either permission;
   // the Host tells a read-only pairing of no terminal and no way to end anything, and answers only a person (orch.ts).
-  'runtime-overview'
+  'runtime-overview',
+  // Remote logs and diagnosis design §5.9: whether the Runtime reaches the addresses its agents need. A person's only
+  'runtime-network'
 ] as const
+
+/** Reads that need full control (remote logs and diagnosis design §5.3): the logs name what other people run there. Not on
+ *  the control list, which is of changes: a change carries a request id, and its receipt keeps the answer, which here can
+ *  be a whole diagnostic file. A person's only (orch.ts). */
+export const CONTROLLER_FULL_READS = ['runtime-logs', 'runtime-log', 'runtime-diagnose'] as const
 
 export const CONTROLLER_CONTROL_COMMANDS = [
   // Remote status design §7.9: every run, session, server run and terminal on the Runtime ended under one request. A
@@ -183,7 +190,7 @@ export const CONTROLLER_CONTROL_COMMANDS = [
 ] as const
 
 const READ: ReadonlySet<string> = new Set(CONTROLLER_READ_COMMANDS)
-const CONTROL: ReadonlySet<string> = new Set(CONTROLLER_CONTROL_COMMANDS)
+const FULL: ReadonlySet<string> = new Set([...CONTROLLER_CONTROL_COMMANDS, ...CONTROLLER_FULL_READS])
 
 const denied = (error: string): { status: 403; body: { error: string; code: 'RUNTIME_PERMISSION_DENIED' } } => ({
   status: 403,
@@ -199,7 +206,7 @@ export function controllerRefusal(
   const level = principal.permission
   if (level !== 'read-only' && level !== 'full-control') return denied(`unknown permission level for ${principal.name}`)
   if (READ.has(cmd)) return null
-  if (CONTROL.has(cmd)) return level === 'full-control' ? null : denied(`${cmd} needs full control; ${principal.name} is paired read-only`)
+  if (FULL.has(cmd)) return level === 'full-control' ? null : denied(`${cmd} needs full control; ${principal.name} is paired read-only`)
   return denied(`${cmd} is not available to a remote controller`)
 }
 

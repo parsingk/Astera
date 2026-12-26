@@ -19,6 +19,7 @@ import type { HelloFrame } from '../../core/remote/frames'
 import { remoteMutation, remoteTarget } from '../../core/remote/targets'
 import { LIMITS_CAPABILITY } from '../../core/remote/limits'
 import { UPDATE_CAPABILITY } from '../../core/remote/update'
+import { DIAGNOSTICS_CAPABILITY } from '../../core/diagnostics/types'
 import { resolveRunId, type OrchState } from '../../core/orchestration/state'
 import { layersOf } from '../../core/orchestration/graph'
 import { timelineFor } from '../../core/orchestration/timeline'
@@ -103,6 +104,11 @@ const CAPABILITY_OF: Record<string, string> = {
   'runtime-limits-set': LIMITS_CAPABILITY,
   // Remote update design §5.3
   'runtime-update': UPDATE_CAPABILITY,
+  // Remote logs and diagnosis design §5.3, §5.9
+  'runtime-logs': DIAGNOSTICS_CAPABILITY,
+  'runtime-log': DIAGNOSTICS_CAPABILITY,
+  'runtime-diagnose': DIAGNOSTICS_CAPABILITY,
+  'runtime-network': DIAGNOSTICS_CAPABILITY,
   'runs-changed-files': 'remote.changed-files',
   'runs-diff': 'remote.diff',
   'files-list': 'remote.files',
@@ -164,6 +170,8 @@ export const callTimeoutOf = (cmd: string, args: Record<string, unknown>): numbe
   if (cmd === 'consoles-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, CONSOLES_WATCH_MAX)) : 0) + 15_000
   // Stop-all waits up to ten seconds for a worker that is still starting, then ends everything else
   if (cmd === 'runtime-stop-all') return 60_000
+  // The diagnostic file reads every log and tries the internet first
+  if (cmd === 'runtime-diagnose') return 60_000
   if (cmd === 'files-watch') return (typeof args.wait === 'number' && Number.isFinite(args.wait) ? Math.max(0, Math.min(args.wait, 25_000)) : 25_000) + 15_000
   return undefined
 }

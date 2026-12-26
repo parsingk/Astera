@@ -1,6 +1,11 @@
 // The versions of what a Job's work calls (remote logs and diagnosis design §5.9): facts beside the checks, since a
 // project may bring its own Node or browser. Each tool is run once for as long as it is the same file.
 import type { OverviewTool } from '../remote/overview'
+import type { CliVersionProbe } from '../sessions/cliVersion'
+import { fileIdentityAsync, runHelpAsync } from '../sessions/codexNoDaemon'
+import { defaultProbe } from '../sessions/pathProbe'
+import type { SignInAccount } from './signIns'
+import { findTool } from './toolLookup'
 
 /** The first version in what a tool prints, or null. */
 export const versionIn = (text: string): string | null => /(?<![\w-])[vn]?(\d+(?:\.\d+)+)/.exec(text)?.[1] ?? null
@@ -49,4 +54,28 @@ export function createToolVersions(d: {
       ...TOOLS.filter((t) => t.only === undefined || t.only === d.platform).map(async (t) => ({ name: t.name, version: await versionOf(t) }))
     ])
   }
+}
+
+/** The same over this computer, for the Host and for the command line. */
+export function toolVersionsHere(d: {
+  platform: NodeJS.Platform
+  /** The environment the agents get. */
+  env(): NodeJS.ProcessEnv
+  accounts(): Promise<readonly Pick<SignInAccount, 'provider'>[]>
+  cli: Pick<CliVersionProbe, 'warm' | 'cached'>
+}): () => Promise<OverviewTool[]> {
+  return createToolVersions({
+    platform: d.platform,
+    providers: async () => {
+      const list = await d.accounts().catch(() => [])
+      return { claude: list.some((a) => a.provider === 'claude'), codex: list.some((a) => a.provider === 'codex') }
+    },
+    cli: async (p) => {
+      await d.cli.warm(p)
+      return d.cli.cached(p) ?? null
+    },
+    find: (name) => findTool(d.env().PATH ?? '', name, { platform: d.platform, probe: defaultProbe, pathext: d.env().PATHEXT }),
+    run: (file, args) => runHelpAsync({ file, args: [...args] }),
+    identity: fileIdentityAsync
+  })
 }

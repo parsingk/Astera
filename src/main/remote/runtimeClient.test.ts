@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { LIMITS_CAPABILITY } from '../../core/remote/limits'
-import { createRemoteRuntimeClient } from './runtimeClient'
+import { callTimeoutOf, createRemoteRuntimeClient } from './runtimeClient'
 import { RemoteError } from '../../core/remote/client'
 import type { RemoteLink } from '../../core/remote/link'
 import type { HelloFrame } from '../../core/remote/frames'
@@ -383,6 +383,19 @@ describe('remote sessions through the client', () => {
     const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
     await d.command('runtime-overview', { rows: true })
     expect(f.calls.map((x) => [x.cmd, x.args, x.request])).toEqual([['runtime-overview', { rows: true }, undefined]])
+  })
+  // Remote logs and diagnosis design §5.3: an older Runtime has no logs to give; the diagnostic file is given a minute
+  it('asks for the logs, the diagnostic file and the internet check only where the hello names them, as reads', async () => {
+    const f = fakeLink(async () => ({ status: 200, body: {} }))
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.overview'] })
+    const c = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    const cmds = ['runtime-logs', 'runtime-log', 'runtime-diagnose', 'runtime-network']
+    for (const cmd of cmds) expect(await c.command(cmd, {}), cmd).toMatchObject({ status: 501, body: { code: 'RUNTIME_CAPABILITY_MISSING' } })
+    f.link.hello = () => ({ ...hello('boot1'), capabilities: ['remote.diagnostics'] })
+    const d = createRemoteRuntimeClient({ runtimeId: 'rt_a', link: f.link })
+    for (const cmd of cmds) await d.command(cmd, {})
+    expect(f.calls.map((x) => [x.cmd, x.request])).toEqual(cmds.map((cmd) => [cmd, undefined]))
+    expect(callTimeoutOf('runtime-diagnose', {})).toBe(60_000)
   })
   // Remote status design §7.9: stop-all waits up to ten seconds for a worker that is still starting, so its call is
   // given a minute; it is a change, so it carries a request id, and an older Runtime is not asked
