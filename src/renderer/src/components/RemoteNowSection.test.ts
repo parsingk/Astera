@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { RemoteRuntimeInfo } from '../../../core/types'
-import type { OverviewRow, RuntimeOverview } from '../../../core/remote/overview'
+import type { OverviewCheck, OverviewRow, RuntimeOverview } from '../../../core/remote/overview'
 import type { RuntimeUpdate } from '../../../core/remote/update'
 import type { NowState } from '../lib/remoteNow'
 
@@ -678,6 +678,7 @@ describe('nowActions: what the buttons do', () => {
         return true
       }),
       again: vi.fn(async (checks: boolean) => void log.push(`again ${checks}`)),
+      network: vi.fn(async () => void log.push('network')),
       fail: vi.fn((line: string) => void log.push(`fail ${line}`)),
       setBusy: vi.fn((b: string | null) => void log.push(`busy ${b}`)),
       setNotice: vi.fn((n: string | null) => void log.push(`notice ${n}`)),
@@ -1016,6 +1017,53 @@ describe('nowActions: what the buttons do', () => {
   it('다시 점검 reads the checks again and the button waits meanwhile', async () => {
     const { log, actions } = setup()
     await actions.recheck()
-    expect(log).toEqual(['busy checks', 'again true', 'busy null'])
+    expect(log).toEqual(['busy checks', 'again true', 'network', 'busy null'])
+  })
+})
+
+// Remote logs and diagnosis design §5.9, §6
+describe('RemoteNowView: the internet, the tools and 로그와 진단', () => {
+  const DOWN: OverviewCheck[] = [
+    { id: 'network', status: 'fail', code: 'network.agent', params: { host: 'api.anthropic.com', agent: 'Claude' } },
+    { id: 'network', status: 'warn', code: 'network.github', params: { host: 'github.com' } }
+  ]
+  const blocks = (html: string): string[] => html.split('remote-now-check-title">').slice(1).map((x) => x.split('<')[0]!)
+  it('the internet joins the checks once the remote has said, one block for each address, ahead of the rest', () => {
+    const before = draw()
+    expect(before).toContain(k('settings.remote.now.checks.countsFail', { ok: 2, warn: 1, fail: 1 }))
+    const html = draw({ network: DOWN })
+    expect(html).toContain(k('settings.remote.now.checks.countsFail', { ok: 2, warn: 2, fail: 2 }))
+    expect(blocks(html).slice(0, 2)).toEqual([k('settings.remote.now.case.network.agent.title', { host: 'api.anthropic.com', agent: 'Claude' }), k('settings.remote.now.case.network.github.title', { host: 'github.com' })])
+    const well = draw({ network: [{ id: 'network', status: 'ok' }] })
+    expect(well).toContain('settings.remote.now.check.network, settings.remote.now.check.disk')
+    expect(draw({ network: null })).toBe(before)
+    expect(draw({ network: [{ id: 'network', status: 'skipped' }] })).toBe(before)
+  })
+  it('names the tools with their versions, and one that is not there', () => {
+    const html = draw({ state: ready({ tools: [{ name: 'Git', version: '2.43.0' }, { name: 'Chromium', version: null }] }) })
+    expect(html).toContain('Git <b>2.43.0</b>')
+    expect(html).toContain('Chromium <b>settings.remote.now.tools.none</b>')
+    expect(draw()).not.toContain('remote-now-tools')
+  })
+  it('로그와 진단 shows where the remote says what its logs take, to full control alone', () => {
+    const state = ready({ logs: { bytes: 18_874_368 } })
+    const html = draw({ state })
+    expect(html).toContain('settings.remote.logs.title')
+    expect(html).toContain('18.0 MB')
+    // Between the checks and the actions, as the mockup has it
+    expect(html.indexOf('settings.remote.logs.title')).toBeGreaterThan(html.indexOf('settings.remote.now.checks.title'))
+    expect(html.indexOf('settings.remote.logs.title')).toBeLessThan(html.indexOf('settings.remote.now.disconnect.label'))
+    expect(draw({ state, runtime: READ_ONLY })).not.toContain('settings.remote.logs.title')
+    expect(draw()).not.toContain('settings.remote.logs.title')
+  })
+})
+
+describe('when the internet is asked for', () => {
+  const src = readFileSync(path.join(__dirname, 'RemoteNowSection.tsx'), 'utf8')
+  it('as the detail opens and at 다시 점검, and at nothing else', () => {
+    expect(src.match(/askNetwork\.current\(\)/g)).toHaveLength(2)
+    expect(src).toMatch(/made\.start\(\{ rows: true, checks: true \}\)\s*void askNetwork\.current\(\)/)
+    expect(src.match(/d\.network\(\)/g)).toHaveLength(1)
+    expect(src).toMatch(/async recheck\(\) \{[\s\S]{0,120}Promise\.all\(\[d\.again\(true\), d\.network\(\)\]\)/)
   })
 })

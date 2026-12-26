@@ -354,6 +354,14 @@ describe('nowStateOf', () => {
     })
     expect(nowStateOf({ status: 500, body: 'boom' })).toEqual({ phase: 'failed', code: '', message: '' })
   })
+  it('keeps the tools and the size of the logs with the checks they came with', () => {
+    const kept = overview({ checks: [{ id: 'disk', status: 'ok' }], tools: [{ name: 'Git', version: '2' }], logs: { bytes: 5 } })
+    const next = overview({ at: 2_000_000 })
+    expect(nowStateOf({ status: 200, body: next }, kept)).toEqual({ phase: 'ready', overview: { ...next, checks: kept.checks, tools: kept.tools, logs: kept.logs } })
+    // A remote that says them no more, with new checks, has them no more
+    const fresh = overview({ checks: [{ id: 'disk', status: 'ok' }] })
+    expect(nowStateOf({ status: 200, body: fresh }, kept)).toEqual({ phase: 'ready', overview: fresh })
+  })
   it('keeps the checks it had when the new answer brings none, and takes new ones when it does', () => {
     const checks: OverviewCheck[] = [{ id: 'disk', status: 'ok' }]
     const kept = overview({ checks })

@@ -17,11 +17,15 @@ export const withoutDownloadRow = (rows: ReadonlyArray<DownloadRow>, id: string)
 
 // The app's downloads, heard once for every explorer that shows the strip
 let shared: DownloadRow[] = []
-const listeners = new Set<(rows: DownloadRow[]) => void>()
+/** The strips on screen, each with the remote its rows are about: undefined is an explorer's, of the projects' files. */
+const listeners = new Map<(rows: DownloadRow[]) => void, string | undefined>()
+/** The rows one strip shows: a remote's diagnostic file under that remote in Settings, a project's file in the explorers. */
+export const rowsAbout = (rows: ReadonlyArray<DownloadRow>, about: string | undefined): DownloadRow[] => rows.filter((r) => r.about === about)
+const stripsFor = (row: DownloadRow): number => [...listeners.values()].filter((about) => about === row.about).length
 let heard = false
 const publish = (rows: DownloadRow[]): void => {
   shared = rows
-  for (const fn of [...listeners]) fn(rows)
+  for (const fn of [...listeners.keys()]) fn(rows)
 }
 export function dismissDownload(id: string): void {
   publish(withoutDownloadRow(shared, id))
@@ -40,18 +44,18 @@ export function listenServerDownloads(unseen?: (row: DownloadRow) => void): void
   heard = true
   window.api.serverFiles.onProgress((row) => {
     publish(withDownloadRow(shared, row))
-    if (unseenEnd(row, listeners.size)) onUnseenEnd?.(row)
+    if (unseenEnd(row, stripsFor(row))) onUnseenEnd?.(row)
   })
 }
-export function useServerDownloads(): DownloadRow[] {
+export function useServerDownloads(about?: string): DownloadRow[] {
   const [rows, setRows] = useState(shared)
   useEffect(() => {
     listenServerDownloads()
-    listeners.add(setRows)
+    listeners.set(setRows, about)
     setRows(shared)
     return () => void listeners.delete(setRows)
-  }, [])
-  return rows
+  }, [about])
+  return rowsAbout(rows, about)
 }
 
 /** Asks main to download a server file: the save dialog is main's, and the strip shows how it goes. */
@@ -63,9 +67,9 @@ export async function startServerDownload(root: { runtimeId: string; projectId: 
   }
 }
 
-/** The strip as an explorer shows it: the app's downloads, each with its buttons wired to main. */
-export function ServerDownloadsStrip(): React.JSX.Element | null {
-  const rows = useServerDownloads()
+/** The strip, its buttons wired to main: an explorer's, or the one about a remote in Settings. */
+export function ServerDownloadsStrip({ about }: { about?: string } = {}): React.JSX.Element | null {
+  const rows = useServerDownloads(about)
   return (
     <ServerDownloads
       rows={rows}
@@ -105,7 +109,9 @@ export function ServerDownloads(p: {
       {p.rows.map((r) => {
         const running = r.state === 'running'
         const pct = r.total > 0 ? Math.floor((r.done / r.total) * 100) : 0
-        const state = running ? `${pct}%` : t(downloadEndKey(r))
+        // A file its remote is still making has no size yet
+        const making = running && r.about !== undefined && r.total === 0
+        const state = making ? t('settings.remote.logs.reading') : running ? `${pct}%` : t(downloadEndKey(r))
         return (
           <div key={r.id} className={`server-download server-download-${r.state}`}>
             <span className="server-download-name" title={r.dest ?? r.name}>
@@ -114,7 +120,7 @@ export function ServerDownloads(p: {
             <span className="server-download-state" {...(r.message ? { title: r.message } : {})}>
               {state}
             </span>
-            {running && (
+            {running && !making && (
               <span className="server-download-bar" aria-hidden="true">
                 <span style={{ width: `${pct}%` }} />
               </span>

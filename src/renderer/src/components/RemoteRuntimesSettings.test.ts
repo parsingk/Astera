@@ -50,6 +50,8 @@ vi.mock('../lib/confirm', () => ({ confirmModal: vi.fn(async () => true) }))
 vi.mock('../lib/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 
 import { RemoteRuntimesSettings, RuntimeDetailView } from './RemoteRuntimesSettings'
+import { RemoteDiagnostics, RemoteDiagnosticsWindows } from './RemoteDiagnostics'
+import { ServerDownloadsStrip } from './ServerDownloads'
 import { RemoteNowSection } from './RemoteNowSection'
 import { toast } from '../lib/toast'
 import { noteServerAnswer, noteServerDisconnected, serverLinkOf } from '../lib/serverLinks'
@@ -255,6 +257,42 @@ describe('Settings › Remote Runtimes: a server whose Astera is off', () => {
     const tree = hooks.render(RemoteRuntimesSettings, {})
     expect(words(tree).filter((w) => w === 'settings.remote.paired.hostOff')).toHaveLength(3)
     expect(elements(tree).filter((e) => e.type === 'button' && (e.props as { children?: unknown }).children === 'workspace.server.link.turnOn')).toHaveLength(1)
+  })
+  // Remote logs and diagnosis design §5.7: why it is off is in its files, read over the same route as 켜기
+  it('offers its logs and its diagnostic file beside 켜기, where it can give them', async () => {
+    const CAN = { ...OFF, capabilities: ['remote.diagnostics'] }
+    const offered = (tree: unknown) => elements(tree).filter((e) => e.type === RemoteDiagnostics)
+    api.remote.list.mockImplementation(async () => [
+      CAN,
+      // An older one, a read-only pairing, one with no SSH, one that does not answer at all, one that is on, one left on purpose
+      { ...OFF, runtimeId: 'rt_1' },
+      { ...CAN, runtimeId: 'rt_2', permission: 'read-only' },
+      { ...CAN, runtimeId: 'rt_3', ssh: undefined },
+      { ...CAN, runtimeId: 'rt_4', offlineReason: 'timeout' },
+      { ...CAN, runtimeId: 'rt_5', offline: false, offlineReason: null },
+      { ...CAN, runtimeId: 'rt_6', disconnected: true }
+    ])
+    mount({})
+    await settle()
+    const tree = hooks.render(RemoteRuntimesSettings, {})
+    expect(offered(tree)).toHaveLength(1)
+    expect(offered(tree)[0].props).toMatchObject({ place: 'row', bytes: null })
+    ;(offered(tree)[0].props as { onOpen(what: string): void }).onOpen('logs')
+    const windows = (t: unknown) => elements(t).filter((e) => e.type === RemoteDiagnosticsWindows).map((e) => e.props as { open: unknown; off: boolean; onClose(): void })
+    const [open] = windows(hooks.render(RemoteRuntimesSettings, {}))
+    expect(open).toMatchObject({ open: { what: 'logs', runtimeId: 'rt_s', name: 'build-box' }, off: true })
+    // Held by the list: it stays when the remote is on again, and is told so
+    api.remote.list.mockImplementation(async () => [{ ...CAN, offline: false, offlineReason: null }])
+    mount({})
+    await settle()
+    open.onClose()
+    expect(windows(hooks.render(RemoteRuntimesSettings, {}))).toEqual([])
+  })
+  it('shows the row of a file on its way under the remote it is about', async () => {
+    api.remote.list.mockImplementation(async () => [OFF, { ...RUNTIME, runtimeId: 'rt_b' }])
+    mount({})
+    await settle()
+    expect(elements(hooks.render(RemoteRuntimesSettings, {})).filter((e) => e.type === ServerDownloadsStrip).map((e) => (e.props as { about?: string }).about)).toEqual(['rt_s', 'rt_b'])
   })
   it('turns it on, lists again and says what the server answered', async () => {
     api.remote.list.mockImplementation(async () => [OFF])

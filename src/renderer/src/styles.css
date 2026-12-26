@@ -1673,12 +1673,51 @@ input.settings-reviewer-line { color: var(--text); }
 .remote-now-limit-row .remote-now-row-act.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .remote-now-limit-row .remote-now-row-act.is-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
 .remote-now-limit-range { flex-basis: 100%; text-align: right; font-size: 12px; color: var(--danger); }
+.remote-now-tools { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0 2px; font-size: 12.5px; color: var(--text-dim); }
+.remote-now-tools b { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--text); }
 .remote-now-actions { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
 .remote-now-action { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .remote-now-act { flex: none; min-width: 112px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
 .remote-now-act.is-danger { border-color: var(--danger); color: var(--danger); }
 .remote-now-line { flex: 1; min-width: 12em; font-size: 12.5px; color: var(--text-dim); }
+/* The window of a remote's logs (remote logs and diagnosis design §5.4): the logs on the left, the one picked beside them,
+   filling the window's height so that the lines have the room. */
+.modal.remote-logs { width: min(1120px, calc(100vw - 48px)); height: min(820px, calc(100vh - 48px)); padding: 0; gap: 0; overflow: hidden; }
+.remote-logs-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 20px; border-bottom: 1px solid var(--line-soft); }
+.remote-logs-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-logs-main { flex: 1; min-height: 0; display: flex; }
+.remote-logs-list { flex: 0 0 220px; min-height: 0; overflow-y: auto; padding: 4px 10px 14px; border-right: 1px solid var(--line-soft); }
+.remote-logs-list h3 { margin: 12px 10px 4px; font-size: 12px; font-weight: 500; color: var(--text-dim); }
+.remote-logs-item { display: flex; flex-direction: column; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.remote-logs-item:hover, .remote-logs-item[aria-current='true'] { background: var(--elevated); }
+.remote-logs-item:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.remote-logs-name { overflow-wrap: anywhere; }
+.remote-logs-meta { font-size: 12px; color: var(--text-dim); }
+.remote-logs-one { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.remote-logs-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); }
+.remote-logs-search { flex: 1 1 180px; max-width: 320px; }
+.remote-logs-note { flex: none; margin: 0; padding: 8px 16px; }
+.remote-log-body { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; background: var(--bg); font-family: var(--mono); font-size: 12px; line-height: 20px; color: var(--text); }
+.remote-log-body:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring); }
+/* Out of view a block keeps its place and is not laid out: the browser's own way to draw only what is seen, with which
+   selecting, finding and scrolling go on as in any text */
+.remote-log-block { content-visibility: auto; }
+.remote-log-line { display: flex; gap: 14px; }
+.remote-log-time { flex: none; width: 14ch; color: var(--text-dim); }
+.remote-log-text { flex: 1; min-width: 0; min-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-log-text mark { border-radius: 2px; background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; }
+.remote-log-text mark.is-current { background: var(--warn); color: var(--bg); }
+.remote-log-older { display: flex; justify-content: center; padding: 0 0 10px; font-family: var(--sans); font-size: 12.5px; color: var(--text-dim); }
+/* The question before a diagnostic file is saved */
+.modal.remote-diagnose { width: 480px; max-width: calc(100vw - 48px); gap: 16px; }
+.remote-diagnose-parts { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 13px; }
+.remote-diagnose-parts > div { display: flex; gap: 12px; }
+.remote-diagnose-parts dt { flex: 0 0 auto; min-width: 36px; color: var(--text-dim); }
+.remote-diagnose-parts dd { flex: 1; min-width: 0; margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.remote-diagnose-all { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; }
+.remote-diagnose-all input { flex: none; margin: 3px 0 0; }
+.remote-diagnose-hint { display: block; margin-top: 2px; font-size: 12.5px; color: var(--warn); word-break: keep-all; }
 /* Settings › Remote's connect card (remote workspace screens design §1.3): fields stacked with their hint below, the
    permission as two radio rows, a step (a server key to choose, Remote to turn on, the result, a failure) in a bordered
    card. A changed key reads as danger, a failure as a warning. Only the tokens the other settings use. */

@@ -248,7 +248,9 @@ export function nowStateOf(answer: { status: number; body: unknown }, kept?: Run
   if (answer.status === 200) {
     const overview = parseOverview(answer.body)
     if (overview === null) return { phase: 'failed', code: '', message: '' }
-    return { phase: 'ready', overview: overview.checks === undefined && kept?.checks !== undefined ? { ...overview, checks: kept.checks } : overview }
+    if (overview.checks !== undefined || kept?.checks === undefined) return { phase: 'ready', overview }
+    // The tools and the size of the logs come with the checks, and stay with them
+    return { phase: 'ready', overview: { ...overview, checks: kept.checks, ...(kept.tools ? { tools: kept.tools } : {}), ...(kept.logs ? { logs: kept.logs } : {}) } }
   }
   if (answer.status === 501 && code === 'RUNTIME_CAPABILITY_MISSING') return { phase: 'older' }
   return { phase: 'failed', code, message: typeof body.error === 'string' ? body.error : '' }

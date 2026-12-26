@@ -100,10 +100,29 @@ describe('a download that ends with no strip on screen', () => {
     const { readFileSync } = await import('node:fs')
     const nodePath = await import('node:path')
     const src = readFileSync(nodePath.join(__dirname, 'ServerDownloads.tsx'), 'utf8')
-    expect(src).toMatch(/const state = running \? `\$\{pct\}%` : t\(downloadEndKey\(r\)\)/)
-    expect(src).toMatch(/publish\(withDownloadRow\(shared, row\)\)\s*if \(unseenEnd\(row, listeners\.size\)\) onUnseenEnd\?\.\(row\)/)
+    expect(src).toMatch(/: t\(downloadEndKey\(r\)\)/)
+    expect(src).toMatch(/publish\(withDownloadRow\(shared, row\)\)\s*if \(unseenEnd\(row, stripsFor\(row\)\)\) onUnseenEnd\?\.\(row\)/)
     const app = readFileSync(nodePath.join(__dirname, '..', 'App.tsx'), 'utf8')
     expect(app).toMatch(/listenServerDownloads\(\(row\) => \(row\.state === 'done' \? toast\.success : toast\.error\)\(`\$\{row\.name\}: \$\{tRef\.current\(downloadEndKey\(row\)\)\}`\)\)/)
   })
 })
 
+// Remote logs and diagnosis design §5.6: a remote's diagnostic file has the same row, under that remote in Settings
+describe('a row about a remote', () => {
+  it('is shown where its remote is and not in the explorer, and a project\u2019s file the other way round', async () => {
+    const { rowsAbout } = await import('./ServerDownloads')
+    const rows = [row({ id: 'file' }), row({ id: 'a', about: 'rt_a' }), row({ id: 'b', about: 'rt_b' })]
+    expect(rowsAbout(rows, undefined).map((r) => r.id)).toEqual(['file'])
+    expect(rowsAbout(rows, 'rt_a').map((r) => r.id)).toEqual(['a'])
+    expect(rowsAbout(rows, 'rt_c')).toEqual([])
+  })
+  it('says it is reading while the remote makes the file, with no bar that stands at nothing', async () => {
+    const { ServerDownloads } = await import('./ServerDownloads')
+    const draw = (r: DownloadRow): string => renderToStaticMarkup(React.createElement(ServerDownloads, { rows: [r], onCancel: () => {}, onDismiss: () => {}, onOpenFolder: () => {} }))
+    const making = draw(row({ about: 'rt_a', done: 0, total: 0 }))
+    expect(making).toContain('settings.remote.logs.reading')
+    expect(making).not.toContain('server-download-bar')
+    expect(making).not.toContain('0%')
+    expect(draw(row({ done: 0, total: 0 }))).toContain('0%')
+  })
+})

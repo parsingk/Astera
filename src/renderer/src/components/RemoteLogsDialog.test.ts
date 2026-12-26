@@ -1,0 +1,140 @@
+// The window of a remote's logs (remote logs and diagnosis design §5.4), drawn to a string: what it says is here, what it
+// does is lib/remoteLogs.ts.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { LogEntry } from '../../../core/diagnostics/types'
+import type { LogViewState } from '../lib/remoteLogs'
+
+vi.mock('../i18n/I18nProvider', () => ({
+  useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
+}))
+
+import { RemoteLogsView, copyText, hitsByBlock } from './RemoteLogsDialog'
+
+const NOW = Date.parse('2026-12-26T12:00:00.000Z')
+const L = 'settings.remote.logs.'
+const entry = (name: string, group: LogEntry['group'], label: string | null = null, size = 2048): LogEntry => ({ name, group, label, size, at: '2026-12-26T10:00:00.000Z' })
+const VIEW: LogViewState = {
+  name: 'host',
+  phase: 'ready',
+  blocks: [{ id: 1, lines: [{ time: '12-26 14:03:21', text: 'Host: <b>failed</b> twice, failed' }, { time: null, text: '    at leave' }] }],
+  atStart: false,
+  loading: false,
+  error: null
+}
+type Props = Parameters<typeof RemoteLogsView>[0]
+const draw = (over: Partial<Props> = {}): string =>
+  renderToStaticMarkup(
+    React.createElement(RemoteLogsView, {
+      name: 'build-box',
+      logs: [entry('host', 'astera'), entry('host-stderr', 'astera'), entry('plugin:notes', 'plugin', 'notes'), entry('lsp:typescript-0a1b2c3d', 'lsp', 'typescript · promo')],
+      listError: null,
+      now: NOW,
+      view: VIEW,
+      query: '',
+      hits: [],
+      hit: 0,
+      onPick: () => {},
+      onQuery: () => {},
+      onStep: () => {},
+      onCopy: () => {},
+      onOlder: () => {},
+      onClose: () => {},
+      ...over
+    })
+  )
+const has = (html: string, key: string, p?: Record<string, unknown>): boolean => html.includes((p ? `${key}${JSON.stringify(p)}` : key).replace(/"/g, '&quot;'))
+
+describe('RemoteLogsView', () => {
+  it('names the remote, and lists the logs by group with their size and when they were last written', () => {
+    const html = draw()
+    expect(has(html, `${L}window`, { name: 'build-box' })).toBe(true)
+    for (const key of ['group.astera', 'group.plugin', 'group.lsp', 'name.host', 'name.host-stderr']) expect(has(html, L + key), key).toBe(true)
+    expect(html).toContain('typescript · promo')
+    expect(html).toContain('2 KB · 2시간 전')
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1)
+    // A group with no log has no heading
+    expect(has(draw({ logs: [entry('host', 'astera')] }), `${L}group.plugin`)).toBe(false)
+  })
+  it('a log this version has no name for is shown by its own', () => {
+    expect(draw({ logs: [entry('host', 'astera'), entry('newer-log', 'astera')] })).toContain('newer-log')
+  })
+  it('draws the lines as text, with the time apart', () => {
+    const html = draw()
+    expect(html).toContain('12-26 14:03:21')
+    expect(html).toContain('&lt;b&gt;failed&lt;/b&gt;')
+    expect(html).not.toContain('<b>failed')
+  })
+  it('offers what is before only while there is more, and says it is reading', () => {
+    expect(has(draw(), `${L}older`)).toBe(true)
+    expect(has(draw({ view: { ...VIEW, atStart: true } }), `${L}older`)).toBe(false)
+    const loading = draw({ view: { ...VIEW, loading: true } })
+    expect(has(loading, `${L}older`)).toBe(false)
+    expect(has(loading, `${L}reading`)).toBe(true)
+    expect(has(draw({ view: { ...VIEW, phase: 'reading', blocks: [] } }), `${L}reading`)).toBe(true)
+    expect(has(draw({ view: null }), `${L}reading`)).toBe(true)
+  })
+  it('says when nothing was written', () => {
+    expect(has(draw({ view: { ...VIEW, blocks: [], atStart: true } }), `${L}empty`)).toBe(true)
+    expect(has(draw({ logs: [], view: null }), `${L}empty`)).toBe(true)
+  })
+  it('counts what the search found, marks each and the one it is at', () => {
+    const hits = [
+      { block: 1, line: 0, at: 9 },
+      { block: 1, line: 0, at: 27 }
+    ]
+    const html = draw({ query: 'failed', hits, hit: 1 })
+    expect(has(html, `${L}hits`, { n: 2, i: 2 })).toBe(true)
+    expect(html.match(/<mark/g)).toHaveLength(2)
+    expect(html.match(/<mark class="is-current"/g)).toHaveLength(1)
+    expect(html).toContain('&lt;b&gt;<mark>failed</mark>&lt;/b&gt; twice, <mark class="is-current">failed</mark>')
+    expect(has(draw({ query: 'nope' }), `${L}noHits`)).toBe(true)
+    // Not said while the rest of the log is still being read for it
+    expect(has(draw({ query: 'nope', view: { ...VIEW, loading: true } }), `${L}noHits`)).toBe(false)
+    const none = draw()
+    expect(has(none, `${L}noHits`)).toBe(false)
+    expect(none).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*aria-label="${L}next"|<button[^>]*aria-label="${L}next"[^>]*disabled=""`))
+  })
+  it('a read that failed keeps the lines and says why above them; a list that failed says it alone', () => {
+    const html = draw({ view: { ...VIEW, error: { code: 'RUNTIME_OFFLINE', message: 'gone' } } })
+    expect(has(html, 'settings.remote.failed', { code: 'RUNTIME_OFFLINE', message: 'gone' })).toBe(true)
+    expect(html).toContain('at leave')
+    const bare = draw({ logs: null, view: null, listError: { code: 'FAILED', message: 'x' } })
+    expect(has(bare, 'settings.remote.failed', { code: 'FAILED', message: 'x' })).toBe(true)
+    expect(has(bare, `${L}reading`)).toBe(false)
+  })
+  it('a line still being written is drawn last', () => {
+    const html = draw({ view: { ...VIEW, tail: 'half a li' } })
+    expect(html.indexOf('half a li')).toBeGreaterThan(html.indexOf('at leave'))
+  })
+  it('is a dialog with its name, whose close button says so', () => {
+    const html = draw()
+    expect(html).toMatch(/role="dialog"[^>]*aria-modal="true"|aria-modal="true"[^>]*role="dialog"/)
+    expect(html).toContain('aria-label="common.close"')
+  })
+})
+
+describe('hitsByBlock', () => {
+  it('gives a block with none the same empty list, so it is not drawn again', () => {
+    const by = hitsByBlock([{ block: 2, line: 0, at: 1 }])
+    expect(by(1)).toBe(by(3))
+    expect(by(2)).toEqual([{ block: 2, line: 0, at: 1 }])
+  })
+})
+
+describe('copyText', () => {
+  it('takes what is selected in the window, else everything read', () => {
+    expect(copyText('some words', VIEW)).toBe('some words')
+    expect(copyText('', VIEW)).toBe('12-26 14:03:21 Host: <b>failed</b> twice, failed\n    at leave\n')
+  })
+})
+
+describe('the styles', () => {
+  it('leave the drawing of blocks out of view to the browser', () => {
+    const css = readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8')
+    expect(css).toMatch(/\.remote-log-block \{[^}]*content-visibility: auto/)
+  })
+})

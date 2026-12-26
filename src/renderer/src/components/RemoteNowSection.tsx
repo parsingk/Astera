@@ -8,9 +8,11 @@ import { CircleArrowUp, Clock } from 'lucide-react'
 import type { RemoteApi, RemoteRuntimeInfo } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
 import { LIMIT_RANGES, type RuntimeLimits } from '../../../core/remote/limits'
-import { cpuLevel, diskLevel, memoryLevel, type Level, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
+import { cpuLevel, diskLevel, memoryLevel, parseNetworkChecks, type Level, type OverviewCheck, type OverviewRow, type RuntimeOverview } from '../../../core/remote/overview'
 import type { RuntimeUpdate } from '../../../core/remote/update'
 import { LevelMark } from './RemoteNowMark'
+import { RemoteDiagnostics, type RemoteDiagnosticsOpen } from './RemoteDiagnostics'
+import { RemoteNowAction as Action } from './RemoteNowAction'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
@@ -80,17 +82,6 @@ function Card(p: { level: Level; word: string; label: string; value: string; bar
         {p.bar !== null && <span style={{ width: `${p.bar}%` }} />}
       </span>
       <span className="remote-now-foot">{p.foot}</span>
-    </div>
-  )
-}
-
-function Action(p: { label: string; line: string; disabled: boolean; danger?: boolean; onClick(): void }): React.JSX.Element {
-  return (
-    <div className="remote-now-action">
-      <button className={p.danger ? 'remote-now-act is-danger' : 'remote-now-act'} disabled={p.disabled} onClick={p.onClick}>
-        {p.label}
-      </button>
-      <span className="remote-now-line">{p.line}</span>
     </div>
   )
 }
@@ -327,6 +318,10 @@ export function RemoteNowView(p: {
   notice: string | null
   /** The limit being changed, if any. */
   limitEdit?: LimitEdit | null
+  /** Whether the remote reaches what its agents need (remote logs and diagnosis design §5.9), once it has said: asked for
+   *  apart from the rest, which does not wait for it. */
+  network?: readonly OverviewCheck[] | null
+  onDiagnostics?(what: RemoteDiagnosticsOpen['what']): void
   /** The Runtime is changing to a new version (remote update design §5.10): the link drops and comes back. */
   changing?: boolean
   onUpdate?(when: UpdateWhen): void
@@ -413,7 +408,7 @@ export function RemoteNowView(p: {
   /** With the rows the Runtime left out past its limit: the head then says how many are shown of how many. */
   const count = shown + (o.more ?? 0)
   const ask = stopAllAsk(o)
-  const checks = o.checks === undefined ? null : checkSummary(o.checks)
+  const checks = o.checks === undefined ? null : checkSummary([...(p.network ?? []), ...o.checks])
   /** What a reader hears for a meter that is not well, at either level: the word the checks use. */
   const levelWord = t('settings.remote.now.checks.warn')
   const checkName = (id: string): string => t(`settings.remote.now.check.${id}` as MessageKey)
@@ -586,11 +581,24 @@ export function RemoteNowView(p: {
             {t('settings.remote.now.checks.again')}
           </button>
         </div>
-        {checks?.open.map((c) => <CheckBlock key={c.id} check={c} t={t} />)}
+        {/* An id can come twice: a row for each address that does not answer */}
+        {checks?.open.map((c, i) => <CheckBlock key={`${c.id}:${i}`} check={c} t={t} />)}
         {checks !== null && checks.passed.length > 0 && (
           <span className="settings-hint">{t('settings.remote.now.checks.passed', { names: checks.passed.map(checkName).join(', ') })}</span>
         )}
+        {o.tools !== undefined && o.tools.length > 0 && (
+          <div className="remote-now-tools">
+            {o.tools.map((tool) => (
+              <span key={tool.name}>
+                {tool.name} <b>{tool.version ?? t('settings.remote.now.tools.none')}</b>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* A remote that says what its logs take can give them (remote logs and diagnosis design §5.3) */}
+      {fullControl && o.logs !== undefined && <RemoteDiagnostics place="detail" bytes={o.logs.bytes} onOpen={(what) => p.onDiagnostics?.(what)} />}
 
       <div className="remote-now-actions">
         {disconnect}
@@ -632,6 +640,8 @@ export interface NowActionsDeps {
   disconnect(onRefused: (why: { code: string; message: string }) => void): Promise<boolean>
   /** Reads the status again now, the checks too when asked. */
   again(checks: boolean): Promise<void>
+  /** Has the remote try the addresses its agents need. Only a person's own ask does (remote logs and diagnosis design §5.9). */
+  network(): Promise<void>
   /** Says a failure to the person. */
   fail(line: string): void
   busy(): NowBusy
@@ -782,7 +792,7 @@ export function nowActions(d: NowActionsDeps): {
     async recheck() {
       if (d.busy() !== null) return
       d.setBusy('checks')
-      await d.again(true)
+      await Promise.all([d.again(true), d.network()])
       d.setBusy(null)
     },
 
@@ -838,6 +848,8 @@ export function RemoteNowSection(p: {
   onClosePreview(tabId: string): void
   /** This computer disconnected from the Runtime, or turned its Astera off. */
   onChanged(): void
+  /** 로그 보기 or 진단 파일 저장 was pressed. Whoever lists the Runtimes holds the window, which outlives this section. */
+  onDiagnostics?(what: RemoteDiagnosticsOpen['what']): void
 }): React.JSX.Element {
   const { t } = useI18n()
   const { runtimeId, name } = p.runtime
@@ -860,6 +872,15 @@ export function RemoteNowSection(p: {
   /** The status read last, for an action that asks right after its own read. */
   const latest = useRef<NowState>({ phase: 'reading' })
   const loop = useRef<ReturnType<typeof createNowLoop> | null>(null)
+  /** The internet's rows as the remote last said them, for this remote. An older remote has none, and an ask that failed
+   *  leaves what was there: the status itself says what is wrong with the link. */
+  const [network, setNetwork] = useState<{ of: string; checks: readonly OverviewCheck[] } | null>(null)
+  const askNetwork = useRef<() => Promise<void>>(async () => {})
+  askNetwork.current = async () => {
+    const r = await remoteCall(runtimeId, 'runtime-network', {}).catch(() => null)
+    const checks = r?.status === 200 ? parseNetworkChecks(r.body) : null
+    if (checks !== null) setNetwork({ of: runtimeId, checks })
+  }
   useEffect(() => {
     const made = createNowLoop({
       read: (args) => remoteCall(runtimeId, 'runtime-overview', overviewAsk(args)),
@@ -879,6 +900,7 @@ export function RemoteNowSection(p: {
     })
     loop.current = made
     made.start({ rows: true, checks: true })
+    void askNetwork.current()
     // Another Runtime's limits are not this one's: a row left open closes
     setLimitEdit(null)
     noteChange(null)
@@ -896,6 +918,7 @@ export function RemoteNowSection(p: {
     shutdown: () => window.api.remote.shutdownServer(runtimeId),
     disconnect: (onRefused) => disconnectServer(runtimeId, onRefused),
     again: (checks) => loop.current?.again({ rows: true, checks }) ?? Promise.resolve(),
+    network: () => askNetwork.current(),
     fail: (line) => void toast.error(line),
     busy: () => busyNow.current,
     setBusy: (b) => {
@@ -950,6 +973,8 @@ export function RemoteNowSection(p: {
       onLimitSave={saveLimit}
       onLimitCancel={() => setLimitEdit(null)}
       changing={change !== null}
+      network={network?.of === runtimeId ? network.checks : null}
+      onDiagnostics={p.onDiagnostics}
       onUpdate={(when) => overview && void actions.update(when, overview)}
       onRowStop={(row) => void actions.rowStop(row)}
       onClosePreview={p.onClosePreview}

@@ -9,6 +9,9 @@ import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
 import { confirmModal } from '../lib/confirm'
 import { canTurnOnServer, isHostOff, noteServerPing, reconnectServer, serverLinkOf } from '../lib/serverLinks'
+import { DIAGNOSTICS_CAPABILITY } from '../../../core/diagnostics/types'
+import { RemoteDiagnostics, RemoteDiagnosticsWindows, type RemoteDiagnosticsOpen } from './RemoteDiagnostics'
+import { ServerDownloadsStrip } from './ServerDownloads'
 import { Select } from './Select'
 import { RuntimeConnectCard } from './RuntimeConnectCard'
 import { RemoteNowSection, type NowPreview } from './RemoteNowSection'
@@ -79,6 +82,9 @@ export function RemoteRuntimesSettings({
   const [openId, setOpenId] = useState<string | null>(null)
   const [detail, setDetail] = useState<RuntimeDetail | { code: string; message: string } | null>(null)
   const [reading, setReading] = useState(false)
+  /** The window of a Runtime's logs, or the question before its diagnostic file is saved. Held here, not in the detail that
+   *  opened it, which goes when the Runtime stops answering. */
+  const [diagnostics, setDiagnostics] = useState<RemoteDiagnosticsOpen | null>(null)
   /** Which detail read is the latest: a slower answer to an earlier one, or one for a row closed since, is dropped. */
   const detailRead = useRef(0)
 
@@ -496,6 +502,11 @@ export function RemoteRuntimesSettings({
                     </button>{' '}
                   </>
                 )}
+                {/* Why it is off is in its files, which its own command line reads over the same route (remote logs and
+                    diagnosis design §5.7). One from before that has no such command */}
+                {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && canTurnOnServer(r) && r.capabilities?.includes(DIAGNOSTICS_CAPABILITY) === true && (
+                  <RemoteDiagnostics place="row" bytes={null} onOpen={(what) => setDiagnostics({ what, runtimeId: r.runtimeId, name: r.name })} />
+                )}
                 {/* One it cannot turn on (read-only, or not over SSH) says the command to run there instead */}
                 {r.disconnected !== true && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason) && !canTurnOnServer(r) && (
                   <>
@@ -517,6 +528,8 @@ export function RemoteRuntimesSettings({
                 </button>
               </span>
             </div>
+            {/* Its diagnostic file on its way here, and where it went */}
+            <ServerDownloadsStrip about={r.runtimeId} />
             {/* One live region for as long as the detail is open, only its text changing: a region mounted with its text
                 already in it is not announced */}
             {/* "지금" first (remote status design §7.7), as soon as the detail opens: it reads the Runtime itself. A Runtime
@@ -527,6 +540,7 @@ export function RemoteRuntimesSettings({
                 previews={previewsOf?.(r.runtimeId) ?? []}
                 onClosePreview={(tabId) => onClosePreview?.(tabId)}
                 onChanged={() => nowChanged(r.runtimeId)}
+                onDiagnostics={(what) => setDiagnostics({ what, runtimeId: r.runtimeId, name: r.name })}
               />
             )}
             {openId === r.runtimeId && r.disconnected !== true && (
@@ -545,6 +559,14 @@ export function RemoteRuntimesSettings({
           </Fragment>
         ))}
       </div>
+
+      {diagnostics !== null && (
+        <RemoteDiagnosticsWindows
+          open={diagnostics}
+          off={paired?.some((r) => r.runtimeId === diagnostics.runtimeId && r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) ?? false}
+          onClose={() => setDiagnostics(null)}
+        />
+      )}
 
       <RuntimeConnectCard
         onConnected={() => {
