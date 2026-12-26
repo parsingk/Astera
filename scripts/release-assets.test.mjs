@@ -1,0 +1,194 @@
+// What is checked before a release is public (release checks design §5.9), on a made release: small files under the real
+// names, with feeds shaped as v1.5.11's were.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { SIGNING_KEY, assetProblems, expectedAssets, packageProblems, signatureProblems, uploadedProblems } from './release-assets.mjs'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const V = '1.5.12'
+const hash = (algorithm, text, as) => createHash(algorithm).update(text).digest(as)
+const FEEDS = {
+  'latest.yml': [`astera-${V}-setup.exe`],
+  'latest-mac.yml': [`Astera-${V}-universal-mac.zip`, `astera-${V}-universal.dmg`],
+  'latest-linux.yml': [`astera-${V}-x86_64.AppImage`, `astera-${V}-amd64.deb`]
+}
+
+let dir = ''
+const put = (name, text) => writeFileSync(join(dir, name), text)
+const get = (name) => readFileSync(join(dir, name), 'utf8')
+const feed = (names, version = V) => {
+  const files = names.map((n) => `  - url: ${n}\n    sha512: ${hash('sha512', get(n), 'base64')}\n    size: ${get(n).length}\n`)
+  return `version: ${version}\nfiles:\n${files.join('')}path: ${names[0]}\nsha512: ${hash('sha512', get(names[0]), 'base64')}\nreleaseDate: '2026-12-26T00:00:00.000Z'\n`
+}
+const sums = () => {
+  const names = expectedAssets(V).map((a) => a.name).filter((n) => n.startsWith('astera-host'))
+  put('SHA256SUMS', names.sort().map((n) => `${hash('sha256', get(n), 'hex')}  ${n}\n`).join(''))
+}
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'astera-release-'))
+  for (const a of expectedAssets(V)) if (a.from !== 'repository' && a.from !== 'signature') put(a.name, `the bytes of ${a.name}\n`)
+  for (const [name, names] of Object.entries(FEEDS)) put(name, feed(names))
+  sums()
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+const problems = (over = {}) => assetProblems({ dir, version: V, signed: false, ...over })
+
+describe('expectedAssets', () => {
+  it('is what a release page holds: seventeen files, by where each is made', () => {
+    const all = expectedAssets(V)
+    expect(all).toHaveLength(17)
+    const count = (from) => all.filter((a) => a.from === from).length
+    expect(['windows', 'macos', 'linux', 'signature', 'repository'].map(count)).toEqual([3, 5, 7, 1, 1])
+    expect(all.map((a) => a.name)).toEqual(expect.arrayContaining([`astera-host-${V}-linux-x64.spdx.json`, 'SHA256SUMS', 'SHA256SUMS.asc', 'policy.json']))
+  })
+})
+
+describe('assetProblems', () => {
+  it('finds none in a whole release', async () => {
+    expect(await problems()).toEqual([])
+  })
+  it('names a file that is missing, one nobody expects, and one that is empty', async () => {
+    rmSync(join(dir, `astera-${V}-setup.exe.blockmap`))
+    put('unsigned-binaries.zip', 'x')
+    put(`astera-${V}-universal.dmg.blockmap`, '')
+    expect(await problems()).toEqual([`astera-${V}-setup.exe.blockmap is missing`, `astera-${V}-universal.dmg.blockmap is empty`, 'unsigned-binaries.zip does not belong to a release'])
+  })
+  it('names a feed of another version', async () => {
+    put('latest.yml', feed(FEEDS['latest.yml'], '1.5.11'))
+    expect(await problems()).toEqual([`latest.yml is of version 1.5.11, not ${V}`])
+  })
+  it('names a feed that lists other files than the ones an installed app looks for', async () => {
+    put('latest-linux.yml', feed([`astera-${V}-x86_64.AppImage`]))
+    expect(await problems()).toEqual([`latest-linux.yml lists astera-${V}-x86_64.AppImage, not astera-${V}-x86_64.AppImage and astera-${V}-amd64.deb`])
+  })
+  it('names a file whose bytes or size are not the feed’s, as after a signing that did not patch it', async () => {
+    appendFileSync(join(dir, `astera-${V}-setup.exe`), 'a certificate')
+    expect(await problems()).toEqual([`astera-${V}-setup.exe is not the file latest.yml lists: another sha512, another size`])
+  })
+  it('names a feed whose main file is not one it lists', async () => {
+    put('latest-mac.yml', get('latest-mac.yml').replace(/^path: .*$/m, 'path: astera-other.zip'))
+    expect(await problems()).toEqual(['latest-mac.yml says its main file is astera-other.zip, with a sha512 it does not list for it'])
+  })
+  it('names a feed that is not YAML', async () => {
+    put('latest.yml', '{ not')
+    const [one, ...rest] = await problems()
+    expect(one).toMatch(/^latest\.yml cannot be read: /)
+    expect(rest).toEqual([])
+  })
+  it('names a line SHA256SUMS lacks, and a file that is not the one it lists', async () => {
+    const sbom = `astera-host-${V}-linux-x64.spdx.json`
+    put('SHA256SUMS', get('SHA256SUMS').split('\n').filter((l) => !l.endsWith(sbom)).join('\n'))
+    appendFileSync(join(dir, `astera-host-${V}-linux-x64.tar.gz`), 'x')
+    expect(await problems()).toEqual([`SHA256SUMS does not list ${sbom}`, `astera-host-${V}-linux-x64.tar.gz is not the file SHA256SUMS lists`])
+  })
+  it('a release that is to be signed holds the signature, and one that is not holds none', async () => {
+    expect(await problems({ signed: true })).toEqual(['SHA256SUMS.asc is missing'])
+    put('SHA256SUMS.asc', 'a signature')
+    expect(await problems({ signed: true })).toEqual([])
+    expect(await problems()).toEqual(['SHA256SUMS.asc does not belong to a release'])
+  })
+  it('looks at the Linux files alone when told to', async () => {
+    for (const a of expectedAssets(V)) if (a.from === 'windows' || a.from === 'macos') rmSync(join(dir, a.name))
+    expect(await problems({ only: 'linux' })).toEqual([])
+    expect((await problems()).length).toBe(8)
+  })
+})
+
+describe('packageProblems', () => {
+  const said = (over = {}) => (file, args) => {
+    const v = { control: `Package: astera-host\nVersion: ${V}\nArchitecture: amd64\n`, app: `Package: astera\nVersion: ${V}\nArchitecture: amd64\n`, manifest: JSON.stringify({ kind: 'host-package', version: V }), ...over }
+    if (file === 'dpkg-deb') return { code: 0, stdout: args.at(-1).includes('astera-host') ? v.control : v.app, stderr: '' }
+    if (file === 'tar') return { code: 0, stdout: v.manifest, stderr: '' }
+    throw new Error(file)
+  }
+  it('finds none when every package says the version it is named by', () => {
+    expect(packageProblems(dir, V, said())).toEqual([])
+  })
+  it('names a package of another version, name or architecture, and a manifest of another version', () => {
+    expect(packageProblems(dir, V, said({ control: 'Package: astera-host\nVersion: 1.5.11\nArchitecture: arm64\n' }))).toEqual([
+      `astera-host_${V}_amd64.deb says Version 1.5.11, not ${V}`,
+      `astera-host_${V}_amd64.deb says Architecture arm64, not amd64`
+    ])
+    expect(packageProblems(dir, V, said({ manifest: '{"kind":"host-package","version":"1.5.11"}' }))).toEqual([`astera-host-${V}-linux-x64.tar.gz holds version 1.5.11, not ${V}`])
+  })
+  it('a package that cannot be read is a problem', () => {
+    expect(packageProblems(dir, V, () => ({ code: 2, stdout: '', stderr: 'not a Debian format archive' }))[0]).toBe(`astera-${V}-amd64.deb cannot be read: not a Debian format archive`)
+  })
+})
+
+const run = (file, args, o = {}) => {
+  const r = spawnSync(file, args, { encoding: 'utf8', ...o })
+  return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
+}
+const hasGpg = run('gpg', ['--version']).code === 0
+// gpg-agent's socket path is capped near 100 characters, and a test's temp folder on macOS and Windows is longer
+describe.runIf(hasGpg && process.platform === 'linux')('signatureProblems, with gpg', () => {
+  const homes = []
+  afterEach(() => homes.splice(0).forEach((h) => rmSync(h, { recursive: true, force: true })))
+  const key = (name) => {
+    const home = mkdtempSync('/tmp/agpg-')
+    homes.push(home)
+    const env = { ...process.env, GNUPGHOME: home }
+    expect(run('gpg', ['--batch', '--passphrase', '', '--quick-generate-key', name, 'ed25519', 'sign', '1d'], { env }).code).toBe(0)
+    const fingerprint = /^fpr:+([0-9A-F]{40}):/m.exec(run('gpg', ['--batch', '--with-colons', '--fingerprint'], { env }).stdout)[1]
+    const file = join(home, 'public.asc')
+    writeFileSync(file, run('gpg', ['--batch', '--armor', '--export'], { env }).stdout)
+    const sign = () => expect(run('gpg', ['--batch', '--yes', '--armor', '--detach-sign', 'SHA256SUMS'], { env, cwd: dir }).code).toBe(0)
+    return { file, fingerprint, sign }
+  }
+  it('is empty for a signature by the key, and by that key alone', () => {
+    const [ours, other] = [key('ours'), key('other')]
+    ours.sign()
+    expect(signatureProblems(dir, ours.file, { run, fingerprint: ours.fingerprint })).toEqual([])
+    // The file of the key is there, and it is not the key the page prints
+    expect(signatureProblems(dir, ours.file, { run, fingerprint: other.fingerprint })[0]).toMatch(/^SHA256SUMS\.asc is signed by [0-9A-F]{40}, not /)
+    other.sign()
+    expect(signatureProblems(dir, ours.file, { run, fingerprint: ours.fingerprint })[0]).toMatch(/^SHA256SUMS\.asc is no good signature of SHA256SUMS: /)
+  }, 60_000)
+  it('names a changed byte in the sums', () => {
+    const ours = key('ours')
+    ours.sign()
+    put('SHA256SUMS', get('SHA256SUMS').replace(/^./, (c) => (c === 'a' ? 'b' : 'a')))
+    expect(signatureProblems(dir, ours.file, { run, fingerprint: ours.fingerprint })[0]).toMatch(/no good signature/)
+  }, 60_000)
+  it('the key in the repository is the one the fingerprint is of', () => {
+    const home = mkdtempSync('/tmp/agpg-')
+    homes.push(home)
+    const shown = run('gpg', ['--batch', '--with-colons', '--show-keys', join(root, 'docs/keys/astera-linux-signing.asc')], { env: { ...process.env, GNUPGHOME: home } })
+    expect(/^fpr:+([0-9A-F]{40}):/m.exec(shown.stdout)?.[1]).toBe(SIGNING_KEY)
+  })
+})
+
+describe('uploadedProblems', () => {
+  const uploaded = () => ['SHA256SUMS', 'latest.yml'].map((name) => ({ name, size: statSync(join(dir, name)).size, digest: `sha256:${hash('sha256', get(name), 'hex')}` }))
+  const files = () => [join(dir, 'SHA256SUMS'), join(dir, 'latest.yml')]
+  it('is empty when what the page holds is what was checked', async () => {
+    expect(await uploadedProblems(files(), uploaded())).toEqual([])
+  })
+  // A publish run again over a draft: a file that was not replaced is still the first run's
+  it('names a file with other bytes, one that is not there, one that was not checked, and one with no digest yet', async () => {
+    const u = uploaded()
+    u[0].digest = `sha256:${'0'.repeat(64)}`
+    u.push({ name: 'old.exe', size: 1, digest: 'sha256:00' })
+    expect(await uploadedProblems(files(), u)).toEqual(['SHA256SUMS on the release page is not the file that was checked', 'old.exe is on the release page and was not checked'])
+    expect(await uploadedProblems(files(), uploaded().slice(1))).toEqual(['SHA256SUMS is not on the release page'])
+    expect(await uploadedProblems(files(), [{ ...uploaded()[0], digest: null }, uploaded()[1]])).toEqual(['GitHub gives no digest for SHA256SUMS'])
+  })
+})
+
+describe('the command', () => {
+  const cli = (...args) => run(process.execPath, [join(root, 'scripts/release-assets.mjs'), ...args])
+  it('prints each problem and leaves with 1, and says what it does not know with 2', () => {
+    mkdirSync(join(dir, 'x'))
+    const r = cli('check', join(dir, 'x'), '--version', V, '--only', 'linux')
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain('SHA256SUMS is missing')
+    expect(cli('check', dir).code).toBe(2)
+    expect(cli('chekc', dir, '--version', V).code).toBe(2)
+  })
+})
