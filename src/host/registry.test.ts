@@ -1,3 +1,4 @@
+import { withoutForeign } from '../core/log/foreign'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
@@ -666,6 +667,17 @@ describe('the last screen of a session that ended badly', () => {
     p.exit(1)
     const line = logs.find((l) => l.includes('last screen')) ?? ''
     expect(line).not.toContain(secret)
+  })
+  // Remote logs and diagnosis, final review C1: a diagnostic file says that it leaves a terminal's words out
+  it('marks the screen as the words of somebody else, which a diagnostic file leaves out', () => {
+    const p = fakePty()
+    const { r, logs } = registry({ pty: p })
+    r.open({ id: 'p1', file: 'cmd.exe', args: [], opts, meta: meta() })
+    p.emit('> const bonus = salary * 0.35\n')
+    p.exit(1)
+    const shown = withoutForeign(logs.map((l) => `2026-12-26T05:03:21.000Z ${l}`)).join('\n')
+    expect(shown).toContain('last screen')
+    expect(shown).not.toContain('bonus')
   })
   it('says so when the session ended badly with nothing on screen', () => {
     const p = fakePty()

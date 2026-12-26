@@ -17,6 +17,7 @@ import { killProcessTree } from '../run/kill'
 import { agentArgs, codexMcpServerNames } from './agentArgs'
 import { defaultCwdProbe, type Probe } from '../sessions/pathProbe'
 import { warmWindowsExecutable, windowsSpawn } from '../sessions/windowsExecutable'
+import { firstWords, foreignLine } from '../log/foreign'
 
 /** 한 번의 생성에 주는 시간.
  *
@@ -143,13 +144,13 @@ export async function runAgent(a: RunArgs): Promise<AgentRun> {
   if (!read.ok) {
     const tail = out.stderr.trim().slice(-200)
     const reason = tail ? `${read.reason} (${tail})` : read.reason
-    a.log?.(`understanding agent output unusable: ${reason}`)
+    a.log?.(tail ? foreignLine(`understanding agent output unusable (${read.reason}): the agent`, tail) : `understanding agent output unusable (${read.reason})`)
     return { ok: false, reason }
   }
 
   const json = extractJson(read.text)
   if (!json.ok) {
-    a.log?.(`understanding agent output not json: ${read.text.slice(0, 200)}`)
+    a.log?.(foreignLine('understanding agent output not json: the agent', firstWords(read.text, 200)))
     return { ok: false, reason: json.reason }
   }
   return { ok: true, value: json.value }

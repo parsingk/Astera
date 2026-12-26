@@ -12,6 +12,7 @@
 // `applyPendingReports` is still called by the app and nowhere else.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { foreignLine } from '../log/foreign'
 import {
   isAbandonedWorkingFile,
   parsePendingReport,
@@ -184,8 +185,7 @@ export async function applyPendingReports(a: {
         // The whole report goes into the line: once the file is gone this is all that is left of
         // what that worker reported, and someone will have to work out what happened from it.
         a.log(
-          `pending reports: the app refused ${String(report.args.type)} ${where} — ${r.detail}. ` +
-            `The report said: ${JSON.stringify(report.args)}`
+          foreignLine(`pending reports: the app refused ${String(report.args.type)} ${where} — ${r.detail}. The worker`, JSON.stringify(report.args))
         )
         await writeOff(report, where)
       }
@@ -207,9 +207,12 @@ export async function applyPendingReports(a: {
         // report is still on disk and this is the only thing that says where. Naming it after the
         // move rather than before means the line cannot point at a name that was never written.
         a.log(
-          `pending reports: giving up on ${where} after ${attempts} attempt(s) — the file is set ` +
-            `aside${kept ? ` as ${kept}` : ''} and its Dispatch is left to recovery. Last failure: ` +
-            `${String(e)}. The report said: ${JSON.stringify(report.args)}`
+          foreignLine(
+            `pending reports: giving up on ${where} after ${attempts} attempt(s) — the file is set ` +
+              `aside${kept ? ` as ${kept}` : ''} and its Dispatch is left to recovery. Last failure: ` +
+              `${String(e)}. The worker`,
+            JSON.stringify(report.args)
+          )
         )
         await writeOff(report, where)
       } else {

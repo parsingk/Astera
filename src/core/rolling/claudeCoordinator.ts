@@ -48,6 +48,7 @@ import { sandboxRefusalMessage } from '../sandbox/unavailable'
 import { ClaudeTranscriptTail } from './claudeSignal'
 import { ROLL_SNAPSHOT_VERSION, MAX_SNAPSHOT_PROMPT_CHARS, snapshotKey, type RollSnapshot, type RollRespawnExtra } from './snapshot'
 import { parseResetTime } from './resetTime'
+import { foreignLine, lastWords } from '../log/foreign'
 
 /** A blank-slate respawn's note: owed the briefing, and the briefing's text (Task 12 fix round 1). A text
  *  past the parser's bound is left out rather than written — parseRollSnapshot would refuse the whole
@@ -931,9 +932,11 @@ export class RollingCoordinator {
       // keying off that would make the fallback the default path).
       if (hasWaitChoiceLabel(matchedText)) chain.choicePending = true
       this.deps.log(
-        `limit choice not found session=${chain.liveId} ` +
-          `waitPhrase=${hasWaitChoiceLabel(matchedText)} textLen=${matchedText.length} ` +
-          `tail=${maskLimitPhrase(matchedText).slice(-300)}`
+        foreignLine(
+          `limit choice not found session=${chain.liveId} ` +
+            `waitPhrase=${hasWaitChoiceLabel(matchedText)} textLen=${matchedText.length}; the screen`,
+          lastWords(maskLimitPhrase(matchedText), 300)
+        )
       )
       return
     }
@@ -2045,7 +2048,7 @@ export class RollingCoordinator {
         // because the alternative is sending input we cannot predict the effect of.
         if (looksLikeChoicePrompt(chain.lastScreen)) {
           this.deps.log(
-            `auto-prompt held — unrecognised dialog on screen session=${liveId} tail=${maskLimitPhrase(chain.lastScreen.slice(-400))}`
+            foreignLine(`auto-prompt held — unrecognised dialog on screen session=${liveId}; the screen`, maskLimitPhrase(lastWords(chain.lastScreen, 400)))
           )
           chain.promptTimer = setTimeout(() => void tick(), READY_POLL_MS)
           return
@@ -2053,7 +2056,7 @@ export class RollingCoordinator {
         // Logged with the screen so a missed dialog is diagnosable next time — a trust prompt that goes
         // unmatched leaves no record of its own
         this.deps.log(
-          `auto-prompt fallback — no statusline session=${liveId} tail=${maskLimitPhrase(chain.lastScreen.slice(-400))}`
+          foreignLine(`auto-prompt fallback — no statusline session=${liveId}; the screen`, maskLimitPhrase(lastWords(chain.lastScreen, 400)))
         )
         await sendPrompt()
         return

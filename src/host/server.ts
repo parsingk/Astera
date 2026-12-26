@@ -29,6 +29,7 @@ import { pidLives } from '../core/host/pidFile'
 import { privateDirProblem } from '../core/host/socketDir'
 import { appProofMatches, hostProof, newHostNonce } from '../core/host/hostKey'
 import { mcpClientOf, mcpRemoteOf, type McpClient } from '../core/continuity/actor'
+import { firstWords, foreignLine } from '../core/log/foreign'
 
 /** Thrown by `startHostServer` when another Host already answers at this address. The entry point
  *  turns it into a quiet exit: losing the race is the normal outcome of two apps starting at once. */
@@ -857,11 +858,11 @@ export async function startHostServer(deps: HostServerDeps): Promise<HostServer>
           return
         }
         if (deps.onMessage?.(m, send, { role: outwardRole(socket), socket: socketNo, greeted: true }) === true) return
-        deps.log.write(`unknown message: ${JSON.stringify(v).slice(0, 200)}`)
+        deps.log.write(foreignLine('unknown message: a client', firstWords(JSON.stringify(v), 200)))
       },
-      onBadLine: (raw) => deps.log.write(`line that is not JSON, ignored: ${raw.slice(0, 200)}`),
+      onBadLine: (raw) => deps.log.write(foreignLine('line that is not JSON, ignored: a client', firstWords(raw, 200))),
       onHandlerError: (v, err) =>
-        deps.log.write(`message failed: ${JSON.stringify(v).slice(0, 200)} — ${String(err)}`),
+        deps.log.write(foreignLine(`message failed (${String(err)}): a client`, firstWords(JSON.stringify(v), 200))),
       maxLine: deps.maxLine ?? INBOUND_LINE_CAP,
       onOverflow: () => {
         deps.log.write(`a line ran past the inbound cap of ${deps.maxLine ?? INBOUND_LINE_CAP} characters — closing that connection`)

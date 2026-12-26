@@ -15,6 +15,7 @@ import { heldBack, shownCommands, shownOptions, type AcpDialect } from './dialec
 import { parseInitialize, type HandshakeFacts } from './handshake'
 import { createJsonRpcPeer, JsonRpcError, JsonRpcTimeout, JSONRPC_INCOMING_MAX, JSONRPC_LINE_MAX_CHARS, JSONRPC_PENDING_MAX, type JsonRpcAnswer } from './jsonRpc'
 import { AcpFailure, CANCEL_WAIT_MS, killOnce, redactAgentText } from './shared'
+import { foreignLine } from '../log/foreign'
 
 export interface AcpConfigOption {
   id: string
@@ -268,6 +269,11 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
   const { log } = a
   const tree = killOnce(a.proc)
   const said = (s: string | undefined): string => redactAgentText(s ?? '', LOG_TEXT_MAX)
+  /** How a permission ended, with what it was for last: a title is the agent's words, a command line often enough. */
+  const askedFor = (kind: string | undefined, title: string | undefined, end: string): string => {
+    const line = `a permission for ${kind ?? 'unknown'}: ${end}`
+    return title === undefined ? line : foreignLine(`${line}; the agent`, said(title))
+  }
 
   const { dialect } = a
   let sessionId: string | null = null
@@ -509,7 +515,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
       .filter((o): o is Record<string, unknown> => o !== undefined && typeof o.optionId === 'string' && typeof o.kind === 'string')
       .map((o) => ({ optionId: o.optionId as string, kind: o.kind as string, ...(typeof o.name === 'string' ? { name: o.name } : {}) }))
     if (reopening !== null) {
-      log(`permission ${kind ?? 'unknown'} ${said(title)}: cancelled (asked during session/${reopening})`)
+      log(askedFor(kind, title, `cancelled (asked during session/${reopening})`))
       return Promise.resolve({ outcome: { outcome: 'cancelled' } })
     }
     const ask: AcpPermissionAsk = { requestKey: String(id), toolCall, options: offered }
@@ -519,7 +525,7 @@ export async function openAcpConnection(a: AcpConnectionOptions): Promise<AcpCon
         if (done) return
         done = true
         open.delete(answer)
-        log(`permission ${kind ?? 'unknown'} ${said(title)}: ${o.outcome === 'selected' ? o.optionId : 'cancelled'} (${why})`)
+        log(askedFor(kind, title, `${o.outcome === 'selected' ? o.optionId : 'cancelled'} (${why})`))
         resolve({ outcome: o })
       }
       open.add(answer)

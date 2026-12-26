@@ -17,6 +17,7 @@ import { createPtyRing, type PtyEvent, type PtyRing } from './ptyRing'
 import { redactSecrets } from '../core/remote/redact'
 import { createLiveTerminal, type LiveTerminal, type PtyCheckpoint } from './liveTerminal'
 import type { SessionScreen } from '../core/orchestration/command'
+import { foreignLine } from '../core/log/foreign'
 
 /** How much of a dead session's screen goes into the log. A couple of lines is what says which of
  *  "not found", "refused", "printed an error" happened; a whole scrollback in a log file is a
@@ -34,7 +35,7 @@ export const LAST_SCREEN_CHARS = 400
  *  the line exists for. Later, a session's screen is the person's work, and terminal output is never logged (§4.7). */
 export const LAST_SCREEN_WITHIN_MS = 30_000
 
-function lastScreen(buffer: string): string {
+function lastScreen(buffer: string): string | null {
   const text = buffer
     // CSI and the OSC title sequences a TUI writes constantly; enough to make the line readable,
     // not a terminal emulator.
@@ -44,7 +45,7 @@ function lastScreen(buffer: string): string {
     .replace(/\s+/g, ' ')
     .trim()
   // An empty screen is itself the finding — it says the process wrote nothing before it went.
-  return text === '' ? '(nothing)' : text.slice(-LAST_SCREEN_CHARS)
+  return text === '' ? null : text.slice(-LAST_SCREEN_CHARS)
 }
 
 /** The pty surface the registry needs. node-pty's IPty satisfies it; so does a test's fake.
@@ -394,7 +395,11 @@ export class PtyRegistry {
       // A server run's screen is its program's output, read in its own console (server runs design §5.1): never logged either.
       if (exitCode !== 0 && !endsWithHost(entry.meta?.kind) && this.now() - openedAt <= LAST_SCREEN_WITHIN_MS)
         // Redacted whole, then cut (final review M-8): a cut inside the word "token" would leave the secret after it.
-        this.deps.log(`pty ${a.id} last screen: ${lastScreen(redactSecrets(entry.ring?.text() ?? ''))}`)
+        // And marked as somebody else's words, which a diagnostic file leaves out.
+        {
+          const screen = lastScreen(redactSecrets(entry.ring?.text() ?? ''))
+          this.deps.log(screen === null ? `pty ${a.id} last screen: (nothing)` : foreignLine(`pty ${a.id} last screen: the session`, screen))
+        }
       // The scrollback goes with the session. The Host outlives the app, so an entry kept for the rest
       // of the Host's life is a quarter of a million characters kept for the rest of the Host's life,
       // and a project that runs a build every minute would leave a great many of them. The entry

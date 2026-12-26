@@ -11,6 +11,7 @@ import { BlockRegistry } from './blockRegistry'
 import type { RollConfig } from './config'
 import { RollingCoordinator, type RollingDeps } from './claudeCoordinator'
 import { parseRollSnapshot, type RollSnapshot } from './snapshot'
+import { withoutForeign } from '../log/foreign'
 
 const acc = (id: string, label: string): Account => ({
   id,
@@ -676,6 +677,8 @@ describe('RollingCoordinator', () => {
     expect(matchesLimitPhrase(notFoundLog!)).toBe(false) // 프로덕션 스캐너(OutputScanner)가 다시 물지 않는다
     expect(parseResetTime(notFoundLog!, Date.now())).toBeNull() // reset 절도 문구 접두 없이는 파싱되지 않는다
     expect(notFoundLog).toContain('session=s1') // 진단 가치(세션 식별)는 남아 있다
+    // 화면의 글은 남의 말로 적힌다 — 진단 파일이 그것을 뺀다 (remote logs and diagnosis, final review C1)
+    expect(withoutForeign([`2026-12-26T05:03:21.000Z ${notFoundLog}`])[0]).toMatch(/session=s1 .*; the screen wrote: \[left out: /)
   })
 
   // 선택지 목록이 먼저 그려지고 한도 문구가 뒤 청크로 오는 순서 — 스캐너가 매치 시점의 누적

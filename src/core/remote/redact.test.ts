@@ -71,8 +71,16 @@ describe('credentials by their shape', () => {
     ['a Slack bot token', 'xoxb-123456789012-1234567890123-AbCdEfGhIjKl'],
     ['a Slack app token', 'xapp-1-A0123456789-1234567890123-abcdef0123456789'],
     ['an AWS key id', 'AKIAIOSFODNN7EXAMPLE'],
-    ['a JWT', `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${run}`]
+    ['a JWT', `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${run}`],
+    ['a GitLab token', `glpat-${run.slice(0, 20)}`],
+    ['an npm token', `npm_${run}AbCd`],
+    ['a Hugging Face token', `hf_${run}`],
+    ['a Google key', `AIza${run}AbC`]
   ]
+  // Final review I2: `n` of an escaped line end, and the `m` a colour ends with, are letters in front of the token
+  it.each(shapes)('takes out %s after an escaped line end or a colour', (_name, value) => {
+    for (const before of ['key:\\n', 'key:\\r\\n', 'a\\t', '\u001b[31m', '\\u001b[1;31m', '\\x1b[0m']) expect(redactSecrets(`{"stdout":"${before}${value}"}`), before).toBe(`{"stdout":"${before}[redacted]"}`)
+  })
   it.each(shapes)('takes out %s and leaves the words around it', (_name, value) => {
     expect(redactSecrets(`refused ${value} (401)`)).toBe('refused [redacted] (401)')
     expect(redactSecrets(`{"env":"${value}"}`)).not.toContain(value)
@@ -93,7 +101,7 @@ describe('credentials by their shape', () => {
   })
   it('stays linear over megabytes of near misses', () => {
     const started = Date.now()
-    for (const unit of ['eyJ-', 'sk-', 'xoxb-', 'a.', '://a:', 'ghp_', 'AKIA']) redactSecrets(unit.repeat(500_000))
+    for (const unit of ['eyJ-', 'sk-', 'xoxb-', 'a.', '://a:', 'ghp_', 'AKIA', '\\n', '\u001b[0m', '\u001b[0;0;', 'glpat-', 'hf_']) redactSecrets(unit.repeat(500_000))
     expect(Date.now() - started).toBeLessThan(5_000)
   })
 })
@@ -104,5 +112,24 @@ describe('redactShapes', () => {
     expect(redactShapes(text)).toBe(redactAgentText(text, 10_000))
     expect(redactShapes(text)).not.toMatch(/abc\.def|hunter22|s p a c e/)
     expect(redactShapes(text)).toContain('"note":"kept"')
+  })
+  // Final review I2
+  it('takes out a value beside a name that ends as a secret does', () => {
+    for (const [line, out] of [
+      ['AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCY', 'AWS_SECRET_ACCESS_KEY=[redacted]'],
+      ['aws_secret_access_key = wJalrXUtnFEMI/K7MDENG', 'aws_secret_access_key = [redacted]'],
+      ['GITLAB_TOKEN=abcd1234efgh', 'GITLAB_TOKEN=[redacted]'],
+      ["NPM_TOKEN='abcd1234efgh' npm publish", 'NPM_TOKEN=[redacted] npm publish'],
+      ['PRIVATE-TOKEN: abcd1234efgh', 'PRIVATE-TOKEN: [redacted]'],
+      ['{"gitlab_token":"abc","authToken":"def","SECRET_ACCESS_KEY":"ghi"}', '{"gitlab_token":"[redacted]","authToken":"[redacted]","SECRET_ACCESS_KEY":"[redacted]"}'],
+      ['Authorization: Basic bGVlOmh1bnRlcjIy', 'Authorization: Basic [redacted]'],
+      ['proxy-authorization: Digest abcdefgh12345678', 'proxy-authorization: Digest [redacted]'],
+      ['curl -H "Authorization: abcdefgh12345678ijkl" x', 'curl -H "Authorization: [redacted]" x']
+    ])
+      expect(redactShapes(line)).toBe(out)
+  })
+  it('leaves words that only look like one', () => {
+    for (const line of ['const next_token = readToken(input)', 'max_tokens: 4096', 'the token: none', 'tokens = 12345678901', 'authorization: required', 'no Authorization header', '{"token_type":"bearer","tokens":"12"}'])
+      expect(redactShapes(line)).toBe(line)
   })
 })

@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process'
 import type { ProcOpenOptions } from '../core/host/protocol'
 import { createStderrTail } from '../core/sessions/stderrTail'
-import { foreignLine } from '../core/log/foreign'
+import { firstWords, foreignLine } from '../core/log/foreign'
 import type { RegistryProc, RegistryProcSpawn } from './procRegistry'
 
 export function nodeProcSpawn(a: { log(m: string): void; platform: NodeJS.Platform }): RegistryProcSpawn {
@@ -40,7 +40,7 @@ export function nodeProcSpawn(a: { log(m: string): void; platform: NodeJS.Platfo
       // The log stays: it is where someone digging into a Host that outlived its app looks. The tail is
       // the same words on their way to the screen, which the log could never reach (design D1).
       tail.push(c)
-      a.log(foreignLine(`proc pid ${child.pid ?? '?'}`, c.trim().slice(0, 400)))
+      a.log(foreignLine(`proc pid ${child.pid ?? '?'}`, firstWords(c.trim(), 400)))
     })
     // A stream whose pipe closes under it (the process exiting while a write or read is in flight)
     // emits 'error' on that stream alone. With zero listeners Node treats that as unhandled and

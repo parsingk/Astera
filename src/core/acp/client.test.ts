@@ -528,8 +528,8 @@ describe('openAcpSession as a worker', () => {
     await expect(bounded(turn)).resolves.toMatchObject({ text: 'outcome:cancelled' })
     decided('allow-once')
     await until(() => (logs.some((l) => l.startsWith('dropped a late answer to permission')) ? true : undefined))
-    expect(logs).toContain('permission edit Edit a.txt: cancelled (cancelled)')
-    expect(logs.filter((l) => l.startsWith('permission edit Edit a.txt: allow-once'))).toEqual([])
+    expect(logs).toContain('a permission for edit: cancelled (cancelled); the agent wrote: Edit a.txt')
+    expect(logs.filter((l) => l.startsWith('a permission for edit: allow-once'))).toEqual([])
   })
 
   it('cancels the request when the caller picks nothing', async () => {

@@ -1,3 +1,4 @@
+import { withoutForeign } from '../log/foreign'
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -327,6 +328,18 @@ describe('openAcpConnection over the scenario fake', () => {
     expect(logs.some((l) => l.includes('another session'))).toBe(true)
   })
 
+  // Remote logs and diagnosis, final review C1: a title is often the whole command an agent wants to run
+  it('logs how a permission ended first, and its title as the words of the agent', async () => {
+    const { c, logs } = await start(
+      { turns: [[{ permission: { toolCall: { ...TOOL, kind: 'execute', title: 'node -e "plan()"' }, options: OPTIONS }, id: 'perm-1' }, { stop: 'end_turn' }]] },
+      { onPermission: async () => ({ outcome: 'selected', optionId: OPTIONS[0].optionId }) }
+    )
+    await c.prompt('go')
+    const line = logs.find((l) => l.startsWith('a permission for execute: ')) ?? ''
+    expect(line).toContain(OPTIONS[0].optionId)
+    expect(line).toContain('; the agent wrote: node -e "plan()"')
+    expect(withoutForeign([`2026-12-26T05:03:21.000Z ${line}`])[0]).toMatch(/; the agent wrote: \[left out: 16 characters/)
+  })
   it('cancel answers an open permission cancelled and confirms when the agent stops', async () => {
     let late: (o: AcpPermissionOutcome) => void = () => {}
     const asked: AcpPermissionAsk[] = []

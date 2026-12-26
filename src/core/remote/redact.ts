@@ -3,6 +3,25 @@
 // a frame or an argument by mistake still writes nothing usable. It is a backstop, not a licence: code still never
 // logs a token on purpose.
 
+/** Just after a letter that belongs to no word: an escaped line end's (`\n`, as JSON writes a program's output), or the one a
+ *  colour ends with. The source of a lookbehind, bounded so that a long run of near misses stays linear. */
+export const AFTER_ESCAPE = String.raw`(?<=\\[nrt]|(?:\u001b|\\u001b|\\x1b)\[[0-9;]{0,16}m)`
+/** The beginnings of the credentials known by their shape, each with the characters it goes on with. */
+const SHAPES: ReadonlyArray<[start: string, rest: string]> = [
+  ['sk-', '[A-Za-z0-9_-]{20,}'],
+  ['gh[pousr]_', '[A-Za-z0-9]{20,}'],
+  ['github_pat_', '[A-Za-z0-9_]{20,}'],
+  ['glpat-', '[A-Za-z0-9_-]{20,}'],
+  ['xox[a-z]-', '[A-Za-z0-9-]{10,}'],
+  ['xapp-', '[A-Za-z0-9-]{10,}'],
+  ['npm_', '[A-Za-z0-9]{36,}'],
+  ['hf_', '[A-Za-z0-9]{30,}'],
+  ['AIza', '[A-Za-z0-9_-]{35,}'],
+  ['eyJ', '[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]*)?']
+]
+/** Where a credential may start: not inside a run of its own characters. */
+const START = `(?:(?<![A-Za-z0-9_-])|${AFTER_ESCAPE})`
+
 const RULES: Array<[RegExp, string]> = [
   // JSON fields: "token", "tokenHash", "code" (pairing codes), whatever their value.
   [/("(?:token|tokenHash|code)"\s*:\s*)"[^"]*"/g, '$1"[redacted]"'],
@@ -16,9 +35,8 @@ const RULES: Array<[RegExp, string]> = [
   [/(token\W{1,3})[A-Za-z0-9_-]{43}\b/gi, '$1[redacted]'],
   // Credentials known by their shape alone (remote logs and diagnosis design §5.2). Each starts only where a run of its
   // own characters starts, so a long run is walked once: megabytes of near misses stay linear.
-  [/(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,})/g, '[redacted]'],
-  [/(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g, '[redacted]'],
-  [/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g, '[redacted]'],
+  [new RegExp(`${START}(?:${SHAPES.map(([start, rest]) => start + rest).join('|')})`, 'g'), '[redacted]'],
+  [new RegExp(`(?:(?<![A-Za-z0-9])|${AFTER_ESCAPE})(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])`, 'g'), '[redacted]'],
   // The user and password in front of an address's host
   [/(?<=:\/\/)[^\s/@:"']{1,256}:[^\s/@"']{1,512}@/g, '[redacted]@']
 ]
@@ -59,6 +77,11 @@ export const REDACT_MIN = 4
 /** A line of a secret of many lines shorter than this is too common to take out on its own. */
 const REDACT_LINE_MIN = 8
 
+/** What is left of a credential whose end is not there yet: its beginning at the end of a text. */
+const CUT_SHAPE = new RegExp(`${START}(?:${[...SHAPES.map(([start]) => start), 'AKIA', 'ASIA'].join('|')})[A-Za-z0-9_.-]*$`)
+/** The text without a credential that had only begun at its end. For a text that goes on: `sk-learn` ends a whole line. */
+export const redactCutShape = (s: string): string => s.replace(CUT_SHAPE, '[redacted]')
+
 /** What a log hides for a set of secret values, a plugin's (2c final review I4, M15) or the shared extensions' (Agent
  *  Control Plane release 1 design §4.9): each value; each line of a value of many lines, since a log is written a line
  *  at a time; and each value as JSON writes it, for a plugin that prints its settings. Longest first, so a secret that
@@ -88,13 +111,13 @@ export const UNCHECKED = '[redacted: the text could not be checked for secrets]'
 
 /** The keys whose value is a secret, quoted as JSON writes them or bare as a header, an argument or a query writes them,
  *  also at the end of a longer name (`GEMINI_API_KEY`, `x-api-key`, `client_secret`). */
-const SECRET_KEYS = 'api[-_]?key|password|secret|access[-_]?token|refresh[-_]?token'
+const SECRET_KEYS = 'api[-_]?key|password|secret|secret[-_]?access[-_]?key|access[-_]?token|refresh[-_]?token'
 /** A JSON name that is a secret key, alone or after words each ended by `_` or `-`. Tested on the name alone, so the
  *  pattern that finds names needs no repeated group: a repeated group over a long name overflows V8's regexp stack. */
-const SECRET_NAME = new RegExp(`(?:^|[_-])(?:${SECRET_KEYS}|authorization)$`, 'i')
-/** The camel-case form of the same names (`clientSecret`, `dbPassword`, `myApiKey`), after a lower-case letter or a digit so
+const SECRET_NAME = new RegExp(`(?:^|[_-])(?:${SECRET_KEYS}|authorization)$|[_-]token$`, 'i')
+/** The camel-case form of the same names (`clientSecret`, `dbPassword`, `myApiKey`, `authToken`), after a lower-case letter or a digit so
  *  that `Secretary` or a name that is only `Secret` is not one. Case-sensitive: `secretary` and `passwordHint` stay. */
-const SECRET_NAME_CAMEL = /[a-z0-9](?:Api[-_]?Key|Password|Secret|Access[-_]?Token|Refresh[-_]?Token|Authorization)$/
+const SECRET_NAME_CAMEL = /[a-z0-9](?:Api[-_]?Key|Password|Secret|Token|Authorization)$/
 /** A JSON name, the colon and the quote that opens its string value; the value itself is scanned, not matched. */
 const JSON_STRING_FIELD = /"([A-Za-z0-9_-]*)"\s*:\s*"/g
 
@@ -104,10 +127,15 @@ const JSON_STRING_FIELD = /"([A-Za-z0-9_-]*)"\s*:\s*"/g
 const AGENT_RULES: Array<[RegExp, string]> = [
   // A bearer credential: `Bearer <token>`, and `authorization: bearer <token>` in any case
   [/(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*/g, '$1[redacted]'],
-  [/(\bauthorization\s*:\s*bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[redacted]'],
+  [/(\bauthorization\s*[:=]\s*(?:basic|bearer|digest|token|negotiate|apikey|aws4-hmac-sha256)\s+)[^\s"',;]+/gi, '$1[redacted]'],
+  // With no scheme in front of it, what is long enough to be one: `authorization: required` is a sentence
+  [/(\bauthorization\s*[:=]\s*)[A-Za-z0-9\-._~+/=]{16,}/gi, '$1[redacted]'],
   // A bare key: `password=x`, `api_key: x`, `secret: 'x'`, `GEMINI_API_KEY=x`. A key starts after anything but a letter or a
   // digit, so a prefix ended by `_` or `-` stays in front of it untouched
   [new RegExp(`((?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*)(?:'[^']*'|[^\\s"',;&}]+)`, 'gi'), '$1[redacted]'],
+  // A name that ends in `_token` or `-token` (`GITLAB_TOKEN=x`, `PRIVATE-TOKEN: x`), but not one that is given what a call
+  // answers: `next_token = readToken(input)` is code
+  [/((?<=[_-])token\s*[:=]\s*)(?![A-Za-z_$][\w$.]{0,64}\()(?:'[^']{8,}'|[A-Za-z0-9._~+/=-]{8,})/gi, '$1[redacted]'],
   // The same after a lower-case letter or a digit, camel case: `clientSecret=x`, `dbPassword: x`. `Secretary=x` is not one,
   // since the key must be followed by the separator
   [/((?<=[a-z0-9])(?:Secret|Password|ApiKey|AccessToken|RefreshToken)\s*[:=]\s*)(?:'[^']*'|[^\s"',;&}]+)/g, '$1[redacted]']
