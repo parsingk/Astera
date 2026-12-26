@@ -43,8 +43,15 @@ const checksumOf = (integrity) => {
 }
 
 /** The document. `shipped` is what `shippedPackages` read, `bundled` the `name@version`s compiled into the shipped
- *  bundles, `lock` the parsed package-lock.json. */
-export function sbomOf({ version, node, shipped, bundled, lock, created }) {
+ *  bundles, `lock` the parsed package-lock.json, `patches` the file names of patches/ (patch-package's: `name+version`, a
+ *  scope's slash and a nesting written as `+` and `++`). */
+export function sbomOf({ version, node, shipped, bundled, lock, created, patches = [] }) {
+  const patched = new Map(
+    patches.flatMap((file) => {
+      const m = /^(?:.*\+\+)?(.+)\+([^+]+)\.patch$/.exec(file)
+      return m ? [[`${m[1].replace('+', '/')}@${m[2]}`, file]] : []
+    })
+  )
   const locked = new Map()
   for (const [path, p] of Object.entries(lock.packages ?? {})) {
     const name = p.name ?? path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length)
@@ -68,6 +75,7 @@ export function sbomOf({ version, node, shipped, bundled, lock, created }) {
       licenseConcluded: UNKNOWN,
       licenseDeclared: licenceOf(license ?? l?.license),
       copyrightText: UNKNOWN,
+      ...(patched.has(id) ? { comment: `Changed by patches/${patched.get(id)} of the Astera repository; the address and checksum are of the package before that` } : {}),
       externalRefs: [{ referenceCategory: 'PACKAGE-MANAGER', referenceType: 'purl', referenceLocator: purl(name, v) }]
     }
   })

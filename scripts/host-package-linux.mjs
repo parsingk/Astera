@@ -280,7 +280,8 @@ async function main() {
       shipped,
       bundled: [...bundled],
       lock: JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')),
-      created: `${new Date().toISOString().slice(0, 19)}Z`
+      created: `${new Date().toISOString().slice(0, 19)}Z`,
+      patches: readdirSync(join(ROOT, 'patches'))
     })
     const problems = sbomProblems(sbom, shipped)
     if (problems.length > 0) throw new Error(`the SBOM is not whole: ${problems.join('; ')}`)

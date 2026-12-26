@@ -92,6 +92,16 @@ describe('sbomOf', () => {
       })
     ])
   })
+  // patches/ changes a package after npm unpacked it, so its hash is of what was changed and not of what ships
+  it('says of a package this repository patches that it does, by the patch’s name', () => {
+    const d = doc({ patches: ['ws+8.1.0.patch', '@s+b+2.0.0.patch', 'a++ws+7.0.0.patch', 'gone+1.0.0.patch'] })
+    const comments = d.packages.filter((p) => p.comment).map((p) => [p.name, p.versionInfo, p.comment])
+    expect(comments.sort()).toEqual([
+      ['@s/b', '2.0.0', 'Changed by patches/@s+b+2.0.0.patch of the Astera repository; the address and checksum are of the package before that'],
+      ['ws', '7.0.0', 'Changed by patches/a++ws+7.0.0.patch of the Astera repository; the address and checksum are of the package before that'],
+      ['ws', '8.1.0', 'Changed by patches/ws+8.1.0.patch of the Astera repository; the address and checksum are of the package before that']
+    ])
+  })
   it('asserts nothing it does not know: no lock entry, no licence, a licence that is a sentence', () => {
     const a = named(doc(), 'a')[0]
     expect(a).toMatchObject({ downloadLocation: 'NOASSERTION', licenseDeclared: 'NOASSERTION' })
