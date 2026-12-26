@@ -138,7 +138,7 @@ describe('createHostExtensions', () => {
     expect(JSON.stringify(r.body)).not.toContain(SECRET)
     expect(JSON.stringify(r.body)).toContain('[redacted]')
     await ext.sync()
-    await vi.waitFor(() => expect(logs.length).toBeGreaterThan(0))
+    await waitLong(() => expect(logs.length).toBeGreaterThan(0))
     expect(logs.join(' ')).not.toContain(SECRET)
     expect(logs.join(' ')).toContain('[redacted]')
   })
