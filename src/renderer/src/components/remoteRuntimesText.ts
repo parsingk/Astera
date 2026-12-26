@@ -106,7 +106,7 @@ export function versionLine(d: { facts: { asteraVersion: string } | null; here: 
   const tt = t as (k: string, p?: Record<string, string | number>) => string
   if (d.facts === null) return null
   const both = tt('settings.remote.detail.versions', { there: d.facts.asteraVersion, here: d.here })
-  return d.older ? `${both} ${tt('settings.remote.detail.updateThere')}` : both
+  return d.older ? `${both} · ${tt('settings.remote.detail.updateThere')}` : both
 }
 
 // A record rather than a list, so tsc flags a state added to compare.ts and not here.

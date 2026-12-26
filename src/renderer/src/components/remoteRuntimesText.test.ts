@@ -129,7 +129,7 @@ describe('the Runtime detail text', () => {
   const facts = { asteraVersion: '1.4.8', platform: 'darwin', hostProtocol: 4, capabilities: [], readAt: '2026-10-08T01:02:03.000Z' }
   it('versionLine says both versions and to update when older, both versions alone when newer, nothing with no facts', () => {
     expect(versionLine({ facts, here: '1.5.0', older: true }, t)).toBe(
-      'settings.remote.detail.versions {"there":"1.4.8","here":"1.5.0"} settings.remote.detail.updateThere'
+      'settings.remote.detail.versions {"there":"1.4.8","here":"1.5.0"} · settings.remote.detail.updateThere'
     )
     expect(versionLine({ facts: { ...facts, asteraVersion: '1.6.0' }, here: '1.5.0', older: false }, t)).toBe('settings.remote.detail.versions {"there":"1.6.0","here":"1.5.0"}')
     expect(versionLine({ facts: null, here: '1.5.0', older: false }, t)).toBeNull()
