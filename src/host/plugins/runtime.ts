@@ -120,7 +120,8 @@ const STDERR_LINE_MAX = 64 * 1024
 export const LOG_LINES_PER_SECOND = 1_000
 /** And how many characters (5e final review M4): long lines are what cost the redaction and the log's rotation. */
 export const LOG_CHARS_PER_SECOND = 1_048_576
-/** How many of the lines dropped in a second are written when the process ends then: a crash's stack (I2). */
+/** How many of the lines dropped in a second, of each of the two streams, are written when the process ends then: a
+ *  crash's stack (I2). */
 const DROPPED_TAIL = 20
 
 interface Slot {
@@ -634,18 +635,20 @@ export function createPluginRuntime(d: {
     let lines = 0
     let chars = 0
     let dropped = 0
-    let tail: string[] = []
+    // Each stream's own: the two arrive in either order, and what stdout still held pushed a crash's stack out
+    let tail: Record<'out' | 'err', string[]> = { out: [], err: [] }
     const sayDropped = (atEnd: boolean): void => {
       if (dropped > 0) {
         const n = dropped.toLocaleString('en-US')
         say(s, `dropped ${n} line${dropped === 1 ? '' : 's'} of its output: more than ${LOG_LINES_PER_SECOND.toLocaleString('en-US')} lines or ${LOG_CHARS_PER_SECOND.toLocaleString('en-US')} characters a second`)
-        if (atEnd && tail.length > 0) {
-          say(s, `the last ${tail.length} of them, before it ended:`)
-          for (const t of tail) logOf(p.folder).write(hide(s, t))
+        const last = [...tail.out, ...tail.err]
+        if (atEnd && last.length > 0) {
+          say(s, `the last ${last.length} of them, before it ended:`)
+          for (const t of last) logOf(p.folder).write(hide(s, t))
         }
       }
       dropped = 0
-      tail = []
+      tail = { out: [], err: [] }
     }
     const sayAtEndOf = (second: number): void => {
       later(s, Math.max(0, second + 1_000 - performance.now()), () => {
@@ -654,7 +657,7 @@ export function createPluginRuntime(d: {
         else sayDropped(false)
       })
     }
-    const line = (l: string): void => {
+    const line = (l: string, from: 'out' | 'err'): void => {
       const text = l.replace(/\r$/, '')
       if (text === '') return
       const now = performance.now()
@@ -666,8 +669,8 @@ export function createPluginRuntime(d: {
       }
       if (lines >= LOG_LINES_PER_SECOND || chars + text.length > LOG_CHARS_PER_SECOND) {
         if (dropped++ === 0) sayAtEndOf(windowStart)
-        tail.push(text)
-        if (tail.length > DROPPED_TAIL) tail.shift()
+        tail[from].push(text)
+        if (tail[from].length > DROPPED_TAIL) tail[from].shift()
         return
       }
       lines += 1
@@ -677,21 +680,22 @@ export function createPluginRuntime(d: {
     // stdout and stderr are both the plugin's log, each read in lines of its own.
     const held = new Map<Readable, string>()
     const flushHeld = (): void => {
-      for (const rest of held.values()) if (rest !== '') line(rest)
+      for (const [out, rest] of held) if (rest !== '') line(rest, out === proc.stderr ? 'err' : 'out')
       held.clear()
     }
     for (const out of [proc.stdout, proc.stderr]) {
       if (!out) continue
+      const from = out === proc.stderr ? 'err' : 'out'
       held.set(out, '')
       out.setEncoding('utf8')
       out.on('data', (c: string) => {
         let buf = (held.get(out) ?? '') + c
         for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
-          line(buf.slice(0, i))
+          line(buf.slice(0, i), from)
           buf = buf.slice(i + 1)
         }
         while (buf.length > STDERR_LINE_MAX) {
-          line(buf.slice(0, STDERR_LINE_MAX))
+          line(buf.slice(0, STDERR_LINE_MAX), from)
           buf = buf.slice(STDERR_LINE_MAX)
         }
         held.set(out, buf)

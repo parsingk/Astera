@@ -479,6 +479,16 @@ describe('createPluginRuntime', () => {
     await until(() => expect(logOf(r, 'flood-crash')).toContain('boom at the end'), 30_000)
   }, 90_000)
 
+  // The two streams reach the Host in either order: what a plugin still printed to stdout pushed its error out of the last
+  // lines, seen once with the whole suite running
+  it('keeps what a plugin said on stderr though stdout went on after it', async () => {
+    const { r } = runtime({ failAfter: 1 })
+    r.start(plugin('flood-after', `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i); setTimeout(() => process.exit(3), 50) } }`))
+    await until(() => expect(logOf(r, 'flood-after')).toMatch(/exited with code 3/), 30_000)
+    expect(logOf(r, 'flood-after')).toContain('boom before the last lines')
+    expect(logOf(r, 'flood-after')).toContain('after 499')
+  }, 90_000)
+
   // 5e final review M4: the budget counts characters too, so long lines cannot push megabytes a second through it
   it('keeps a budget of characters a second as well as lines', async () => {
     const { r } = runtime()
