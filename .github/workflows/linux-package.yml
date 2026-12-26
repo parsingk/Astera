@@ -90,17 +90,39 @@ jobs:
       # job that holds only the built files: nothing here ever sees the key.
       - run: npm run host-package:linux
 
+      # The files that go up are gathered first and checked as release.yml checks a whole release, unsigned
+      # (docs/superpowers/specs/2026-12-26-release-checks-design.md §5.9): their names, the feed and the sums against their
+      # bytes, and the version each package says inside.
+      - name: Gather and check the release files
+        run: |
+          mkdir release-files
+          cp dist-installer/*.AppImage dist-installer/astera-[0-9]*.deb dist-installer/latest-linux.yml \
+            dist-installer/astera-host* dist-installer/SHA256SUMS release-files/
+          node scripts/release-assets.mjs check release-files --version "$(node -p "require('./package.json').version")" --only linux
+
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:
           name: release-linux
-          path: |
-            dist-installer/*.AppImage
-            dist-installer/*.deb
-            dist-installer/latest-linux.yml
-            dist-installer/astera-host*
-            dist-installer/SHA256SUMS
+          path: release-files/
           # A silent empty upload would read as a successful build that produced nothing.
+          if-no-files-found: error
+          retention-days: 1
+
+      # The version the checks below change to: this commit again, one patch higher (release checks design §5.1). Built and
+      # not relabelled, because the version is compiled into the bundles. Last, since it leaves the checkout as the next
+      # version, and under a name that release.yml, which takes every release-*, never picks up.
+      - name: Build the Host package of the next version, for the checks
+        run: |
+          npm version patch --no-git-tag-version
+          npx electron-vite build
+          node scripts/host-package-linux.mjs --out dist-installer/next
+
+      - name: Upload the next version for the checks
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-host-next
+          path: dist-installer/next/
           if-no-files-found: error
           retention-days: 1
 
@@ -215,3 +237,126 @@ jobs:
               -v "$PWD/scripts/host-package-smoke.sh:/host-package-smoke.sh:ro" \
               "$image" bash /host-package-smoke.sh /artifacts
           done
+
+  # The Host package's life on a computer with systemd (release checks design §5.4, §5.5): installed, turned on, logged out
+  # of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed;
+  # and the last public release's records opened by the next version. Each machine is a container that boots systemd, which
+  # `docker run` of a plain image does not: the check above has no service to look at. An agent that stands in for Claude
+  # does the Jobs' work (scripts/release-check/agent.mjs), so nothing here signs in anywhere.
+  service:
+    needs: build
+    name: service (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04']
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/this
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: check-host-next
+          path: ${{ runner.temp }}/next
+
+      # apt's servers now and then answer nothing: three tries, so that a failure here is read as what it is
+      - name: Build the machine
+        run: |
+          for i in 1 2 3; do
+            docker build --build-arg IMAGE='${{ matrix.image }}' -t release-check-machine -f scripts/release-check/machine.Dockerfile scripts/release-check && exit 0
+            sleep $((i * 10))
+          done
+          echo "the network step \"building the machine\" failed 3 times" >&2
+          exit 1
+
+      - name: Play the scenarios
+        env:
+          # For GitHub's API alone, to ask which release is the last: an anonymous ask is refused on a busy runner
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/release-check/service.mjs --this "$RUNNER_TEMP/this" --next "$RUNNER_TEMP/next"
+          --image release-check-machine --on '${{ matrix.image }}' --logs "$RUNNER_TEMP/logs"
+
+      - name: Keep the logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-logs-service-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # A real Windows that pairs with a real Ubuntu over SSH and works on it (release checks design §5.6): the runner's own
+  # ssh and this commit's command line on one side, and on the other the Host package under its service in a WSL2
+  # distribution, which has its own kernel, disk and sshd. Nothing else here crosses from one system to the other: the SSH
+  # tests of ci.yml play both sides on one Linux.
+  windows-client:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx electron-vite build
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/this
+
+      # pwsh, not bash: Git Bash puts Git's own ssh first, which reads other known_hosts than Windows' does
+      - name: Play the scenarios
+        shell: pwsh
+        run: node scripts/release-check/windows.mjs --this "$env:RUNNER_TEMP/this" --logs "$env:RUNNER_TEMP/logs"
+
+      - name: Keep the logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-logs-windows
+          path: ${{ runner.temp }}/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The package is for x64 (release checks design §5.7), and an ARM computer is told so by the program itself: apt refuses
+  # the deb there in words about libc6, and the tarball has nothing else to say it.
+  not-x64:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/this
+
+      - name: Run the tarball's astera on an ARM computer
+        run: |
+          cd "$RUNNER_TEMP"
+          tar -xzf this/astera-host-*-linux-x64.tar.gz
+          code=0
+          said=$(./astera-host-*-linux-x64/bin/astera version 2>&1) || code=$?
+          echo "exit $code: $said"
+          [ "$code" -eq 78 ]
+          [ "$said" = "astera: this package is for x64 computers, and this one is aarch64" ]

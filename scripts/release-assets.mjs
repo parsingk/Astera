@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // What a release holds, checked before it is public (release checks design §5.9): the files, the update feeds against
 // them, the Host package's sums and their signature, and after the upload that the page holds what was checked.
-// release.yml's publish job runs it; linux-package.yml runs it over the Linux files alone, so its reading of real files
-// is rehearsed on every CI run.
+// release.yml runs `check` before anything is attested and `uploaded` before the draft is made public; linux-package.yml
+// runs `check` over the Linux files alone, so its reading of real files is rehearsed on every CI run.
 //
 //   node scripts/release-assets.mjs check <folder> --version <v> [--only linux] [--signed]
 //   node scripts/release-assets.mjs uploaded <folder> --tag <tag> [--with <file>]
@@ -14,9 +14,8 @@ import { createReadStream, existsSync, mkdtempSync, readFileSync, readdirSync, r
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { parse } from 'yaml'
 import { isMain } from './build-packages.mjs'
-import { packageFiles } from './host-package-linux.mjs'
+import { packageFiles } from './host-package-files.mjs'
 
 /** The primary key that signs the Host package's SHA256SUMS: docs/keys/astera-linux-signing.asc, printed on the install
  *  page (docs/remote-runtime.md), where a person compares it. */
@@ -75,6 +74,8 @@ export async function assetProblems({ dir, version, only, signed }) {
 }
 
 async function feedProblems(dir, feed, offers, version, there) {
+  // Read here and not at the top: `uploaded` runs in the publish job, which installs no package
+  const { parse } = await import('yaml')
   let f
   try {
     f = parse(readFileSync(join(dir, feed), 'utf8'))

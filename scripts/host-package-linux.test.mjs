@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
-import { NODE_LINUX, cliProtocol, debControl, hostManifest, hostProtocol, maintainerOf, outFolder, packageFiles, sha256sums, shimScript, unitFile } from './host-package-linux.mjs'
+import { NODE_LINUX, cliProtocol, debControl, hostManifest, hostProtocol, maintainerOf, outFolder, sha256sums, shimScript, unitFile } from './host-package-linux.mjs'
+import { packageFiles } from './host-package-files.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -179,9 +180,64 @@ describe('linux-package.yml builds the Host package and starts it in clean conta
     const host = steps.findIndex((s) => runOf(s).includes('npm run host-package:linux'))
     expect(app).toBeGreaterThanOrEqual(0)
     expect(host).toBeGreaterThan(app)
-    const upload = steps.find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact'))
-    expect(upload.with.path).toContain('dist-installer/astera-host*')
-    expect(upload.with.path).toContain('dist-installer/SHA256SUMS')
+    // What goes up is the folder that was checked, and nothing beside it (release checks design §5.9)
+    const check = steps.findIndex((s) => runOf(s).includes('release-assets.mjs check release-files'))
+    expect(check).toBeGreaterThan(host)
+    expect(runOf(steps[check])).toContain('--only linux')
+    for (const f of ['astera-host*', 'SHA256SUMS', 'latest-linux.yml', '*.AppImage']) expect(runOf(steps[check])).toContain(`dist-installer/${f}`)
+    const upload = steps.findIndex((s) => s.with?.name === 'release-linux')
+    expect(upload).toBeGreaterThan(check)
+    expect(steps[upload].with).toMatchObject({ path: 'release-files/', 'if-no-files-found': 'error' })
+  })
+
+  // Release checks design §5.1: what the checks change to is this commit under the next version, and never a release file
+  it('the build job makes the next version after the release files are up, under a name no release takes', () => {
+    const steps = doc.jobs.build.steps
+    const next = steps.findIndex((s) => runOf(s).includes('--out dist-installer/next'))
+    expect(next).toBeGreaterThan(steps.findIndex((s) => s.with?.name === 'release-linux'))
+    expect(runOf(steps[next])).toContain('npm version')
+    expect(steps.slice(next).find((s) => s.with?.name === 'check-host-next').with).toMatchObject({ path: 'dist-installer/next/', 'if-no-files-found': 'error' })
+    const uploads = Object.values(doc.jobs).flatMap((j) => (j.steps ?? []).filter((s) => String(s.uses ?? '').startsWith('actions/upload-artifact')))
+    expect(uploads.map((s) => s.with.name).filter((n) => n.startsWith('release-'))).toEqual(['release-linux'])
+  })
+
+  it('the service job plays the package’s life on Ubuntu 22.04 and 24.04 with systemd, and keeps the logs of a failure', () => {
+    const job = doc.jobs.service
+    expect([job.needs].flat()).toEqual(['build'])
+    expect(job.strategy).toMatchObject({ 'fail-fast': false, matrix: { image: ['ubuntu:22.04', 'ubuntu:24.04'] } })
+    expect(job['timeout-minutes']).toBe(30)
+    expect(job.steps.map(runOf).join('\n')).toContain('scripts/release-check/service.mjs --this')
+    expect(job.steps.map((s) => s.with?.name)).toEqual(expect.arrayContaining(['release-linux', 'check-host-next']))
+    expect(job.steps.at(-1)).toMatchObject({ if: 'failure()' })
+  })
+
+  it('the windows-client job drives that package from this commit built on a real Windows', () => {
+    const job = doc.jobs['windows-client']
+    expect([job.needs].flat()).toEqual(['build'])
+    expect(job['runs-on']).toBe('windows-latest')
+    expect(job['timeout-minutes']).toBe(30)
+    const run = job.steps.map(runOf).join('\n')
+    expect(run).toContain('npm ci')
+    expect(run).toContain('npx electron-vite build')
+    expect(run).toContain('scripts/release-check/windows.mjs --this')
+    // Windows' own ssh: Git's, which Git Bash puts first, reads another known_hosts and another agent
+    expect(job.steps.find((s) => runOf(s).includes('windows.mjs')).shell).toBe('pwsh')
+    expect(job.steps.map((s) => s.with?.name)).toContain('release-linux')
+    expect(job.steps.at(-1)).toMatchObject({ if: 'failure()' })
+  })
+
+  it('the not-x64 job runs the package on a real ARM computer, which must be told', () => {
+    const job = doc.jobs['not-x64']
+    expect([job.needs, job['runs-on'], job['timeout-minutes']]).toEqual(['build', 'ubuntu-24.04-arm', 10])
+    const run = job.steps.map(runOf).join('\n')
+    expect(run).toContain('astera: this package is for x64 computers, and this one is aarch64')
+    expect(run).toContain('-eq 78')
+  })
+
+  it('reads the repository and nothing more, with no secret of it', () => {
+    expect(doc.permissions).toEqual({ contents: 'read' })
+    for (const j of Object.values(doc.jobs)) expect(j.permissions).toBeUndefined()
+    expect(text).not.toMatch(/\$\{\{\s*secrets\./)
   })
 
   it('a rehearsal never sees the signing key', () => {

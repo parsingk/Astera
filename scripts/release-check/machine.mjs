@@ -93,8 +93,9 @@ export async function dockerMachine({ image, name, keyFile, port }) {
 }
 
 /** An installed WSL distribution, reached through a Host entry of ssh's own configuration, as a person on Windows has. A
- *  distribution stops when no `wsl` runs in it, systemd or not, so one is held open while the computer is to be on. */
-export function wslMachine({ distro, alias }) {
+ *  distribution stops when no `wsl` runs in it, systemd or not, so one is held open while the computer is to be on.
+ *  `knownHosts` is where these logins keep the server's key, apart from the person's own file. */
+export function wslMachine({ distro, alias, knownHosts }) {
   let held = null
   const on = async () => void (held = spawn('wsl', ['-d', distro, '-u', 'root', '--', 'sleep', 'infinity'], { stdio: 'ignore', windowsHide: true }))
   const off = async () => {
@@ -102,7 +103,7 @@ export function wslMachine({ distro, alias }) {
     await must(execute('wsl', ['--terminate', distro]), 'wsl --terminate')
   }
   const m = sshMachine({
-    target: ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', alias],
+    target: ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-o', `UserKnownHostsFile=${knownHosts.replace(/\\/g, '/')}`, '-o', 'LogLevel=ERROR', alias],
     // Through stdin: wsl.exe reads its arguments' $ and quotes itself
     root: (command, { ms = 600_000 } = {}) => execute('wsl', ['-d', distro, '-u', 'root', '--', 'bash', '-eu', '-s'], { ms, input: `${command}\n` }),
     off,

@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 import { isMain } from './build-packages.mjs'
 import { fetchPinned } from './fetch-pinned.mjs'
+import { packageFiles } from './host-package-files.mjs'
 import { bundlePackages, dependencyClosure, reachableFiles } from './host-runtime-scan.mjs'
 import { sbomOf, sbomProblems, shippedPackages } from './host-package-sbom.mjs'
 
@@ -144,13 +145,6 @@ export function outFolder(argv, root) {
   if (!dir || dir.startsWith('--')) throw new Error('--out needs a folder')
   return join(root, dir)
 }
-
-/** The files this script writes beside SHA256SUMS. */
-export const packageFiles = (version) => ({
-  tar: `astera-host-${version}-linux-x64.tar.gz`,
-  deb: `astera-host_${version}_amd64.deb`,
-  sbom: `astera-host-${version}-linux-x64.spdx.json`
-})
 
 export function sha256sums(entries) {
   return [...entries]

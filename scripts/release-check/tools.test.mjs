@@ -6,6 +6,8 @@ import { runScenarios } from './runner.mjs'
 import { chooseLast, nextPatch } from './last.mjs'
 import { planOf } from './agent.mjs'
 import { quoted } from './machine.mjs'
+import { declared as service } from './service.mjs'
+import { declared as windows } from './windows.mjs'
 import { buildSpecFile } from '../../src/core/orchestration/exec/coordinator'
 
 const ran = (over) => ({ code: 0, stdout: '', stderr: '', ...over })
@@ -132,6 +134,14 @@ describe('the stand-in agent', () => {
     expect(() => planOf(['--', 'hello'], () => null)).toThrow(/does not know/)
     expect(() => plan(buildSpecFile({ title: 'x', spec: 'write a poem', taskId: 't', dispatchId: 'd' }))).toThrow(/release-check/)
     expect(() => planOf(['--', 'Read /gone.md and follow the instructions in it'], () => null)).toThrow(/gone\.md/)
+  })
+})
+
+// Release checks design §5.4 to §5.6: the tables' rows. Leaving one out of the scripts means leaving it out here too
+describe('the scenarios a run must have played', () => {
+  it('are the design’s, once each', () => {
+    expect([...service].sort()).toEqual(['L1', 'L10', 'L11', 'L2', 'L2b', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'M3'])
+    expect(windows).toEqual(['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9'])
   })
 })
 
