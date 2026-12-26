@@ -71,6 +71,10 @@ export function trailingRuntimeError(args: Record<string, unknown>): string | nu
  *  `jobs create`, and `run-create`, its older name (review I5). */
 const MAKES_A_JOB: ReadonlySet<string> = new Set(['jobs-create', 'run-create'])
 
+/** Whether `--runtime` can take this command of the CLI to a Runtime. Every `runtime` command is answered by this process
+ *  for this computer (run.ts), though a Runtime's Host offers a controller some by the same names: the app asks those. */
+export const cliReachesRuntime = (cmd: string): boolean => remoteTarget(cmd) === 'yes' && !cmd.startsWith('runtime-')
+
 export async function answerRemote(a: {
   cmd: string
   args: Record<string, unknown>
@@ -87,7 +91,7 @@ export async function answerRemote(a: {
   agent: boolean
   deps?: Partial<RemoteDeps>
 }): Promise<HostAnswer | Refused> {
-  if (remoteTarget(a.cmd) === 'no')
+  if (!cliReachesRuntime(a.cmd))
     return {
       error: {
         code: 'RUNTIME_CAPABILITY_MISSING',

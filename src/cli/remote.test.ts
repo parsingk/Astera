@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { answerRemote, trailingRuntimeError, type RemoteDeps } from './remote'
+import { answerRemote, cliReachesRuntime, trailingRuntimeError, type RemoteDeps } from './remote'
+import { USAGE } from '../core/orchestration/cliUsage'
 import { nextStepsFor } from '../core/orchestration/cliOutput'
 import { controllerRegistry } from './runtimes'
 import { RemoteError } from '../core/remote/client'
@@ -301,7 +302,7 @@ describe('the module graph', () => {
   it('run.ts refuses a local-only --runtime command before it reads stdin', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('./run.ts', import.meta.url), 'utf8')
-    const refusal = src.indexOf("remoteTarget(parsed.cmd) === 'no'")
+    const refusal = src.indexOf('!cliReachesRuntime(parsed.cmd)')
     expect(refusal).toBeGreaterThan(0)
     expect(refusal).toBeLessThan(src.indexOf('await readStdin()'))
   })
@@ -311,7 +312,27 @@ describe('the module graph', () => {
     const src = readFileSync(new URL('./run.ts', import.meta.url), 'utf8')
     const branch = src.indexOf("parsed.cmd.startsWith('settings-')")
     expect(branch).toBeGreaterThan(0)
-    expect(src.indexOf("remoteTarget(parsed.cmd) === 'no'")).toBeLessThan(branch)
+    expect(src.indexOf('!cliReachesRuntime(parsed.cmd)')).toBeLessThan(branch)
+  })
+})
+
+// Remote logs and diagnosis, final review I1: the Host's own `runtime-logs`, `runtime-diagnose` and `runtime-update` are
+// offered to a controller, and the CLI's commands of the same names answer for this computer: with `--runtime box` they gave
+// this computer's logs as box's
+describe('cliReachesRuntime', () => {
+  it("is false for every `runtime` command, whatever the Host offers a controller by that name", () => {
+    const named = Object.keys(USAGE).filter((c) => c.startsWith('runtime-'))
+    expect(named).toEqual(expect.arrayContaining(['runtime-logs', 'runtime-diagnose', 'runtime-update', 'runtime-status', 'runtime-pair']))
+    for (const cmd of named) expect(cliReachesRuntime(cmd), cmd).toBe(false)
+  })
+  it('is true for what a Runtime answers, and false for what works here only', () => {
+    for (const cmd of ['jobs-list', 'runs-wait', 'files-read']) expect(cliReachesRuntime(cmd), cmd).toBe(true)
+    for (const cmd of ['host-status', 'settings-get', 'plugins-configure', 'plugins-dev', 'ext-list', 'mcp-status', 'agents-capabilities']) expect(cliReachesRuntime(cmd), cmd).toBe(false)
+  })
+  it('a call for one is refused before anything is read here', async () => {
+    const h = deps()
+    expect(await ask('runtime-logs', {}, h.d)).toMatchObject({ error: { code: 'RUNTIME_CAPABILITY_MISSING', message: 'runtime logs works on this machine only; it has no --runtime form' } })
+    expect(h.registryReads()).toBe(0)
   })
 })
 
