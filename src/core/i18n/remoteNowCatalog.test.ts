@@ -232,3 +232,46 @@ describe('the words for work a Runtime holds back', () => {
     expect(ko[`${P}limits.cancel`]).toBeUndefined()
   })
 })
+
+// Remote update design §6: the words a person approved, verbatim, and the version number apart from any particle.
+describe('changing a remote to the version installed on it', () => {
+  const KO: Record<string, string> = {
+    'settings.remote.now.update.title': '새 버전이 깔려 있습니다 · {installed}',
+    'settings.remote.now.update.running': '지금 도는 것은 {running}',
+    'settings.remote.now.update.working': '일하는 중',
+    'settings.remote.now.update.ends': '바꾸면 끝남',
+    'settings.remote.now.update.idleSessions': '쉬고 있는 세션 {n}',
+    'settings.remote.now.update.whenDone': '일이 끝나면 바꾸기',
+    'settings.remote.now.update.now': '지금 바꾸기',
+    'settings.remote.now.update.go': '바꾸기',
+    'settings.remote.now.update.waiting': '일이 끝나면 새 버전으로 바꿉니다 · {installed}',
+    'settings.remote.now.update.waitsFor': '기다리는 것',
+    'settings.remote.now.update.cancel': '그만두기',
+    'settings.remote.now.update.changing': '새 버전으로 바꾸는 중…',
+    'settings.remote.now.update.linkDrops': '잠시 연결이 끊깁니다',
+    'settings.remote.now.update.done': '새 버전으로 바뀌었습니다 · {installed}',
+    'settings.remote.now.update.confirmTitle': '{name} 의 Astera 를 지금 바꿀까요?',
+    'settings.remote.now.update.jobs': 'Job 은 새 버전에서 이어집니다.',
+    'settings.remote.now.update.coordinated': '코디네이터가 이끄는 Job {n}개는 코디네이터를 다시 시작해야 합니다.',
+    'jobs.hold.update': '{name} 의 Astera 가 새 버전으로 바뀔 때까지 새 작업을 시작하지 않습니다',
+    'jobs.held.why.update': '새 버전으로 바뀌면 시작합니다',
+    'settings.remote.start.recordsNewer': '{name} 에 깔린 Astera {installed} 버전이 시작하지 않았습니다. 기록이 더 새 버전({writtenBy})의 것입니다.',
+    'settings.remote.start.recordsNewerHelp': '{writtenBy} 이상을 깔거나, 그 컴퓨터에서 사본으로 되돌리세요.',
+    'settings.remote.detail.howToInstall': '설치 방법'
+  }
+
+  it('says the approved Korean', () => {
+    for (const [key, text] of Object.entries(KO)) expect(ko[key], key).toBe(text)
+  })
+
+  it('puts no particle after a version: 1.6.0 and 1.5.12 take different ones', () => {
+    for (const [key, text] of Object.entries(KO))
+      for (const m of text.matchAll(/\{(?:installed|running|writtenBy)\}(.{0,3})/g)) expect(m[1], key).toMatch(/^$|^\)| 버전| 이상/)
+  })
+
+  it('has the same places to fill in every language', () => {
+    for (const lang of LANGS)
+      for (const [key, text] of Object.entries(KO))
+        expect(holes((CATALOGS[lang].messages as Record<string, string | undefined>)[key] ?? ''), `${lang} ${key}`).toEqual(holes(text))
+  })
+})
