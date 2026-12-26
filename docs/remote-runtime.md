@@ -87,6 +87,9 @@ package: Astera's command line and Host with their own Node, without the app. Ea
   adds the systemd user unit `astera-runtime`. It starts nothing.
 - `astera-host-<version>-linux-x64.tar.gz` unpacks anywhere, for a machine without apt or a person without sudo.
 
+Both are for x64: `uname -m` on that computer must say `x86_64`. There is none for ARM yet; `astera` says so there, and
+apt refuses the deb.
+
 It is for a machine without the app. On one with the app, turn its command line on instead (Settings › CLI). The Host
 package has no Desk.
 
@@ -98,8 +101,21 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 ```
 
 `SHA256SUMS.asc` is the release's signature of `SHA256SUMS`, made with the key in this repository at
-`docs/keys/astera-linux-signing.asc` (`gpg --import` it once). Until a release carries `SHA256SUMS.asc`, the checksum is
-the check.
+`docs/keys/astera-linux-signing.asc` (`gpg --import` it once). gpg says `Good signature` and names the key, whose
+fingerprint must be:
+
+```text
+76DC F5D1 1BF5 0EB7 F759  9EFB D8F7 7D17 A38B 2F09
+```
+
+Until a release carries `SHA256SUMS.asc`, the checksum is the check. With GitHub's own command line, any file of a release
+can also be asked where it came from: the answer names this repository, the commit and the workflow that built it.
+
+```text
+gh attestation verify astera-host_<version>_amd64.deb --repo parsingk/Astera
+```
+
+`astera-host-<version>-linux-x64.spdx.json` lists everything in the package, in the SPDX format.
 
 Install the deb:
 
@@ -121,6 +137,18 @@ settings, the accounts and their folders, whether `git` and the agents your acco
 for them, the service, the sandbox, and whether the running Host is this install's version. Each `warn` and `fail`
 comes with the line that fixes it, and `--json` gives them as `checks`. Then set it up as below, and keep it running with the [Linux
 recipe](#linux).
+
+**Removing it.** Turn the service off first: the package has no script that does, and a Runtime that is running goes on
+from files that are no longer there.
+
+```text
+systemctl --user disable --now astera-runtime
+astera host stop
+sudo apt remove astera-host
+```
+
+The profile (`~/.config/astera`), your projects and the Jobs' work folders stay. Installed again and turned on, the
+Runtime is the same one, with its pairings.
 
 ### Upgrading and going back
 

@@ -60,6 +60,12 @@ describe('docs/remote-runtime.md', () => {
   const installSays: Array<[string, RegExp]> = [
     ['the checksum check', /sha256sum -c[^\n]*SHA256SUMS/],
     ['the signature check', /gpg --verify SHA256SUMS\.asc SHA256SUMS/],
+    // Release checks design §5.7, §5.9: a person reads these against what their own computer says
+    ["the key's fingerprint", /76DC F5D1 1BF5 0EB7 F759 {2}9EFB D8F7 7D17 A38B 2F09/],
+    ['which computers it is for', /`uname -m`[^.]*`x86_64`/],
+    ['where a file came from', /gh attestation verify astera-host_<version>_amd64\.deb --repo parsingk\/Astera/],
+    ['what is in it', /astera-host-<version>-linux-x64\.spdx\.json/],
+    ['the removal, the service first', /systemctl --user disable --now astera-runtime\nastera host stop\nsudo apt remove astera-host/],
     ['the deb install', /apt install \.\/astera-host_/],
     ['the tarball and its link', /tar -xzf astera-host-[\s\S]{0,300}~\/\.local\/bin\/astera/],
     ['what to read next', /astera runtime status/],
@@ -77,6 +83,10 @@ describe('docs/remote-runtime.md', () => {
     expect(start).toBeGreaterThan(linger)
     expect(linux.replace(/\s+/g, ' ')).toMatch(/started before the service keeps the `PATH` it was started with.*`astera host stop`/)
     expect(doc.replace(/\s+/g, ' ')).not.toMatch(/restart astera-runtime`, which gives the Host the unit's PATH/)
+  })
+  it('the fingerprint on the page is the one a release is checked by', () => {
+    const key = /SIGNING_KEY = '([0-9A-F]{40})'/.exec(read('scripts/release-assets.mjs'))![1]
+    expect(section(doc, install).replace(/ /g, '')).toContain(key)
   })
   it('troubleshooting points at the status checks', () => expect(section(doc, '## Troubleshooting')).toMatch(/`astera runtime status`[^.]*checks/))
 
