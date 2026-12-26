@@ -10,6 +10,8 @@ import { secretFileOf } from '../../core/agents/agentSecrets'
 import { ensureToken } from '../../core/mcp/httpToken'
 import { appKeyPath, hostKeyPath } from '../../core/host/hostKey'
 import { openSecretStore } from '../../core/secrets/secretStore'
+import { extensionPaths } from '../../core/profile/paths'
+import { pluginsRoot } from '../plugins/registry'
 
 let dir: string
 beforeEach(async () => {
@@ -53,5 +55,17 @@ describe('profileSecretValues (remote logs and diagnosis design §5.2)', () => {
     await fs.mkdir(path.join(dir, 'mcp-http-token'))
     await put(hostKeyPath(dir), 'host-key-value')
     expect(await profileSecretValues(dir)).toEqual({ values: ['host-key-value'], unchecked: ['Slack', 'the MCP entrance'] })
+  })
+  // Final review I3: one file nobody can read left every other value of its store in the open
+  it('what can be read of a store is found beside what cannot', async () => {
+    await pluginSecrets(dir, 'other').secret.set('kept', 'plugin-own-value')
+    await extensionSecrets(dir).put('m1.GITHUB_TOKEN', 'extension-value')
+    const plugins = path.join(pluginsRoot(dir), 'secrets')
+    await put(path.join(plugins, 'stray'), 'a stray value')
+    await fs.mkdir(path.join(plugins, (await fs.readdir(plugins)).find((n) => n !== 'stray') as string, 'a-folder'))
+    await fs.mkdir(path.join(extensionPaths(dir).secrets, 'm2.KEY'))
+    const got = await profileSecretValues(dir)
+    expect([...got.values].sort()).toEqual(['a stray value', 'extension-value', 'plugin-own-value'])
+    expect(got.unchecked).toEqual(['the shared extensions', 'the plugins'])
   })
 })

@@ -49,6 +49,28 @@ describe('createHider (remote logs and diagnosis design §5.2)', () => {
     const sha = '8afe3355f2026b3259132d5e3fa8a4d3318bd4b2'
     expect(hideAll([sha])).toEqual([sha])
   })
+  // Final review, minor 5
+  it('a long path with no dot in it, and a line of one character, stay', () => {
+    const own = ['/home/dev/projects/astera/worktrees/remote/src/core/Diagnostics2', '='.repeat(60), '+'.repeat(50), 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz']
+    expect(hideAll(own)).toEqual(own)
+  })
+  // Final review, minors 1 and 2: a value cut where a line was cut, or where one is still being written
+  it('hides the beginning of a stored value at the end of a line', () => {
+    expect(hideAll(['login with Tr0ub4dor&3-hor', 'login with Tr0ub4dor&3-horse', 'ends in Tr0ub', 'Tr0ub4dor&3 then more'], ['Tr0ub4dor&3-horse'])).toEqual([
+      'login with [redacted]',
+      'login with [redacted]',
+      'ends in Tr0ub',
+      'Tr0ub4dor&3 then more'
+    ])
+  })
+  it('hides the beginning of a credential at the end of a line that is not over', () => {
+    const h = createHider([])
+    expect(h.unfinished('export KEY sk-ant-api')).toBe('export KEY [redacted]')
+    expect(h.unfinished('pushing with ghp_Ab3d')).toBe('pushing with [redacted]')
+    expect(h.unfinished('PASSWORD=hu')).toBe('PASSWORD=[redacted]')
+    expect(h.unfinished('leaving sk')).toBe('leaving sk')
+    expect(h.line('pip install sk-learn')).toBe('pip install sk-learn')
+  })
   it('a public certificate is not a key', () => {
     expect(hideAll(['-----BEGIN CERTIFICATE-----'])[0]).toBe('-----BEGIN CERTIFICATE-----')
   })
