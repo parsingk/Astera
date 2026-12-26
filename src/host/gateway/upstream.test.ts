@@ -162,7 +162,7 @@ describe('upstream pool, after the final review', () => {
     const h = await rig()
     const x = await h.pool.acquire(h.server(), h.a, 'tok-1')
     await call(x.client, 'split')
-    await expect.poll(() => h.logs.join('\n')).toContain('gateway: echo: abcdef')
+    await expect.poll(() => h.logs.join('\n')).toContain('gateway: echo wrote: abcdef')
   })
 
   it.runIf(process.platform === 'win32')('ends a server started through a .cmd shim, child included, when it is stopped (M8)', async () => {

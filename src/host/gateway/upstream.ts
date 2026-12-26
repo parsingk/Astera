@@ -14,6 +14,7 @@ import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { comparablePath } from '../../core/files/tree'
 import { extensionSecrets } from '../../core/extensions/secrets'
 import type { McpExtension } from '../../core/extensions/types'
+import { foreignLine } from '../../core/log/foreign'
 
 export type UpstreamKey = string
 export type UpstreamClient = Client
@@ -175,7 +176,7 @@ export function createUpstreamPool(d: {
     transport.stderr?.on('data', (chunk: Buffer) => {
       const lines = (partial + chunk.toString('utf8')).split(/\r?\n/)
       partial = lines.pop() ?? ''
-      for (const line of lines) if (line.trim() !== '') d.log(`gateway: ${server.name}: ${line}`)
+      for (const line of lines) if (line.trim() !== '') d.log(foreignLine(`gateway: ${server.name}`, line))
     })
     const client = new Client({ name: 'astera-gateway', version: '1' }, { capabilities: { roots: { listChanged: false } } })
     client.setRequestHandler(ListRootsRequestSchema, async () => ({ roots: [{ uri: pathToFileURL(folder).href, name: path.basename(folder) }] }))

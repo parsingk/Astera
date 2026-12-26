@@ -1180,7 +1180,7 @@ describe('createAcpSessionManager', () => {
       const { id } = await two.m.create({ agentId: AGENT_ID, cwd }, { callerBoxed: false })
       await two.m.send(id, 'go')
       await until(() => two.m.record(id)!.lifecycle === 'disconnected')
-      const words = two.logs.find((l) => l.includes('last words'))
+      const words = two.logs.find((l) => l.startsWith(`acp session ${id} wrote: `))
       expect(words).toContain('THE REAL CAUSE')
       expect(words).not.toContain('sk-abc123')
     })

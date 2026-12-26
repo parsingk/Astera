@@ -124,6 +124,7 @@ import { modelBindingOf } from '../core/modelProfiles/store'
 import type { ModelBinding, ModelProfilesPort } from '../core/modelProfiles/types'
 import { addModelUsage, answerUsageKeyOf, modelUsageRowsOf, observedModelOfOptions } from '../core/modelProfiles/usage'
 import { tokensOf } from '../core/acp/client'
+import { foreignLine } from '../core/log/foreign'
 
 export type { AcpSessionCreate } from '../core/orchestration/command'
 
@@ -757,7 +758,7 @@ export function createAcpSessionManager(d: AcpSessionDeps): AcpSessionManager {
     let over: () => void = () => {}
     const ending = new Promise<void>((r) => (over = r))
     s.ending = ending
-    if (e.stderrTail) log(`acp session ${s.id}: the agent's last words: ${lastWords(e.stderrTail, LAST_WORDS_MAX)}`)
+    if (e.stderrTail) log(foreignLine(`acp session ${s.id}`, lastWords(e.stderrTail, LAST_WORDS_MAX)))
     const turnId = s.turn?.id
     if (e.kind === 'violation') {
       put(s, { kind: 'error', payload: { code: 'PROTOCOL_ERROR', message: redactAgentText(e.detail ?? 'the agent broke the protocol', TOOL_TEXT_MAX) }, ...(turnId ? { turnId } : {}) })
