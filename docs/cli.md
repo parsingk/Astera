@@ -570,6 +570,8 @@ astera runtime revoke --id <clientId>        unpair one and close its connection
 astera runtime stop                          stop listening; the Host and its Jobs keep running
 astera runtime shutdown [--force]            turn this Runtime off until the next `runtime start`
 astera runtime limits [--job-workers 4]      show or change what it keeps free and how many Job agents run at once
+astera runtime update [--now]                change to the newer version installed here, when its work is done
+astera runtime restore                       the copies from before each new version; --copy puts one back
 astera runtime serve                         for an OS service: keep a Host running while Remote is on
 ```
 
@@ -588,6 +590,18 @@ MCP client) is not held from leaving idle by Remote, and `runtime serve` starts 
 within 35 seconds is a timeout (7) with the mark already written. `runtime status` says `shutDown: true` and one line
 for it. When the `astera-runtime` service is active and no Host answers, `runtime start` waits up to 20 seconds for the
 service to start the Host, so that it runs inside the unit, and starts one itself only after that.
+
+`update` changes this Runtime to the newer Host package installed on it. The Runtime waits for Jobs, for sessions making
+an answer and for runs, holds new Job work meanwhile and changes by itself; the command prints what it waits for and what
+ends. `--now` changes at once and waits up to 60 seconds for the new version to answer; `--cancel` calls a waiting change
+off. It is refused in an agent session (5), and with 6 when no newer version is installed, while the Astera app is open on
+that computer, and, without `--now`, when the running Host is from before this command. What is waited for and what ends:
+[Upgrading and going back](remote-runtime.md#upgrading-and-going-back).
+
+`restore` with no flag lists the copies of the Job records and settings that were made before each new version, with the
+version that wrote them. `--copy <name>` puts one back while no Host runs, keeping what was there as a copy too. An older
+version that refuses a newer one's records answers `CONFLICT` (6) with `details.code` `RECORDS_NEWER`, `details.installed`
+and `details.writtenBy`, from `host start`, `runtime start`, `runtime update` and `restore` alike.
 
 `limits` shows or changes what this Runtime keeps for itself: `--job-workers <n>` is how many of the Jobs' work agents
 run at once (1 to 32, 6 by default), `--free-disk <gb>` how much disk it keeps free (0 to 1000 GiB, 5 by default) and

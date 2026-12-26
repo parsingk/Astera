@@ -461,6 +461,10 @@ to, a Job's next work agent starts by itself once there is room, and the Jobs vi
 start yourself is never held. The three limits and how to change them are in
 [Remote Runtime](remote-runtime.md#when-a-runtime-runs-short).
 
+When a newer Astera was installed on the remote, Settings › Remote says so and changes to it: once the work there is
+done, which also happens with this computer off, or at once. What a change waits for, what it ends and how to go back is
+in [Remote Runtime](remote-runtime.md#upgrading-and-going-back).
+
 ### Test results
 
 Add **Test report** to a configuration that runs tests: the format (JUnit XML or Vitest JSON) and where the run writes

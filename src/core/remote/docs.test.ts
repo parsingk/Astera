@@ -6,6 +6,7 @@ import { LIMIT_DEFAULTS, LIMIT_RANGES } from './limits'
 import { REMOTE_ERROR_CODES, exitCodeFor } from '../orchestration/cliOutput'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { COPIED_FILES, COPIES_KEPT } from '../profile/versionCopies'
 
 const root = path.join(__dirname, '../../..')
 const read = (f: string): string => readFileSync(path.join(root, f), 'utf8')
@@ -59,7 +60,8 @@ describe('docs/remote-runtime.md', () => {
     ['the deb install', /apt install \.\/astera-host_/],
     ['the tarball and its link', /tar -xzf astera-host-[\s\S]{0,300}~\/\.local\/bin\/astera/],
     ['what to read next', /astera runtime status/],
-    ['the upgrade order', /[Uu]pgrad[\s\S]{0,300}astera host stop[\s\S]{0,300}(?:install|unpack)/]
+    // A newer package goes over a running Host, and one command changes to it (remote update design §5.9)
+    ['the upgrade order', /[Uu]pgrad[\s\S]{0,300}(?:install|unpack)[\s\S]*astera runtime update/i]
   ]
   for (const [what, re] of installSays) it(`says ${what}, under ${install.slice(3)}`, () => expect(section(doc, install)).toMatch(re))
   it('the Linux recipe names the unit the deb installs', () => expect(section(doc, '### Linux')).toMatch(/\/usr\/lib\/systemd\/user\/astera-runtime\.service/))
@@ -653,5 +655,52 @@ describe('the Remote page says what name a blocked preview tunnel is asked for b
     const page = read('docs/remote-runtime.md')
     expect(page).toMatch(/asks\s+for\s+the\s+tunnel\s+as\s+`localhost:<port>`/)
     expect(page).toMatch(/`127\.0\.0\.1:<port>`\s+does\s+not\s+match/)
+  })
+})
+
+// Remote update design §5: changing a Runtime to a new version, and going back.
+describe('the Remote page on a new version', () => {
+  const page = (): string => read('docs/remote-runtime.md')
+  const part = (): string => section(page(), '### Upgrading and going back')
+
+  it('says the package is installed by a person, and the two ways to change to it', () => {
+    expect(part()).toMatch(/`astera\s+runtime\s+update`/)
+    expect(part()).toMatch(/`astera\s+runtime\s+update\s+--now`/)
+    expect(part()).toMatch(/Change\s+when\s+the\s+work\s+is\s+done/)
+    expect(part()).toMatch(/never\s+downloads\s+or\s+installs/)
+  })
+
+  it('says what is waited for, what ends, and that the first change to a version with this is --now', () => {
+    expect(part()).toMatch(/idle\s+sessions\s+and\s+terminals\s+end/)
+    expect(part()).toMatch(/new\s+Job\s+work\s+waits/)
+    expect(part()).toMatch(/from\s+before\s+this\s+command\s+cannot\s+wait/)
+  })
+
+  it('lists what a copy holds and never holds, and how many are kept, as the code has them', () => {
+    for (const f of COPIED_FILES) expect(part(), f).toContain(`\`${f}\``)
+    for (const never of ['keys', 'pairings', 'logins', '`remote-runtime.json`']) expect(part()).toContain(never)
+    expect(COPIES_KEPT).toBe(3)
+    expect(part()).toMatch(/three\s+newest/)
+    expect(part()).toMatch(/astera\s+runtime\s+restore\s+--copy/)
+  })
+
+  it('says after which exits a recipe starts serve again, as the unit in it does', () => {
+    expect(page()).toMatch(/after\s+any\s+exit\s+but\s+0\s+and\s+78/)
+    expect(section(page(), '### Linux')).toContain('RestartPreventExitStatus=78')
+    expect(page()).toMatch(/or\s+when\s+a\s+newer\s+version\s+wrote\s+the\s+records/)
+  })
+
+  it('names a change of version among what holds Job work', () => {
+    expect(section(page(), '### When a Runtime runs short')).toMatch(/`disk`,\s+`memory`,\s+`limit`\s+or\s+`update`/)
+  })
+})
+
+describe('the command page on a new version', () => {
+  it('walks through `runtime update` and `runtime restore`', () => {
+    const paras = read('docs/cli.md').split('\n\n')
+    const update = paras.find((p) => p.startsWith('`update`')) ?? ''
+    for (const text of [/--now/, /--cancel/, /60\s+seconds/, /agent\s+session/, /\(remote-runtime\.md#upgrading-and-going-back\)/]) expect(update).toMatch(text)
+    const restore = paras.find((p) => p.startsWith('`restore`')) ?? ''
+    for (const text of [/--copy/, /RECORDS_NEWER/, /while\s+no\s+Host\s+runs/]) expect(restore).toMatch(text)
   })
 })

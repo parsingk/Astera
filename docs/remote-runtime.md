@@ -122,10 +122,55 @@ for them, the service, the sandbox, and whether the running Host is this install
 comes with the line that fixes it, and `--json` gives them as `checks`. Then set it up as below, and keep it running with the [Linux
 recipe](#linux).
 
-**Upgrading.** Stop the service (`systemctl --user stop astera-runtime`) and the Host (`astera host stop`), then install
-the newer deb, or unpack the newer tarball and point the link at it, and start it again (`systemctl --user start
-astera-runtime`, or `astera runtime start`). A Host left running keeps the old version until it stops, and `astera runtime
-status` warns that the running Host is of another version.
+### Upgrading and going back
+
+Install the newer package on that computer yourself: the newer deb over the old one, or the newer tarball unpacked beside
+it with the link pointed at the new folder. Astera never downloads or installs one for you. What runs goes on as the old
+version, and the Runtime notices the new one.
+
+**Changing to it.** In the app, Settings › Remote › **Details** shows the new version on top of **Now**, with what is at
+work and what the change would end. **Change when the work is done** leaves the waiting to the Runtime: this computer may
+sleep or quit meanwhile. **Change now** says what ends and asks once. Both need a full-control pairing. On the Runtime
+itself, `astera runtime update` and `astera runtime update --now` do the same, and `astera runtime update --cancel` calls
+a waiting change off.
+
+- **What it waits for.** Work of Jobs (work agents, checks, repairs, reviewers), a session or chat in the middle of an
+  answer or stopped at a permission prompt, and every run. A session whose state cannot be read, such as Codex in a
+  terminal, counts as at work until its screen has been still for a minute. A run that never ends, such as a dev server,
+  keeps it waiting: the block names it, and stopping it or **Change now** lets the change go on. A Task that waits for
+  checks on GitHub does not hold the change; that wait goes on after it.
+- **Meanwhile** new Job work waits, its Tasks stay ready and start on the new version. What you start yourself is not
+  held, and is waited for too.
+- **What ends.** With the change, idle sessions and terminals end, and with **Change now** everything that runs does. Jobs
+  go on in the new version with Job Continuity on; a Job led by a coordinator needs its coordinator started again. A
+  file being saved or a commit under way is let finish first, for at most 20 seconds. The link drops for some seconds and
+  comes back by itself, and previews with it.
+- **Who starts the new version.** The `astera-runtime` service, or any supervisor that starts `astera runtime serve`
+  again after exit 75. With none, the Runtime starts the new one itself.
+- **The first time.** A Host from before this command cannot wait: `astera runtime update` says so, and only
+  `astera runtime update --now`, run on that computer, changes it.
+
+**The copy from before.** The first time a newer version starts, it copies the Job records and settings into
+`version-copies/` in the profile before it opens them, and keeps the three newest copies. A copy holds
+`orchestration.json`, `orch/continuity.sqlite`, `worktrees.json`, `accounts.json`, `app-settings.json`,
+`agent-profiles.json`, `agent-profile-conversations.json`, `model-profiles.json`, `audit-policy.json`, `run-configs.json`,
+`workUnits.json` and `host/rolling.json`. It never holds keys, pairings, logins or secrets, `remote-runtime.json`, logs or
+conversations, so a copy put back does not bring back a computer you unpaired or open a Runtime you closed.
+
+**Going back.** An older version does not start on records a newer one wrote: it would drop what it does not know. It
+says which version wrote them, on the command line and in the app when you turn it on. Install that version or a later one
+again, or go back:
+
+```text
+systemctl --user stop astera-runtime     and astera host stop, so that nothing runs
+astera runtime restore                   the copies, and which version wrote each
+astera runtime restore --copy 2026-12-26-0410
+systemctl --user start astera-runtime
+```
+
+What was there is kept as a copy of its own first. Work folders, branches and files made since stay as they are, and
+permission settings are as they were in the copy. If the new version does not start, nothing goes back by itself: the
+older program is no longer there. Install the older package and put the copy back.
 
 ## Set up a Runtime with no desktop
 
@@ -481,7 +526,7 @@ is not used as a Runtime measures nothing and holds nothing.
   a run, a terminal, a preview) is never held and never counted. One more repair that you ask for at the question a
   Task stopped at starts at once too, and is counted as a work agent while it runs.
 - **On the command line.** A start that is held (`astera worker start`, `astera tasks dispatch`) answers `CONFLICT`
-  with `details.code` `RUNTIME_HOLDS_WORK` and the figures in `details.hold` (`why` is `disk`, `memory` or `limit`), so
+  with `details.code` `RUNTIME_HOLDS_WORK` and the figures in `details.hold` (`why` is `disk`, `memory`, `limit` or `update`), so
   a script or a coordinator tells a wait from a conflict without reading the sentence.
 - **Who gets the room.** With more Jobs waiting than there is room for, each free place goes to the Job that has the
   fewest work agents open, so a large Job does not keep a small one waiting until it ends.
@@ -848,9 +893,10 @@ controller you no longer trust.
 
 `astera runtime serve` keeps exactly one Host running on this profile while Remote is on and restarts a Host that
 crashes (after 1, 2, 5, then 30 seconds). It exits 0 when it is stopped (SIGTERM, Ctrl+C); 75 when an update begins
-while it runs (the app writes an update hold and retires the Host), so nothing of the old version stays open and its
-supervisor starts the new one; and 78 when this machine cannot start a Host at all (Astera's command line was never set
-up there). A `serve` started during an update waits for it to finish. It never turns Remote on by itself: run
+while it runs (the app writes an update hold and retires the Host) or its Host left for a newly installed version, so
+nothing of the old version stays open and its supervisor starts the new one; and 78 when this machine cannot start a Host
+at all (Astera's command line was never set up there), or when a newer version wrote the records
+([Upgrading and going back](#upgrading-and-going-back)). A `serve` started during an update waits for it to finish. It never turns Remote on by itself: run
 `astera runtime start` once first. Each recipe below starts `serve` and starts it again after any exit but 0 and 78.
 
 On a Runtime supervised this way, run `astera runtime stop` before `astera host stop`: while Remote is on, `serve`
@@ -948,6 +994,7 @@ Description=Astera Runtime
 ExecStart=%h/.local/bin/astera runtime serve
 Restart=on-failure
 RestartSec=5
+RestartPreventExitStatus=78
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 
 [Install]
