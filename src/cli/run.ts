@@ -942,6 +942,14 @@ const runtimeDeps = (a: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; hom
 const unitVerb = (verb: 'stop' | 'start'): Promise<boolean> =>
   new Promise((resolve) => execFile('systemctl', ['--user', verb, 'astera-runtime'], { timeout: 60_000 }, (err) => resolve(err === null)))
 
+/** This process's own update hold for `ms`, or let go of. One that somebody else wrote stays theirs, on and off. */
+const ownHold = (profileDir: string, ms: number | null): void => {
+  const held = readValidHold(profileDir, Date.now())
+  if (held !== null && held.pid !== process.pid) return
+  if (ms !== null) writeUpdateHold(profileDir, { pid: process.pid, until: Date.now() + ms })
+  else if (held !== null) clearUpdateHold(profileDir)
+}
+
 /** What `astera runtime update` runs on (cli/runtime/update.ts). */
 const updateDeps = (a: Parameters<typeof runtimeDeps>[0]): UpdateDeps => {
   const { profileDir } = cliHostTarget({ env: a.env, platform: a.platform, home: a.home })
@@ -955,6 +963,7 @@ const updateDeps = (a: Parameters<typeof runtimeDeps>[0]): UpdateDeps => {
     unit: unitVerb,
     retire: d.retire!,
     startHost: () => runHostCommand({ cmd: 'host-start', env: a.env, platform: a.platform, home: a.home, noKeepalive: a.noKeepalive }),
+    holdServices: (ms) => ownHold(profileDir, ms),
     sleep: d.sleep,
     now: Date.now
   }
@@ -974,11 +983,7 @@ const restoreDeps = (a: Parameters<typeof runtimeDeps>[0]): RestoreDeps => {
       conn.close()
       return true
     },
-    holdService: (on) => {
-      const held = readValidHold(profileDir, Date.now())
-      if (on && held === null) writeUpdateHold(profileDir, { pid: process.pid, until: Date.now() + UPDATE_HOLD_MS })
-      if (!on && held?.pid === process.pid) clearUpdateHold(profileDir)
-    },
+    holdService: (on) => ownHold(profileDir, on ? UPDATE_HOLD_MS : null),
     now: () => new Date()
   }
 }

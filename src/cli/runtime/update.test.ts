@@ -1,6 +1,7 @@
 // `astera runtime update` (remote update design §5.9, §6): a person on the remote changes it to the version installed there.
 import { describe, expect, it, vi } from 'vitest'
-import { CHANGE_WAIT_MS, runUpdate, type UpdateDeps } from './update'
+import { CHANGE_WAIT_MS, OLD_SERVE_MS, runUpdate, type UpdateDeps } from './update'
+import { SERVE_POLL_MS } from './serve'
 
 const ANSWER = { state: 'waiting', installed: '1.6.0', running: '1.5.12', working: [{ kind: 'job', name: 'a' }], counts: { job: 1, session: 0, run: 0 }, more: 0, ends: { sessions: 2, terminals: 1, coordinated: 0 } }
 type Reply = Awaited<ReturnType<UpdateDeps['hostCall']>>
@@ -22,6 +23,7 @@ const rig = (o: Partial<UpdateDeps> & { update?: Reply; status?: Reply[]; servic
     unit: vi.fn(async (verb: 'stop' | 'start') => (steps.push(`unit ${verb}`), true)),
     retire: vi.fn(async () => (steps.push('retire'), 'stopped' as const)),
     startHost: vi.fn(async () => (steps.push('start'), { ok: true as const, body: {} })),
+    holdServices: vi.fn((ms: number | null) => void steps.push(ms === null ? 'let go' : 'hold')),
     sleep: async (ms) => void (at += ms),
     now: () => at,
     ...o
@@ -108,16 +110,28 @@ describe('a Host from before this command', () => {
     expect(r.steps.filter((s) => s !== 'status')).toEqual(['update now', 'unit stop', 'retire', 'unit start'])
   })
 
-  it('--now with none: retires the Host and starts one', async () => {
+  // Real check U10: a supervisor of another kind kept its old `serve`, which started the old version on the new records at
+  // the next crash. A `serve` of every version leaves with 75 at a hold, and its supervisor starts the new one
+  it('--now with none this can stop: holds a `serve` of another supervisor off first, retires the Host and starts one', async () => {
     const r = rig({ update: old, status: [running('1.5.11'), running('1.6.0')] })
     await runUpdate({ now: true }, r.deps)
-    expect(r.steps.filter((s) => s !== 'status')).toEqual(['update now', 'retire', 'start'])
+    expect(r.steps.filter((s) => s !== 'status')).toEqual(['update now', 'hold', 'retire', 'hold', 'start'])
+    // Left to pass by itself: such a `serve` looks every ten seconds
+    expect(r.deps.holdServices).toHaveBeenLastCalledWith(OLD_SERVE_MS)
+    expect(OLD_SERVE_MS).toBeGreaterThanOrEqual(2 * SERVE_POLL_MS)
+  })
+
+  it('a Host that does not leave lets go of the hold again', async () => {
+    const r = rig({ update: old, status: [running('1.5.11')], retire: async () => 'timeout' })
+    expect(errorOf(await runUpdate({ now: true }, r.deps)).code).toBe('TIMEOUT')
+    expect(r.steps.at(-1)).toBe('let go')
   })
 
   it('is left alone while the desktop app is open there, and when it does not leave', async () => {
     const open = rig({ update: old, status: [running('1.5.11', { appAttached: true })] })
     expect(errorOf(await runUpdate({ now: true }, open.deps)).code).toBe('CONFLICT')
     expect(open.steps).not.toContain('retire')
+    expect(open.steps).not.toContain('hold')
     const stays = rig({ update: old, service: true, status: [running('1.5.11')], retire: async () => 'timeout' })
     expect(errorOf(await runUpdate({ now: true }, stays.deps)).code).toBe('TIMEOUT')
     // The service goes on as it was

@@ -18,6 +18,9 @@ export interface UpdateDeps {
   unit(verb: 'stop' | 'start'): Promise<boolean>
   retire(o: { timeoutMs: number }): Promise<'stopped' | 'absent' | 'timeout' | { error: CliError }>
   startHost(): Promise<HostCommandResult>
+  /** The update hold for this long, or let go of (updateHold.ts): every `astera runtime serve` leaves with 75 at one and
+   *  is started again as the version installed. */
+  holdServices(ms: number | null): void
   sleep(ms: number): Promise<void>
   now(): number
 }
@@ -26,6 +29,8 @@ export interface UpdateDeps {
  *  took (20 s), the service's wait before it starts again, and a first start with its copy. */
 export const CHANGE_WAIT_MS = 120_000
 const LOOK_MS = 500
+/** How long a `serve` from before this command is held off once its Host left: it looks every ten seconds. */
+export const OLD_SERVE_MS = 25_000
 
 const failure = (code: CliError['code'], message: string, details?: Record<string, unknown>): HostCommandResult => ({
   ok: false,
@@ -71,10 +76,14 @@ async function beforeThis(now: boolean, installed: string, d: UpdateDeps): Promi
   // A service that is active may only watch a Host a shell started: stopping it is not enough, and leaving it on would
   // start the old program again
   const service = await d.unitActive()
+  // A supervisor of another kind keeps its old `serve`, which would start the old program at the next crash, on records
+  // that program does not know to refuse. A hold is what it does know
   if (service) await d.unit('stop')
+  else d.holdServices(HOST_STOP_WAIT_MS + OLD_SERVE_MS)
   const left = await d.retire({ timeoutMs: HOST_STOP_WAIT_MS })
   if (typeof left === 'object' || left === 'timeout') {
     if (service) await d.unit('start')
+    else d.holdServices(null)
     return typeof left === 'object'
       ? { ok: false, error: left.error }
       : failure('TIMEOUT', `the running Host (${version}) did not leave within ${HOST_STOP_WAIT_MS / 1000} s, so nothing was changed`)
@@ -82,6 +91,7 @@ async function beforeThis(now: boolean, installed: string, d: UpdateDeps): Promi
   if (service) {
     if (!(await d.unit('start'))) return failure('FAILED', 'the old Host left, and the astera-runtime service could not be started: systemctl --user status astera-runtime says why')
   } else {
+    d.holdServices(OLD_SERVE_MS)
     const started = await d.startHost()
     if (!started.ok) return started
   }
