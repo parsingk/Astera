@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseLogList, parseLogPage } from './types'
+import { parseDiagnostics, parseLogList, parseLogPage } from './types'
 
 const entry = { name: 'host', group: 'astera', label: null, size: 10, at: '2026-12-26T05:00:00.000Z' }
 const page = { name: 'host', text: 'a\n', start: '1.a:0', end: '1.a:2', atStart: true, atEnd: true }
@@ -19,5 +19,18 @@ describe('parseLogPage', () => {
   })
   it('answers null for anything else', () => {
     for (const v of [null, [], { ...page, text: 1 }, { ...page, start: undefined }, { ...page, atEnd: 'yes' }, { ...page, unchecked: [1] }]) expect(parseLogPage(v)).toBeNull()
+  })
+})
+describe('parseDiagnostics', () => {
+  const answer = { name: 'astera-diagnostics-20261226-1403.zip', size: 3, sha256: 'a'.repeat(64), base64: 'YWJj', leftOut: ['x'] }
+  it('rebuilds an answer', () => {
+    expect(parseDiagnostics({ ...answer, z: 1 })).toEqual(answer)
+  })
+  it('takes no name but the one Astera gives, since it goes into a save dialog', () => {
+    for (const name of ['../x.zip', 'C:\\x.zip', 'astera-diagnostics-20261226-1403.exe', 'a/astera-diagnostics-20261226-1403.zip', ''])
+      expect(parseDiagnostics({ ...answer, name }), name).toBeNull()
+  })
+  it('answers null for anything else', () => {
+    for (const v of [null, { ...answer, sha256: 'x' }, { ...answer, base64: 1 }, { ...answer, leftOut: [1] }, { ...answer, size: -1 }]) expect(parseDiagnostics(v)).toBeNull()
   })
 })

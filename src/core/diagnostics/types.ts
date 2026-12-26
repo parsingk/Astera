@@ -49,6 +49,17 @@ export interface LogAsk {
   max?: number
 }
 
+/** The diagnostic file as `runtime-diagnose` answers it. */
+export interface DiagnosticsAnswer {
+  name: string
+  /** The zip's bytes, and their sum: whoever writes it checks both. */
+  size: number
+  sha256: string
+  base64: string
+  /** What is not in it, or not whole, a line each. */
+  leftOut: string[]
+}
+
 const GROUPS: readonly string[] = ['astera', 'plugin', 'lsp']
 const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const amount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
@@ -85,4 +96,13 @@ export function parseLogPage(v: unknown): LogPage | null {
     ...(b.reset === true ? { reset: true as const } : {}),
     ...(texts(b.unchecked) ? { unchecked: b.unchecked } : {})
   }
+}
+
+/** The name goes into a save dialog, so only one Astera gives is taken. */
+const DIAGNOSTICS_NAME = /^astera-diagnostics-\d{8}-\d{4}\.zip$/
+export function parseDiagnostics(v: unknown): DiagnosticsAnswer | null {
+  const b = obj(v)
+  if (!b || typeof b.name !== 'string' || !DIAGNOSTICS_NAME.test(b.name) || !amount(b.size)) return null
+  if (typeof b.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(b.sha256) || typeof b.base64 !== 'string' || !texts(b.leftOut)) return null
+  return { name: b.name, size: b.size, sha256: b.sha256, base64: b.base64, leftOut: b.leftOut }
 }
