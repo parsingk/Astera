@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { serverRunSource } from './serverRunSource'
 import type { Checkpoint } from './sessionBus'
 
-function rig(o: { ptyId?: string | null; readOnly?: boolean; output?: { status: number; body: unknown } } = {}) {
+function rig(o: { endedItself?: boolean; ptyId?: string | null; readOnly?: boolean; output?: { status: number; body: unknown } } = {}) {
   const resets = new Map<string, (c: Checkpoint) => void>()
   const outs = new Map<string, (d: string) => void>()
   const events = new Map<string, (e: unknown) => void>()
@@ -16,6 +16,7 @@ function rig(o: { ptyId?: string | null; readOnly?: boolean; output?: { status: 
     runId: 'run-1',
     ptyId: o.ptyId === undefined ? 'pty-9' : o.ptyId,
     readOnly: o.readOnly ?? false,
+    endedItself: () => o.endedItself ?? false,
     call: async (_rt, cmd, args) => {
       calls.push({ cmd, args })
       if (cmd === 'consoles-output') return o.output ?? { status: 200, body: { text: 'kept tail', end: 9 } }
@@ -67,6 +68,19 @@ describe('serverRunSource', () => {
     const h = rig({ ptyId: null, output: { status: 404, body: { code: 'RUN_NOT_FOUND' } } })
     await vi.waitFor(() => expect(h.notes).toEqual(['serverRun.endedWithHost']))
     expect(h.seen).toEqual([])
+  })
+
+  // Real check (remote update): a run stopped by hand, then a change of version: its tab said that the change ended it
+  it('a run that had ended before the Host restarted is not said to have ended with it', async () => {
+    const none = { status: 404, body: { code: 'RUN_NOT_FOUND' } }
+    const h = rig({ endedItself: true, output: none })
+    h.resets.get('rt_a:run-1')!({ state: 'tick 43', pending: '', cols: 80, rows: 24 })
+    h.events.get('session:remote-gone')!({ sessionId: 'rt_a:run-1', code: 'RUNTIME_NOT_FOUND', message: 'no pty' })
+    await vi.waitFor(() => expect(h.calls.filter((c) => c.cmd === 'consoles-output')).toHaveLength(1))
+    await new Promise((res) => setTimeout(res, 20))
+    expect(h.notes).toEqual([])
+    // What it wrote stays on the screen
+    expect(h.seen).toEqual(['reset:tick 43'])
   })
 
   it('attaches again after a gone it may retry', async () => {

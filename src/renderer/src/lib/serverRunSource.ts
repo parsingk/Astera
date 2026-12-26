@@ -1,7 +1,7 @@
 // A server run's console (server runs design §5.5): the run's pty streamed by main under `<runtimeId>:<runId>` the way a
 // server terminal tab's is (main/remote/remoteStreams.ts), drawn from a checkpoint; once the server no longer keeps the
 // stream (the run ended long ago) its kept tail, and once it does not know the run either (its Astera restarted) a line
-// saying so. Keys and sizes go as consoles commands, none from a read-only pairing; a link names a path in the project.
+// saying so, unless the run had ended before that. Keys and sizes go as consoles commands, none from a read-only pairing; a link names a path in the project.
 import { remoteSessionKey } from '../../../core/panes/tabId'
 import { goneOutcome, InputCoalescer } from './remoteSessions'
 import type * as sessionBus from './sessionBus'
@@ -21,6 +21,8 @@ export function serverRunSource(a: {
   runId: string
   ptyId: string | null
   readOnly: boolean
+  /** Whether the run is known to have ended by itself or by a stop, read when it is needed. */
+  endedItself(): boolean
   call: Call
   bus: Pick<typeof sessionBus, 'onReset' | 'attach' | 'discard'>
   api: Pick<Window['api']['remoteSessions'], 'attach' | 'detach'>
@@ -42,7 +44,7 @@ export function serverRunSource(a: {
         if (r?.status === 200) {
           const text = (r.body as { text?: unknown }).text
           h.reset(typeof text === 'string' ? text : '')
-        } else if (r?.status === 404) h.ended?.(a.t('serverRun.endedWithHost'))
+        } else if (r?.status === 404 && !a.endedItself()) h.ended?.(a.t('serverRun.endedWithHost'))
       }
       if (a.ptyId === null) {
         void tail()

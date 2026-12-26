@@ -4553,6 +4553,8 @@ export default function App(): React.JSX.Element {
   const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
   const serverRunRoot = runServerRoot !== null && serverCaps(serverRunRuntime).run ? runServerRoot : null
   const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
+  const serverRunRows = useRef(serverRuns.rows)
+  serverRunRows.current = serverRuns.rows
   /** That server project's Tests tab is its own when its Runtime also keeps test results, `remote.tests` (server runs
    *  design §5.10); a Host that runs configurations but keeps none shows no Tests tab for it. */
   const serverTestsRoot = serverRunRoot !== null && serverCaps(serverRunRuntime).tests ? serverRunRoot : null
@@ -6103,7 +6105,12 @@ export default function App(): React.JSX.Element {
     const want = serverRunSourceKey(a)
     const held = serverRunSources.current.get(runId)
     if (held?.key === want) return held
-    const made = serverRunSource({ ...a, call: remoteCall, bus: sessionBus, api: window.api.remoteSessions, on: window.api.on, t: (key) => t(key) })
+    // A run the Host took along is ended here with no exit code (serverRuns.ts, endedWithHost)
+    const endedItself = (): boolean => {
+      const now = serverRunRows.current.find((r) => r.runId === runId)
+      return now?.status === 'exited' && (now.exitCode !== undefined || now.stopped === true)
+    }
+    const made = serverRunSource({ ...a, endedItself, call: remoteCall, bus: sessionBus, api: window.api.remoteSessions, on: window.api.on, t: (key) => t(key) })
     serverRunSources.current.set(runId, made)
     return made
   }
