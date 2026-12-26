@@ -8,6 +8,12 @@ import type { DiagnosticsReply, LogAsk, LogPage } from '../../../core/diagnostic
 export const LOG_FOLLOW_MS = 5_000
 /** The lines are kept, and drawn, in blocks of this many. */
 export const BLOCK_LINES = 200
+/** While a remote is read over SSH every read is a connection and a login: one of so many turns. */
+const SSH_TURNS = 4
+/** The most turns between two tries of a read that keeps failing. */
+const FAILED_TURNS_MAX = 6
+/** The most places a search marks: more would hold the whole app up, and nobody steps through them. */
+const HITS_MAX = 10_000
 
 export interface ShownLine {
   /** `12-26 14:03:21` in this computer's zone, or null for a line that goes on with the one before it. */
@@ -17,6 +23,8 @@ export interface ShownLine {
 export interface LogBlock {
   id: number
   lines: readonly ShownLine[]
+  /** The log started again before it: what was written between is not here. */
+  gap?: true
 }
 export interface LogViewState {
   name: string
@@ -24,7 +32,7 @@ export interface LogViewState {
   phase: 'reading' | 'ready' | 'failed'
   blocks: readonly LogBlock[]
   /** A last line still being written. */
-  tail?: string
+  tail?: ShownLine
   atStart: boolean
   /** Earlier lines are on their way. */
   loading: boolean
@@ -55,8 +63,16 @@ export function logLineParts(line: string, timeZone?: string): ShownLine {
 
 const linesOf = (text: string): ShownLine[] => (text === '' ? [] : (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').map((l) => logLineParts(l)))
 
+/** What stands where a log started again. */
+export const GAP = '⋯'
+/** The lines and the one still being written, which is searched, copied and drawn as they are. Its block has the id no
+ *  other has. */
+export const shownBlocks = (s: Pick<LogViewState, 'blocks' | 'tail'>): readonly LogBlock[] => (s.tail === undefined ? s.blocks : [...s.blocks, { id: 0, lines: [s.tail] }])
 /** Everything read, as text: what 복사 takes with nothing selected. */
-export const textOf = (s: Pick<LogViewState, 'blocks'>): string => s.blocks.map((b) => b.lines.map((l) => `${l.time === null ? '' : `${l.time} `}${l.text}\n`).join('')).join('')
+export const textOf = (s: Pick<LogViewState, 'blocks' | 'tail'>): string =>
+  shownBlocks(s)
+    .map((b) => `${b.gap ? `${GAP}\n` : ''}${b.lines.map((l) => `${l.time === null ? '' : `${l.time} `}${l.text}\n`).join('')}`)
+    .join('')
 
 export interface LogHit {
   /** The block's id, the line in it and the place in the line's text. */
@@ -64,17 +80,49 @@ export interface LogHit {
   line: number
   at: number
 }
-/** Every place `query` stands in the lines, in their order, whatever the case. */
-export function findIn(blocks: readonly LogBlock[], query: string): LogHit[] {
-  const q = query.toLowerCase()
+export interface Found {
+  hits: readonly LogHit[]
+  /** There are more than `hits`. */
+  more: boolean
+  /** The hits of one block. */
+  of(block: number): readonly LogHit[]
+}
+const NONE: readonly LogHit[] = []
+function placesIn(b: LogBlock, q: string): readonly LogHit[] {
   const hits: LogHit[] = []
-  if (q === '') return hits
-  for (const b of blocks)
-    b.lines.forEach((l, line) => {
-      const text = l.text.toLowerCase()
-      for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) hits.push({ block: b.id, line, at })
-    })
-  return hits
+  b.lines.forEach((l, line) => {
+    const text = l.text.toLowerCase()
+    for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) hits.push({ block: b.id, line, at })
+  })
+  return hits.length > 0 ? hits : NONE
+}
+/** Finds every place a search stands in the lines, in their order, whatever the case, up to `max` of them. A block that
+ *  did not change since the last time keeps its list, and one with none always has the same empty one, so that what is
+ *  drawn again as lines come in is only what is new. */
+export function createFinder(max: number = HITS_MAX): (blocks: readonly LogBlock[], query: string) => Found {
+  let last = ''
+  let known = new WeakMap<LogBlock, readonly LogHit[]>()
+  return (blocks, query) => {
+    const q = query.toLowerCase()
+    if (q !== last) known = new WeakMap()
+    last = q
+    const by = new Map<number, readonly LogHit[]>()
+    let n = 0
+    let more = false
+    for (const b of q === '' ? [] : blocks) {
+      let own = known.get(b)
+      if (own === undefined) known.set(b, (own = placesIn(b, q)))
+      if (own.length === 0) continue
+      if (n + own.length > max) {
+        more = true
+        own = own.slice(0, max - n)
+      }
+      if (own.length > 0) by.set(b.id, own)
+      n += own.length
+      if (more) break
+    }
+    return { hits: [...by.values()].flat(), more, of: (block) => by.get(block) ?? NONE }
+  }
 }
 
 /** How long ago `iso` was, in the language's own words. A remote's clock may be ahead of this one: that is now. */
@@ -103,8 +151,9 @@ export function createLogView(d: {
   let state: LogViewState | null = null
   let start = ''
   let end: string | null = null
-  /** Read over SSH: the remote's Astera is off, so nobody writes and nothing is asked again until it is on. */
-  let still = false
+  /** How many turns go by before the next read, and how many reads in a row failed. */
+  let rest = 0
+  let failures = 0
   /** One read of new lines at a time, and one walk back. */
   let following: Promise<void> | null = null
   let walking: Promise<void> | null = null
@@ -125,26 +174,35 @@ export function createLogView(d: {
     if (lines.length === 0) return blocks
     if (!last || last.lines.length >= BLOCK_LINES) return [...blocks, ...blocksOf(lines)]
     const room = BLOCK_LINES - last.lines.length
-    return [...blocks.slice(0, -1), { id: last.id, lines: [...last.lines, ...lines.slice(0, room)] }, ...blocksOf(lines.slice(room))]
+    return [...blocks.slice(0, -1), { ...last, lines: [...last.lines, ...lines.slice(0, room)] }, ...blocksOf(lines.slice(room))]
   }
-  /** A page that stands for the whole view: the first one, or the last of a log that started again. */
+  const tailOf = (p: LogPage): ShownLine | undefined => (p.tail === undefined ? undefined : logLineParts(p.tail))
+  /** The first page, or the last of a log that started again. What was read of that one before stays above it, and is all
+   *  there is to be had: where it began is gone. */
   const begin = (p: LogPage): void => {
     start = p.start
     end = p.end
-    put({ phase: 'ready', blocks: blocksOf(linesOf(p.text)), tail: p.tail === undefined ? undefined : logLineParts(p.tail).text, atStart: p.atStart, loading: false, error: null })
+    const old = state?.blocks ?? []
+    const fresh = blocksOf(linesOf(p.text))
+    if (old.length > 0) fresh[0] = { ...(fresh[0] ?? { id: nextId++, lines: [] }), gap: true }
+    put({ phase: 'ready', blocks: [...old, ...fresh], tail: tailOf(p), atStart: old.length > 0 || p.atStart, loading: false, error: null })
   }
 
   const readNew = async (mine: number): Promise<void> => {
     for (;;) {
       const r = await d.read({ name: state?.name ?? '', ...(end !== null ? { after: end } : {}) }).catch((e: unknown): DiagnosticsReply<LogPage> => ({ ok: false, code: 'FAILED', message: e instanceof Error ? e.message : String(e) }))
       if (mine !== turn || !state) return
-      if (!r.ok) return put({ phase: end === null ? 'failed' : 'ready', error: { code: r.code, message: r.message } })
-      still = r.over === 'ssh'
+      if (!r.ok) {
+        rest = Math.min(FAILED_TURNS_MAX, 2 ** failures++) - 1
+        return put({ phase: end === null ? 'failed' : 'ready', error: { code: r.code, message: r.message } })
+      }
+      failures = 0
+      rest = r.over === 'ssh' ? SSH_TURNS - 1 : 0
       const p = r.value
       if (end === null || p.reset) return begin(p)
       end = p.end
-      const tail = p.tail === undefined ? undefined : logLineParts(p.tail).text
-      if (p.text !== '' || tail !== state.tail || state.error !== null) put({ blocks: appended(state.blocks, linesOf(p.text)), tail, error: null })
+      const tail = tailOf(p)
+      if (p.text !== '' || tail?.text !== state.tail?.text || tail?.time !== state.tail?.time || state.error !== null) put({ blocks: appended(state.blocks, linesOf(p.text)), tail, error: null })
       // More than a page was written since: the rest at once
       if (p.atEnd) return
     }
@@ -161,8 +219,11 @@ export function createLogView(d: {
   /** One page further back. False when there is none, or it could not be had. */
   const back = async (mine: number): Promise<boolean> => {
     if (!state || state.atStart || state.phase !== 'ready') return false
-    const r = await d.read({ name: state.name, before: start }).catch((e: unknown): DiagnosticsReply<LogPage> => ({ ok: false, code: 'FAILED', message: e instanceof Error ? e.message : String(e) }))
+    const asked = start
+    const r = await d.read({ name: state.name, before: asked }).catch((e: unknown): DiagnosticsReply<LogPage> => ({ ok: false, code: 'FAILED', message: e instanceof Error ? e.message : String(e) }))
     if (mine !== turn || !state) return false
+    // The log started again meanwhile: what stood before the old lines has no place in front of the new
+    if (start !== asked) return !state.atStart
     if (!r.ok) return put({ error: { code: r.code, message: r.message } }), false
     // Rotated away since: what is shown is what is left of it
     if (r.value.reset) return put({ atStart: true, error: null }), false
@@ -195,7 +256,8 @@ export function createLogView(d: {
       state = { name, phase: 'reading', blocks: [], atStart: false, loading: false, error: null }
       start = ''
       end = null
-      still = false
+      rest = 0
+      failures = 0
       following = null
       walking = null
       d.onState(state)
@@ -204,7 +266,9 @@ export function createLogView(d: {
         for (;;) {
           await d.sleep(d.everyMs)
           if (mine !== turn) return
-          if (!d.paused() && !still) await follow(mine)
+          if (d.paused()) continue
+          if (rest > 0) rest--
+          else await follow(mine)
           if (mine !== turn) return
         }
       })()
@@ -213,7 +277,7 @@ export function createLogView(d: {
     all: () => walk(true),
     wake() {
       if (!state) return
-      still = false
+      rest = 0
       void follow(turn)
     },
     stop() {

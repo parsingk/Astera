@@ -7,15 +7,26 @@ import { parseDiagnostics, parseLogList, parseLogPage, type DiagnosticsAnswer, t
 /** A log is one short read; the file reads every log and tries the internet, and waits for a Host that hangs. */
 const LOG_MS = 30_000
 const DIAGNOSE_MS = 90_000
+/** How often a remote read over SSH is asked over the link whether it is on again. */
+const KNOCK_MS = 15_000
+/** How long a remote whose Host did not answer in time is asked over SSH at once. */
+const HUNG_MS = 60_000
 
 export function createRemoteDiagnostics(d: {
   command(runtimeId: string, cmd: string, args: Record<string, unknown>): Promise<{ status: number; body: unknown }>
   /** Whether the last this app heard is that nothing listens on the remote's Gateway: its Astera is off. */
   isOff(runtimeId: string): boolean
+  /** Asks the remote over the link and lets the answer be: only that says that its Astera is on again (`isOff`). */
+  knock(runtimeId: string): void
   /** The remote's own `astera <args>` over the pairing's SSH route; refused, running nothing, without one or without full
    *  control. */
   ssh(runtimeId: string, args: readonly string[], o: { timeoutMs: number }): Promise<{ ok: true; data: unknown } | { ok: false; code: string; message: string }>
+  /** Test injection. */
+  now?(): number
 }) {
+  const now = d.now ?? Date.now
+  const knocked = new Map<string, number>()
+  const hungUntil = new Map<string, number>()
   const ask = async <T>(
     runtimeId: string,
     link: { cmd: string; args: Record<string, unknown> },
@@ -26,16 +37,29 @@ export function createRemoteDiagnostics(d: {
       const value = parse(v)
       return value === null ? { ok: false, code: 'FAILED', message: 'the remote answered something this app cannot read' } : { ok: true, value, over }
     }
-    if (!d.isOff(runtimeId)) {
+    /** What the link said of a Host that did not answer in time: it stands when there is no other way to it. */
+    let late: DiagnosticsReply<T> | null = null
+    if (d.isOff(runtimeId)) {
+      if (now() - (knocked.get(runtimeId) ?? -Infinity) >= KNOCK_MS) {
+        knocked.set(runtimeId, now())
+        d.knock(runtimeId)
+      }
+    } else if (now() >= (hungUntil.get(runtimeId) ?? -Infinity)) {
       const r = await d.command(runtimeId, link.cmd, link.args)
       if (r.status === 200) return read(r.body, 'link')
       const b = (typeof r.body === 'object' && r.body !== null ? r.body : {}) as { code?: unknown; error?: unknown; reason?: unknown }
+      const said = { ok: false as const, code: typeof b.code === 'string' ? b.code : 'FAILED', message: typeof b.error === 'string' ? b.error : `status ${r.status}` }
+      // Its Host hangs: its files, and its command line, are there all the same
+      if (b.code === 'REMOTE_TIMEOUT') {
+        hungUntil.set(runtimeId, now() + HUNG_MS)
+        late = said
+      }
       // Off since it was last heard: its files are still there
-      if (b.reason !== 'gateway-closed')
-        return { ok: false, code: typeof b.code === 'string' ? b.code : 'FAILED', message: typeof b.error === 'string' ? b.error : `status ${r.status}` }
+      else if (b.reason !== 'gateway-closed') return said
     }
     const r = await d.ssh(runtimeId, ssh.args, { timeoutMs: ssh.timeoutMs })
     if (r.ok) return read(r.data, 'ssh')
+    if (late !== null && r.code === 'RUNTIME_SSH_ONLY') return late
     // The words its command line has for "no such command" and "no such log"
     if (r.code === 'INVALID_ARGUMENTS') return { ok: false, code: 'RUNTIME_CAPABILITY_MISSING', message: r.message }
     return { ok: false, code: r.code === 'NOT_FOUND' ? 'LOG_NOT_FOUND' : r.code, message: r.message }

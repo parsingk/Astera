@@ -1703,9 +1703,11 @@ input.settings-reviewer-line { color: var(--text); }
 /* Out of view a block keeps its place and is not laid out: the browser's own way to draw only what is seen, with which
    selecting, finding and scrolling go on as in any text */
 .remote-log-block { content-visibility: auto; }
-.remote-log-line { display: flex; gap: 14px; }
-.remote-log-time { flex: none; width: 14ch; color: var(--text-dim); }
-.remote-log-text { flex: 1; min-width: 0; min-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* One run of text, the time and what follows it, so that lines are copied as lines: the parts of a row laid out side by
+   side would be copied one under the other */
+.remote-log-line { min-height: 20px; padding-left: calc(14ch + 14px); text-indent: calc(-14ch - 14px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-log-time { display: inline-block; width: calc(14ch + 14px); text-indent: 0; color: var(--text-dim); }
+.remote-log-gap { padding: 6px 0; color: var(--text-dim); text-align: center; }
 .remote-log-text mark { border-radius: 2px; background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; }
 .remote-log-text mark.is-current { background: var(--warn); color: var(--bg); }
 .remote-log-older { display: flex; justify-content: center; padding: 0 0 10px; font-family: var(--sans); font-size: 12.5px; color: var(--text-dim); }

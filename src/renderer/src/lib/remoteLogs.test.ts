@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { DiagnosticsReply, LogAsk, LogPage } from '../../../core/diagnostics/types'
-import { BLOCK_LINES, agoText, createLogView, findIn, logLineParts, textOf, type LogViewState } from './remoteLogs'
+import { BLOCK_LINES, agoText, createFinder, createLogView, logLineParts, shownBlocks, textOf, type LogBlock, type LogViewState } from './remoteLogs'
 
 const lines = (a: number, b: number): string => Array.from({ length: b - a }, (_, i) => `line ${a + i}\n`).join('')
 /** A log on a remote, given `size` lines a page: the cursor is a line's number. */
 const remote = (o: { size?: number; over?: 'link' | 'ssh' } = {}) => {
+  let over = o.over ?? 'link'
   const all: string[] = []
   const asks: LogAsk[] = []
   let broken: { code: string; message: string } | null = null
@@ -22,7 +23,7 @@ const remote = (o: { size?: number; over?: 'link' | 'ssh' } = {}) => {
     const atEnd = to === all.length && !(a.before !== undefined && !reset)
     return {
       ok: true,
-      over: o.over ?? 'link',
+      over,
       value: { name: a.name, text: all.slice(from, to).map((l) => `${l}\n`).join(''), ...(atEnd && tail !== undefined ? { tail } : {}), start: `${gen}:${from}`, end: `${gen}:${to}`, atStart: from === 0, atEnd, ...(reset ? { reset: true as const } : {}) }
     }
   }
@@ -35,7 +36,8 @@ const remote = (o: { size?: number; over?: 'link' | 'ssh' } = {}) => {
       gen++
       all.length = 0
     },
-    breaks: (b: { code: string; message: string } | null) => void (broken = b)
+    breaks: (b: { code: string; message: string } | null) => void (broken = b),
+    route: (r: 'link' | 'ssh') => void (over = r)
   }
 }
 const rig = (r: ReturnType<typeof remote>) => {
@@ -73,7 +75,13 @@ describe('createLogView (remote logs and diagnosis design §5.4)', () => {
     const v = rig(r)
     v.view.open('host')
     await v.settle()
-    expect(v.last().tail).toBe('half')
+    expect(v.last().tail).toEqual({ time: null, text: 'half' })
+    // Copied and searched as the lines above it are, with its time
+    r.tail('2026-12-26T05:03:21.000Z half')
+    await v.turn()
+    expect(v.last().tail?.time).toMatch(/^12-26 /)
+    expect(textOf(v.last())).toMatch(/^a\n12-26 .* half\n$/)
+    expect(createFinder()(shownBlocks(v.last()), 'half').hits).toHaveLength(1)
     r.write('half done\n')
     r.tail(undefined)
     await v.turn()
@@ -99,7 +107,8 @@ describe('createLogView (remote logs and diagnosis design §5.4)', () => {
     await v.view.all()
     expect(r.asks).toHaveLength(asked)
   })
-  it('a log that started again starts again here, and says nothing of the old lines', async () => {
+  // Final review, minor 16: what somebody was reading does not go from under them
+  it('a log that started again goes on under what was read, with a mark between', async () => {
     const r = remote()
     r.write(lines(0, 5))
     const v = rig(r)
@@ -108,7 +117,28 @@ describe('createLogView (remote logs and diagnosis design §5.4)', () => {
     r.restart()
     r.write('new\n')
     await v.turn()
-    expect(textOf(v.last())).toBe('new\n')
+    expect(textOf(v.last())).toBe(`${lines(0, 5)}⋯\nnew\n`)
+    expect(v.last()).toMatchObject({ atStart: true, error: null })
+    expect(v.last().blocks.map((b) => b.gap ?? false)).toEqual([false, true])
+    r.write('more\n')
+    await v.turn()
+    expect(textOf(v.last())).toBe(`${lines(0, 5)}⋯\nnew\nmore\n`)
+  })
+  // Final review, minor 15
+  it('an earlier page asked for before the log started again is dropped', async () => {
+    const r = remote()
+    r.write(lines(0, 25))
+    const v = rig(r)
+    v.view.open('host')
+    await v.settle()
+    const older = v.view.older()
+    r.restart()
+    r.write('new\n')
+    v.view.wake()
+    await older
+    await v.settle()
+    expect(textOf(v.last())).toBe(`${lines(15, 25)}⋯\nnew\n`)
+    expect(v.last().loading).toBe(false)
   })
   it('a page ahead that is gone ends the walk where it is', async () => {
     const r = remote()
@@ -150,18 +180,42 @@ describe('createLogView (remote logs and diagnosis design §5.4)', () => {
     await v.turn()
     expect(v.last().phase).toBe('ready')
   })
-  it('read over ssh it is not followed, until it is told the remote is on', async () => {
+  // Final review I4: with nobody to say that the remote is on again, a window left open showed nothing new for ever
+  it('read over ssh it looks every fourth turn, at once when it is told the remote is on, and every turn once the link answers', async () => {
     const r = remote({ over: 'ssh' })
     r.write('a\n')
     const v = rig(r)
     v.view.open('host')
     await v.settle()
-    await v.turn()
+    for (let i = 0; i < 3; i++) await v.turn()
     expect(r.asks).toHaveLength(1)
     r.write('b\n')
+    await v.turn()
+    expect(textOf(v.last())).toBe('a\nb\n')
+    r.write('c\n')
+    r.route('link')
     v.view.wake()
     await v.settle()
-    expect(textOf(v.last())).toBe('a\nb\n')
+    expect(textOf(v.last())).toBe('a\nb\nc\n')
+    r.write('d\n')
+    await v.turn()
+    expect(textOf(v.last())).toBe('a\nb\nc\nd\n')
+  })
+  // Final review, minor 17: each try over SSH is a connection and a login
+  it('a read that keeps failing is tried less and less often, up to every sixth turn', async () => {
+    const r = remote()
+    r.write('a\n')
+    r.breaks({ code: 'RUNTIME_OFFLINE', message: 'gone' })
+    const v = rig(r)
+    v.view.open('host')
+    await v.settle()
+    const at: number[] = []
+    for (let i = 1; i <= 25; i++) {
+      const before = r.asks.length
+      await v.turn()
+      if (r.asks.length > before) at.push(i)
+    }
+    expect(at).toEqual([1, 3, 7, 13, 19, 25])
   })
   it('rests while the window is hidden', async () => {
     const r = remote()
@@ -220,18 +274,41 @@ describe('logLineParts', () => {
   })
 })
 
-describe('findIn', () => {
-  const block = (id: number, texts: string[]) => ({ id, lines: texts.map((text) => ({ time: null, text })) })
+describe('createFinder', () => {
+  const block = (id: number, texts: string[]): LogBlock => ({ id, lines: texts.map((text) => ({ time: null, text })) })
   it('finds every place in the order of the lines, whatever the case', () => {
-    expect(findIn([block(1, ['Failed failed', 'ok']), block(2, ['x', 'FAILED'])], 'failed')).toEqual([
+    const found = createFinder()([block(1, ['Failed failed', 'ok']), block(2, ['x', 'FAILED'])], 'failed')
+    expect(found.hits).toEqual([
       { block: 1, line: 0, at: 0 },
       { block: 1, line: 0, at: 7 },
       { block: 2, line: 1, at: 0 }
     ])
+    expect(found.more).toBe(false)
+    expect(found.of(2)).toEqual([{ block: 2, line: 1, at: 0 }])
   })
   it('an empty search finds nothing, and one that is a pattern is only text', () => {
-    expect(findIn([block(1, ['a.b'])], '')).toEqual([])
-    expect(findIn([block(1, ['a.b axb'])], 'a.b')).toEqual([{ block: 1, line: 0, at: 0 }])
+    expect(createFinder()([block(1, ['a.b'])], '').hits).toEqual([])
+    expect(createFinder()([block(1, ['a.b axb'])], 'a.b').hits).toEqual([{ block: 1, line: 0, at: 0 }])
+  })
+  // Final review I6 and I7: what did not change is not drawn again, and a common letter does not stop the app
+  it('gives a block that did not change the same list, and one with none always the same empty one', () => {
+    const find = createFinder()
+    const [a, b] = [block(1, ['x failed']), block(2, ['ok'])]
+    const first = find([a, b], 'failed')
+    const next = find([block(0, ['failed']), a, b, block(3, ['failed'])], 'failed')
+    expect(next.hits).toHaveLength(3)
+    expect(next.of(1)).toBe(first.of(1))
+    expect(next.of(2)).toBe(first.of(99))
+    expect(find([a, b], 'ok').of(1)).toHaveLength(0)
+  })
+  it('stops at a number of places, and says that there are more', () => {
+    const find = createFinder(5)
+    const found = find([block(1, ['eee']), block(2, ['eee']), block(3, ['eee'])], 'e')
+    expect(found.hits).toHaveLength(5)
+    expect(found.more).toBe(true)
+    expect(found.of(2)).toHaveLength(2)
+    expect(found.of(3)).toHaveLength(0)
+    expect(createFinder(3)([block(1, ['eee'])], 'e').more).toBe(false)
   })
 })
 

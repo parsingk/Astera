@@ -792,8 +792,12 @@ export function nowActions(d: NowActionsDeps): {
     async recheck() {
       if (d.busy() !== null) return
       d.setBusy('checks')
-      await Promise.all([d.again(true), d.network()])
+      // The internet's rows come when they come: a name server that says nothing there takes five seconds, and the other
+      // actions do not wait for it
+      const internet = d.network()
+      await d.again(true)
       d.setBusy(null)
+      await internet
     },
 
     async setLimit(key, value) {

@@ -9,7 +9,7 @@ import { sizeText } from '../../../core/remote/outputs'
 import { useI18n } from '../i18n/I18nProvider'
 import { backdropProps } from '../lib/backdrop'
 import { useDialogFocus } from '../lib/dialogFocus'
-import { LOG_FOLLOW_MS, agoText, createLogView, findIn, textOf, type LogBlock, type LogHit, type LogViewState } from '../lib/remoteLogs'
+import { GAP, LOG_FOLLOW_MS, agoText, createFinder, createLogView, shownBlocks, textOf, type Found, type LogBlock, type LogHit, type LogViewState } from '../lib/remoteLogs'
 import { toast } from '../lib/toast'
 import { failureLine } from './remoteRuntimesText'
 
@@ -23,21 +23,28 @@ const NAMED: ReadonlySet<string> = new Set(['host', 'host-stderr', 'gateway', 'm
 const BOTTOM_SLACK = 4
 /** How long after the last key a search runs: it may read the rest of the log first. */
 const SEARCH_AFTER_MS = 250
+/** How long after a list that could not be read it is asked for again, at first and at most. */
+const LIST_AGAIN_MS = 5_000
+const LIST_AGAIN_MAX_MS = 60_000
 
 const labelOf = (l: LogEntry, t: T): string => l.label ?? (NAMED.has(l.name) ? t(`settings.remote.logs.name.${l.name}` as MessageKey) : l.name)
 
+/** What a search found, with the length of what it looked for; `reading` while the log is still read for it. */
+export type LogSearch = (Found & { length: number }) | 'reading' | null
 const NONE: readonly LogHit[] = []
-/** The hits of one block. One with none always gets the same empty list, so that a search draws only what it found. */
-export function hitsByBlock(hits: readonly LogHit[]): (block: number) => readonly LogHit[] {
-  const by = new Map<number, LogHit[]>()
-  for (const h of hits) {
-    const list = by.get(h.block)
-    if (list) list.push(h)
-    else by.set(h.block, [h])
-  }
-  return (block) => by.get(block) ?? NONE
+/** The search as it stands. It is over the whole log, so it says nothing of a part: only once the log is read to its
+ *  start, or as far as it can be had, and only of the words that are in the field now. */
+export function searchOf(a: { typed: string; query: string; view: LogViewState | null; blocks: readonly LogBlock[]; find: ReturnType<typeof createFinder> }): LogSearch {
+  if (a.typed === '') return null
+  const whole = a.view !== null && a.view.phase !== 'reading' && !a.view.loading && (a.view.atStart || a.view.error !== null)
+  return a.typed !== a.query || !whole ? 'reading' : { ...a.find(a.blocks, a.query), length: a.query.length }
 }
-export const copyText = (selected: string, view: Pick<LogViewState, 'blocks'>): string => (selected !== '' ? selected : textOf(view))
+export const copyText = (selected: string, view: Pick<LogViewState, 'blocks' | 'tail'>): string => (selected !== '' ? selected : textOf(view))
+/** What is selected in the log itself: a selection that goes on outside it is not of the log. */
+const selectedIn = (body: Element | null | undefined): string => {
+  const s = window.getSelection()
+  return body && s && s.rangeCount > 0 && body.contains(s.getRangeAt(0).commonAncestorContainer) ? s.toString() : ''
+}
 
 function LineText({ text, hits, length, current }: { text: string; hits: readonly LogHit[]; length: number; current: LogHit | null }): React.JSX.Element {
   if (hits.length === 0) return <>{text}</>
@@ -61,9 +68,10 @@ function LineText({ text, hits, length, current }: { text: string; hits: readonl
 const Block = memo(function Block({ block, hits, length, current }: { block: LogBlock; hits: readonly LogHit[]; length: number; current: LogHit | null }): React.JSX.Element {
   return (
     <div className="remote-log-block" data-block={block.id} style={{ containIntrinsicSize: `auto ${block.lines.length * 20}px` }}>
+      {block.gap && <div className="remote-log-gap">{GAP}</div>}
       {block.lines.map((l, i) => (
         <div key={i} className="remote-log-line">
-          <span className="remote-log-time">{l.time ?? ''}</span>
+          <span className="remote-log-time">{l.time === null ? '' : `${l.time} `}</span>
           <span className="remote-log-text">
             <LineText text={l.text} hits={hits === NONE ? NONE : hits.filter((h) => h.line === i)} length={length} current={current} />
           </span>
@@ -74,14 +82,15 @@ const Block = memo(function Block({ block, hits, length, current }: { block: Log
 })
 
 /** The lines, kept to the bottom while they are there, and where they are when lines come in before them. */
-function Lines(p: { view: LogViewState; hits: readonly LogHit[]; hit: number; length: number; older: React.ReactNode }): React.JSX.Element {
+function Lines(p: { view: LogViewState; found: (Found & { length: number }) | null; hit: number; older: React.ReactNode }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   /** The block that was first, and where it was: what the view is held by as others are put before it. */
   const held = useRef<{ id: number; top: number } | null>(null)
-  const of = useMemo(() => hitsByBlock(p.hits), [p.hits])
-  const current = p.hits[p.hit] ?? null
-  const { blocks, tail, name } = p.view
+  const { found } = p
+  const current = found?.hits[p.hit] ?? null
+  const { name } = p.view
+  const blocks = useMemo(() => shownBlocks(p.view), [p.view.blocks, p.view.tail])
 
   useLayoutEffect(() => {
     pinned.current = true
@@ -98,12 +107,13 @@ function Lines(p: { view: LogViewState; hits: readonly LogHit[]; hit: number; le
       if (same) el.scrollTop += same.offsetTop - before.top
     }
     held.current = first === null ? null : { id: Number(first.dataset.block), top: first.offsetTop }
-  }, [blocks, tail, name])
+  }, [blocks, name])
   useEffect(() => {
     if (current === null) return
     pinned.current = false
     box.current?.querySelector('mark.is-current')?.scrollIntoView({ block: 'center' })
-  }, [current])
+    // By its place, not by the object: new lines find it again, and whoever reads on below is not taken back to it
+  }, [current?.block, current?.line, current?.at])
 
   return (
     <div
@@ -120,15 +130,9 @@ function Lines(p: { view: LogViewState; hits: readonly LogHit[]; hit: number; le
     >
       {p.older}
       {blocks.map((b) => {
-        const hits = of(b.id)
-        return <Block key={b.id} block={b} hits={hits} length={p.length} current={current !== null && current.block === b.id ? current : null} />
+        const hits = found?.of(b.id) ?? NONE
+        return <Block key={b.id} block={b} hits={hits} length={found?.length ?? 0} current={current !== null && current.block === b.id ? current : null} />
       })}
-      {tail !== undefined && (
-        <div className="remote-log-line">
-          <span className="remote-log-time" />
-          <span className="remote-log-text">{tail}</span>
-        </div>
-      )}
     </div>
   )
 }
@@ -141,8 +145,8 @@ export function RemoteLogsView(p: {
   now: number
   view: LogViewState | null
   query: string
-  hits: readonly LogHit[]
-  /** Which of `hits` the search is at. */
+  search: LogSearch
+  /** Which of the search's hits it is at. */
   hit: number
   box?: React.RefObject<HTMLDivElement | null>
   onPick(name: string): void
@@ -158,7 +162,9 @@ export function RemoteLogsView(p: {
   const error = view?.error ?? (p.logs === null ? p.listError : null)
   const empty = p.logs !== null && (p.logs.length === 0 || (view?.phase === 'ready' && view.blocks.length === 0 && view.tail === undefined))
   const reading = error === null && !empty && (view === null || view.phase === 'reading')
-  const found = p.query === '' ? null : p.hits.length > 0 ? t('settings.remote.logs.hits', { n: p.hits.length, i: p.hit + 1 }) : view?.loading === true ? null : t('settings.remote.logs.noHits')
+  const found = p.search === 'reading' ? null : p.search
+  const n = found?.hits.length ?? 0
+  const says = p.search === null ? '' : found === null ? t('settings.remote.logs.reading') : n > 0 ? t('settings.remote.logs.hits', { n: found.more ? `${n}+` : n, i: p.hit + 1 }) : t('settings.remote.logs.noHits')
   const older =
     view?.loading === true ? (
       <div className="remote-log-older">{t('settings.remote.logs.reading')}</div>
@@ -210,30 +216,32 @@ export function RemoteLogsView(p: {
                   if (e.key === 'Enter') {
                     e.preventDefault()
                     p.onStep(e.shiftKey ? -1 : 1)
-                  } else if (e.key === 'Escape' && p.query !== '') {
-                    // The first Escape clears the search, the next one closes the window
+                  } else if (e.key === 'Escape') {
+                    // The first Escape clears the search, the next one closes the window: a dialog leaves the Escape of a
+                    // field to the field (lib/dialogFocus.ts), and this one has the focus as the window opens
                     e.preventDefault()
-                    p.onQuery('')
+                    if (p.query !== '') p.onQuery('')
+                    else p.onClose()
                   }
                 }}
               />
               <span className="remote-now-sub" role="status">
-                {found ?? ''}
+                {says}
               </span>
-              <button type="button" className="icon-btn" disabled={p.hits.length === 0} aria-label={t('settings.remote.logs.prev')} title={t('settings.remote.logs.prev')} onClick={() => p.onStep(-1)}>
+              <button type="button" className="icon-btn" disabled={n === 0} aria-label={t('settings.remote.logs.prev')} title={t('settings.remote.logs.prev')} onClick={() => p.onStep(-1)}>
                 <ChevronUp size={14} />
               </button>
-              <button type="button" className="icon-btn" disabled={p.hits.length === 0} aria-label={t('settings.remote.logs.next')} title={t('settings.remote.logs.next')} onClick={() => p.onStep(1)}>
+              <button type="button" className="icon-btn" disabled={n === 0} aria-label={t('settings.remote.logs.next')} title={t('settings.remote.logs.next')} onClick={() => p.onStep(1)}>
                 <ChevronDown size={14} />
               </button>
-              <button type="button" className="remote-now-row-act is-end" disabled={view === null || view.blocks.length === 0} onClick={p.onCopy}>
+              <button type="button" className="remote-now-row-act is-end" disabled={view === null || (view.blocks.length === 0 && view.tail === undefined)} onClick={p.onCopy}>
                 {t('settings.remote.logs.copy')}
               </button>
             </div>
             {error !== null && <p className="settings-hint is-warning remote-logs-note">{failureLine({ ok: false, ...error }, translate as never)}</p>}
             {reading && <p className="settings-hint remote-logs-note">{t('settings.remote.logs.reading')}</p>}
             {empty && <p className="settings-hint remote-logs-note">{t('settings.remote.logs.empty')}</p>}
-            {view !== null && <Lines view={view} hits={p.hits} hit={p.hit} length={p.query.length} older={older} />}
+            {view !== null && <Lines view={view} found={found} hit={p.hit} older={older} />}
           </div>
         </div>
       </div>
@@ -258,6 +266,7 @@ export function RemoteLogsDialog(p: { runtimeId: string; name: string; /** The r
   const box = useRef<HTMLDivElement>(null)
   useDialogFocus(box, true, { first: (d) => d.querySelector<HTMLElement>('input'), onClose: p.onClose })
 
+  const find = useRef(createFinder()).current
   const reader = useRef<ReturnType<typeof createLogView> | null>(null)
   const list = useRef<() => void>(() => {})
   useEffect(() => {
@@ -271,14 +280,22 @@ export function RemoteLogsDialog(p: { runtimeId: string; name: string; /** The r
     })
     reader.current = made
     let picked = false
-    list.current = () =>
+    let failures = 0
+    let again: ReturnType<typeof setTimeout> | undefined
+    list.current = () => {
+      clearTimeout(again)
       void window.api.remote
         .logs(runtimeId)
         .catch((e: unknown) => ({ ok: false as const, code: 'FAILED', message: e instanceof Error ? e.message : String(e) }))
         .then((r) => {
           if (!alive) return
           setNow(Date.now())
-          if (!r.ok) return setListError({ code: r.code, message: r.message })
+          if (!r.ok) {
+            // Nothing else asks for it again while no log is open
+            if (!picked) again = setTimeout(() => list.current(), Math.min(LIST_AGAIN_MAX_MS, LIST_AGAIN_MS * 2 ** failures++))
+            return setListError({ code: r.code, message: r.message })
+          }
+          failures = 0
           setListError(null)
           setLogs(r.value.logs)
           const first = r.value.logs.find((l) => l.name === 'host') ?? r.value.logs[0]
@@ -287,9 +304,11 @@ export function RemoteLogsDialog(p: { runtimeId: string; name: string; /** The r
             made.open(first.name)
           }
         })
+    }
     list.current()
     return () => {
       alive = false
+      clearTimeout(again)
       made.stop()
       reader.current = null
     }
@@ -309,13 +328,15 @@ export function RemoteLogsDialog(p: { runtimeId: string; name: string; /** The r
     const timer = setTimeout(() => setQuery(typed), typed === '' ? 0 : SEARCH_AFTER_MS)
     return () => clearTimeout(timer)
   }, [typed])
-  // A search is over the whole log: what is not read yet is read for it
+  useEffect(() => setAt(null), [query, view?.name])
+  // A search is over the whole log: what is not read yet is read for it, once the log is open, and again after a failure
+  const readable = view?.phase === 'ready' && view.error === null
   useEffect(() => {
-    setAt(null)
-    if (query !== '') void reader.current?.all()
-  }, [query, view?.name])
-  const blocks = view?.blocks
-  const hits = useMemo(() => findIn(blocks ?? [], query), [blocks, query])
+    if (query !== '' && readable) void reader.current?.all()
+  }, [query, view?.name, readable])
+  const blocks = useMemo(() => (view === null ? [] : shownBlocks(view)), [view?.blocks, view?.tail])
+  const search = useMemo(() => searchOf({ typed, query, view, blocks, find }), [typed, query, view, blocks, find])
+  const hits = search === null || search === 'reading' ? NONE : search.hits
   const hit = placeOf(hits, at)
 
   return (
@@ -326,7 +347,7 @@ export function RemoteLogsDialog(p: { runtimeId: string; name: string; /** The r
       now={now}
       view={view}
       query={typed}
-      hits={typed === '' ? NONE : hits}
+      search={search}
       hit={hit}
       box={box}
       onPick={(name) => {
@@ -339,7 +360,7 @@ export function RemoteLogsDialog(p: { runtimeId: string; name: string; /** The r
       }}
       onCopy={() => {
         if (view === null) return
-        window.api.clipboard.writeText(copyText(window.getSelection()?.toString() ?? '', view))
+        window.api.clipboard.writeText(copyText(selectedIn(box.current?.querySelector('.remote-log-body')), view))
         toast.success(t('settings.remote.newPair.copied'))
       }}
       onOlder={() => void reader.current?.older()}

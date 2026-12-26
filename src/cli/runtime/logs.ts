@@ -3,7 +3,7 @@
 // is off, with `--page` and the cursors a page gives.
 import type { LogAsk, LogList, LogPage } from '../../core/diagnostics/types'
 import { logFileOf } from '../../core/log/logFiles'
-import { PAGE_BYTES_MAX } from '../../core/log/logPages'
+import { PAGE_BYTES, PAGE_BYTES_MAX } from '../../core/log/logPages'
 import { terminalSafe } from '../../core/orchestration/cliHuman'
 import type { CliError } from '../../core/orchestration/cliOutput'
 import type { HostCommandResult } from '../host'
@@ -12,6 +12,8 @@ export const LINES_DEFAULT = 200
 export const LINES_MAX = 100_000
 /** How often `--follow` looks for new lines. */
 const FOLLOW_MS = 1_000
+/** What one page may be as an answer: over SSH what passes 4 MiB is cut off (core/remote/sshTransport.ts). */
+const ANSWER_MAX = 3 * 1024 * 1024
 
 export interface LogsDeps {
   agentSession: boolean
@@ -67,8 +69,14 @@ export async function runLogs(
   }
   if (logFileOf('', name) === null) return none()
   if (page) {
-    const got = await d.log({ name, ...(args.before !== undefined ? { before: args.before } : {}), ...(args.after !== undefined ? { after: args.after } : {}) })
-    return got ? { ok: true, body: { ...got } } : none()
+    const ask = { name, ...(args.before !== undefined ? { before: args.before } : {}), ...(args.after !== undefined ? { after: args.after } : {}) }
+    // A walk back is a connection a page for the app, so it gets as much as one answer holds, and less of a log that takes
+    // more room written as JSON than as text
+    for (let max = args.before !== undefined ? PAGE_BYTES_MAX : PAGE_BYTES; ; max = Math.floor(max / 2)) {
+      const got = await d.log({ ...ask, max })
+      if (!got) return none()
+      if (max <= PAGE_BYTES / 4 || JSON.stringify(got).length <= ANSWER_MAX) return { ok: true, body: { ...got } }
+    }
   }
   const lines = args.lines ?? LINES_DEFAULT
   const begun = await last(d, name, lines)

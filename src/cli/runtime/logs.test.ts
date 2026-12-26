@@ -61,6 +61,23 @@ describe('astera runtime logs (remote logs and diagnosis design §5.8)', () => {
     appendFileSync(file, 'new\n')
     expect(body(await run({ name: 'host', after: last.end }))).toMatchObject({ text: 'new\n' })
   })
+  // Final review, minor 25: over SSH each page is a connection and a login, and an answer past 4 MiB is cut off
+  it('a page ahead of a cursor is as large as an answer over SSH can be', async () => {
+    writeFileSync(file, lines(0, 400_000))
+    const { run } = rig()
+    const last = body(await run({ page: true })) as { start: string; text: string }
+    expect(last.text.length).toBeLessThanOrEqual(256 * 1024)
+    const before = body(await run({ before: last.start })) as { text: string; start: string }
+    expect(before.text.length).toBeGreaterThan(1000 * 1024)
+    writeFileSync(file, `${'"\\'.repeat(50)}\n`.repeat(40_000) + 'end\n')
+    const quoted = body(await run({ page: true })) as { start: string }
+    const wide = body(await run({ before: quoted.start })) as { text: string }
+    expect(JSON.stringify(wide).length).toBeLessThan(3 * 1024 * 1024)
+    writeFileSync(file, `${'\u0001'.repeat(99)}\n`.repeat(40_000) + 'end\n')
+    const worst = body(await run({ before: (body(await run({ page: true })) as { start: string }).start })) as { text: string }
+    expect(JSON.stringify(worst).length).toBeLessThan(3 * 1024 * 1024)
+    expect(worst.text.length).toBeGreaterThan(100_000)
+  })
   it('follows: prints the last lines, then what comes, over a rotation, until it is stopped', async () => {
     writeFileSync(file, lines(0, 3))
     let turn = 0

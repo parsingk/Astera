@@ -1017,7 +1017,7 @@ describe('nowActions: what the buttons do', () => {
   it('다시 점검 reads the checks again and the button waits meanwhile', async () => {
     const { log, actions } = setup()
     await actions.recheck()
-    expect(log).toEqual(['busy checks', 'again true', 'network', 'busy null'])
+    expect(log).toEqual(['busy checks', 'network', 'again true', 'busy null'])
   })
 })
 
@@ -1064,6 +1064,6 @@ describe('when the internet is asked for', () => {
     expect(src.match(/askNetwork\.current\(\)/g)).toHaveLength(2)
     expect(src).toMatch(/made\.start\(\{ rows: true, checks: true \}\)\s*void askNetwork\.current\(\)/)
     expect(src.match(/d\.network\(\)/g)).toHaveLength(1)
-    expect(src).toMatch(/async recheck\(\) \{[\s\S]{0,120}Promise\.all\(\[d\.again\(true\), d\.network\(\)\]\)/)
+    expect(src).toMatch(/async recheck\(\) \{[\s\S]{0,400}const internet = d\.network\(\)/)
   })
 })
