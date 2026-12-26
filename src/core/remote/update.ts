@@ -18,3 +18,26 @@ export interface UpdateEnds {
   /** Jobs led by a coordinator, which is started again by hand after any restart of the Host. */
   coordinated: number
 }
+
+/** What is at work, by name up to a bound, and what would end. */
+interface AtWork {
+  working: WorkingItem[]
+  /** How many more are at work than `working` names. */
+  more: number
+  ends: UpdateEnds
+}
+
+/** What `runtime-update` answers. `installed` and `running` are versions. */
+export interface UpdateAnswer extends AtWork {
+  state: 'none' | 'waiting' | 'leaving'
+  installed: string
+  running: string
+}
+
+/** The overview's part on a Runtime with a newer version installed (§5.10). */
+export interface RuntimeUpdate extends AtWork {
+  installed: string
+  running: string
+  /** It was asked to change and waits for what is at work. */
+  waiting: boolean
+}
