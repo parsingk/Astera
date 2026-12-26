@@ -69,6 +69,14 @@ as_user smoke2 "mkdir -p ~/'my tools' ~/.local/bin && tar -xzf '$TARBALL' -C ~/'
   || fail "the tarball did not unpack and link"
 runtime_round smoke2 /home/smoke2/.local/bin/astera
 
+step "another architecture is refused in one line"
+mkdir -p /tmp/arm && printf '#!/bin/sh\necho aarch64\n' > /tmp/arm/uname && chmod -R a+rx /tmp/arm
+code=0
+as_user smoke "PATH=/tmp/arm:\$PATH /usr/bin/astera version > /tmp/arm.out 2> /tmp/arm.err" || code=$?
+[ "$code" -eq 78 ] || fail "astera on another architecture left with $code, not 78"
+[ "$(cat /tmp/arm.err)" = "astera: this package is for x64 computers, and this one is aarch64" ] || { cat /tmp/arm.err >&2; fail "astera on another architecture did not say so"; }
+[ ! -s /tmp/arm.out ] || fail "astera on another architecture wrote an answer"
+
 step "shared-library links of every ELF the deb installs"
 status=0
 checked=0

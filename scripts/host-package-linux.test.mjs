@@ -1,7 +1,9 @@
 // The Linux Host package's assembler (docs/superpowers/specs/2026-12-21-headless-host-package-design.md): its pure parts
 // here; the tree itself is built and started in clean Ubuntu containers by .github/workflows/linux-package.yml.
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
@@ -31,6 +33,42 @@ describe('the Linux Host package (Host package design §1, §2)', () => {
 
   // The page says serve is not started again after 78 (no Host can start here); with Restart=on-failure alone it was,
   // every 5 seconds (remote update design §5.9)
+  it('the shim asks what computer this is before it looks for its Node (release checks design §5.7)', () => {
+    const lines = shimScript().split('\n')
+    const asked = lines.findIndex((l) => l.includes('uname -m'))
+    expect(asked).toBeGreaterThan(0)
+    expect(asked).toBeLessThan(lines.findIndex((l) => l.startsWith('SELF=')))
+  })
+
+  // The shim itself, from a tree of its own with a stand-in Node, and a `uname` that says what each case needs
+  describe.runIf(process.platform !== 'win32')('the shim, run', () => {
+    const run = (machine) => {
+      const dir = mkdtempSync(join(tmpdir(), 'astera-shim-'))
+      try {
+        const put = (rel, text) => {
+          const f = join(dir, 'a tree', ...rel.split('/'))
+          mkdirSync(dirname(f), { recursive: true })
+          writeFileSync(f, text)
+          chmodSync(f, 0o755)
+          return f
+        }
+        const shim = put('bin/astera', shimScript())
+        put('node/bin/node', '#!/bin/sh\nshift\nprintf "%s|" "$@"\n')
+        const fake = dirname(put('fake/uname', `#!/bin/sh\necho ${machine}\n`))
+        return spawnSync(shim, ['jobs', 'list', '--name', 'a b'], { encoding: 'utf8', env: { ...process.env, PATH: `${fake}:${process.env.PATH}` } })
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    it('says in one line that it is for x64, and leaves with 78, which the unit does not start again', () => {
+      const r = run('aarch64')
+      expect([r.status, r.stdout, r.stderr]).toEqual([78, '', 'astera: this package is for x64 computers, and this one is aarch64\n'])
+    })
+    it('runs on x64 by either of its names, the arguments as they were given', () => {
+      for (const m of ['x86_64', 'amd64']) expect(run(m)).toMatchObject({ status: 0, stdout: 'jobs|list|--name|a b|', stderr: '' })
+    })
+  })
+
   it('the unit stays stopped after exit 78', () => {
     expect(unitFile('/usr/bin/astera runtime serve').split('\n')).toContain('RestartPreventExitStatus=78')
   })
@@ -161,6 +199,9 @@ describe('host-package-smoke.sh (design §6)', () => {
   it('unpacks the tarball under a folder with a space in its name and runs it through a link', () => {
     expect(sh).toContain('my tools')
     expect(sh).toContain('.local/bin/astera')
+  })
+  it('sees the refusal on another architecture', () => {
+    expect(sh).toContain('this package is for x64 computers, and this one is aarch64')
   })
   it('links every ELF of the install', () => {
     expect(sh).toContain('ldd')
