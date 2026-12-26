@@ -37,7 +37,7 @@ export function byOf(recorded: string | null | undefined, caller: OverviewCaller
 const NAME_MAX = 80
 
 /** One line, at most 80 characters: a Job's objective can be paragraphs. */
-const oneLine = (text: string): string => {
+export const oneLine = (text: string): string => {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length > NAME_MAX ? `${flat.slice(0, NAME_MAX - 1)}…` : flat
 }
