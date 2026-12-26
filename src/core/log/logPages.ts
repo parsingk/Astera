@@ -5,7 +5,7 @@
 // A cursor names a file by its inode and its first bytes, and a byte in it. So it survives a rotation, which only renames
 // the file, and is no longer good for a file that was cut to nothing or for a new one that was given an old inode.
 import { createHash } from 'node:crypto'
-import { open, type FileHandle } from 'node:fs/promises'
+import { open, stat, type FileHandle } from 'node:fs/promises'
 import type { LogAsk, LogPage } from '../diagnostics/types'
 import type { Hider } from './hider'
 import { olderPart } from './logFiles'
@@ -54,6 +54,28 @@ async function openPart(file: string): Promise<Omit<Part, 'base'> | null> {
   }
 }
 
+const inodeOf = (file: string): Promise<string | null> => stat(file, { bigint: true }).then((s) => String(s.ino), () => null)
+/** How often the two are opened again when the log was rotated between them. */
+const OPEN_TRIES = 4
+/** The older part and the log, the older first, and only the ones there are. A rotation between the two openings would
+ *  leave out the part it made, so the older one's name is looked at again once both are open. */
+async function openBoth(file: string, between?: () => Promise<void>): Promise<Array<Omit<Part, 'base'>>> {
+  for (let i = 1; ; i++) {
+    const older = await openPart(olderPart(file))
+    let newer: Omit<Part, 'base'> | null
+    try {
+      await between?.()
+      newer = await openPart(file)
+    } catch (e) {
+      await older?.handle.close().catch(() => {})
+      throw e
+    }
+    const both = [older, newer].filter((p) => p !== null)
+    if (i >= OPEN_TRIES || (await inodeOf(olderPart(file))) === (older?.inode ?? null)) return both
+    for (const p of both) await p.handle.close().catch(() => {})
+  }
+}
+
 /** The bytes from `from` to `to` of the parts as one run. Shorter where a file was cut meanwhile. */
 async function bytes(parts: readonly Part[], from: number, to: number): Promise<Buffer> {
   const out: Buffer[] = []
@@ -85,7 +107,10 @@ function positionOf(parts: readonly Part[], cursor: string): number | null {
   if (!m) return null
   const at = Number(m[3])
   // A cursor from while the file was still too short to be known by its head goes by the inode alone
-  const p = parts.find((x) => x.inode === m[1] && (m[2] === '' ? at < HEAD_BYTES : x.head === m[2]) && at <= x.size)
+  const p =
+    parts.find((x) => x.inode === m[1] && (m[2] === '' ? at < HEAD_BYTES : x.head === m[2]) && at <= x.size) ??
+    // Copied to the older part and then cut, as the Host's own stderr is: the copy has the beginning, under another inode
+    parts.slice(0, -1).find((x) => m[2] !== '' && x.head === m[2] && at <= x.size)
   return p ? p.base + at : null
 }
 
@@ -101,9 +126,10 @@ const forTheEye = (l: string): string => {
   return `${l.slice(0, end)} … [${l.length - end} more characters]`
 }
 
-/** The page `ask` names, or null when the log has no file. `hide` is a new hider: a page is one run of lines. */
-export async function readLogPage(file: string, ask: LogAsk, hide: Hider): Promise<Omit<LogPage, 'name' | 'unchecked'> | null> {
-  const opened = [await openPart(olderPart(file)), await openPart(file)].filter((p) => p !== null)
+/** The page `ask` names, or null when the log has no file. `hide` is a new hider: a page is one run of lines. `between` is
+ *  a test's, called between the openings of the two parts. */
+export async function readLogPage(file: string, ask: LogAsk, hide: Hider, between?: () => Promise<void>): Promise<Omit<LogPage, 'name' | 'unchecked'> | null> {
+  const opened = await openBoth(file, between)
   if (opened.length === 0) return null
   let base = 0
   const parts: Part[] = opened.map((p) => {
@@ -158,7 +184,7 @@ export async function readLogPage(file: string, ask: LogAsk, hide: Hider): Promi
     const shown = linesOf(buf.subarray(0, whole)).map((l) => forTheEye(hide.line(l)))
     return {
       text: shown.length > 0 ? `${shown.join('\n')}\n` : '',
-      ...(open.length > 0 ? { tail: linesOf(open).map((l) => forTheEye(hide.line(l))).join('\n') } : {}),
+      ...(open.length > 0 ? { tail: linesOf(open).map((l) => forTheEye(hide.unfinished(l))).join('\n') } : {}),
       start: cursorAt(parts, start),
       end: cursorAt(parts, end),
       atStart: start === 0,

@@ -41,14 +41,30 @@ describe('cutOwnStderr (remote logs and diagnosis design §5.10)', () => {
       closeSync(fd)
     }
   })
-  it('cuts nothing it could not keep', () => {
+  // Final review, minor 14: a crash loop of warnings can write a gigabyte in ten minutes, and the Host waits for the copy
+  it('of a file that grew far past its limit only the end is kept, from a line on', () => {
+    const file = path.join(dir, 'host-stderr.log')
+    const fd = openSync(file, 'a')
+    try {
+      for (let i = 0; i < 100; i++) writeSync(fd, `line ${String(i).padStart(4, '0')}\n`)
+      expect(cutOwnStderr({ file, fd, max: 100 })).toBe(true)
+      const kept = readFileSync(`${file}.1`, 'utf8')
+      expect(kept).toBe(Array.from({ length: 10 }, (_, i) => `line 00${90 + i}\n`).join(''))
+      expect(readFileSync(file, 'utf8')).toBe('')
+    } finally {
+      closeSync(fd)
+    }
+  })
+  it('with no room for the older part the last lines stay at the top of the file itself, and it is cut all the same', () => {
     const file = path.join(dir, 'host-stderr.log')
     mkdirSync(`${file}.1`)
     const fd = openSync(file, 'a')
     try {
-      writeSync(fd, 'x'.repeat(200))
-      expect(cutOwnStderr({ file, fd, max: 100 })).toBe(false)
-      expect(readFileSync(file, 'utf8')).toHaveLength(200)
+      for (let i = 0; i < 20; i++) writeSync(fd, `line ${String(i).padStart(4, '0')}\n`)
+      expect(cutOwnStderr({ file, fd, max: 100 })).toBe(true)
+      expect(readFileSync(file, 'utf8')).toBe('line 0018\nline 0019\n')
+      writeSync(fd, 'after\n')
+      expect(readFileSync(file, 'utf8')).toBe('line 0018\nline 0019\nafter\n')
     } finally {
       closeSync(fd)
     }

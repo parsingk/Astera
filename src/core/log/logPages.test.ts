@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { appendFileSync, promises as fs, renameSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, promises as fs, renameSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { LINE_SHOWN_MAX, readLogPage } from './logPages'
@@ -77,6 +77,38 @@ describe('readLogPage (remote logs and diagnosis design §5.3)', () => {
     writeFileSync(file, lines(8, 10))
     const next = await read({ after: p.end })
     expect(next.text).toBe(lines(5, 10))
+    expect(next.reset).toBeUndefined()
+  })
+  // Final review, minor 3
+  const rotatedBetween = (next: string): Promise<Awaited<ReturnType<typeof readLogPage>>> => {
+    let turned = false
+    return readLogPage(file, {}, createHider([]), async () => {
+      if (turned) return
+      turned = true
+      renameSync(file, `${file}.1`)
+      writeFileSync(file, next)
+    })
+  }
+  it('the first rotation, between the opening of the two parts, loses nothing', async () => {
+    writeFileSync(file, lines(5, 8))
+    expect((await rotatedBetween(lines(8, 10)))?.text).toBe(lines(5, 10))
+  })
+  // Windows does not rename over a file somebody reads, so a log cannot rotate there meanwhile
+  it.runIf(process.platform !== 'win32')('nor does a later one', async () => {
+    writeFileSync(`${file}.1`, lines(0, 5))
+    writeFileSync(file, lines(5, 8))
+    expect((await rotatedBetween(lines(8, 10)))?.text).toBe(lines(5, 10))
+  })
+  // Final review, minor 4: the Host's own stderr is copied to its older part and then cut (host/logBounds.ts)
+  it('after a log was copied away and cut, after goes on from the copy', async () => {
+    writeFileSync(file, lines(0, 5))
+    const p = await read()
+    appendFileSync(file, lines(5, 7))
+    copyFileSync(file, `${file}.1`)
+    truncateSync(file, 0)
+    appendFileSync(file, lines(7, 9))
+    const next = await read({ after: p.end })
+    expect(next.text).toBe(lines(5, 9))
     expect(next.reset).toBeUndefined()
   })
   it('a cursor whose file is gone, or was cut to nothing, starts again and says so', async () => {
