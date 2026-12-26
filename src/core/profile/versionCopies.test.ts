@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { COPIED_FILES, COPIES_KEPT, copiesDir, listCopies, makeCopy, putBack } from './versionCopies'
 import { readProfileVersion, writeProfileVersion } from './versionFile'
@@ -178,5 +180,14 @@ describe('putting a copy back', () => {
     for (const name of ['2026-01-01-0000', '..', '../..', 'a/b', 'a\\b', '']) await expect(putBack({ profileDir: dir, name, now: T('0500') })).rejects.toThrow(/no copy/)
     expect(await get('orchestration.json')).toBe('new')
     expect(await listCopies(dir)).toEqual([])
+  })
+})
+
+// Real check: with it loaded at the top, every `astera` command on a Node that calls it experimental said so on stderr
+describe('the command line', () => {
+  it('loads the database only when a copy is made', () => {
+    const src = readFileSync(fileURLToPath(new URL('./versionCopies.ts', import.meta.url)), 'utf8')
+    expect(src).not.toMatch(/^import .*node:sqlite/m)
+    expect(src).toMatch(/await import\('node:sqlite'\)/)
   })
 })

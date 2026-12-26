@@ -3,7 +3,6 @@
 // profile's version lock (versionFile.ts), and no Host runs.
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { readProfileVersion, writeProfileVersion } from './versionFile'
 
 export const COPIES_KEPT = 3
@@ -52,8 +51,10 @@ const stamp = (d: Date): string => {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`
 }
 
-/** One consistent file out of a database and what is still in its write-ahead log. */
-const copyDatabase = (from: string, to: string): void => {
+/** One consistent file out of a database and what is still in its write-ahead log. Loaded here and not at the top: the
+ *  command line carries this file, and a Node that calls the module experimental says so on every command. */
+const copyDatabase = async (from: string, to: string): Promise<void> => {
+  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(from)
   try {
     db.prepare('VACUUM INTO ?').run(to)
@@ -108,7 +109,7 @@ async function make(a: { profileDir: string; writtenBy: string | null; madeFor: 
       if (isDatabase(f)) {
         // A damaged journal must not cost the copy of everything else
         try {
-          copyDatabase(from, to)
+          await copyDatabase(from, to)
         } catch {
           await fs.rm(to, { force: true })
           left.push(f)
