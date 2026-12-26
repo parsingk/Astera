@@ -72,6 +72,9 @@ import { hideForkedConsoleWindows } from './childWindows'
 import { trustSystemCa } from './systemCa'
 import { openHostLog, logUncaughtExceptions, logUnhandledRejections } from './log'
 import { flushAll, flushAllLogsSync } from '../core/log/logWriter'
+import { hasRecords, openProfileVersion } from '../core/profile/versionFile'
+import { installedAt } from '../core/runtime/installed'
+import { connectHost } from '../core/host/connect'
 import { startHostServer } from './server'
 import { HOST_EXIT, listenExitCode } from './exitCodes'
 import { controllerRecordsFile, createControllerRegistry } from './controllers'
@@ -254,6 +257,15 @@ const LEAVE_LOG_FLUSH_CAP_MS = 1_000
  *  land by then is dropped with the process, and the Run's outcome never depended on it. */
 const RUN_REPORT_IDLE_CAP_MS = 3_000
 
+/** A file's text, or null when it is not there or cannot be read. */
+const readOrNull = (p: string): string | null => {
+  try {
+    return readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+
 async function main(): Promise<void> {
   // Before anything can create a child: node-pty forks a helper on every ConPTY kill, and from 1.3.20
   // this process is a console-subsystem node.exe, so that helper would be handed a console window of
@@ -282,6 +294,35 @@ async function main(): Promise<void> {
   // from the Path Windows keeps before anything is spawned. Never fatal: the inherited PATH otherwise.
   if (await completeWindowsPath().catch(() => false)) log.write('PATH completed from the Path Windows keeps')
   const addr = hostAddress({ profileDir, platform: process.platform, tmpDir: os.tmpdir(), protocol: HOST_PROTOCOL })
+
+  // **Which version wrote this profile, before anything of it is opened** (remote update design §5.6): the journal, the
+  // events, the worktrees and the sessions below are all read before this Host takes its address. The running version is
+  // its own package's: `ASTERA_HOST_VERSION` is the version of whoever started it, which is another when an old `serve`
+  // starts a host.js a new package put in its place.
+  const ownRoot = path.join(__dirname, '..', '..', '..')
+  const ownPackage = installedAt({ launchedAs: null, ownRoot, realpath: () => null, readFile: readOrNull })
+  const runningVersion = ownPackage?.version ?? process.env.ASTERA_HOST_VERSION ?? '0.0.0'
+  const opened = await openProfileVersion({
+    profileDir,
+    mine: runningVersion,
+    package: ownPackage !== null,
+    hostAnswers: async () => {
+      const conn = await connectHost({ address: addr.address, profileDir, app: runningVersion, log: () => {} })
+      if ('error' in conn) return conn.error !== 'unreachable'
+      conn.close()
+      return true
+    },
+    records: () => hasRecords(profileDir),
+    copy: async (from) => log.write(`version: ${runningVersion} runs here for the first time after ${from ?? 'an earlier version'}`),
+    log: (m) => log.write(m)
+  })
+  if (!opened.ok) {
+    const why = `Astera ${runningVersion} does not start on this profile: its records were written by the newer version ${opened.writtenBy}. Install ${opened.writtenBy} or later, or put back a copy from before it with: astera runtime restore`
+    log.write(why)
+    process.stderr.write(`astera-host: ${why}\n`)
+    flushAllLogsSync()
+    process.exit(HOST_EXIT.newerRecords)
+  }
 
   // Where node-pty's own JavaScript lives, for the check below. `createRequire(__filename)` rather
   // than `require.resolve` written bare: this file is bundled, and the explicit form is the one no
@@ -569,7 +610,7 @@ async function main(): Promise<void> {
 
   // Shared with `orch` below so the version the handshake reports and the version `orch-call status`
   // answers never drift apart.
-  const hostVersion = process.env.ASTERA_HOST_VERSION ?? '0.0.0'
+  const hostVersion = runningVersion
 
   /** Session work units (E2 §4): built below, once `orch` exists, and only with a spawner. Declared here
    *  because the worktrees' `git-op` and the rolling's events reach it, and both are built first. */

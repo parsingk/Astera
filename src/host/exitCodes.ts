@@ -14,6 +14,9 @@ export const HOST_EXIT = {
   listenFailed: 3,
   /** No profile folder was given. */
   noProfile: 4,
+  /** A newer version wrote this profile's records, and this one would read them wrong (remote update design §5.6): a
+   *  person installs that version again or puts a copy back. */
+  newerRecords: 5,
   /** An exception nobody caught: logged by name and frames, then the Host leaves (log.ts logUncaughtExceptions). */
   uncaught: 70
 } as const
