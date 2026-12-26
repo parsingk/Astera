@@ -55,7 +55,7 @@ describe('asked to change', () => {
   it('when the work is done, with nothing at work: answers that it is leaving, then leaves', async () => {
     const r = rig()
     const said = await r.up.ask('idle')
-    expect(said).toEqual({ status: 200, body: { state: 'leaving', installed: '1.6.0', running: '1.5.12', working: [], more: 0, ends: ENDS } })
+    expect(said).toEqual({ status: 200, body: { state: 'leaving', installed: '1.6.0', running: '1.5.12', working: [], counts: { job: 0, session: 0, run: 0 }, more: 0, ends: ENDS } })
     // The answer goes out first: the link it travels on ends with the Host
     expect(r.d.leave).not.toHaveBeenCalled()
     await r.pass(ANSWER_FIRST_MS)
@@ -241,7 +241,7 @@ describe('what a window is shown', () => {
 
   it('what is installed, at work and would end, and whether it waits', async () => {
     const r = rig({ working: [JOB] })
-    expect(await r.up.view()).toEqual({ installed: '1.6.0', running: '1.5.12', waiting: false, working: [JOB], more: 0, ends: ENDS })
+    expect(await r.up.view()).toEqual({ installed: '1.6.0', running: '1.5.12', waiting: false, working: [JOB], counts: { job: 1, session: 0, run: 0 }, more: 0, ends: ENDS })
     await r.up.ask('idle')
     expect(await r.up.view()).toMatchObject({ waiting: true })
   })
@@ -252,5 +252,6 @@ describe('what a window is shown', () => {
     const v = await r.up.view()
     expect(v?.working).toHaveLength(20)
     expect(v?.more).toBe(3)
+    expect(v?.counts).toEqual({ job: 0, session: 0, run: 23 })
   })
 })

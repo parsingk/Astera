@@ -31,9 +31,10 @@ const KINDS: ReadonlyArray<[WorkingItem['kind'], string]> = [
   ['session', 'session'],
   ['run', 'run']
 ]
+const ofKind = (working: readonly WorkingItem[], kind: WorkingItem['kind']): number => working.filter((w) => w.kind === kind).length
 /** `2 jobs and 1 run`: the log says how many of each, not their names. */
 const tally = (working: readonly WorkingItem[]): string => {
-  const parts = KINDS.map(([kind, word]) => ({ n: working.filter((w) => w.kind === kind).length, word }))
+  const parts = KINDS.map(([kind, word]) => ({ n: ofKind(working, kind), word }))
     .filter((p) => p.n > 0)
     .map((p) => `${p.n} ${p.word}${p.n === 1 ? '' : 's'}`)
   return parts.length <= 1 ? (parts[0] ?? 'nothing') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
@@ -72,8 +73,9 @@ export function createHostUpdater(d: {
 
   const newer = (version: string | null): version is string => version !== null && compareVersions(version, d.running) > 0
   const installedNow = (): Promise<string | null> => d.installed().catch(() => null)
-  const named = (look: Look): Pick<UpdateAnswer, 'working' | 'more' | 'ends'> => ({
+  const named = (look: Look): Pick<UpdateAnswer, 'working' | 'counts' | 'more' | 'ends'> => ({
     working: look.working.slice(0, NAMES_MAX),
+    counts: { job: ofKind(look.working, 'job'), session: ofKind(look.working, 'session'), run: ofKind(look.working, 'run') },
     more: Math.max(0, look.working.length - NAMES_MAX),
     ends: look.ends
   })

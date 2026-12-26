@@ -4,6 +4,7 @@
 
 import type { OverviewCheck, RuntimeOverview } from '../../core/remote/overview'
 import type { Hold, RuntimeLimits } from '../../core/remote/limits'
+import type { RuntimeUpdate } from '../../core/remote/update'
 import type { OverviewSampler } from './machine'
 import { overviewRows, type OverviewCaller } from './rows'
 
@@ -38,6 +39,9 @@ export function createOverview(d: {
   limits?(): Promise<RuntimeLimits | null>
   /** How many Job work agents wait to start, and why. Absent, or a read that fails: the overview does not say. */
   waiting?(): Promise<{ n: number; hold: Hold | null }>
+  /** The newer version installed here and what a change to it waits for (remote update design §5.10), null where none is.
+   *  Absent, or a read that fails: the overview does not say. */
+  update?(): Promise<RuntimeUpdate | null>
 }): (ask: OverviewAsk) => Promise<RuntimeOverview> {
   return async (ask) => {
     const [machine, inputs, jobContinuity] = await Promise.all([d.sampler.machine(), d.rowInputs(), d.jobContinuity()])
@@ -69,9 +73,15 @@ export function createOverview(d: {
       answer.own = { memory: trees ? d.ownRss() + (trees.get(OWN)?.memory ?? 0) : null }
     }
     if (ask.checks) answer.checks = await d.checks(ask.reads ?? 1)
-    const [limits, waiting] = await Promise.all([d.limits?.().catch(() => null) ?? null, d.waiting?.().catch(() => null) ?? null])
+    const [limits, waiting, update] = await Promise.all([
+      d.limits?.().catch(() => null) ?? null,
+      d.waiting?.().catch(() => null) ?? null,
+      d.update?.().catch(() => null) ?? null
+    ])
     if (limits) answer.limits = limits
     if (waiting) answer.waiting = { n: waiting.n, hold: waiting.hold }
+    // A read-only pairing is told of no terminal, here as in the rows
+    if (update) answer.update = ask.caller.permission === 'full-control' ? update : { ...update, ends: { ...update.ends, terminals: null } }
     return answer
   }
 }

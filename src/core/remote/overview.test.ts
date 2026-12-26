@@ -242,3 +242,34 @@ describe('a figure to one decimal', () => {
     expect(gbTenths(-5)).toBe(0)
   })
 })
+
+describe('a newer version installed on the Runtime (remote update design §5.10)', () => {
+  const update = {
+    installed: '1.6.0', running: '1.5.12', waiting: true,
+    working: [{ kind: 'job', name: 'Subtitles' }, { kind: 'run', name: 'dev' }], counts: { job: 1, session: 0, run: 1 }, more: 0,
+    ends: { sessions: 2, terminals: 1, coordinated: 0 }
+  }
+
+  it('is read whole, with only the fields this version knows', () => {
+    expect(parseOverview({ ...full(), update: { ...update, later: 1, ends: { ...update.ends, later: 1 } } })?.update).toEqual(update)
+    expect(parseOverview({ ...full(), update: { ...update, ends: { ...update.ends, terminals: null } } })?.update?.ends.terminals).toBeNull()
+  })
+
+  it('is absent from a Runtime that says nothing of it', () => {
+    const read = parseOverview(full())
+    expect(read !== null && 'update' in read).toBe(false)
+  })
+
+  it('something at work of a kind this version does not know is left out of the names, never the overview', () => {
+    const read = parseOverview({ ...full(), update: { ...update, working: [...update.working, { kind: 'upload', name: 'x' }] } })
+    expect(read?.update?.working).toEqual(update.working)
+  })
+
+  it('one that is malformed is not an overview', () => {
+    for (const bad of [
+      { ...update, installed: 7 }, { ...update, waiting: 'yes' }, { ...update, working: 'dev' }, { ...update, working: [{ kind: 'run' }] },
+      { ...update, more: -1 }, { ...update, ends: {} }, { ...update, counts: { job: 1 } }, 'soon'
+    ])
+      expect(parseOverview({ ...full(), update: bad })).toBeNull()
+  })
+})

@@ -3,6 +3,7 @@
 // fills the answer in and the window draws it, so both import this file.
 
 import { LIMIT_KEYS, holdOf, type Hold, type RuntimeLimits } from './limits'
+import { updateOf, type RuntimeUpdate } from './update'
 
 /** The hello capability a Host that answers `runtime-overview` and `runtime-stop-all` offers. */
 export const OVERVIEW_CAPABILITY = 'remote.overview'
@@ -92,6 +93,9 @@ export interface RuntimeOverview {
   /** How many of the Jobs' work agents wait to start now, and why. `hold` is null when nothing holds work back, and
    *  when the reason is one this version has no words for. */
   waiting?: { n: number; hold: Hold | null }
+  /** A newer version is installed there than the one that runs (remote update design §5.10). Absent where none is, and
+   *  from a Runtime that does not say. */
+  update?: RuntimeUpdate
 }
 
 /** What this version's window reads, sent with each ask as `reads`. 2: the `memory` and `worktrees` checks. */
@@ -314,6 +318,11 @@ export function parseOverview(body: unknown): RuntimeOverview | null {
     if (!waiting || !count(waiting.n)) return null
     // A reason a later Runtime adds reads as none, so the count still shows
     out.waiting = { n: waiting.n, hold: holdOf(waiting.hold) }
+  }
+  if (b.update !== undefined) {
+    const update = updateOf(b.update)
+    if (!update) return null
+    out.update = update
   }
   return out
 }

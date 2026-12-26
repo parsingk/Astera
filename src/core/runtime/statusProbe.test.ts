@@ -135,6 +135,9 @@ describe('probeLocal: the facts runtime status judges (Host package design §4)'
     const manifest = path.join(profile, 'host-manifest.json')
     const { deps } = rig({ readFileSync: (q) => (q === manifest ? JSON.stringify({ kind: 'host-package', version: '1.5.11' }) : null) })
     expect((await probeLocal(deps)).install.kind).toBe('host-package')
+    // Launched through a link that leads to a newer package by now (remote update design §5.1)
+    expect((await probeLocal({ ...deps, installedVersion: () => '9.9.9' })).install).toMatchObject({ kind: 'host-package', version: '9.9.9' })
+    expect((await probeLocal({ ...deps, installedVersion: () => null })).install.version).not.toBe('9.9.9')
   })
 
   // Remote status design §7.4: with no Host answering, `runtime status` judges this folder's disk and the shell's PATH

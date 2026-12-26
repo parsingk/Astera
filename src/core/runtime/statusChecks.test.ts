@@ -188,11 +188,18 @@ describe('statusChecks: what a fresh server still needs (Host package design §4
     expect(c.fix).toBe('sudo apt install socat ripgrep')
   })
 
-  it('version: skipped with no Host; another version warns with astera host stop', () => {
+  it('version: skipped with no Host; an older one that runs is changed with astera runtime update', () => {
     expect(check({ hostVersion: null }, 'version').status).toBe('skipped')
     const c = check({ hostVersion: '1.5.10' }, 'version')
     expect(c.status).toBe('warn')
-    expect(c.fix).toContain('astera host stop')
+    expect(c.fix).toBe('astera runtime update changes to 1.5.11 once the work is done; --now does it at once')
+  })
+
+  // Remote update design §5.6: the older one would refuse what the newer one wrote
+  it('version: an older one installed under a newer that runs is not to be changed to', () => {
+    const c = check({ hostVersion: '1.6.0' }, 'version')
+    expect(c.status).toBe('warn')
+    expect(c.fix).toBe('install 1.6.0 or later again: 1.5.11 does not start on what 1.6.0 wrote')
   })
 
   it('desk: the Host package says the Linux Desk is not available; elsewhere it is not checked here', () => {

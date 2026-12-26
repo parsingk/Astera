@@ -6,6 +6,7 @@
 // app words a check in the person's language from those, and never shows the sentence. The sentences themselves do not
 // move: `src/cli/runtimesSsh.ts` reads one by its words, and must go on reading an older remote's.
 
+import { compareVersions } from '../versions'
 import { DISK_DANGER_BYTES, DISK_WARN_BYTES, gbFigure, gbTenths, type OverviewCheck, type OverviewCheckId } from '../remote/overview'
 import { admit, type RuntimeLimits } from '../remote/limits'
 import type { SettingsSummary } from '../settings/headlessSettings'
@@ -218,7 +219,9 @@ function version(i: StatusCheckInput): StatusCheck {
     'version',
     { code: 'version.mismatch', params: { running: i.hostVersion, installed: i.install.version } },
     `the running Host is ${i.hostVersion} and this install is ${i.install.version}: it was replaced under a running Host`,
-    'systemctl --user stop astera-runtime and astera host stop, then start it again'
+    compareVersions(i.install.version, i.hostVersion) > 0
+      ? `astera runtime update changes to ${i.install.version} once the work is done; --now does it at once`
+      : `install ${i.hostVersion} or later again: ${i.install.version} does not start on what ${i.hostVersion} wrote`
   )
 }
 

@@ -15,7 +15,7 @@ import { providerOf } from '../providers/meta'
 import { readSettingsSummary } from '../settings/headlessSettings'
 import { readAppSettingsObject } from '../settings/settingsObject'
 import { ubuntuBwrapRestricted } from '../sandbox/startWarnings'
-import { installOf } from './installKind'
+import { installOf, type InstallInfo } from './installKind'
 import { findTool } from './toolLookup'
 import { defaultProbe } from '../sessions/pathProbe'
 import { SANDBOX_TOOLS, type SandboxTool, type StatusCheckInput, type ToolLookup, type ToolName } from './statusChecks'
@@ -40,6 +40,9 @@ export interface ProbeDeps {
   cliEntry: string
   version: string
   electron: boolean
+  /** The version installed where a Host package was launched from (installed.ts), which its running program's own folder
+   *  does not say once a link leads elsewhere. Absent or null: that folder's. */
+  installedVersion?(): string | null
   /** Runs a program and answers how it ended; rejects (ENOENT) when there is no such program. */
   run(file: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }>
   stat(p: string): Promise<{ mode: number } | null>
@@ -152,7 +155,7 @@ export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
   const sandboxMissing: SandboxTool[] = sandboxFound === null ? [] : SANDBOX_TOOLS.filter((_, n) => sandboxFound[n] === null)
   return {
     platform: d.platform,
-    install: installOf({ cliEntry: d.cliEntry, version: d.version, nodeVersion: process.versions.node, arch: process.arch, electron: d.electron, readFile: d.readFileSync }),
+    install: installedNow(d),
     terminal: terminal(d),
     settings: set,
     accounts: acc,
@@ -163,6 +166,13 @@ export async function probeLocal(d: ProbeDeps): Promise<LocalProbe> {
     localDisk,
     shellFfprobe: ffprobeAt !== null
   }
+}
+
+/** This install, a Host package at the version that is installed now where it was launched from. */
+function installedNow(d: ProbeDeps): InstallInfo {
+  const own = installOf({ cliEntry: d.cliEntry, version: d.version, nodeVersion: process.versions.node, arch: process.arch, electron: d.electron, readFile: d.readFileSync })
+  const now = own.kind === 'host-package' ? (d.installedVersion?.() ?? null) : null
+  return now === null ? own : { ...own, version: now }
 }
 
 /** The live machine behind `probeLocal`, for run.ts. */

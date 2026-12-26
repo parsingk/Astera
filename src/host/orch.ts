@@ -100,6 +100,7 @@ import { createFileIndex } from '../core/files/fileIndex'
 import { LocalHistoryStore } from '../core/localHistory/store'
 import { HostRetiring } from '../core/host/hostRetiring'
 import type { HostUpdater } from './update/updater'
+import type { RuntimeUpdate } from '../core/remote/update'
 
 /** One reply — today's HTTP status and body, the shape `OrchCall.call` already answers with. Named
  *  only because the receipt store below holds one. */
@@ -848,6 +849,8 @@ export function createHostOrch(a: {
   /** Changing to the version installed on this computer (remote update design §5.3): `runtime-update`, below the receipt
    *  line, for a person here or on a paired computer with full control. Absent, on a Host that is no Host package: 501. */
   updater?: Pick<HostUpdater, 'ask'>
+  /** What `runtime-status` says of a newer version installed here (§5.9). Absent, null, or a read that fails: nothing. */
+  updateNow?: () => Promise<RuntimeUpdate | null>
   /** Session work units in the Host (E2 §5), asked per call: `index.ts` builds them after this orch (their
    *  in-Run test reads its state). Passed through to `hostOrchDeps` (HOST_TRACKS), and the app only
    *  `work-units-fork`, `-reload`, `-complete`, `-cancel` and `-git-op`. Absent, or null (no spawner, so no
@@ -2521,10 +2524,12 @@ export function createHostOrch(a: {
           // every few seconds, by a start's wait and by every SSH connect, and none of those is a person asking
           const leftover =
             cmd === 'runtime-status' && a.leftover ? (args.retryLeftover === true ? await leftoverNow(a.leftover) : leftoverListed(a.leftover)) : null
+          const update = cmd === 'runtime-status' && a.updateNow ? await a.updateNow().catch(() => null) : null
           return {
             status: 200,
             body: {
               hostVersion: a.version,
+              ...(update ? { update } : {}),
               ...(tools ? { tools } : {}),
               ...(facts ? { disk: facts.disk, ffprobe: facts.ffprobe } : {}),
               ...(facts?.memory ? { memory: facts.memory } : {}),

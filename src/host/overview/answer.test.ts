@@ -43,7 +43,7 @@ const inputs = (over: Partial<Inputs> = {}): Inputs => ({
 /** A sampler that answers a tree's figures from the pids asked for: memory is the sum of the pids in MiB, cpu the first
  *  pid over ten. */
 type Deps = Parameters<typeof createOverview>[0]
-const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean; limits?: Deps['limits']; waiting?: Deps['waiting'] } = {}) => {
+const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jobContinuity?: boolean; limits?: Deps['limits']; waiting?: Deps['waiting']; update?: Deps['update'] } = {}) => {
   const asked: Array<Map<string, readonly number[]>> = []
   let checksAsked = 0
   const checksReads: number[] = []
@@ -70,7 +70,8 @@ const rig = (o: { trees?: 'none'; inputs?: Partial<Inputs>; hasApp?: boolean; jo
     ownRss: () => 50 * 1024 * 1024,
     checks: async (reads) => (checksAsked++, checksReads.push(reads), CHECKS),
     ...(o.limits ? { limits: o.limits } : {}),
-    ...(o.waiting ? { waiting: o.waiting } : {})
+    ...(o.waiting ? { waiting: o.waiting } : {}),
+    ...(o.update ? { update: o.update } : {})
   })
   return { overview, asked, checksAsked: () => checksAsked, checksReads }
 }
@@ -188,6 +189,19 @@ describe('a Runtime\u2019s overview: limits, what waits, and what the asker read
     expect(broken.cpu).toEqual({ percent: 42, cores: 16 })
     expect('limits' in broken).toBe(false)
     expect('waiting' in broken).toBe(false)
+  })
+
+  it('carries the newer version installed here, and a read-only caller is not told of terminals', async () => {
+    const update = { installed: '1.6.0', running: '1.5.12', waiting: false, working: [{ kind: 'run' as const, name: 'dev' }], counts: { job: 0, session: 0, run: 1 }, more: 0, ends: { sessions: 1, terminals: 2, coordinated: 0 } }
+    const { overview } = rig({ update: async () => update })
+    expect((await overview(ask())).update).toEqual(update)
+    const told = await overview(ask({ caller: { clientId: ME, permission: 'read-only' } }))
+    expect(told.update?.ends).toEqual({ sessions: 1, terminals: null, coordinated: 0 })
+  })
+
+  it('says nothing of a version where none is newer, and a read that fails costs the overview nothing', async () => {
+    for (const update of [undefined, async () => null, async () => Promise.reject(new Error('EIO'))])
+      expect('update' in (await rig({ ...(update ? { update } : {}) }).overview(ask()))).toBe(false)
   })
 
   it('tells the checks what the asker reads: 1 unless it said more', async () => {

@@ -1721,10 +1721,11 @@ async function main(): Promise<void> {
   // **Changing to the version installed over this one** (remote update design): a Host from the Host package only, which is
   // replaced under a running one. Where it was launched from says what is installed now.
   const launchedAs = process.env[HOST_LAUNCH_ENV.launchedAs] ?? null
+  const installedVersion = (): string | null => installedAt({ launchedAs, ownRoot, realpath: realOrNull, readFile: readOrNull })?.version ?? null
   if (ownPackage !== null)
     updater = createHostUpdater({
       running: hostVersion,
-      installed: async () => installedAt({ launchedAs, ownRoot, realpath: realOrNull, readFile: readOrNull })?.version ?? null,
+      installed: async () => installedVersion(),
       working: workingReader({
         state: () => orch.state(),
         sessions: () => hostSessions.listSessions(),
@@ -1781,7 +1782,7 @@ async function main(): Promise<void> {
     hasApp: () => server.hasApp(),
     ownRss: () => process.memoryUsage().rss,
     checks: hostChecks({
-      probe: () => probeLocal(probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion })),
+      probe: () => probeLocal({ ...probeDepsFor({ platform: process.platform, env: process.env, profileDir, version: hostVersion }), installedVersion }),
       runningVersion: hostVersion,
       disk: () => overviewSampler.disk(),
       ffprobe: ffprobeFound,
@@ -1803,7 +1804,8 @@ async function main(): Promise<void> {
     waiting: async () => {
       const now = await hostAdmission.now()
       return { n: now.n, hold: now.hold }
-    }
+    },
+    ...(updater ? { update: () => updater!.view() } : {})
   })
   const orch = createHostOrch({
     profileDir,
@@ -1838,7 +1840,7 @@ async function main(): Promise<void> {
       wiring?.driving.kick('the limits changed')
       return limits
     },
-    ...(updater ? { updater } : {}),
+    ...(updater ? { updater, updateNow: () => updater!.view() } : {}),
     ...(wiring ? { leftover: { retry: () => wiring.driving.retryLeftover(), list: () => wiring.driving.leftover() } } : {}),
     // What runs here, counted from the registries with no reading of the machine (design §7.9): `astera runtime
     // shutdown` asks this of a Runtime that may be misbehaving
