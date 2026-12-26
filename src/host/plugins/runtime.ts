@@ -120,8 +120,8 @@ const STDERR_LINE_MAX = 64 * 1024
 export const LOG_LINES_PER_SECOND = 1_000
 /** And how many characters (5e final review M4): long lines are what cost the redaction and the log's rotation. */
 export const LOG_CHARS_PER_SECOND = 1_048_576
-/** How many of the lines dropped in a second, of each of the two streams, are written when the process ends then: a
- *  crash's stack (I2). */
+/** How many of the lines dropped in a second are written all the same: the last on stderr at the end of that second, and
+ *  the last of each of the two streams when the process ends in it: a crash's stack (I2). */
 const DROPPED_TAIL = 20
 
 interface Slot {
@@ -628,7 +628,7 @@ export function createPluginRuntime(d: {
     // A budget a second (LOG_LINES_PER_SECOND lines, LOG_CHARS_PER_SECOND characters): past it a line is counted, not
     // redacted or written. The count is said once, when its second is over (a timer at its end, or the next second's
     // first line), or when the process ends; then the last lines dropped in that second are written too, so a crash at
-    // the end of a flood keeps its stack (5e final review I1, I2). A steady clock: a clock set back holds no window open.
+    // the end of a flood keeps its stack (5e final review I1, I2), and stderr's last in any second. A steady clock: a clock set back holds no window open.
     // A timer can fire before its second is over by that clock (whole milliseconds, a loaded machine's drift), so it
     // waits out the rest: a count said early was followed by another count of the same second.
     let windowStart = -Infinity
@@ -641,9 +641,11 @@ export function createPluginRuntime(d: {
       if (dropped > 0) {
         const n = dropped.toLocaleString('en-US')
         say(s, `dropped ${n} line${dropped === 1 ? '' : 's'} of its output: more than ${LOG_LINES_PER_SECOND.toLocaleString('en-US')} lines or ${LOG_CHARS_PER_SECOND.toLocaleString('en-US')} characters a second`)
-        const last = [...tail.out, ...tail.err]
-        if (atEnd && last.length > 0) {
-          say(s, `the last ${last.length} of them, before it ended:`)
+        // What it says on stderr is why it fails, and a loaded machine takes its time to end a process: that stream's
+        // last lines are written at the end of every such second
+        const last = atEnd ? [...tail.out, ...tail.err] : tail.err
+        if (last.length > 0) {
+          say(s, `the last ${last.length} of them${atEnd ? ', before it ended' : ' on stderr'}:`)
           for (const t of last) logOf(p.folder).write(hide(s, t))
         }
       }

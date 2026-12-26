@@ -633,9 +633,9 @@ with one older file beside it. Each line has its time, and holds:
 
 The log takes up to 1,000 lines or 1,048,576 characters a second of what a plugin prints, its `ctx.log` lines and the
 launcher’s included, as Astera reads each line on the thread that also serves your terminals. Past that, lines are
-dropped and counted: a `[host]` line says how many once the second is over, and when the plugin ends, the last 20 it
-dropped are written after it, so a crash at the end of a flood keeps its stack. Astera’s own `[host]` lines are never
-dropped.
+dropped and counted: a `[host]` line says how many once the second is over. The last 20 dropped from stderr are written
+after it, and when the plugin ends, the last 20 dropped from stdout too, so a crash in a flood keeps its stack.
+Astera’s own `[host]` lines are never dropped.
 
 **Secrets are hidden.** Every secret setting, and every secret the plugin read or set, is replaced by `[redacted]` in
 the log and in the reason `plugins list` gives, each line of a secret that runs over several lines too; a value shorter

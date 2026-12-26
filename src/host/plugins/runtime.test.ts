@@ -482,11 +482,28 @@ describe('createPluginRuntime', () => {
   // The two streams reach the Host in either order: what a plugin still printed to stdout pushed its error out of the last
   // lines, seen once with the whole suite running
   it('keeps what a plugin said on stderr though stdout went on after it', async () => {
+    const real = performance.now.bind(performance)
+    const start = real()
+    // A clock twenty times slow: however long a loaded machine takes to end the process, it ends within that second
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (real() - start) / 20)
+    try {
+      const { r } = runtime({ failAfter: 1 })
+      r.start(plugin('flood-after', `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i); setTimeout(() => process.exit(3), 50) } }`))
+      await until(() => expect(logOf(r, 'flood-after')).toMatch(/exited with code 3/), 30_000)
+      expect(logOf(r, 'flood-after')).toContain('boom before the last lines')
+      expect(logOf(r, 'flood-after')).toContain('after 499')
+    } finally {
+      clock.mockRestore()
+    }
+  }, 90_000)
+
+  // A process that took more than a second to end after its flood lost the reason with the flood
+  it('keeps the last of a second’s stderr though the process ends in a later one, and leaves its stdout dropped', async () => {
     const { r } = runtime({ failAfter: 1 })
-    r.start(plugin('flood-after', `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i); setTimeout(() => process.exit(3), 50) } }`))
-    await until(() => expect(logOf(r, 'flood-after')).toMatch(/exited with code 3/), 30_000)
-    expect(logOf(r, 'flood-after')).toContain('boom before the last lines')
-    expect(logOf(r, 'flood-after')).toContain('after 499')
+    r.start(plugin('flood-later', `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i); setTimeout(() => process.exit(3), 2500) } }`))
+    await until(() => expect(logOf(r, 'flood-later')).toMatch(/exited with code 3/), 30_000)
+    expect(logOf(r, 'flood-later')).toMatch(/of them on stderr:\n.*boom before the last lines\n/)
+    expect(logOf(r, 'flood-later')).not.toContain('after 499')
   }, 90_000)
 
   // 5e final review M4: the budget counts characters too, so long lines cannot push megabytes a second through it
