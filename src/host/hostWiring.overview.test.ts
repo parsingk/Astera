@@ -29,13 +29,17 @@ describe('the Host and its overview', () => {
   })
   it('judges the checks with its own disk reading and the ffprobe the outputs strip uses', () => {
     expect(src).toMatch(/const ffprobeFound = async \(\): Promise<boolean> => \(await findFfprobe\(\{ loginPath, env: process\.env, platform: process\.platform \}\)\) !== null/)
-    expect(src).toMatch(/checks: hostChecks\(\{[\s\S]{0,300}runningVersion: hostVersion,\s*disk: \(\) => overviewSampler\.disk\(\),\s*ffprobe: ffprobeFound/)
+    expect(src).toMatch(/const checkDeps: [^\n]+ = \{[\s\S]{0,300}runningVersion: hostVersion,\s*disk: \(\) => overviewSampler\.disk\(\),\s*ffprobe: ffprobeFound/)
+    // One set of what they are judged by, so the window and the diagnostic file say the same
+    expect(src).toMatch(/checks: hostChecks\(checkDeps\)/)
+    expect(src).toMatch(/checks: hostStatusChecks\(checkDeps\)/)
   })
   // Final review I1 and M9: `astera runtime status` reads the disk alone and counts what runs from the registries,
   // with no CPU reading and no process table
   it('answers the status command without a machine reading', () => {
     expect(src).toMatch(/statusFacts: async \(\) => \(\{ disk: await overviewSampler\.disk\(\), ffprobe: await ffprobeFound\(\), memory: await overviewSampler\.memory\(\) \}\)/)
-    expect(src).toMatch(/running: async \(\) => overviewRows\(\{ \.\.\.\(await overviewInputs\(\)\), caller: \{ clientId: null, permission: 'full-control' \} \}\)\.counts/)
+    expect(src).toMatch(/const runningCounts = async \(\)[^\n]+ => overviewRows\(\{ \.\.\.\(await overviewInputs\(\)\), caller: \{ clientId: null, permission: 'full-control' \} \}\)\.counts/)
+    expect(src).toMatch(/running: runningCounts,/)
     expect(src).toMatch(/rowInputs: overviewInputs,/)
     expect(src).not.toMatch(/overviewSampler\.machine\(\)/)
   })
