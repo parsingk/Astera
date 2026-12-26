@@ -127,18 +127,18 @@ const JSON_STRING_FIELD = /"([A-Za-z0-9_-]*)"\s*:\s*"/g
 const AGENT_RULES: Array<[RegExp, string]> = [
   // A bearer credential: `Bearer <token>`, and `authorization: bearer <token>` in any case
   [/(\bBearer\s+)[A-Za-z0-9\-._~+/]+=*/g, '$1[redacted]'],
-  [/(\bauthorization\s*[:=]\s*(?:basic|bearer|digest|token|negotiate|apikey|aws4-hmac-sha256)\s+)[^\s"',;]+/gi, '$1[redacted]'],
+  [/(\bauthorization\s*[:=]\s*(?:basic|bearer|digest|token|negotiate|apikey|aws4-hmac-sha256)\s+)(?!\[redacted\])[^\s"',;]+/gi, '$1[redacted]'],
   // With no scheme in front of it, what is long enough to be one: `authorization: required` is a sentence
   [/(\bauthorization\s*[:=]\s*)[A-Za-z0-9\-._~+/=]{16,}/gi, '$1[redacted]'],
   // A bare key: `password=x`, `api_key: x`, `secret: 'x'`, `GEMINI_API_KEY=x`. A key starts after anything but a letter or a
   // digit, so a prefix ended by `_` or `-` stays in front of it untouched
-  [new RegExp(`((?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*)(?:'[^']*'|[^\\s"',;&}]+)`, 'gi'), '$1[redacted]'],
+  [new RegExp(`((?<![A-Za-z0-9])(?:${SECRET_KEYS})\\s*[:=]\\s*)(?!\\[redacted\\])(?:'[^']*'|[^\\s"',;&}]+)`, 'gi'), '$1[redacted]'],
   // A name that ends in `_token` or `-token` (`GITLAB_TOKEN=x`, `PRIVATE-TOKEN: x`), but not one that is given what a call
   // answers: `next_token = readToken(input)` is code
   [/((?<=[_-])token\s*[:=]\s*)(?![A-Za-z_$][\w$.]{0,64}\()(?:'[^']{8,}'|[A-Za-z0-9._~+/=-]{8,})/gi, '$1[redacted]'],
   // The same after a lower-case letter or a digit, camel case: `clientSecret=x`, `dbPassword: x`. `Secretary=x` is not one,
   // since the key must be followed by the separator
-  [/((?<=[a-z0-9])(?:Secret|Password|ApiKey|AccessToken|RefreshToken)\s*[:=]\s*)(?:'[^']*'|[^\s"',;&}]+)/g, '$1[redacted]']
+  [/((?<=[a-z0-9])(?:Secret|Password|ApiKey|AccessToken|RefreshToken)\s*[:=]\s*)(?!\[redacted\])(?:'[^']*'|[^\s"',;&}]+)/g, '$1[redacted]']
 ]
 
 /** The index of the quote that closes the JSON string whose content starts at `i`, or -1 when the text ends first. A

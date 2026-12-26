@@ -128,6 +128,11 @@ describe('redactShapes', () => {
     ])
       expect(redactShapes(line)).toBe(out)
   })
+  // A log line is redacted as it is written and again as it is read
+  it('leaves what is redacted already as it is', () => {
+    for (const line of ['Edit with Authorization: Bearer [redacted]: allow-once', 'Authorization: Basic [redacted], then', 'NPM_TOKEN=[redacted] x', 'password=[redacted]: y', 'clientSecret=[redacted]: y'])
+      expect(redactShapes(redactShapes(line)), line).toBe(line)
+  })
   it('leaves words that only look like one', () => {
     for (const line of ['const next_token = readToken(input)', 'max_tokens: 4096', 'the token: none', 'tokens = 12345678901', 'authorization: required', 'no Authorization header', '{"token_type":"bearer","tokens":"12"}'])
       expect(redactShapes(line)).toBe(line)
