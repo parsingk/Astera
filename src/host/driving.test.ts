@@ -1937,11 +1937,12 @@ describe('createHostDriving — worktrees left behind on a Runtime', () => {
     const h = await rig({ reapableChildren: true })
     h.reapHook.answer = async () => false
     await h.load()
-    for (let i = 0; i < 41; i++) {
+    // As above: ticked until it gave up on both, however many tries a busy machine makes of the ticks
+    await settled(async () => {
       h.clock += COORDINATOR_STOP_RETRY_MAX_MS
       await h.tickNow()
-    }
-    expect(h.logs.join('\n')).toMatch(/gave up removing/)
+      expect(h.logs.filter((m) => /gave up removing/.test(m))).toHaveLength(2)
+    })
     expect(h.driving.leftover()).toEqual([])
   })
 
@@ -2006,16 +2007,19 @@ describe('createHostDriving — worktrees left behind on a Runtime', () => {
     const h = await rig({ reapableChildren: true, reapGivesUp: () => true, gone })
     h.reapHook.answer = async () => false
     await h.load()
-    await h.tickNow()
-    for (let i = 0; i < 40; i++) {
+    // Given up at the cap, then the look found it gone and the reap still failed: it stays listed and looked for. Ticked
+    // until then, as above
+    await settled(async () => {
       h.clock += COORDINATOR_STOP_RETRY_MAX_MS
       await h.tickNow()
-    }
-    // Given up at the cap, then the look found it gone and the reap still failed: it stays listed and looked for
-    expect(gone).toHaveBeenCalled()
+      expect(gone).toHaveBeenCalled()
+      expect(h.driving.leftover()).toHaveLength(2)
+    })
     h.reapHook.answer = async () => true
-    h.clock += 61_000
-    await h.tickNow()
-    expect(h.driving.leftover()).toEqual([])
+    await settled(async () => {
+      h.clock += 61_000
+      await h.tickNow()
+      expect(h.driving.leftover()).toEqual([])
+    })
   })
 })

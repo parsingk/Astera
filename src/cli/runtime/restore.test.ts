@@ -112,7 +112,11 @@ describe('putting one back', () => {
     await fs.writeFile(path.join(dir, 'orchestration.json'), 'new')
     let opened = false
     let let_go = (): void => {}
-    const opening = withProfileVersionLock(dir, () => new Promise<void>((r) => { let_go = () => { opened = true; r() } }))
+    let entered = (): void => {}
+    const inside = new Promise<void>((r) => { entered = r })
+    const opening = withProfileVersionLock(dir, () => new Promise<void>((r) => { let_go = () => { opened = true; r() }; entered() }))
+    // Asked only once the other holds the lock: on a busy machine the restore could take it first
+    await inside
     const said = runRestore({ copy: c.name }, rig({ hostAnswers: async () => opened }).deps)
     await new Promise((r) => setTimeout(r, 60))
     let_go()
