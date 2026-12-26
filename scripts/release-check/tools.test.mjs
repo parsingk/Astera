@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { dataOf, differences, errorOf, until } from './answers.mjs'
 import { runScenarios } from './runner.mjs'
-import { chooseLast, nextPatch } from './last.mjs'
+import { chooseLast, nextPatch, versionsProblem } from './last.mjs'
 import { planOf } from './agent.mjs'
 import { quoted } from './machine.mjs'
 import { declared as service } from './service.mjs'
@@ -57,12 +57,13 @@ describe('differences', () => {
 })
 
 describe('runScenarios', () => {
-  const play = async (declared, groups) => {
+  const play = async (declared, groups, limitMs) => {
     const lines = []
     const events = []
     const code = await runScenarios({
       title: 't',
       declared,
+      ...(limitMs ? { limits: { scenario: limitMs, open: limitMs, after: limitMs } } : {}),
       log: (l) => lines.push(l),
       groups: groups.map((g) => ({ open: async () => 'ctx', dump: async () => events.push(`dump ${g.name}`), close: async () => events.push(`close ${g.name}`), ...g }))
     })
@@ -95,6 +96,19 @@ describe('runScenarios', () => {
     expect(r.code).toBe(1)
     expect(r.text).toContain('L1 L1 name: NOT RUN: the machine did not come up: no sshd')
   })
+  // A broken W6 held a Windows runner until GitHub ended the job, and left no word of why (final review I4)
+  it('one that never ends is ended and named, and so are a dump and a close', async () => {
+    const forever = () => new Promise(() => {})
+    const r = await play(['L1', 'L2', 'L3'], [
+      { name: 'a', scenarios: [{ id: 'L1', name: 'L1 name', run: forever }, ok('L2')], dump: forever, close: forever },
+      { name: 'b', scenarios: [ok('L3')] }
+    ], 20)
+    expect(r.code).toBe(1)
+    expect(r.text).toContain('L1 L1 name: FAILED: it did not end within 0.02 s')
+    expect(r.text).toContain('the logs could not be read: it did not end within 0.02 s')
+    expect(r.text).toContain('a was not cleaned up: it did not end within 0.02 s')
+    expect(r.text).toMatch(/L3 L3 name: ok/)
+  })
   it('a close that throws does not hide what the scenarios said', async () => {
     const r = await play(['L1'], [{ name: 'a', scenarios: [ok('L1')], close: async () => Promise.reject(new Error('busy')) }])
     expect([r.code, r.text.includes('busy')]).toEqual([0, true])
@@ -114,6 +128,13 @@ describe('chooseLast and nextPatch', () => {
   it('the build that follows a version is one patch higher', () => {
     expect(nextPatch('1.5.11')).toBe('1.5.12')
     expect(() => nextPatch('1.5.11-rc.1')).toThrow()
+  })
+  // The next version must be newer than both: than this one by the build, than the last release by the branch
+  it('says when the next version is not one above this, or not above the last release', () => {
+    expect(versionsProblem({ now: '1.5.11', next: '1.5.12', last: '1.5.11' })).toBeNull()
+    expect(versionsProblem({ now: '1.5.12', next: '1.5.13', last: '1.5.11' })).toBeNull()
+    expect(versionsProblem({ now: '1.5.11', next: '1.5.11', last: '1.5.11' })).toBe('the next version is 1.5.11, not 1.5.12')
+    expect(versionsProblem({ now: '1.5.9', next: '1.5.10', last: '1.5.12' })).toBe('this branch builds 1.5.9 and v1.5.12 is out: bring it up to date with develop, then run this again')
   })
 })
 
@@ -140,7 +161,7 @@ describe('the stand-in agent', () => {
 // Release checks design §5.4 to §5.6: the tables' rows. Leaving one out of the scripts means leaving it out here too
 describe('the scenarios a run must have played', () => {
   it('are the design’s, once each', () => {
-    expect([...service].sort()).toEqual(['L1', 'L10', 'L11', 'L2', 'L2b', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'M3'])
+    expect([...service].sort()).toEqual(['L1', 'L10', 'L11', 'L2', 'L2b', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'M1', 'M2', 'M3', 'N1', 'N2', 'N3'])
     expect(windows).toEqual(['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9'])
   })
 })

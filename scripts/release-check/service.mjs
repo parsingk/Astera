@@ -10,18 +10,16 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dataOf, until } from './answers.mjs'
-import { computer, has, is, packageIn, wait } from './computer.mjs'
+import { computer, has, is, packageIn } from './computer.mjs'
 import { PERSON, dockerMachine, execute, quoted } from './machine.mjs'
 import { HOME, PORT, PROJECT, addAccount, atWork, finished, holdAgain, letGo, logsOf, settle, startJob, tasksOf } from './person.mjs'
-import { records, refused } from './records.mjs'
+import { SERVICE_ON, fromTheLastRelease, fromThisBuild, records, refused } from './records.mjs'
 import { runScenarios } from './runner.mjs'
 
-export const declared = ['L1', 'L2', 'L2b', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10', 'L11', 'M1', 'M2', 'M3']
+export const declared = ['L1', 'L2', 'L2b', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10', 'L11', 'M1', 'M2', 'M3', 'N1', 'N2', 'N3']
 
 /** A paired computer's place, played by another profile on the same machine: enough to see that a pairing is kept. */
 const pairedOn = (c) => (args, o) => c.ssh(['env', `ASTERA_PROFILE_DIR=${HOME}/paired`, 'astera', ...args].map(quoted).join(' '), o)
-
-const HANDED_OVER = 'systemctl --user daemon-reload && systemctl --user enable --now astera-runtime'
 
 /** The deb on a server, from its install to its removal. L7 follows L9: a change at once needs an older version to
  *  change from, which the restore leaves. */
@@ -43,7 +41,7 @@ function theDeb({ now, next, box, dump }) {
           is([(await c.ssh('systemctl --user is-enabled astera-runtime')).stdout.trim(), await c.unit('ActiveState')], ['disabled', 'inactive'], 'the unit')
           const { install } = await c.status()
           is([install.kind, install.version], ['host-package', now.version], 'the install')
-          is((await c.ssh('pgrep -af /opt/astera-host/')).stdout, '', 'what of Astera runs')
+          is(await c.processes(), '', 'what of Astera runs')
         }
       },
       {
@@ -53,7 +51,7 @@ function theDeb({ now, next, box, dump }) {
           await settle(c, now)
           s.account = await addAccount(c.ask)
           is((await c.check('service')).code, 'service.notEnabled', 'the service check before')
-          await c.sh(HANDED_OVER)
+          await c.sh(SERVICE_ON)
           is((await c.check('service')).code, 'service.noLinger', 'the service check with no lingering')
           await c.sh('loginctl enable-linger $USER')
           is((await c.ask(['runtime', 'start'], { ms: 60_000 })).startedByService, true, 'whether the service started the Host')
@@ -71,17 +69,7 @@ function theDeb({ now, next, box, dump }) {
         name: 'it stays after the last logout',
         run: async (c) => {
           const pid = await c.hostPid()
-          const sessions = () => c.root(`loginctl show-user ${PERSON} -p State --value`)
-          await until(
-            async () => {
-              const state = await sessions()
-              return state === 'lingering' ? { value: true } : { seen: state }
-            },
-            { what: 'the last session ending', ms: 30_000 }
-          )
-          // logind ends what a user left running ten seconds after the last logout (UserStopDelaySec), unless they linger
-          await wait(15_000)
-          is(await sessions(), 'lingering', 'the person with nobody logged in')
+          await c.loggedOut()
           has(await c.root('ss -Hltn'), `:${PORT}`, 'what listens with nobody logged in')
           is(await c.hostPid(), pid, 'the Host after a logout')
         }
@@ -202,17 +190,16 @@ function theDeb({ now, next, box, dump }) {
             c.sh(
               `cd ~ && { git -C ${quoted(PROJECT)} log --all --format=%H; git -C ${quoted(PROJECT)} worktree list; find .config/astera -type f \\( -name 'accounts.json' -o -name 'app-settings.json' -o -name 'orchestration.json' -o -name 'remote-*.json' \\) -exec sha256sum {} +; }`
             )
-          const running = async () => (await c.ssh('pgrep -af /opt/astera-host/')).stdout
-          has(await running(), 'out/main/host.js', 'what of Astera runs before')
+          has(await c.processes(), 'out/main/host.js', 'what of Astera runs before')
           await c.sh('systemctl --user disable --now astera-runtime')
           await c.sh('astera host stop')
-          is(await running(), '', 'what of Astera runs')
+          is(await c.processes(), '', 'what of Astera runs')
           const there = await kept()
           await c.root('DEBIAN_FRONTEND=noninteractive apt-get remove -y astera-host')
           is(await c.root('ls -d /opt/astera-host /usr/bin/astera /usr/lib/systemd/user/astera-runtime.service 2>/dev/null || true'), '', 'what the package left')
           is(await kept(), there, 'the person’s files')
           await c.install(next.deb)
-          await c.sh(HANDED_OVER)
+          await c.sh(SERVICE_ON)
           await c.running(next.version)
           await c.owned()
           is(await c.identity(), before, 'who the Runtime is')
@@ -241,12 +228,16 @@ const theSshCommand = ({ now, box, dump }) => ({
         const first = await c.hostPid()
         if ((await c.pathOf(first)).includes('.local/bin')) throw new Error('the ssh command had the login PATH, so this would show nothing')
         is((await c.check('agents')).code, 'agents.hidden', 'the agents check')
-        // The two lines src/cli/runtimesSsh.ts gives
+        // The three lines src/cli/runtimesSsh.ts gives
         await c.sh('astera host stop')
+        await c.sh('loginctl enable-linger $USER')
         await c.sh('systemctl --user enable --now astera-runtime')
         await c.running(now.version, first)
-        await c.owned()
+        const pid = await c.owned()
         is((await c.check('agents')).status, 'ok', 'the agents check after')
+        // A service of a person who does not linger ends with their last login, which is this one
+        await c.loggedOut()
+        is(await c.hostPid(), pid, 'the Host after the logout')
       }
     }
   ]
@@ -270,7 +261,7 @@ const theTarball = ({ now, next, box, dump }) => ({
         await unpack(now)
         await addAccount(c.ask)
         await c.sh(`mkdir -p ~/.config/systemd/user && cp ~/.local/opt/${now.folder}/share/systemd/astera-runtime.service ~/.config/systemd/user/`)
-        await c.sh(`${HANDED_OVER} && loginctl enable-linger $USER`)
+        await c.sh(`${SERVICE_ON} && loginctl enable-linger $USER`)
         is((await c.ask(['runtime', 'start'], { ms: 60_000 })).startedByService, true, 'whether the service started the Host')
         await c.running(now.version)
         await c.owned()
@@ -306,7 +297,7 @@ if (process.argv[1]?.endsWith('service.mjs')) {
       console.log(text)
     }
   }
-  const groups = [theDeb(d), theSshCommand(d), theTarball(d), records(d)]
+  const groups = [theDeb(d), theSshCommand(d), theTarball(d), records(d, fromTheLastRelease(d)), records(d, fromThisBuild(d))]
   const only = opt('--only')?.split(',')
   const chosen = only ? groups.map((g) => ({ ...g, scenarios: g.scenarios.filter((x) => only.includes(x.id)) })).filter((g) => g.scenarios.length > 0) : groups
   process.exit(await runScenarios({ title: `The Host package on ${opt('--on') ?? opt('--image')}`, declared: only ?? declared, groups: chosen, summary: process.env.GITHUB_STEP_SUMMARY }))

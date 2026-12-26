@@ -1,11 +1,11 @@
 // The last public release's profile, opened by the next version of this commit (release checks design §5.5): what a person
 // who upgrades has. The records are the last release's own work, made by its Host with its command line. v1.5.11 is the
 // app, whose command line makes no account and changes no setting, so for it those two files are written here, in the
-// shape its app writes them (§5.1).
-import { join } from 'node:path'
+// shape its app writes them (§5.1). The same is played with this build as the last release, since the first release that
+// carries the Host package becomes the last one the moment it is out, and what is checked of it then must have run before.
 import { differences, errorOf, until } from './answers.mjs'
 import { has, is, wait } from './computer.mjs'
-import { download, latestRelease } from './last.mjs'
+import { download, latestRelease, versionsProblem } from './last.mjs'
 import { quoted, retry } from './machine.mjs'
 import { HOME, PROJECT, addAccount, atWork, finished, letGo, newProject, settle, startJob, tasksOf } from './person.mjs'
 
@@ -38,7 +38,28 @@ export async function refused(c, { older, newer }) {
   for (const part of [newer.version, 'astera runtime restore']) has(said, part, 'what the older version says')
 }
 
-export function records({ now, next, box, dump, work }) {
+/** The page's own lines (docs/remote-runtime.md, Linux). */
+export const SERVICE_ON = 'systemctl --user daemon-reload && systemctl --user enable --now astera-runtime'
+
+/** Where the records come from: the last public release, as an install has them. */
+export const fromTheLastRelease = ({ now, next, work }) => ({
+  id: 'M',
+  name: 'the last release’s records',
+  async last() {
+    const l = await retry(3, latestRelease, 'asking for the last release')
+    const problem = versionsProblem({ now: now.version, next: next.version, last: l.version })
+    if (problem) throw new Error(problem)
+    return { ...l, file: await retry(3, () => download(l.asset, work), `the download of ${l.asset.name}`) }
+  }
+})
+/** This build, as it will be the last release once it is out. */
+export const fromThisBuild = ({ now }) => ({
+  id: 'N',
+  name: 'this build’s records, as the last release’s will be',
+  last: async () => ({ tag: 'this build', version: now.version, kind: 'host-package', file: now.deb })
+})
+
+export function records({ now, next, box, dump }, from) {
   const s = { last: null, runs: {}, jobs: {}, atRest: '' }
   const isApp = () => s.last.kind === 'app'
 
@@ -54,13 +75,12 @@ export function records({ now, next, box, dump, work }) {
   }
 
   return {
-    name: 'the last release’s records',
+    name: from.name,
     open: async () => {
-      s.last = await latestRelease()
-      const c = await box('records')
-      const file = await retry(3, () => download(s.last.asset, work), `the download of ${s.last.asset.name}`)
+      s.last = await from.last()
+      const c = await box(`records-${from.id.toLowerCase()}`)
       console.log(`the last release is ${s.last.tag}, by its ${isApp() ? 'app' : 'Host package'}`)
-      await c.install(file)
+      await c.install(s.last.file)
       await settle(c, now)
       await newProject(c, SECOND)
       if (isApp()) {
@@ -73,10 +93,10 @@ export function records({ now, next, box, dump, work }) {
       return c
     },
     close: (c) => c?.close(),
-    dump: dump('records'),
+    dump: dump(`records-${from.id.toLowerCase()}`),
     scenarios: [
       {
-        id: 'M1',
+        id: `${from.id}1`,
         name: 'they read as they did',
         run: async (c) => {
           await c.ask(['host', 'start'])
@@ -117,7 +137,7 @@ export function records({ now, next, box, dump, work }) {
         }
       },
       {
-        id: 'M2',
+        id: `${from.id}2`,
         name: 'the Job that was at work goes on and ends',
         run: async (c) => {
           await atWork(c, c.ask, s.runs.half, 'half 2', 2)
@@ -127,7 +147,7 @@ export function records({ now, next, box, dump, work }) {
         }
       },
       {
-        id: 'M3',
+        id: `${from.id}3`,
         name: 'what the last release wrote is kept, and can be gone back to',
         run: async (c) => {
           const { copies } = await c.ask(['runtime', 'restore'])
@@ -135,11 +155,17 @@ export function records({ now, next, box, dump, work }) {
           is(await c.sh(`cd ${PROFILE}/version-copies/${copies[0].name} && sha256sum accounts.json app-settings.json`), s.atRest, 'the copy')
           // The app from before the rule starts on anything: there is no refusal to see until a release has the rule
           if (isApp()) return
-          await c.sh('astera host stop --force || true; systemctl --user daemon-reload && systemctl --user enable --now astera-runtime')
-          await refused(c, { older: { version: s.last.version, deb: join(work, s.last.asset.name) }, newer: next })
+          // Under the service, which is what has to stay down. The Host that runs is not its own yet: turned off with the
+          // ended Jobs' idle agents, and on again, it is
+          await c.sh(`loginctl enable-linger $USER && ${SERVICE_ON}`)
+          await c.ask(['runtime', 'shutdown', '--force'], { ms: 60_000 })
+          is((await c.ask(['runtime', 'start'], { ms: 60_000 })).startedByService, true, 'whether the service started the Host')
+          await c.running(next.version)
+          await refused(c, { older: { version: s.last.version, deb: s.last.file }, newer: next })
           await c.ask(['runtime', 'restore', '--copy', copies[0].name])
-          await c.ask(['host', 'start'])
-          is((await c.ask(['host', 'status'])).version, s.last.version, 'the Host after the restore')
+          await c.sh('systemctl --user start astera-runtime')
+          await c.running(s.last.version)
+          is((await tasksOf(c.ask, s.runs.done)).map((t) => t.status), ['completed'], 'the finished Job after the restore')
         }
       }
     ]

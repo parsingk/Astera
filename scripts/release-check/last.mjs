@@ -5,11 +5,22 @@ import { join } from 'node:path'
 
 const VERSION = /^\d+\.\d+\.\d+$/
 
-/** The version the checks' second build carries. */
+/** The version the checks' second build carries (linux-package.yml's `npm version patch`). */
 export function nextPatch(version) {
   if (!VERSION.test(version)) throw new Error(`${version} is no version of a release`)
   const [a, b, c] = version.split('.').map(Number)
   return `${a}.${b}.${c + 1}`
+}
+
+const above = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number))
+  return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0
+}
+
+/** Why the checks cannot change from `now` or from the last release to `next`, or null. */
+export function versionsProblem({ now, next, last }) {
+  if (next !== nextPatch(now)) return `the next version is ${next}, not ${nextPatch(now)}`
+  return above(next, last) ? null : `this branch builds ${now} and v${last} is out: bring it up to date with develop, then run this again`
 }
 
 /** What of a release (GitHub's `releases/latest`) stands for it on a server: its Host package, or the app's deb for one

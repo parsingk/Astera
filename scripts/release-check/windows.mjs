@@ -188,6 +188,9 @@ function scenarios({ now, logs }) {
             await c.root('systemctl stop ssh.service; pkill -KILL -x sshd || true')
             const e = errorOf(await far(['runs', 'get', '--id', run, '--json'], { ms: 180_000 }), 'an ask over a cut link')
             is([e.code, e.exit], ['RUNTIME_OFFLINE', 3], 'the ask over a cut link')
+            // This computer does none of it instead: it has no Host of its own, and no file of the Job
+            is(errorOf(await cli(['host', 'status', '--json']), 'a Host on Windows').code, 'HOST_NOT_RUNNING', 'the Host on Windows')
+            is(onThisDisk().filter((n) => /cut-1\.txt/.test(n)), [], 'the Job’s files on Windows')
             // The work goes on with nobody watching
             await c.root(`touch ${HOME}/release-check/go/cut`)
             await until(
@@ -236,6 +239,7 @@ function scenarios({ now, logs }) {
             await c.root('rm /etc/ssh/ssh_host_* && ssh-keygen -A > /dev/null && systemctl restart ssh.service')
             const signedIn = () => c.root("journalctl -u ssh --no-pager | grep -c 'Accepted ' || true")
             const before = await signedIn()
+            if (!(Number(before) > 0)) throw new Error(`sshd's log names no login at all (${before}), so it would not show one`)
             const e = errorOf(await far(['projects', 'list', '--json'], { ms: 120_000 }), 'a server with another key')
             is([e.code, e.exit, e.details?.reason], ['RUNTIME_IDENTITY_CHANGED', 5, 'ssh-host-key-changed'], 'the refusal')
             is(await signedIn(), before, 'the logins the server took')
@@ -274,6 +278,11 @@ function scenarios({ now, logs }) {
 }
 
 if (process.argv[1]?.endsWith('windows.mjs')) {
+  // It writes ~/.ssh/config, replaces the host keys of the Ubuntu it finds and pairs from the profile that is there
+  if (!process.env.CI) {
+    console.error('windows.mjs changes this computer (its ssh configuration, its Ubuntu-24.04, its Astera profile): it runs on a CI runner that is thrown away')
+    process.exit(2)
+  }
   const opt = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined)
   const groups = scenarios({ now: packageIn(opt('--this')), logs: opt('--logs') })
   const only = opt('--only')?.split(',')

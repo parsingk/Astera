@@ -4,9 +4,18 @@ import { appendFileSync } from 'node:fs'
 
 const seconds = (ms) => `${Math.round(ms / 1000)} s`
 
+/** How long each part may take. A scenario's own waits end sooner and say more; this is for one that hangs, which would
+ *  otherwise hold the runner until GitHub ends the job, with no word of what hung. */
+const LIMITS = { open: 15 * 60_000, scenario: 10 * 60_000, after: 3 * 60_000 }
+const within = (ms, work) => {
+  let timer
+  const late = new Promise((_, reject) => void (timer = setTimeout(() => reject(new Error(`it did not end within ${ms / 1000} s`)), ms)))
+  return Promise.race([Promise.resolve().then(work), late]).finally(() => clearTimeout(timer))
+}
+
 /** `groups` are machines: `open` makes one, its scenarios run in order on it, `dump` is called once when one failed, and
  *  `close` always. Answers the exit code. */
-export async function runScenarios({ title, declared, groups, log = console.log, summary }) {
+export async function runScenarios({ title, declared, groups, log = console.log, summary, limits = LIMITS }) {
   const rows = []
   const say = (id, name, result, detail = '') => {
     rows.push({ id, name, result, detail })
@@ -17,7 +26,7 @@ export async function runScenarios({ title, declared, groups, log = console.log,
     let stopped = null
     log(`--- ${title}: ${g.name}`)
     try {
-      ctx = await g.open()
+      ctx = await within(limits.open, () => g.open())
     } catch (e) {
       stopped = `the machine did not come up: ${e.message}`
     }
@@ -28,15 +37,15 @@ export async function runScenarios({ title, declared, groups, log = console.log,
       }
       const at = Date.now()
       try {
-        await s.run(ctx)
+        await within(limits.scenario, () => s.run(ctx))
         say(s.id, s.name, 'ok', seconds(Date.now() - at))
       } catch (e) {
         say(s.id, s.name, 'FAILED', e.message)
         stopped = `${s.id} failed`
-        await Promise.resolve(g.dump?.(ctx)).catch((d) => log(`the logs could not be read: ${d.message}`))
+        await within(limits.after, () => g.dump?.(ctx)).catch((d) => log(`the logs could not be read: ${d.message}`))
       }
     }
-    await Promise.resolve(g.close?.(ctx)).catch((e) => log(`${g.name} was not cleaned up: ${e.message}`))
+    await within(limits.after, () => g.close?.(ctx)).catch((e) => log(`${g.name} was not cleaned up: ${e.message}`))
   }
   const ran = new Set(rows.map((r) => r.id))
   for (const id of declared) if (!ran.has(id)) say(id, '', 'NOT RUN', 'no machine has it')

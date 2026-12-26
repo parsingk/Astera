@@ -44,16 +44,20 @@ export function computer(m) {
     hostPid,
     pathOf,
     check: async (id) => (await status()).checks.find((c) => c.id === id),
-    /** As a person installs a deb: apt, over whatever is there. */
-    install: (file) =>
-      retry(
-        3,
-        async () => {
-          await m.copy(file, `${HOME}/release-check/install.deb`)
-          return m.root(`apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades ${HOME}/release-check/install.deb`)
-        },
-        'apt install'
-      ),
+    /** As a person installs a deb: apt, over whatever is there. The lists are a download and tried again; a package that
+     *  does not install is not one, whatever apt says of it. */
+    async install(file) {
+      await m.copy(file, `${HOME}/release-check/install.deb`)
+      await retry(3, () => m.root('apt-get update -qq'), 'apt-get update')
+      return m.root(`DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --allow-downgrades ${HOME}/release-check/install.deb`)
+    },
+    /** The processes that run from the installed package, one a line. */
+    async processes() {
+      const r = await m.ssh('pgrep -af /opt/astera-host/')
+      // 1 is pgrep's "none": anything else is an ask that did not work, and its empty answer says nothing
+      if (r.code > 1 || r.code === null) throw new Error(`pgrep: exit ${r.code}: ${r.stderr}`)
+      return r.stdout.trim()
+    },
     /** Waits for a Host of `version` with its Gateway ready, and gives its pid. `not`: a pid it must not be. */
     running: (version, not) =>
       until(
@@ -73,6 +77,20 @@ export function computer(m) {
       is(await pathOf(pid), /(?:^|\s)PATH=(\S+)/.exec(await unit('Environment'))?.[1], "the Host's PATH")
       is(await m.sh(`pgrep -u ${PERSON} -fc 'out/main/host\\.js'`), '1', 'the Hosts that run')
       return pid
+    },
+    /** Waits until nobody is logged in, and then for what logind does about it. */
+    async loggedOut() {
+      const state = () => m.root(`loginctl show-user ${PERSON} -p State --value 2>/dev/null || echo gone`)
+      await until(
+        async () => {
+          const s = await state()
+          return s === 'lingering' || s === 'gone' ? { value: true } : { seen: s }
+        },
+        { what: 'the last session ending', ms: 40_000 }
+      )
+      // Ten seconds after a last logout logind ends what the person left running (UserStopDelaySec), unless they linger
+      await wait(15_000)
+      is(await state(), 'lingering', 'the person with nobody logged in')
     },
     /** What a paired computer knows the Runtime by, and which computers are paired. */
     async identity() {
