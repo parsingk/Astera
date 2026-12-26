@@ -109,6 +109,8 @@ describe('humanFor', () => {
         '2026-12-26-0410     before 1.6.0       written by 1.5.12',
         '2026-12-01-0900-2   before a restore   written by an earlier version'
       ])
+      expect(humanFor('runtime-restore', { copies: [{ ...copies[0], without: ['orch/continuity.sqlite'] }] })).toMatch(/written by 1\.5\.12, without orch\/continuity\.sqlite$/)
+      expect(humanFor('runtime-restore', { restored: 'a', writtenBy: '1.5.12', keptAs: 'b', without: ['orch/continuity.sqlite'], notUndone: 'x' })).toContain('without       orch/continuity.sqlite, which stays as it is')
       expect(humanFor('runtime-restore', { copies: [] })).toBe('no copy yet: one is made the first time a newer version starts')
       expect(humanFor('runtime-restore', { restored: 'a', writtenBy: '1.5.12', keptAs: 'b', notUndone: 'work folders stay' })?.split('\n')).toEqual([
         'put back      a, written by 1.5.12',

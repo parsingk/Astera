@@ -974,7 +974,11 @@ const restoreDeps = (a: Parameters<typeof runtimeDeps>[0]): RestoreDeps => {
       conn.close()
       return true
     },
-    holdService: (on) => (on ? writeUpdateHold(profileDir, { pid: process.pid, until: Date.now() + UPDATE_HOLD_MS }) : clearUpdateHold(profileDir)),
+    holdService: (on) => {
+      const held = readValidHold(profileDir, Date.now())
+      if (on && held === null) writeUpdateHold(profileDir, { pid: process.pid, until: Date.now() + UPDATE_HOLD_MS })
+      if (!on && held?.pid === process.pid) clearUpdateHold(profileDir)
+    },
     now: () => new Date()
   }
 }

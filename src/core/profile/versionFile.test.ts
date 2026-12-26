@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { openProfileVersion, profileVersionFile, readProfileVersion, versionStep, writeProfileVersion } from './versionFile'
+import { OPENING_MAX_MS, beingOpened, doneOpening, openProfileVersion, profileVersionFile, readProfileVersion, versionStep, writeProfileVersion } from './versionFile'
 
 describe('what a Host does about the version that last ran here', () => {
   const step = (file: string | null, mine: string, o: { records?: boolean; package?: boolean } = {}) =>
@@ -43,7 +43,7 @@ describe('opening a profile', () => {
     const logs: string[] = []
     return {
       copy, logs,
-      done: openProfileVersion({ profileDir: dir, mine: '1.6.0', package: true, hostAnswers: async () => false, records: async () => true, copy, log: (m) => void logs.push(m), ...o })
+      done: openProfileVersion({ profileDir: dir, mine: '1.6.0', package: true, pid: process.pid, hostAnswers: async () => false, records: async () => true, copy, log: (m) => void logs.push(m), ...o })
     }
   }
 
@@ -100,6 +100,34 @@ describe('opening a profile', () => {
     const r = open()
     expect(await r.done).toEqual({ ok: true })
     expect(r.logs.join('\n')).toMatch(/profile-version\.json/)
+  })
+
+  // Final review I1: a Host of any kind goes through here, the desktop app's too
+  it('a lock that cannot be taken is said and keeps no Host down, and a newer version’s records are refused all the same', async () => {
+    await fs.mkdir(path.join(dir, 'host'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'host', '.profile-version'), 'a file where the lock’s folder belongs')
+    const r = open()
+    expect(await r.done).toEqual({ ok: true })
+    expect(r.copy).not.toHaveBeenCalled()
+    expect(r.logs.join('\n')).toMatch(/could not be locked/)
+    expect(await open({ package: false }).done).toEqual({ ok: true })
+    await writeProfileVersion(dir, '1.7.0')
+    expect(await open().done).toEqual({ ok: false, writtenBy: '1.7.0' })
+  })
+
+  // Final review minor 1: it opens its stores long before it answers at its address
+  it('is marked as being opened from here until its Host answers, so that no copy is put back under it', async () => {
+    await open({ pid: process.pid }).done
+    expect(await beingOpened(dir)).toBe(true)
+    await doneOpening(dir)
+    expect(await beingOpened(dir)).toBe(false)
+  })
+
+  it('a mark of a process that is gone, or of long ago, says nothing', async () => {
+    await open({ pid: 2 ** 22 - 1 }).done
+    expect(await beingOpened(dir)).toBe(false)
+    await open({ pid: process.pid }).done
+    expect(await beingOpened(dir, Date.now() + OPENING_MAX_MS + 1)).toBe(false)
   })
 
   it('a file that is not one reads as none, and is written anew', async () => {

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { runRestore, type RestoreDeps } from './restore'
 import { makeCopy } from '../../core/profile/versionCopies'
-import { readProfileVersion, withProfileVersionLock, writeProfileVersion } from '../../core/profile/versionFile'
+import { openProfileVersion, readProfileVersion, withProfileVersionLock, writeProfileVersion } from '../../core/profile/versionFile'
 
 let dir: string
 beforeEach(async () => {
@@ -88,6 +88,23 @@ describe('putting one back', () => {
     const r = rig()
     expect(await runRestore({ copy: c.name }, r.deps)).toMatchObject({ ok: false, error: { code: 'FAILED' } })
     expect(r.held).toEqual([true, false])
+  })
+
+  // Final review minor 1: it opens its stores long before it answers at its address
+  it('is refused under a Host that opened the profile and does not answer yet', async () => {
+    const c = await copy()
+    await fs.writeFile(path.join(dir, 'orchestration.json'), 'new')
+    await openProfileVersion({ profileDir: dir, mine: '1.6.0', package: false, pid: process.pid, hostAnswers: async () => false, records: async () => false, copy: async () => {}, log: () => {} })
+    expect(await runRestore({ copy: c.name }, rig().deps)).toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
+    expect(await records()).toBe('new')
+  })
+
+  it('says what a copy could not hold, in the list and when it is put back', async () => {
+    await fs.mkdir(path.join(dir, 'orch'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'orch', 'continuity.sqlite'), 'not a database, and long enough to be read as a broken header')
+    const c = await copy()
+    expect(await runRestore({}, rig().deps)).toMatchObject({ body: { copies: [{ name: c.name, without: ['orch/continuity.sqlite'] }] } })
+    expect(await runRestore({ copy: c.name }, rig().deps)).toMatchObject({ body: { restored: c.name, without: ['orch/continuity.sqlite'] } })
   })
 
   it('waits for a Host that is just opening the profile, and looks again whether one runs then', async () => {

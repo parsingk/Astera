@@ -739,13 +739,14 @@ export function humanFor(
         return [
           line('put back', `${data.restored}, written by ${by(data.writtenBy)}`),
           line('kept', `what was there, as ${str(data.keptAs)}`),
+          ...(Array.isArray(data.without) ? [line('without', `${data.without.join(', ')}, which stays as it is`)] : []),
           line('not undone', str(data.notUndone)),
           'start it with `astera runtime start`, or `systemctl --user start astera-runtime` for the service'
         ].join('\n')
       const copies = asList(data, 'copies')
       if (copies.length === 0) return 'no copy yet: one is made the first time a newer version starts'
       const wide = (key: string): number => Math.max(...copies.map((c) => str(c[key]).length)) + 3
-      return copies.map((c) => `${str(c.name).padEnd(wide('name'))}${str(c.madeFor).padEnd(wide('madeFor'))}written by ${by(c.writtenBy)}`).join('\n')
+      return copies.map((c) => `${str(c.name).padEnd(wide('name'))}${str(c.madeFor).padEnd(wide('madeFor'))}written by ${by(c.writtenBy)}${Array.isArray(c.without) ? `, without ${c.without.join(', ')}` : ''}`).join('\n')
     }
     // Headless Host package design §4: the Runtime's own fields (what Remote listens on, its identity, the Host and its
     // Gateway, the paired clients, the health counters that are not zero), then one line per check and its fix under it.

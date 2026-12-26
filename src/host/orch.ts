@@ -2147,7 +2147,8 @@ export function createHostOrch(a: {
       // a 500 the same way.
       const marks: CallMarks = { appRefused: false, commits: 0, effects: 0 }
       // Whatever changes something carries a request id; one that then waits on a person (OBSERVED) is not waited for
-      if (settling && request !== undefined) return { status: 409, body: { error: LEAVING, retry: HostRetiring.RETRY } }
+      // The change's own ask is answered: its first answer may have been lost with the link (updater.ts says `leaving`)
+      if (settling && request !== undefined && cmd !== 'runtime-update') return { status: 409, body: { error: LEAVING, retry: HostRetiring.RETRY } }
       const changing = request !== undefined && !Object.hasOwn(OBSERVED, cmd)
       if (changing) inFlight += 1
       /** The claim this call took, released on **every** way out below — including the catch, which

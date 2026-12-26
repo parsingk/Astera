@@ -1647,6 +1647,12 @@ describe('settle', () => {
     expect((await orch.call({ cmd: 'jobs-list', args: {}, sessionId: '', from: { role: 'cli', toOthers: () => {} } })).status).toBe(200)
   })
 
+  it('the change itself, asked again after its answer was lost, is answered and not told that the Host leaves', async () => {
+    const orch = orchOver({ updater: { ask: async () => ({ status: 200, body: { state: 'leaving' } }) } as never })
+    await orch.settle(0)
+    expect(await orch.call({ cmd: 'runtime-update', args: { when: 'now' }, sessionId: '', from: person, request: 'r-7' })).toMatchObject({ status: 200, body: { state: 'leaving' } })
+  })
+
   it('a refused change leaves no receipt: the same request id runs on the next Host', async () => {
     const orch = orchOver({ setLimits: slow().setLimits })
     await orch.settle(0)

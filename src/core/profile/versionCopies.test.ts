@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { cleanEnv } from '../agents/registrationEnv'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -99,6 +100,19 @@ describe('making a copy', () => {
     expect(await fs.readdir(copiesDir(dir))).toEqual([])
   })
 
+  it('what a copy that died half way left is cleared by the next', async () => {
+    await put('orchestration.json', '{}')
+    await put('version-copies/2026-12-26-0301.part/orchestration.json', '{}')
+    await make('0410')
+    expect(await fs.readdir(copiesDir(dir))).toEqual(['2026-12-26-0410'])
+  })
+
+  // The plan's own question (final review minor 2): the settings name a registration's secret variables, never a value
+  it('the settings it copies carry no secret value', () => {
+    const kept = cleanEnv([{ name: 'API_KEY', secret: true, value: 'sk-live' }, { name: 'MODE', secret: false, value: 'fast' }])
+    expect(kept).toEqual([{ name: 'API_KEY', secret: true }, { name: 'MODE', secret: false, value: 'fast' }])
+  })
+
   it('a folder with no copy.json, or one that does not read, is not a copy', async () => {
     await put('version-copies/2026-12-26-0410/orchestration.json', '{}')
     await put('version-copies/2026-12-26-0411/copy.json', '{')
@@ -173,6 +187,15 @@ describe('putting a copy back', () => {
     await putBack({ profileDir: dir, name: first.name, now: T('0500') })
     expect(await get('orchestration.json')).toBe('v1')
     expect((await listCopies(dir)).map((c) => c.name)).toEqual(['2026-12-26-0500', '2026-12-26-0403', '2026-12-26-0402', '2026-12-26-0401'])
+  })
+
+  it('one that fails half way leaves no file of its own and names the copy of what was there', async () => {
+    await put('orchestration.json', 'old')
+    await put('worktrees.json', 'old')
+    const c = await make('0410')
+    await fs.rm(path.join(copiesDir(dir), c.name, 'worktrees.json'))
+    await expect(putBack({ profileDir: dir, name: c.name, now: T('0500') })).rejects.toThrow(/2026-12-26-0500/)
+    expect((await fs.readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([])
   })
 
   it('a name that is no copy is refused, a path most of all, and nothing changes', async () => {

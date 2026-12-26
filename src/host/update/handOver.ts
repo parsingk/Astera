@@ -6,6 +6,8 @@ import { hostWorkerBaseEnv } from '../../core/host/spawn'
 
 export async function handOver(d: {
   served: boolean
+  /** What started this Host is gone (a `serve` that was killed), so nothing waits for its end. */
+  orphaned: boolean
   /** Where this Astera was launched from; what is installed there now is the new version. */
   launchedAs: string | null
   /** This Host's own command line (`hostCliPaths`), for one that does not know how it was launched. */
@@ -16,7 +18,7 @@ export async function handOver(d: {
   spawn: typeof nodeSpawn
   log(message: string): void
 }): Promise<boolean> {
-  if (d.served) return true
+  if (d.served && !d.orphaned) return true
   const line = d.launchedAs !== null ? [d.launchedAs] : d.cli !== null ? [d.cli.exec, d.cli.entry] : null
   if (line === null) {
     d.log('update: how this Astera was launched is not known, so nothing could start the new version')

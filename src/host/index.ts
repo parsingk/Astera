@@ -72,7 +72,7 @@ import { hideForkedConsoleWindows } from './childWindows'
 import { trustSystemCa } from './systemCa'
 import { openHostLog, logUncaughtExceptions, logUnhandledRejections } from './log'
 import { flushAll, flushAllLogsSync } from '../core/log/logWriter'
-import { hasRecords, openProfileVersion } from '../core/profile/versionFile'
+import { doneOpening, hasRecords, openProfileVersion } from '../core/profile/versionFile'
 import { makeCopy } from '../core/profile/versionCopies'
 import { installedAt } from '../core/runtime/installed'
 import { connectHost } from '../core/host/connect'
@@ -281,6 +281,9 @@ const readOrNull = (p: string): string | null => {
   }
 }
 
+/** Set once the Host listens: clients and their sessions may be on it from then on. */
+let serving = false
+
 async function main(): Promise<void> {
   // Before anything can create a child: node-pty forks a helper on every ConPTY kill, and from 1.3.20
   // this process is a console-subsystem node.exe, so that helper would be handed a console window of
@@ -321,6 +324,7 @@ async function main(): Promise<void> {
     profileDir,
     mine: runningVersion,
     package: ownPackage !== null,
+    pid: process.pid,
     hostAnswers: async () => {
       const conn = await connectHost({ address: addr.address, profileDir, app: runningVersion, log: () => {} })
       if ('error' in conn) return conn.error !== 'unreachable'
@@ -1721,6 +1725,8 @@ async function main(): Promise<void> {
   // **Changing to the version installed over this one** (remote update design): a Host from the Host package only, which is
   // replaced under a running one. Where it was launched from says what is installed now.
   const launchedAs = process.env[HOST_LAUNCH_ENV.launchedAs] ?? null
+  /** Who started this process: a `serve` that was killed is no longer its parent. */
+  const startedBy = process.ppid
   const installedVersion = (): string | null => installedAt({ launchedAs, ownRoot, realpath: realOrNull, readFile: readOrNull })?.version ?? null
   if (ownPackage !== null)
     updater = createHostUpdater({
@@ -1750,7 +1756,7 @@ async function main(): Promise<void> {
       settle: (ms) => orch.settle(ms),
       handOver: () => {
         const own = hostCliPaths(process.env, existsSync)
-        return handOver({ served: process.env[HOST_LAUNCH_ENV.served] === '1', launchedAs, cli: 'missing' in own ? null : own, profileDir, pid: process.pid, env: process.env, spawn: childProcess.spawn, log: (m) => log.write(m) })
+        return handOver({ served: process.env[HOST_LAUNCH_ENV.served] === '1', orphaned: process.ppid !== startedBy, launchedAs, cli: 'missing' in own ? null : own, profileDir, pid: process.pid, env: process.env, spawn: childProcess.spawn, log: (m) => log.write(m) })
       },
       leave: () => leave('changing to the installed version', HOST_EXIT.updated),
       log: (m) => log.write(m),
@@ -2418,6 +2424,8 @@ async function main(): Promise<void> {
       },
       log
     })
+    serving = true
+    await doneOpening(profileDir)
   } catch (err) {
     // Losing the bind race is the normal outcome of two apps starting at once, and it is not a
     // failure: the other Host serves them both. Any other listen failure is one, and says so in its
@@ -2484,4 +2492,12 @@ async function main(): Promise<void> {
     process.on(signal, () => leave(signal))
 }
 
-void main()
+// A start that failed before anyone could reach this Host ends the process, with why: left running it would hold nothing,
+// and ending with 0 reads to `astera runtime serve` as another Host at the address. Once it serves, every path keeps its
+// own catch, and a miss is never fatal (logUnhandledRejections).
+void main().catch((e: unknown) => {
+  if (serving) return
+  process.stderr.write(`astera-host: the Host could not start: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`)
+  flushAllLogsSync()
+  process.exit(HOST_EXIT.uncaught)
+})

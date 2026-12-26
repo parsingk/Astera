@@ -92,11 +92,12 @@ async function prune(profileDir: string, spared?: string): Promise<void> {
 async function make(a: { profileDir: string; writtenBy: string | null; madeFor: string; now: Date }): Promise<VersionCopy> {
   const root = copiesDir(a.profileDir)
   await fs.mkdir(root, { recursive: true, mode: 0o700 })
+  // What a copy that died half way left: this runs under the profile's lock, so none is being made now
+  for (const n of await fs.readdir(root)) if (n.endsWith('.part')) await fs.rm(path.join(root, n), { recursive: true, force: true })
   let name = stamp(a.now)
   for (let n = 2; await there(path.join(root, name)); n++) name = `${stamp(a.now)}-${n}`
   // Made under a name that is no copy's, so one that breaks half way is never listed
   const part = path.join(root, `${name}.part`)
-  await fs.rm(part, { recursive: true, force: true })
   try {
     await fs.mkdir(part, { mode: 0o700 })
     const files: string[] = []
@@ -154,8 +155,13 @@ export async function putBack(a: { profileDir: string; name: string; now: Date }
       }
       await fs.mkdir(path.dirname(to), { recursive: true })
       const tmp = `${to}.restore.tmp`
-      await fs.copyFile(path.join(copiesDir(a.profileDir), copy.name, f), tmp)
-      await fs.rename(tmp, to)
+      try {
+        await fs.copyFile(path.join(copiesDir(a.profileDir), copy.name, f), tmp)
+        await fs.rename(tmp, to)
+      } catch (e) {
+        await fs.rm(tmp, { force: true }).catch(() => {})
+        throw e
+      }
     }
     await writeProfileVersion(a.profileDir, copy.writtenBy)
   } catch (e) {

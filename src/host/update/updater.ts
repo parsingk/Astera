@@ -16,7 +16,10 @@ export const ANSWER_FIRST_MS = 300
 export const NAMES_MAX = 20
 
 type Look = { working: WorkingItem[]; ends: UpdateEnds }
+const NOTHING: Look = { working: [], ends: { sessions: 0, terminals: 0, coordinated: 0 } }
 type Refused = { status: 409 | 500; body: { error: string } }
+
+const NO_STARTER: Refused = { status: 500, body: { error: 'the installed program could not be started to take over, so this Host stays' } }
 
 export interface HostUpdater {
   ask(when: 'idle' | 'now' | 'cancel'): Promise<{ status: 200; body: UpdateAnswer } | Refused>
@@ -64,6 +67,8 @@ export function createHostUpdater(d: {
   /** The version waited for, or null when nothing waits. */
   let waiting: string | null = null
   let leaving: UpdateAnswer | null = null
+  /** A leaving under way whose starter is not there yet: whoever asks meanwhile hears how it ends. */
+  let going: Promise<UpdateAnswer | null> | null = null
   let quietSince: number | null = null
   let looking = false
   let failed: string | null = null
@@ -95,7 +100,13 @@ export function createHostUpdater(d: {
   }
 
   /** Leaves for `version`, unless nothing could be made to start it: then this Host stays, which is better than none. */
-  const go = async (version: string, look: Look): Promise<UpdateAnswer | null> => {
+  const go = (version: string, look: Look): Promise<UpdateAnswer | null> => {
+    going ??= leaveFor(version, look).finally(() => {
+      going = null
+    })
+    return going
+  }
+  const leaveFor = async (version: string, look: Look): Promise<UpdateAnswer | null> => {
     d.hold(version)
     const starts = await d.handOver().catch(() => false)
     if (disposed) return null
@@ -119,7 +130,7 @@ export function createHostUpdater(d: {
   }
 
   const look = async (): Promise<void> => {
-    if (waiting === null || looking || leaving !== null || disposed) return
+    if (waiting === null || looking || leaving !== null || going !== null || disposed) return
     looking = true
     try {
       const seen = await d.working()
@@ -140,7 +151,8 @@ export function createHostUpdater(d: {
       // Not readable for a moment is a package being replaced: the next look asks again
       if (version === null) return
       if (!newer(version)) return callOff(`no newer version than ${d.running} is installed any more`)
-      if (d.hasApp()) return
+      // Its app would start a Host of its own again: the change is refused under it, and a wait is no different
+      if (d.hasApp()) return callOff('the Astera app was opened on this computer')
       const said = `update: nothing is at work any more; leaving for ${version}`
       if ((await go(version, seen)) !== null) d.log(said)
     } catch (e) {
@@ -164,11 +176,17 @@ export function createHostUpdater(d: {
 
   return {
     ask: async (when) => {
+      // One ask is on its way out already: this one hears how that ends, and tries nothing of its own
+      if (going !== null) {
+        const left = await going
+        if (left !== null) return { status: 200, body: left }
+        if (when !== 'cancel') return NO_STARTER
+      }
       if (leaving !== null) return { status: 200, body: leaving }
       const installed = await installedNow()
       if (when === 'cancel') {
         if (waiting !== null) callOff('as asked')
-        return { status: 200, body: { state: 'none', installed: installed ?? d.running, running: d.running, ...named({ working: [], ends: { sessions: 0, terminals: 0, coordinated: 0 } }) } }
+        return { status: 200, body: { state: 'none', installed: installed ?? d.running, running: d.running, ...named(NOTHING) } }
       }
       if (!newer(installed))
         return {
@@ -182,17 +200,20 @@ export function createHostUpdater(d: {
         }
       if (d.hasApp())
         return { status: 409, body: { error: 'the Astera app is open on this computer and would start a Host again; close it there first' } }
-      let seen: Look
+      let seen: Look = NOTHING
       try {
         seen = await d.working()
       } catch (e) {
-        return { status: 500, body: { error: `what is at work could not be read: ${e instanceof Error ? e.message : String(e)}` } }
+        const why = `what is at work could not be read: ${e instanceof Error ? e.message : String(e)}`
+        // A change at once does not turn on it, and is what a person has left when something here is broken
+        if (when !== 'now') return { status: 500, body: { error: why } }
+        d.log(`update: ${why}`)
       }
       // Another ask went ahead while this one read
       if (leaving !== null) return { status: 200, body: leaving }
       if (when === 'now' || seen.working.length === 0) {
         const left = await go(installed, seen)
-        if (left === null) return { status: 500, body: { error: `the installed program (${installed}) could not be started to take over, so this Host stays` } }
+        if (left === null) return NO_STARTER
         d.log(`update: leaving for ${installed} as asked, with ${tally(seen.working)} at work`)
         return { status: 200, body: left }
       }

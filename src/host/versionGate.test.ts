@@ -27,6 +27,16 @@ describe('the Host asks which version wrote the profile', () => {
     expect(main).toMatch(/process\.exit\(HOST_EXIT\.newerRecords\)/)
   })
 
+  it('is no longer marked as opening the profile once it listens', () => {
+    expect(at('await doneOpening(profileDir)')).toBeGreaterThan(at('server = await startHostServer({'))
+  })
+
+  // Final review I1: it ended with 0 and no reason, which `serve` reads as another Host at the address
+  it('a start that fails says why and does not end with 0', () => {
+    expect(src).toMatch(/void main\(\)\.catch\(/)
+    expect(src.slice(src.indexOf('void main().catch('))).toMatch(/if \(serving\) return[\s\S]*process\.exit\(HOST_EXIT\.uncaught\)/)
+  })
+
   it('runs under the version of its own package, not of whoever started it', () => {
     expect(at('installedAt({ launchedAs: null')).toBeLessThan(at('const hostVersion = '))
     expect(main).toMatch(/const hostVersion = runningVersion/)

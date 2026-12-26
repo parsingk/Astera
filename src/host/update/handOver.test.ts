@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { handOver } from './handOver'
 
-const rig = (o: { served?: boolean; launchedAs?: string | null; cli?: { exec: string; entry: string } | null; fails?: boolean; throws?: boolean } = {}) => {
+const rig = (o: { served?: boolean; orphaned?: boolean; launchedAs?: string | null; cli?: { exec: string; entry: string } | null; fails?: boolean; throws?: boolean } = {}) => {
   const child = Object.assign(new EventEmitter(), { unref: vi.fn() })
   const spawn = vi.fn((..._a: unknown[]) => {
     if (o.throws) throw new Error('EMFILE')
@@ -16,6 +16,7 @@ const rig = (o: { served?: boolean; launchedAs?: string | null; cli?: { exec: st
     done: () =>
       handOver({
         served: o.served ?? false,
+        orphaned: o.orphaned ?? false,
         launchedAs: o.launchedAs === undefined ? '/home/u/.local/bin/astera' : o.launchedAs,
         cli: o.cli ?? null,
         profileDir: '/home/u/.config/astera',
@@ -32,6 +33,12 @@ describe('handing over to the new version', () => {
     const r = rig({ served: true })
     expect(await r.done()).toBe(true)
     expect(r.spawn).not.toHaveBeenCalled()
+  })
+
+  it('a `serve` that is gone starts nothing any more: the installed program is started as with none', async () => {
+    const r = rig({ served: true, orphaned: true })
+    expect(await r.done()).toBe(true)
+    expect(r.spawn).toHaveBeenCalledTimes(1)
   })
 
   it('otherwise the installed program is started apart from this process, for this profile, to wait for it', async () => {

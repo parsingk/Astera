@@ -107,6 +107,48 @@ describe('asked to change', () => {
   })
 })
 
+// Final review minor 5: the starter takes a moment, and a second ask came in between
+describe('asked again while the starter is being started', () => {
+  const slow = () => {
+    let started = (_: boolean): void => {}
+    const r = rig({ working: [JOB], handOver: () => new Promise<boolean>((resolve) => { started = resolve }) })
+    return { r, started: (ok: boolean) => started(ok) }
+  }
+
+  it('a second ask starts no second one, and a cancel does not say that nothing happens', async () => {
+    const { r, started } = slow()
+    const first = r.up.ask('now')
+    await r.flush()
+    const [second, cancel] = [r.up.ask('now'), r.up.ask('cancel')]
+    await r.flush()
+    started(true)
+    for (const said of [await first, await second, await cancel]) expect(said.body).toMatchObject({ state: 'leaving' })
+    expect(r.d.handOver).toHaveBeenCalledTimes(1)
+    await r.pass(ANSWER_FIRST_MS)
+    expect(r.d.leave).toHaveBeenCalledTimes(1)
+  })
+
+  it('and when it cannot be started, each hears that nothing changes', async () => {
+    const { r, started } = slow()
+    const first = r.up.ask('now')
+    await r.flush()
+    const [second, cancel] = [r.up.ask('now'), r.up.ask('cancel')]
+    await r.flush()
+    started(false)
+    expect((await first).status).toBe(500)
+    expect((await second).status).toBe(500)
+    expect((await cancel).body).toMatchObject({ state: 'none' })
+  })
+})
+
+it('now changes even when what is at work cannot be read: that is when a person needs it', async () => {
+  const r = rig()
+  r.d.working.mockRejectedValue(new Error('registry'))
+  expect((await r.up.ask('idle')).status).toBe(500)
+  expect((await r.up.ask('now')).body).toMatchObject({ state: 'leaving', working: [] })
+  expect(r.logs.join('\n')).toMatch(/could not be read/)
+})
+
 describe('waiting', () => {
   it('holds new work, and leaves after two quiet looks in a row', async () => {
     const r = rig({ working: [JOB] })
@@ -189,6 +231,16 @@ describe('waiting', () => {
     await r.pass(UPDATE_LOOK_MS + ANSWER_FIRST_MS)
     expect(r.d.hold).toHaveBeenLastCalledWith('1.7.0')
     expect(r.d.leave).toHaveBeenCalledTimes(1)
+  })
+
+  it('the desktop app opened on that computer meanwhile calls it off and says so', async () => {
+    const r = rig({ working: [JOB] })
+    await r.up.ask('idle')
+    r.box.working = []
+    r.box.app = true
+    await r.pass(2 * UPDATE_LOOK_MS)
+    expect(r.d.hold).toHaveBeenLastCalledWith(null)
+    expect(r.logs.at(-1)).toMatch(/called off.*Astera app/)
   })
 
   it('a look that fails is no quiet look, and the wait goes on', async () => {
