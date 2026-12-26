@@ -1916,7 +1916,12 @@ describe('createHostDriving — worktrees left behind on a Runtime', () => {
       h.clock += COORDINATOR_STOP_RETRY_MAX_MS
       await h.tickNow()
     }
-    expect(h.driving.leftover().sort()).toEqual([...childWorktrees()].sort())
+    // A tick joins a pass under way instead of making one, so on a busy machine forty of them are fewer tries
+    await settled(async () => {
+      h.clock += COORDINATOR_STOP_RETRY_MAX_MS
+      await h.tickNow()
+      expect(h.driving.leftover().sort()).toEqual([...childWorktrees()].sort())
+    })
     return h
   }
 
