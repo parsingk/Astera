@@ -158,15 +158,14 @@ export function signatureProblems(dir, keyFile, { run, fingerprint = SIGNING_KEY
 }
 
 /** Whether the release page holds the files that were checked, and no other. `uploaded` is `gh release view --json
- *  assets`: GitHub's own digest of what it holds. */
-export async function uploadedProblems(files, uploaded) {
+ *  assets`: GitHub's own digest of what it holds, or none, and then `held(name)` gives the SHA-256 of the bytes there. */
+export async function uploadedProblems(files, uploaded, held) {
   const problems = []
   const page = new Map(uploaded.map((a) => [a.name, a]))
   for (const f of files) {
     const a = page.get(basename(f))
     if (!a) problems.push(`${basename(f)} is not on the release page`)
-    else if (!a.digest) problems.push(`GitHub gives no digest for ${a.name}`)
-    else if (a.digest !== `sha256:${await digestOf(f, 'sha256', 'hex')}`) problems.push(`${a.name} on the release page is not the file that was checked`)
+    else if ((a.digest || `sha256:${await held(a.name)}`) !== `sha256:${await digestOf(f, 'sha256', 'hex')}`) problems.push(`${a.name} on the release page is not the file that was checked`)
   }
   const checked = new Set(files.map((f) => basename(f)))
   for (const name of page.keys()) if (!checked.has(name)) problems.push(`${name} is on the release page and was not checked`)
@@ -195,15 +194,21 @@ async function main([command, dir, ...rest]) {
   }
   if (command === 'uploaded' && dir && opt('--tag')) {
     const files = [...readdirSync(dir).map((f) => join(dir, f)), ...(opt('--with') ? [opt('--with')] : [])]
-    let problems = []
-    // GitHub works a digest out after an upload: asked again for a minute before its absence counts
-    for (let i = 0; i < 12; i++) {
-      const r = run('gh', ['release', 'view', opt('--tag'), '--json', 'assets'])
-      if (r.code !== 0) problems = [`the release ${opt('--tag')} cannot be read: ${firstLine(r.stderr)}`]
-      else problems = await uploadedProblems(files, JSON.parse(r.stdout).assets)
-      if (!problems.some((p) => /no digest|cannot be read/.test(p))) break
-      await new Promise((resolve) => setTimeout(resolve, 5_000))
+    const gh = async (args) => {
+      for (let i = 1; ; i++) {
+        const r = run('gh', args)
+        if (r.code === 0) return r.stdout
+        if (i === 3) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed 3 times: ${firstLine(r.stderr)}`)
+        await new Promise((resolve) => setTimeout(resolve, 5_000 * i))
+      }
     }
+    const back = mkdtempSync(join(tmpdir(), 'uploaded-'))
+    const held = async (name) => {
+      await gh(['release', 'download', opt('--tag'), '--pattern', name, '--dir', back, '--clobber'])
+      return digestOf(join(back, name), 'sha256', 'hex')
+    }
+    const { assets } = JSON.parse(await gh(['release', 'view', opt('--tag'), '--json', 'assets']))
+    const problems = await uploadedProblems(files, assets, held)
     return { problems, done: `the release page of ${opt('--tag')} holds the ${files.length} files that were checked` }
   }
   return null

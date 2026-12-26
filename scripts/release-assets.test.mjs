@@ -172,13 +172,22 @@ describe('uploadedProblems', () => {
     expect(await uploadedProblems(files(), uploaded())).toEqual([])
   })
   // A publish run again over a draft: a file that was not replaced is still the first run's
-  it('names a file with other bytes, one that is not there, one that was not checked, and one with no digest yet', async () => {
+  it('names a file with other bytes, one that is not there, and one that was not checked', async () => {
     const u = uploaded()
     u[0].digest = `sha256:${'0'.repeat(64)}`
     u.push({ name: 'old.exe', size: 1, digest: 'sha256:00' })
     expect(await uploadedProblems(files(), u)).toEqual(['SHA256SUMS on the release page is not the file that was checked', 'old.exe is on the release page and was not checked'])
     expect(await uploadedProblems(files(), uploaded().slice(1))).toEqual(['SHA256SUMS is not on the release page'])
-    expect(await uploadedProblems(files(), [{ ...uploaded()[0], digest: null }, uploaded()[1]])).toEqual(['GitHub gives no digest for SHA256SUMS'])
+  })
+  // A draft's file may have none yet: what the page holds is fetched and read instead (final review)
+  it('reads the bytes of a file GitHub gives no digest for', async () => {
+    const [sumsFile, feedFile] = uploaded()
+    const without = [{ ...sumsFile, digest: null }, feedFile]
+    const asked = []
+    const held = (text) => async (name) => (asked.push(name), hash('sha256', text, 'hex'))
+    expect(await uploadedProblems(files(), without, held(get('SHA256SUMS')))).toEqual([])
+    expect(await uploadedProblems(files(), without, held('other'))).toEqual(['SHA256SUMS on the release page is not the file that was checked'])
+    expect(asked).toEqual(['SHA256SUMS', 'SHA256SUMS'])
   })
 })
 
@@ -242,6 +251,19 @@ describe('release.yml checks and attests a release before it is public (release 
     expect(doc.jobs['sign-linux'].outputs.signed).toBe('${{ env.LINUX_SIGNING }}')
     expect(JSON.stringify(check)).toContain('needs.sign-linux.outputs.signed')
     expect(run).toContain('--signed')
+    // What it checked, by hash, for the jobs that take the files again
+    expect(check.outputs.sums).toBe('${{ steps.sums.outputs.sums }}')
+    expect(text(check.steps.find((s) => s.id === 'sums'))).toContain('sha256sum')
+  })
+  // Each job downloads the files anew, and a job run again a day later finds only the artifacts that are left
+  it('the files that are attested and published are the ones that were checked, all of them and no other', () => {
+    for (const [job, before] of [[attest, 'actions/attest@'], [publish, 'gh release create']]) {
+      const at = job.steps.findIndex((s) => text(s).includes('sha256sum -c --strict'))
+      expect(at).toBeGreaterThan(job.steps.findIndex((s) => String(s.uses).startsWith('actions/download-artifact')))
+      expect(at).toBeLessThan(job.steps.findIndex((s) => String(s.uses ?? '').startsWith(before) || text(s).includes(before)))
+      expect(job.steps[at].env.SUMS).toBe('${{ needs.check.outputs.sums }}')
+      expect(text(job.steps[at])).toContain('ls release-assets | wc -l')
+    }
   })
   it('attests every file and what is in the Host package, in a job that holds only the files', () => {
     expect([attest.needs].flat()).toEqual(['check'])
@@ -252,7 +274,8 @@ describe('release.yml checks and attests a release before it is public (release 
     const [all, sbom] = uses(attest, 'actions/attest@').map((s) => s.with)
     expect(all).toEqual({ 'subject-path': 'release-assets/*' })
     expect(sbom['subject-path']).toMatch(/astera-host-\*\.tar\.gz\s+release-assets\/astera-host_\*\.deb/)
-    expect(sbom['sbom-path']).toBeDefined()
+    // By its name and not by a search: an `echo "$(ls …)"` that finds nothing is a green step
+    expect(sbom['sbom-path']).toBe('release-assets/astera-host-${{ steps.version.outputs.version }}-linux-x64.spdx.json')
     for (const [name, job] of Object.entries(doc.jobs)) if (name !== 'attest') expect(JSON.stringify(job.permissions ?? {}), name).not.toMatch(/id-token|attestations/)
   })
   it('publishes only after both, and makes the draft public once GitHub holds what was checked', () => {

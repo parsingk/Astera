@@ -522,7 +522,7 @@ The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml))
 |---|---|
 | `build` | the packages, their feed and their sums against each other, and the Host package's SBOM against what it ships |
 | `verify` | both debs install in clean containers, and every ELF file finds its libraries |
-| `service` | the Host package under a real systemd, on Ubuntu 22.04 and 24.04: turned on, logged out of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed; and the last release's records opened by the next version |
+| `service` | the Host package under a real systemd, on Ubuntu 22.04 and 24.04: turned on, logged out of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed; and the last release's records opened by the next version, and this build's as they will be once it is the last release |
 | `windows-client` | a real Windows pairs over SSH with an Ubuntu in WSL2 and works on it: files, Git, a Job, a lost link, a reboot, a changed host key |
 | `not-x64` | a real ARM computer is told that the package is for x64 |
 
@@ -531,7 +531,7 @@ The jobs of a release alone ([release.yml](../.github/workflows/release.yml)):
 | Job | What it does |
 |---|---|
 | `sign-linux` | signs the Host package's `SHA256SUMS` |
-| `check` | every file there and none beside, each feed against the bytes it names, the sums, and the signature by `docs/keys/astera-linux-signing.asc` alone ([release-assets.mjs](../scripts/release-assets.mjs)) |
+| `check` | every file there and none beside, each feed against the bytes it names, the sums, and the signature by `docs/keys/astera-linux-signing.asc` alone ([release-assets.mjs](../scripts/release-assets.mjs)); the two jobs below take only the files it names by hash |
 | `attest` | a public statement, signed through GitHub, of which commit and workflow each file came from, and of what is in the Host package |
 | `publish` | makes the draft, compares GitHub's digest of each file with the one that was checked, and only then makes it public |
 
@@ -543,7 +543,7 @@ gh workflow run linux-package.yml --ref <branch>
 
 A failed scenario prints what it expected, what came, and the logs of the machine it ran on; the logs are also kept with
 the run as `check-logs-…`. A line that says `the network step … failed 3 times` is a download, not the product: run the
-failed jobs again. The Jobs in these checks are done by a small program that stands in for Claude
+failed jobs again within a day, and the whole run again later, since the built files are kept for one day. The Jobs in these checks are done by a small program that stands in for Claude
 (`scripts/release-check/agent.mjs`), so they sign in nowhere and cost nothing. The scenarios themselves are listed in
 `scripts/release-check/service.mjs` and `windows.mjs`; one that does not run counts as failed.
 

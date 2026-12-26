@@ -14,8 +14,8 @@ name: Release
 # Code signing is FAIL-OPEN on Windows and macOS: when the relevant secrets/variables are not
 # configured the signing steps are skipped and the release ships unsigned, exactly as before. Once
 # signing is attempted, however, it is FAIL-CLOSED: a signing or notarization failure fails the build
-# rather than shipping a half-signed release. Linux has no signing path at all — the AppImage and the
-# deb ship unsigned, which is what that distribution channel expects.
+# rather than shipping a half-signed release. On Linux the AppImage and the app's deb ship unsigned,
+# which is what that distribution channel expects; the Host package's SHA256SUMS is signed by sign-linux.
 #
 # Windows (SignPath, docs/releasing.md has the full walkthrough):
 #   secret   SIGNPATH_API_TOKEN            - SignPath REST API token
@@ -484,6 +484,8 @@ jobs:
   check:
     needs: [windows, macos, linux, sign-linux]
     runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -511,6 +513,15 @@ jobs:
           if [ "$SIGNED" = 'true' ]; then signed='--signed'; fi
           node scripts/release-assets.mjs check release-assets --version "${TAG#v}" $signed
 
+      - name: Say which files those were
+        id: sums
+        run: |
+          {
+            echo 'sums<<END_OF_SUMS'
+            (cd release-assets && sha256sum -- *)
+            echo 'END_OF_SUMS'
+          } >> "$GITHUB_OUTPUT"
+
   # Where each file came from, as a statement GitHub signs and anybody can check (`gh attestation verify <file> --repo
   # parsingk/Astera`), and for the Host package what is in it. Like sign-linux, a job that holds only the built files: no
   # checkout and no npm, so nothing else runs where such a statement can be made. The statements are public and stay.
@@ -528,20 +539,32 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
+      # The very files the check job read, all of them and no other. They are downloaded anew here, and a run of this job
+      # alone a day later would find only the artifacts that are left.
+      - name: The files that were checked
+        env:
+          SUMS: ${{ needs.check.outputs.sums }}
+        run: |
+          printf '%s\n' "$SUMS" > "$RUNNER_TEMP/checked"
+          (cd release-assets && sha256sum -c --strict "$RUNNER_TEMP/checked")
+          [ "$(ls release-assets | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/checked")" ]
+
       - uses: actions/attest@v4
         with:
           subject-path: release-assets/*
 
-      - name: Find the Host package's SBOM
-        id: sbom
-        run: echo "path=$(ls release-assets/astera-host-*.spdx.json)" >> "$GITHUB_OUTPUT"
+      - name: The version, without the tag's v
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/attest@v4
         with:
           subject-path: |
             release-assets/astera-host-*.tar.gz
             release-assets/astera-host_*.deb
-          sbom-path: ${{ steps.sbom.outputs.path }}
+          sbom-path: release-assets/astera-host-${{ steps.version.outputs.version }}-linux-x64.spdx.json
 
   # The release is created as a draft and only made public once every asset is attached. That
   # ordering is the whole point: latest.yml / latest-mac.yml ARE the update feeds, so a half-built
@@ -584,6 +607,16 @@ jobs:
           path: release-assets
           pattern: release-*
           merge-multiple: true
+
+      # The very files the check job read, all of them and no other. They are downloaded anew here, and a run of this job
+      # alone a day later would find only the artifacts that are left.
+      - name: The files that were checked
+        env:
+          SUMS: ${{ needs.check.outputs.sums }}
+        run: |
+          printf '%s\n' "$SUMS" > "$RUNNER_TEMP/checked"
+          (cd release-assets && sha256sum -c --strict "$RUNNER_TEMP/checked")
+          [ "$(ls release-assets | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/checked")" ]
 
       # Notes come from scripts/build-release-notes.cjs rather than gh's --generate-notes: that flag
       # builds its list out of pull requests, and this repository commits straight to the branch, so
