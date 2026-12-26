@@ -499,11 +499,20 @@ describe('createPluginRuntime', () => {
 
   // A process that took more than a second to end after its flood lost the reason with the flood
   it('keeps the last of a second’s stderr though the process ends in a later one, and leaves its stdout dropped', async () => {
-    const { r } = runtime({ failAfter: 1 })
-    r.start(plugin('flood-later', `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i); setTimeout(() => process.exit(3), 2500) } }`))
-    await until(() => expect(logOf(r, 'flood-later')).toMatch(/exited with code 3/), 30_000)
-    expect(logOf(r, 'flood-later')).toMatch(/of them on stderr:\n.*boom before the last lines\n/)
-    expect(logOf(r, 'flood-later')).not.toContain('after 499')
+    const real = performance.now.bind(performance)
+    const start = real()
+    // A clock three times slow, so that its error, said well after the flood was read, falls in the flood's own second
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + (real() - start) / 3)
+    try {
+      const { r } = runtime({ failAfter: 1 })
+      const flood = `export default { activate() { for (let i = 0; i < 3000; i++) console.log('line ' + i); setTimeout(() => { console.error('boom before the last lines'); for (let i = 0; i < 500; i++) console.log('after ' + i) }, 400); setTimeout(() => process.exit(3), 5000) } }`
+      r.start(plugin('flood-later', flood))
+      await until(() => expect(logOf(r, 'flood-later')).toMatch(/exited with code 3/), 30_000)
+      expect(logOf(r, 'flood-later')).toMatch(/the last 1 of them on stderr:\n.*boom before the last lines\n/)
+      expect(logOf(r, 'flood-later')).not.toContain('after 499')
+    } finally {
+      clock.mockRestore()
+    }
   }, 90_000)
 
   // 5e final review M4: the budget counts characters too, so long lines cannot push megabytes a second through it
