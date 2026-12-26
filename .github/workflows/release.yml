@@ -6,8 +6,8 @@ name: Release
 # them where possible, and publishes them to GitHub Releases. Installed apps pick up the new version
 # through electron-updater.
 #
-# The shape is validate -> {windows, macos, linux} -> publish. Publish is a separate job because every
-# platform's assets must land before the release goes public — latest.yml / latest-mac.yml /
+# The shape is validate -> {windows, macos, linux} -> sign-linux -> check -> attest -> publish. Publish is a separate job
+# because every platform's assets must land before the release goes public — latest.yml / latest-mac.yml /
 # latest-linux.yml are the update feeds, so a release with only some platforms' assets attached would
 # advertise an installer that does not exist yet.
 #
@@ -36,7 +36,8 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 # Read only by default; a job that must do more says so itself (Plugin Ecosystem spec §4.4): windows reads the Actions
-# API for SignPath, and publish alone writes, to create the release and upload its assets.
+# API for SignPath, attest signs statements about the files (GitHub's attestations), and publish alone writes to the
+# repository, to create the release and upload its assets.
 permissions:
   contents: read
 
@@ -437,6 +438,9 @@ jobs:
       actions: read # the Linux build's artifact
     env:
       LINUX_SIGNING: ${{ secrets.LINUX_GPG_PRIVATE_KEY != '' }}
+    # Whether the release is a signed one, for the check: a yes or no, never the key.
+    outputs:
+      signed: ${{ env.LINUX_SIGNING }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -473,12 +477,78 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The whole release, before anything vouches for it or puts it on a page (scripts/release-assets.mjs,
+  # docs/superpowers/specs/2026-12-26-release-checks-design.md §5.9): every file there and none beside, each update feed
+  # against the bytes it names, the Host package's sums, and their signature by the public key a person is told to use. A
+  # job of its own, because it installs a package (yaml) and the one that publishes may write to the repository.
+  check:
+    needs: [windows, macos, linux, sign-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Check the release's files
+        env:
+          TAG: ${{ github.ref_name }}
+          SIGNED: ${{ needs.sign-linux.outputs.signed }}
+        run: |
+          signed=''
+          if [ "$SIGNED" = 'true' ]; then signed='--signed'; fi
+          node scripts/release-assets.mjs check release-assets --version "${TAG#v}" $signed
+
+  # Where each file came from, as a statement GitHub signs and anybody can check (`gh attestation verify <file> --repo
+  # parsingk/Astera`), and for the Host package what is in it. Like sign-linux, a job that holds only the built files: no
+  # checkout and no npm, so nothing else runs where such a statement can be made. The statements are public and stay.
+  attest:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the builds' artifacts
+      id-token: write # who signs: this workflow, by name
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - uses: actions/attest@v4
+        with:
+          subject-path: release-assets/*
+
+      - name: Find the Host package's SBOM
+        id: sbom
+        run: echo "path=$(ls release-assets/astera-host-*.spdx.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            release-assets/astera-host-*.tar.gz
+            release-assets/astera-host_*.deb
+          sbom-path: ${{ steps.sbom.outputs.path }}
+
   # The release is created as a draft and only made public once every asset is attached. That
   # ordering is the whole point: latest.yml / latest-mac.yml ARE the update feeds, so a half-built
   # release would advertise an installer that isn't there yet. policy.json rides along because the
   # app fetches it from releases/latest/download/policy.json.
   publish:
-    needs: [windows, macos, linux, sign-linux]
+    needs: [windows, macos, linux, sign-linux, check, attest]
     runs-on: ubuntu-latest
     permissions:
       contents: write # creating the release and uploading its assets
@@ -530,6 +600,13 @@ jobs:
             gh release create "$tag" --draft --title "$tag" \
               --notes "$(node scripts/build-release-notes.cjs "$tag")"
           gh release upload "$tag" release-assets/* policy.json --clobber
+
+      # GitHub's own digest of each file it holds, against the files that were checked: a run repeated over a half-made
+      # draft must not publish what the first one left there.
+      - name: Check what the draft holds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release-assets.mjs uploaded release-assets --tag '${{ github.ref_name }}' --with policy.json
 
       - name: Publish the release
         env:

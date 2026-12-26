@@ -3,10 +3,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
 import { SIGNING_KEY, assetProblems, expectedAssets, packageProblems, signatureProblems, uploadedProblems } from './release-assets.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -181,6 +182,29 @@ describe('uploadedProblems', () => {
   })
 })
 
+describe('docs/releasing.md', () => {
+  const doc = readFileSync(join(root, 'docs/releasing.md'), 'utf8').replace(/\r\n/g, '\n')
+  // The step a person confirms a release page by
+  const step = /\n5\. \*\*Check\*\*[\s\S]*?\n\n/.exec(doc)[0]
+  it('names every file of a release and says how many there are', () => {
+    for (const { name } of expectedAssets('<version>')) {
+      const said = name.endsWith('.blockmap') ? '.blockmap' : name
+      expect(step, name).toContain(`\`${said}\``)
+    }
+    expect(expectedAssets('1.0.0')).toHaveLength(17)
+    expect(step).toContain('all seventeen assets')
+  })
+  it('says what a release waits for, and how to run it before there is a tag', () => {
+    const part = doc.slice(doc.indexOf('\n### What a release waits for\n'), doc.indexOf('\n## Linux releases\n'))
+    for (const job of ['service', 'windows-client', 'not-x64', 'check', 'attest']) expect(part, job).toContain(`\`${job}\``)
+    expect(part).toContain('gh workflow run linux-package.yml --ref <branch>')
+  })
+  it('no longer says that nothing on Linux is signed', () => {
+    expect(doc).not.toMatch(/There is no signing step/)
+    expect(doc).toContain('LINUX_GPG_PRIVATE_KEY')
+  })
+})
+
 describe('the command', () => {
   const cli = (...args) => run(process.execPath, [join(root, 'scripts/release-assets.mjs'), ...args])
   it('prints each problem and leaves with 1, and says what it does not know with 2', () => {
@@ -190,5 +214,59 @@ describe('the command', () => {
     expect(r.stderr).toContain('SHA256SUMS is missing')
     expect(cli('check', dir).code).toBe(2)
     expect(cli('chekc', dir, '--version', V).code).toBe(2)
+  })
+  // The publish job may write to the repository, so it installs no package: `uploaded` runs on Node alone
+  it('runs with nothing installed', () => {
+    mkdirSync(join(dir, 'scripts'))
+    for (const f of ['release-assets.mjs', 'host-package-files.mjs', 'build-packages.mjs']) copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f))
+    const r = run(process.execPath, [join(dir, 'scripts', 'release-assets.mjs'), 'uploaded', dir])
+    expect([r.code, r.stderr]).toEqual([2, expect.stringContaining('usage:')])
+  })
+})
+
+describe('release.yml checks and attests a release before it is public (release checks design §5.9)', () => {
+  const doc = parse(readFileSync(join(root, '.github/workflows/release.yml'), 'utf8'))
+  const { check, attest, publish } = doc.jobs
+  const text = (step) => step.run ?? ''
+  const uses = (job, name) => job.steps.filter((s) => String(s.uses ?? '').startsWith(name))
+  const fromEveryBuild = (job) => expect(uses(job, 'actions/download-artifact').map((s) => s.with)).toEqual([{ path: 'release-assets', pattern: 'release-*', 'merge-multiple': true }])
+
+  it('checks every platform’s files once all are made and signed, as one that may only read', () => {
+    expect([check.needs].flat().sort()).toEqual(['linux', 'macos', 'sign-linux', 'windows'])
+    expect(check.permissions).toBeUndefined()
+    fromEveryBuild(check)
+    const run = check.steps.map(text).join('\n')
+    expect(run).toContain('npm ci --ignore-scripts')
+    expect(run).toContain('release-assets.mjs check release-assets --version')
+    // A release that was to be signed and is not fails here: whether it was to be is the signing job's to say
+    expect(doc.jobs['sign-linux'].outputs.signed).toBe('${{ env.LINUX_SIGNING }}')
+    expect(JSON.stringify(check)).toContain('needs.sign-linux.outputs.signed')
+    expect(run).toContain('--signed')
+  })
+  it('attests every file and what is in the Host package, in a job that holds only the files', () => {
+    expect([attest.needs].flat()).toEqual(['check'])
+    expect(attest.permissions).toEqual({ actions: 'read', 'id-token': 'write', attestations: 'write' })
+    fromEveryBuild(attest)
+    expect(uses(attest, 'actions/checkout')).toEqual([])
+    expect(attest.steps.map(text).join('\n')).not.toMatch(/\bnpm\b/)
+    const [all, sbom] = uses(attest, 'actions/attest@').map((s) => s.with)
+    expect(all).toEqual({ 'subject-path': 'release-assets/*' })
+    expect(sbom['subject-path']).toMatch(/astera-host-\*\.tar\.gz\s+release-assets\/astera-host_\*\.deb/)
+    expect(sbom['sbom-path']).toBeDefined()
+    for (const [name, job] of Object.entries(doc.jobs)) if (name !== 'attest') expect(JSON.stringify(job.permissions ?? {}), name).not.toMatch(/id-token|attestations/)
+  })
+  it('publishes only after both, and makes the draft public once GitHub holds what was checked', () => {
+    expect([publish.needs].flat()).toEqual(expect.arrayContaining(['check', 'attest', 'sign-linux']))
+    expect(publish.steps.map(text).join('\n')).not.toMatch(/\bnpm\b/)
+    const at = (part) => publish.steps.findIndex((s) => text(s).includes(part))
+    expect(at('gh release upload')).toBeGreaterThan(0)
+    expect(at('release-assets.mjs uploaded release-assets')).toBeGreaterThan(at('gh release upload'))
+    expect(at('--draft=false')).toBeGreaterThan(at('release-assets.mjs uploaded release-assets'))
+    expect(text(publish.steps[at('release-assets.mjs uploaded release-assets')])).toContain('--with policy.json')
+  })
+  it('a run on a branch or main builds and checks the Linux packages as a release does', () => {
+    const ci = parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'))
+    expect(ci.jobs['linux-package']).toEqual({ uses: './.github/workflows/linux-package.yml' })
+    expect(doc.jobs.linux.uses).toBe('./.github/workflows/linux-package.yml')
   })
 })

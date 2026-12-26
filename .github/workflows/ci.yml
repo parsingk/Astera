@@ -160,6 +160,13 @@ jobs:
           npx vitest run "$E2E_FILE" --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/ssh-e2e.json"
           node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numTotalTests !== want || r.numPassedTests !== want) { console.error(`expected ${want} of ${want} e2e tests to pass, got ${r.numPassedTests} passed of ${r.numTotalTests} (${r.numPendingTests} skipped)`); process.exit(1) }' "$RUNNER_TEMP/ssh-e2e.json" "$E2E_EXPECT"
 
+  # The Linux packages, built as a release builds them, and what they are held to: installed in clean containers, run under
+  # a real service through a crash, a reboot and a change of version, and driven from a real Windows
+  # (linux-package.yml; docs/superpowers/specs/2026-12-26-release-checks-design.md). On every run, so that a change that
+  # breaks one is found before it is merged and not when a tag is pushed.
+  linux-package:
+    uses: ./.github/workflows/linux-package.yml
+
   # PE-J design §3: each official plugin installed, started, tested and removed on a scratch Host, on three OS, in this
   # commit's build and in the release its minimum names (plugin-compat.yml). Only in a run started by hand, never on a
   # pull request or a push to main, and not one of develop's required checks: before a release its tag cells fail by
