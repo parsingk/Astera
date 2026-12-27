@@ -7,8 +7,9 @@ export type ServerStatusParts = {
   name: string
   method: 'ssh' | 'direct'
   /** `host-off`: down because the server's Astera is off (R3 gap 2). `disconnected`: this computer disconnected from it
-   *  on purpose (remote status design §7.8), which gives no "last read": nothing is being read. */
-  state: 'up' | 'down' | 'host-off' | 'disconnected'
+   *  on purpose (remote status design §7.8), which gives no "last read": nothing is being read. `refused`: what answers
+   *  there is not it, or no longer takes this pairing (serverLinks.ts). */
+  state: 'up' | 'down' | 'host-off' | 'disconnected' | 'refused'
   lastRead: string | null
   permission: 'read-only' | 'full-control'
   branch: string | null
@@ -30,7 +31,7 @@ export function serverStatusParts(o: {
   warning?: BarWarning | null
 }): ServerStatusParts {
   const at = o.link.down && !o.link.disconnected && o.link.lastReadAt !== null ? new Date(o.link.lastReadAt) : null
-  const state: ServerStatusParts['state'] = o.link.disconnected ? 'disconnected' : o.link.down ? (o.link.hostOff ? 'host-off' : 'down') : 'up'
+  const state: ServerStatusParts['state'] = o.link.disconnected ? 'disconnected' : o.link.down ? (o.link.refused !== undefined ? 'refused' : o.link.hostOff ? 'host-off' : 'down') : 'up'
   return {
     name: o.runtimeName,
     method: o.ssh ? 'ssh' : 'direct',

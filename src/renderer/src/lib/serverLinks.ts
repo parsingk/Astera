@@ -6,10 +6,13 @@
  *  `disconnected` (remote status design §7.8): this computer disconnected from the Runtime on purpose. Such a link is down
  *  for every screen, and no answer moves it: only the paired list or a reconnect clears it, and nothing asks it meanwhile. */
 import { useSyncExternalStore } from 'react'
+import { LINK_FAILURE_KEYS } from '../../../core/remote/linkFailures'
 
 /** `hostOff`: down because SSH reached the server and nothing listens on its Gateway, "the server's Astera is off"
- *  (R3 gap 2); false while up. */
-export type ServerLink = { down: boolean; lastReadAt: number | null; hostOff: boolean; disconnected: boolean }
+ *  (R3 gap 2); false while up. `refused`: down because of what answered there and not for want of an answer, by its code
+ *  (core/remote/linkFailures.ts has the sentence): another computer at the address, a pairing taken back, a protocol the
+ *  two do not share. It is asked again all the same, as the right computer may be back. */
+export type ServerLink = { down: boolean; lastReadAt: number | null; hostOff: boolean; disconnected: boolean; refused?: string }
 
 const UNKNOWN: ServerLink = { down: false, lastReadAt: null, hostOff: false, disconnected: false }
 
@@ -48,14 +51,21 @@ const links = new Map<string, ServerLink>()
 const lastAnswer = new Map<string, number>()
 const listeners = new Set<() => void>()
 
-/** `hostOff` undefined: the failure did not say why, and the link keeps what it knew. */
-function goDown(runtimeId: string, hostOff: boolean | undefined): void {
+/** `hostOff` undefined: the failure did not say why, and the link keeps what it knew. `refused` likewise; null is none. */
+function goDown(runtimeId: string, hostOff: boolean | undefined, refused: string | null | undefined): void {
   const prev = links.get(runtimeId) ?? UNKNOWN
   // Nothing is known of a Runtime nobody asks: a late failure does not say its Astera is off
   if (prev.disconnected) return
   const off = hostOff ?? (prev.down && prev.hostOff)
-  if (prev.down && prev.hostOff === off) return
-  links.set(runtimeId, { down: true, lastReadAt: prev.down ? prev.lastReadAt : (lastAnswer.get(runtimeId) ?? prev.lastReadAt), hostOff: off, disconnected: false })
+  const why = refused === undefined ? prev.refused : (refused ?? undefined)
+  if (prev.down && prev.hostOff === off && prev.refused === why) return
+  links.set(runtimeId, {
+    down: true,
+    lastReadAt: prev.down ? prev.lastReadAt : (lastAnswer.get(runtimeId) ?? prev.lastReadAt),
+    hostOff: off,
+    disconnected: false,
+    ...(why !== undefined ? { refused: why } : {})
+  })
   for (const fn of [...listeners]) fn()
 }
 
@@ -78,11 +88,20 @@ export function noteServerDisconnected(runtimeId: string, on: boolean): void {
  *  no longer knows: nothing in it tells which, and what is said of the link stays as it was. */
 const LOST_ANSWER_CODE = 'RUNTIME_OUTCOME_UNKNOWN'
 
-/** A refusal's code, heard before the refusal is taken for the Runtime answering: true when it is the disconnect's, which
- *  marks the link, or a lost answer's, which says nothing of it. Any other code, or none, says nothing here. */
+/** Whether a code means that the Runtime was not reached: this computer disconnected from it, or what answered was not
+ *  it. */
+export const isUnreached = (code: string): boolean => code === DISCONNECTED_CODE || Object.hasOwn(LINK_FAILURE_KEYS, code)
+
+/** A refusal's code, heard before the refusal is taken for the Runtime answering: true when it is the disconnect's or a
+ *  link failure's, which mark the link, or a lost answer's, which says nothing of it. Any other code, or none, says
+ *  nothing here. */
 export function noteServerCode(runtimeId: string, code: string | undefined): boolean {
   if (code === LOST_ANSWER_CODE) return true
-  if (code !== DISCONNECTED_CODE) return false
+  if (code === undefined || !isUnreached(code)) return false
+  if (code !== DISCONNECTED_CODE) {
+    goDown(runtimeId, false, code)
+    return true
+  }
   noteServerDisconnected(runtimeId, true)
   return true
 }
@@ -92,7 +111,7 @@ export function noteServerCode(runtimeId: string, code: string | undefined): boo
 export function noteServerAnswer(runtimeId: string, offline: boolean, at: number = Date.now(), hostOff?: boolean): void {
   // An answer that was on its way when this computer disconnected changes nothing: the link is the person's choice now
   if ((links.get(runtimeId) ?? UNKNOWN).disconnected) return
-  if (offline) return goDown(runtimeId, hostOff)
+  if (offline) return goDown(runtimeId, hostOff, null)
   lastAnswer.set(runtimeId, at)
   if (!(links.get(runtimeId) ?? UNKNOWN).down) return
   links.set(runtimeId, { down: false, lastReadAt: at, hostOff: false, disconnected: false })
@@ -105,7 +124,7 @@ export function noteServerAnswer(runtimeId: string, offline: boolean, at: number
 export function noteServerList(list: ReadonlyArray<{ runtimeId: string; offline: boolean | null; offlineReason?: string | null; disconnected?: boolean }>): void {
   for (const r of list) {
     noteServerDisconnected(r.runtimeId, r.disconnected === true)
-    if (r.offline === true) goDown(r.runtimeId, hostOffOf('RUNTIME_OFFLINE', r.offlineReason))
+    if (r.offline === true) goDown(r.runtimeId, hostOffOf('RUNTIME_OFFLINE', r.offlineReason), undefined)
   }
 }
 

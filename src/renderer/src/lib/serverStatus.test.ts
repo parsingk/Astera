@@ -28,6 +28,14 @@ describe('serverStatusParts: the server Astera off', () => {
   })
 })
 
+// Remote verification (V4): another computer at its address is not a link that comes back by itself
+describe('serverStatusParts: a Runtime that is refused', () => {
+  it('is its own state, with when the screen was last read', () => {
+    const at = new Date(2026, 11, 27, 19, 4).getTime()
+    expect(serverStatusParts({ runtimeName: 'b', ssh: true, link: { down: true, lastReadAt: at, hostOff: false, disconnected: false, refused: 'RUNTIME_IDENTITY_CHANGED' }, permission: 'full-control', branch: null, now: new Date(at) })).toMatchObject({ state: 'refused', lastRead: '19:04' })
+  })
+})
+
 // Remote status design §7.8: disconnected on purpose is neither reconnecting nor off, and gives no "last read"
 describe('serverStatusParts: a disconnected Runtime', () => {
   it('is its own state, with no time', () => {

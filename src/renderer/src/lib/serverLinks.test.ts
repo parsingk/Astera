@@ -216,6 +216,27 @@ describe('a disconnected Runtime', () => {
     noteServerCode('rt_lost2', 'RUNTIME_OUTCOME_UNKNOWN')
     expect(serverLinkOf('rt_lost2')).toMatchObject({ down: false, disconnected: false })
   })
+  // Remote verification (V4, a remote set up again at the same address): the refusal counted as the Runtime answering,
+  // then the app said "Reconnecting" for as long as one cared to wait
+  it('another computer at its address, a pairing taken back and another protocol are no answer, and are told apart from a lost link', () => {
+    for (const code of ['RUNTIME_IDENTITY_CHANGED', 'RUNTIME_AUTH_FAILED', 'RUNTIME_PROTOCOL_MISMATCH']) {
+      const id = `rt_${code}`
+      noteServerAnswer(id, false, 1_000)
+      expect(noteServerCode(id, code)).toBe(true)
+      expect(serverLinkOf(id)).toEqual({ down: true, lastReadAt: 1_000, hostOff: false, disconnected: false, refused: code })
+      // The list says only that it is offline: why was heard from the answer
+      noteServerList([{ runtimeId: id, offline: true }])
+      expect(serverLinkOf(id).refused).toBe(code)
+      noteServerPing(id, { ok: false, code })
+      expect(serverLinkOf(id).refused).toBe(code)
+      // It does not answer now, whoever it was
+      noteServerPing(id, { ok: false, code: 'RUNTIME_OFFLINE', reason: 'ssh-network' })
+      expect(serverLinkOf(id)).toEqual({ down: true, lastReadAt: 1_000, hostOff: false, disconnected: false })
+      noteServerCode(id, code)
+      noteServerAnswer(id, false, 2_000)
+      expect(serverLinkOf(id)).toEqual({ down: false, lastReadAt: 2_000, hostOff: false, disconnected: false })
+    }
+  })
   it('a ping, or a turn-on, answered with the code marks it rather than "does not answer"', () => {
     noteServerPing('rt_d5', { ok: false, code: 'RUNTIME_DISCONNECTED' })
     expect(serverLinkOf('rt_d5')).toMatchObject({ down: true, disconnected: true, hostOff: false })

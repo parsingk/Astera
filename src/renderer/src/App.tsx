@@ -143,6 +143,7 @@ import {
   type WorkspaceRoot
 } from './lib/workspaceRoot'
 import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
+import { LINK_FAILURE_KEYS } from '../../core/remote/linkFailures'
 import { serverDotClass, serverStatusParts } from './lib/serverStatus'
 import { BAR_POLL_MS, nowWindowFor, overviewAsk, watchBarWarning, type BarWarning } from './lib/remoteNow'
 import { startFailure } from './lib/remoteUpdate'
@@ -5737,7 +5738,7 @@ export default function App(): React.JSX.Element {
             : buf.lock === 'outside'
               ? t('workspace.server.file.outside')
               : buf.lock === 'offline'
-                ? t('workspace.server.link.stale')
+                ? t(LINK_FAILURE_KEYS[serverLinkOf(f.runtimeId).refused ?? ''] ?? 'workspace.server.link.stale')
                 : buf.lock === 'gone'
                   ? t('workspace.server.file.gone')
                   : null
@@ -9334,6 +9335,7 @@ export default function App(): React.JSX.Element {
               disconnected={workspaceServerLink.disconnected}
               onReconnect={() => void (workspaceServerLink.disconnected ? reconnectServer(workspaceServerRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))) : pingServer(workspaceServerRoot.runtimeId))}
               // R3 gap 2: the server's Astera is off; turned on only by a pairing with full control over SSH
+              refused={workspaceServerLink.refused}
               hostOff={workspaceServerLink.hostOff}
               canTurnOn={canTurnOnServer(pairedRuntimes.find((r) => r.runtimeId === workspaceServerRoot.runtimeId))}
               turningOn={turningOnServer === workspaceServerRoot.runtimeId}
@@ -9849,7 +9851,9 @@ export default function App(): React.JSX.Element {
                         ? 'settings.remote.now.disconnected.state'
                         : parts.state === 'host-off'
                           ? 'workspace.server.status.hostOff'
-                          : 'workspace.server.status.down'
+                          : parts.state === 'refused'
+                            ? 'settings.info.hostNotConnected'
+                            : 'workspace.server.status.down'
                   )}
                   {parts.lastRead !== null && ` · ${t('workspace.server.status.lastRead', { time: parts.lastRead })}`}
                 </span>

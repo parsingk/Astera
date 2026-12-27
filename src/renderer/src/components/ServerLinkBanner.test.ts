@@ -17,6 +17,14 @@ describe('ServerLinkBanner', () => {
     expect(html).toMatch(/<button[^>]*>workspace\.server\.link\.reconnect<\/button>/)
     expect(html).not.toContain('turnOn')
   })
+  // Remote verification (V4): what to do about it, in the words Settings › Remote has for it, and no "reconnecting"
+  it('says that another computer answered rather than that it reconnects', () => {
+    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, refused: 'RUNTIME_IDENTITY_CHANGED' }))
+    expect(html).toContain('settings.remote.link.identityChanged')
+    expect(html).not.toContain('workspace.server.link.lost')
+    expect(html).not.toContain('workspace.server.link.stale')
+    expect(html).toMatch(/<button[^>]*>workspace\.server\.link\.reconnect<\/button>/)
+  })
   // R3 gap 2: the server's Astera is off; a person with full control over SSH can turn it on, anyone else is told how
   it('says the server Astera is off and offers to turn it on', () => {
     const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, hostOff: true, canTurnOn: true, onTurnOn: () => {} }))

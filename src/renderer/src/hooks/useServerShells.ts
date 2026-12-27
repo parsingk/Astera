@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { SERVER_SHELLS_PER_PAIRING } from '../../../core/remote/serverShells'
 import type { RemoteRuntimeInfo } from '../../../core/types'
 import { remoteCall } from '../lib/remoteSessions'
-import { DISCONNECTED_CODE, isHostOff, noteServerAnswer, noteServerCode, noteServerList, serverLinkOf, subscribeServerLinks } from '../lib/serverLinks'
+import { isHostOff, isUnreached, noteServerAnswer, noteServerCode, noteServerList, serverLinkOf, subscribeServerLinks } from '../lib/serverLinks'
 import {
   HeldCloses,
   REMEMBERED_SERVERS_KEY,
@@ -43,9 +43,9 @@ function noteAnswer(runtimeId: string, r: { status: number; body: unknown }): { 
   const b = typeof r.body === 'object' && r.body !== null ? (r.body as Record<string, unknown>) : {}
   const code = typeof b.code === 'string' ? b.code : ''
   const message = typeof b.error === 'string' ? b.error : ''
-  // Refused because this computer disconnected from the server (remote status design §7.8): not reached, and the link
-  // says disconnected rather than "does not answer"
-  if (noteServerCode(runtimeId, code)) return { offline: code === DISCONNECTED_CODE, code, message }
+  // Refused because this computer disconnected from the server (remote status design §7.8), or what answered is not it:
+  // not reached, and the link says which rather than "does not answer"
+  if (noteServerCode(runtimeId, code)) return { offline: isUnreached(code), code, message }
   const offline = OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504))
   const reason = typeof b.reason === 'string' ? b.reason : undefined
   noteServerAnswer(runtimeId, offline, Date.now(), offline && reason !== undefined ? isHostOff(code, reason) : undefined)
