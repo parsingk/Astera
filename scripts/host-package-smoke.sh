@@ -3,12 +3,17 @@
 # would (docs/superpowers/specs/2026-12-21-headless-host-package-design.md §6). Run as root in the container, with the
 # folder holding the built packages:
 #
-#   docker run --rm -v "$PWD/dist-installer:/artifacts:ro" -v "$PWD/scripts:/scripts:ro" ubuntu:24.04 \
-#     bash /scripts/host-package-smoke.sh /artifacts
+#   node scripts/release-check/page.mjs docs/remote-runtime.md <version> blocks
+#   docker run --rm -v "$PWD/dist-installer:/artifacts:ro" -v "$PWD/scripts:/scripts:ro" -v "$PWD/blocks:/blocks:ro" \
+#     ubuntu:24.04 bash /scripts/host-package-smoke.sh /artifacts /blocks
+#
+# `blocks` holds the page's own commands to install each package (docs/remote-runtime.md), run here as they are written:
+# with a byte of the package changed they install nothing, and with the package as it was built they install it.
 #
 # Each user runs through `su`, which has no user systemd bus: the service check must say so and not fail.
 set -euo pipefail
-A=${1:?usage: host-package-smoke.sh <folder holding the packages>}
+A=${1:?usage: host-package-smoke.sh <folder holding the packages> <folder holding the page\'s commands>}
+BLOCKS=${2:?usage: host-package-smoke.sh <folder holding the packages> <folder holding the page\'s commands>}
 
 step() { echo "=== $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
@@ -28,9 +33,25 @@ expect_json() { # <file> <what> <JavaScript condition on `d`, the answer's data>
 step "checksums"
 (cd "$A" && sha256sum -c SHA256SUMS) || fail "SHA256SUMS does not match the packages"
 
-step "install the deb with apt"
+# The byte in the middle of a file, turned over: the size and the name stay
+flip() { perl -e 'my $f = shift; open(my $h, "+<:raw", $f) or die; my $at = int((-s $f) / 2); seek($h, $at, 0); read($h, my $b, 1); seek($h, $at, 0); print $h chr(ord($b) ^ 255); close $h' "$1"; }
+# The page's commands in a folder with the packages, as root for the deb (there is no sudo in the container) and as a user
+# for the tarball. apt is told by its own settings to ask nothing and to take what the package needs and no more, so that
+# what is tried below stands on the package's own dependencies.
+download() { mkdir -p "$1" && cp "$A"/astera-host* "$A"/SHA256SUMS "$1"/ && chmod -R a+rX "$1"; }
+printf 'APT::Get::Assume-Yes "true";\nAPT::Install-Recommends "false";\n' > /etc/apt/apt.conf.d/99smoke
+printf '#!/bin/sh\nexec "$@"\n' > /usr/local/bin/sudo && chmod +x /usr/local/bin/sudo
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$A"/astera-host_*.deb || fail "apt could not install the deb"
+
+step "the page's commands install no deb with a byte changed"
+download /tmp/changed-deb
+flip "$(ls /tmp/changed-deb/astera-host_*.deb)"
+if (cd /tmp/changed-deb && DEBIAN_FRONTEND=noninteractive bash "$BLOCKS/deb.sh"); then fail "a deb with a byte changed was installed"; fi
+[ ! -e /usr/bin/astera ] && [ ! -e /opt/astera-host ] || fail "a deb with a byte changed left something behind"
+
+step "install the deb with the page's commands"
+download /tmp/deb
+(cd /tmp/deb && DEBIAN_FRONTEND=noninteractive bash "$BLOCKS/deb.sh") || fail "the page's commands could not install the deb"
 test -x "$NODE" || fail "no Node at $NODE"
 test -L /usr/bin/astera || fail "/usr/bin/astera is not a link"
 test -f /usr/lib/systemd/user/astera-runtime.service || fail "the user unit is not at /usr/lib/systemd/user"
@@ -68,6 +89,15 @@ TARBALL=$(ls "$A"/astera-host-*-linux-x64.tar.gz)
 as_user smoke2 "mkdir -p ~/'my tools' ~/.local/bin && tar -xzf '$TARBALL' -C ~/'my tools' && ln -s ~/'my tools'/astera-host-*-linux-x64/bin/astera ~/.local/bin/astera" \
   || fail "the tarball did not unpack and link"
 runtime_round smoke2 /home/smoke2/.local/bin/astera
+
+step "the page's commands unpack no tarball with a byte changed, and unpack and link the one that was built"
+useradd -m -s /bin/bash smoke3
+download /tmp/changed-tarball
+flip "$(ls /tmp/changed-tarball/astera-host-*-linux-x64.tar.gz)"
+if as_user smoke3 "cd /tmp/changed-tarball && bash '$BLOCKS/tarball.sh'"; then fail "a tarball with a byte changed was unpacked"; fi
+[ -z "$(ls -A /home/smoke3/.local 2>/dev/null)" ] || fail "a tarball with a byte changed left something behind"
+as_user smoke3 "cd /tmp/deb && bash '$BLOCKS/tarball.sh' && ~/.local/bin/astera version --json > /tmp/page-version.json" || fail "the page's commands did not unpack and link the tarball"
+expect_json /tmp/page-version.json "the tarball's astera, through the page's link" 'typeof d.cli === "string" && d.cli !== ""'
 
 step "another architecture is refused in one line"
 mkdir -p /tmp/arm && printf '#!/bin/sh\necho aarch64\n' > /tmp/arm/uname && chmod -R a+rx /tmp/arm

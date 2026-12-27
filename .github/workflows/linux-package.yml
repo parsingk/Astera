@@ -133,11 +133,14 @@ jobs:
     # build and the check are two jobs instead of one.
     runs-on: ubuntu-latest
     steps:
-      # The Host package's smoke script, and nothing else: this job builds nothing. First, so the checkout's clean
-      # cannot touch the downloaded packages.
+      # The Host package's smoke script, and the page whose commands it runs, and nothing else: this job builds nothing.
+      # First, so the checkout's clean cannot touch the downloaded packages.
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/host-package-smoke.sh
+          sparse-checkout: |
+            scripts/host-package-smoke.sh
+            scripts/release-check/page.mjs
+            docs/remote-runtime.md
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v8
@@ -224,18 +227,22 @@ jobs:
               "$image" bash /check-links.sh
           done
 
-      # The Host package as a person on a server installs it: the deb with apt, then its CLI as a user that is not root,
+      # The Host package as a person on a server installs it: the deb by the page's own commands, which must refuse one with
+      # a byte changed (docs/remote-runtime.md), then its CLI as a user that is not root,
       # through su (no user systemd bus, as over many SSH shells): version, runtime status, runtime start reaching a
       # ready Gateway, runtime stop, host stop. Then the tarball, unpacked by another user under a folder with a space
       # in its name and run through a link. Then the links of every ELF it installed. Both images, as the app's check.
       - name: Install the Host package and start a Runtime from it, in clean containers
         run: |
+          deb=$(basename dist-installer/astera-host_*_amd64.deb _amd64.deb)
+          node scripts/release-check/page.mjs docs/remote-runtime.md "${deb#astera-host_}" blocks
           for image in ubuntu:22.04 ubuntu:24.04; do
             echo "=== $image"
             docker run --rm \
               -v "$PWD/dist-installer:/artifacts:ro" \
               -v "$PWD/scripts/host-package-smoke.sh:/host-package-smoke.sh:ro" \
-              "$image" bash /host-package-smoke.sh /artifacts
+              -v "$PWD/blocks:/blocks:ro" \
+              "$image" bash /host-package-smoke.sh /artifacts /blocks
           done
 
   # The Host package's life on a computer with systemd (release checks design §5.4, §5.5): installed, turned on, logged out

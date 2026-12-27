@@ -259,7 +259,10 @@ describe('host-package-smoke.sh (design §6)', () => {
   const sh = readFileSync(join(here, 'host-package-smoke.sh'), 'utf8')
   it('checks the sums, installs with apt, and runs the CLI as a user through /usr/bin/astera', () => {
     expect(sh).toContain('sha256sum -c SHA256SUMS')
-    expect(sh).toMatch(/apt-get install[^\n]*astera-host_\*\.deb/)
+    // By the page's own commands, with a changed package first (remote verification design F6)
+    expect(sh.indexOf('flip "$(ls /tmp/changed-deb/')).toBeGreaterThan(0)
+    expect(sh.indexOf('flip "$(ls /tmp/changed-deb/')).toBeLessThan(sh.indexOf('cd /tmp/deb && DEBIAN_FRONTEND=noninteractive bash "$BLOCKS/deb.sh"'))
+    expect(sh).toContain("bash '$BLOCKS/tarball.sh'")
     expect(sh).toContain('/usr/bin/astera')
     for (const cmd of ['version', 'runtime status', 'runtime start', 'runtime stop', 'host stop']) expect(sh).toContain(cmd)
   })

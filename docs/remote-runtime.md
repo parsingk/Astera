@@ -93,10 +93,10 @@ apt refuses the deb.
 It is for a machine without the app. On one with the app, turn its command line on instead (Settings › CLI). The Host
 package has no Desk.
 
-Check the download in the folder that holds it and `SHA256SUMS`:
+Download it into one folder with `SHA256SUMS` and `SHA256SUMS.asc`, and run what follows in that folder. First whether the
+checksums are the release's:
 
 ```text
-sha256sum -c --ignore-missing SHA256SUMS
 gpg --verify SHA256SUMS.asc SHA256SUMS
 ```
 
@@ -108,7 +108,7 @@ fingerprint must be:
 76DC F5D1 1BF5 0EB7 F759  9EFB D8F7 7D17 A38B 2F09
 ```
 
-Until a release carries `SHA256SUMS.asc`, the checksum is the check. With GitHub's own command line, a file of a release
+Until a release carries `SHA256SUMS.asc`, the checksums alone are the check, and the commands below make it. With GitHub's own command line, a file of a release
 (any but `policy.json`) can also be asked where it came from: it verifies only when this repository's release workflow
 built those very bytes.
 
@@ -119,19 +119,21 @@ gh attestation verify astera-host_<version>_amd64.deb --repo parsingk/Astera \
 
 `astera-host-<version>-linux-x64.spdx.json` lists everything in the package, in the SPDX format.
 
-Install the deb:
+Install the deb. It is installed only when it is the file the checksums are of:
 
 ```text
-sudo apt install ./astera-host_<version>_amd64.deb
+sha256sum -c --ignore-missing SHA256SUMS &&
+  sudo apt install ./astera-host_<version>_amd64.deb
 ```
 
 It recommends `git`, `bubblewrap`, `socat` and `ripgrep`: git for projects and Runs, the other three for a sandboxed
 Claude Task's checks. apt adds them unless recommends are off. Or unpack the tarball and link its command:
 
 ```text
-mkdir -p ~/.local/opt ~/.local/bin
-tar -xzf astera-host-<version>-linux-x64.tar.gz -C ~/.local/opt
-ln -s ~/.local/opt/astera-host-<version>-linux-x64/bin/astera ~/.local/bin/astera
+sha256sum -c --ignore-missing SHA256SUMS &&
+  mkdir -p ~/.local/opt ~/.local/bin &&
+  tar -xzf astera-host-<version>-linux-x64.tar.gz -C ~/.local/opt &&
+  ln -s ~/.local/opt/astera-host-<version>-linux-x64/bin/astera ~/.local/bin/astera
 ```
 
 Then ask what is still missing: `astera runtime status --human`. Its checks say whether the terminal module loads, the
@@ -155,8 +157,8 @@ the unit you copied.
 
 ### Upgrading and going back
 
-Install the newer package on that computer yourself: the newer deb over the old one, or the newer tarball unpacked beside
-it with the link pointed at the new folder. Astera never downloads or installs one for you. What runs goes on as the old
+Install the newer package on that computer yourself, checked as above: the newer deb over the old one, or the newer
+tarball unpacked beside it with the link pointed at the new folder. Astera never downloads or installs one for you. What runs goes on as the old
 version, and the Runtime notices the new one.
 
 **Changing to it.** In the app, Settings › Remote › **Details** shows the new version on top of **Now**, with what is at
