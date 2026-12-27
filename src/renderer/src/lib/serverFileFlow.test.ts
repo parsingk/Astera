@@ -87,6 +87,8 @@ function setup(o: { permission?: 'read-only' | 'full-control'; choices?: Conflic
   const choices = [...(o.choices ?? [])]
   const asked: string[] = []
   const toasts: string[] = []
+  /** What is said of a lost save, for as long as it is on screen. */
+  const lostSaid: string[] = []
   const flush = vi.fn()
   const confirmClose = vi.fn(async () => o.confirm ?? true)
   const deps: FlowDeps = {
@@ -100,6 +102,10 @@ function setup(o: { permission?: 'read-only' | 'full-control'; choices?: Conflic
     },
     confirmClose,
     toastError: (m) => void toasts.push(m),
+    toastLost: (m) => {
+      lostSaid.push(m)
+      return () => void lostSaid.splice(lostSaid.indexOf(m), 1)
+    },
     flush,
     describe: (f) => f.message || f.code,
     t: (k, p) => `${k}${p ? JSON.stringify(p) : ''}`,
@@ -108,7 +114,7 @@ function setup(o: { permission?: 'read-only' | 'full-control'; choices?: Conflic
   }
   const flow = createServerFileFlow(deps)
   const buf = (id: string) => flow.getState().buffers[id]
-  return { src, links, asked, toasts, flush, confirmClose, deps, flow, buf }
+  return { src, links, asked, toasts, lostSaid, flush, confirmClose, deps, flow, buf }
 }
 
 /** A tab opened and read: its id. */
@@ -280,10 +286,86 @@ describe('server file flow', () => {
       const id = await opened(s)
       s.flow.setContent(id, text)
       s.src.reply('write', lost)
+      // The link still looks up, as the lost answer says nothing of it: the file is looked at once, and is out of reach
+      s.src.reply('read', fail(503, 'RUNTIME_OFFLINE', { offline: true }))
       expect(await s.flow.save(id)).toBe(false)
+      await settle()
       expect(s.buf(id)).toMatchObject({ content: text, savedContent: 'one', revision: 'r1' })
       return id
     }
+    const down: ServerLink = { down: true, lastReadAt: null, hostOff: false, disconnected: false }
+    const up: ServerLink = { ...down, down: false }
+    // The person's words for it (12-27): a file's tab has nothing to refresh, and the app looks by itself
+    it('is said in words of its own, not as a save that failed, for as long as nobody knows', async () => {
+      const s = setup()
+      const id = await lose(s)
+      expect(s.toasts).toEqual([])
+      expect(s.lostSaid).toEqual(['workspace.server.save.lost'])
+      s.src.reply('read', read({ revision: 'r2', content: 'mine' }))
+      await s.flow.checkActive(id)
+      expect(s.lostSaid).toEqual([])
+    })
+    it('is said once for a tab, however often its save is lost', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.src.reply('write', lost)
+      s.src.reply('read', fail(503, 'RUNTIME_OFFLINE', { offline: true }))
+      expect(await s.flow.save(id)).toBe(false)
+      await settle()
+      expect(s.lostSaid).toEqual(['workspace.server.save.lost'])
+    })
+    it('with the link up all the while the file is looked at at once', async () => {
+      const s = setup()
+      const id = await opened(s)
+      s.flow.setContent(id, 'mine')
+      s.src.reply('write', lost)
+      s.src.reply('read', read({ revision: 'r2', content: 'mine' }))
+      await s.flow.save(id)
+      await settle()
+      expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'mine', revision: 'r2' })
+      expect(s.lostSaid).toEqual([])
+    })
+    it('is looked for as soon as the link is back, whichever tab is open', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.links.rt = down
+      s.flow.onLinks()
+      expect(s.buf(id).lock).toBe('offline')
+      s.src.reply('read', read({ revision: 'r2', content: 'mine' }))
+      s.links.rt = up
+      s.flow.onLinks()
+      await settle()
+      expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'mine', revision: 'r2', lock: null })
+      expect(s.lostSaid).toEqual([])
+      // Found: another link moving reads nothing more
+      const reads = s.src.sent.filter((x) => x.op === 'read').length
+      s.flow.onLinks()
+      expect(s.src.sent.filter((x) => x.op === 'read')).toHaveLength(reads)
+    })
+    it('one that was never made stays unsaved and said', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.links.rt = down
+      s.flow.onLinks()
+      s.src.reply('read', read())
+      s.links.rt = up
+      s.flow.onLinks()
+      await settle()
+      expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one', revision: 'r1', lock: null })
+      expect(s.lostSaid).toEqual(['workspace.server.save.lost'])
+      // Saved after all: nothing is left to say
+      s.src.reply('write', { ok: true, value: { revision: 'r2', size: 4 } })
+      expect(await s.flow.save(id)).toBe(true)
+      expect(s.lostSaid).toEqual([])
+    })
+    it('is said no more once its tab is closed, and goes on being said under a new name', async () => {
+      const s = setup()
+      const id = await lose(s)
+      const moved = s.flow.retarget(root, 'src/a.ts', 'src/b.ts').get(id) as string
+      expect(s.lostSaid).toEqual(['workspace.server.save.lost'])
+      expect(await s.flow.close(moved, { confirmed: true })).toBe(true)
+      expect(s.lostSaid).toEqual([])
+    })
     it('is saved once the file is read again and holds that text', async () => {
       const s = setup()
       const id = await lose(s)

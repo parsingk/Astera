@@ -33,6 +33,7 @@ function wire(answer: (cmd: string) => Answer | Promise<Answer>, o: { permission
     askConflict: async () => 'cancel',
     confirmClose: vi.fn(async () => false),
     toastError: () => {},
+    toastLost: () => () => {},
     flush: () => {},
     describe: (f) => f.message || f.code,
     t: (k) => k,

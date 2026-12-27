@@ -38,6 +38,8 @@ export type FlowDeps = {
   askConflict(name: string): Promise<ConflictChoice>
   confirmClose(title: string | undefined): Promise<boolean>
   toastError(message: string): void
+  /** Says that a save's answer was lost, until the function it gives back is called. */
+  toastLost(message: string): () => void
   /** Hands the editors' pending text over (each calls setContent): before anything replaces a buffer. */
   flush(): void
   describe(f: ServerFailure): string
@@ -66,7 +68,7 @@ export interface ServerFileFlow {
   /** One poll or focus read of the open tab. */
   checkActive(id: string): Promise<void>
   /** A link moved: the pending text goes in, each Runtime's tabs are locked or unlocked, and the waiting ones whose link
-   *  is up are read. */
+   *  is up are read, as is one with a lost save whose link is back. */
   onLinks(): void
   /** The 10 s retry of the tabs still waiting, links down or not: a link that went down comes back only by an answer. */
   readWaiting(): void
@@ -84,9 +86,17 @@ export interface ServerFileFlow {
 export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
   let state: FlowState = { tabs: [], buffers: {} }
   const listeners = new Set<() => void>()
+  /** What is on screen of each tab's lost save, by how to take it away: once it is found, saved again or its tab closed,
+   *  there is nothing left to say. */
+  const lostSaid = new Map<string, () => void>()
   const set = (next: FlowState): void => {
     if (next === state) return
     state = next
+    for (const [id, unsay] of [...lostSaid])
+      if (state.buffers[id]?.lostSave === undefined) {
+        lostSaid.delete(id)
+        unsay()
+      }
     for (const fn of [...listeners]) fn()
   }
   const setBuffers = (buffers: Readonly<Record<string, ServerBuffer>>): void => {
@@ -132,6 +142,25 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     for (const t of state.tabs) if (state.buffers[t.id]?.lock === 'waiting' && (force || !deps.linkOf(t.runtimeId).down)) read(t)
   }
 
+  /** One read of a tab's file while the person works, taken against what the tab holds when it lands. */
+  const look = async (id: string): Promise<void> => {
+    const tab = tabOf(id)
+    const buf = state.buffers[id]
+    if (!tab || !buf || buf.loading || buf.lock === 'waiting' || buf.lock === 'gone' || buf.error !== null) return
+    if (deps.linkOf(tab.runtimeId).down || writing.has(id) || reads.has(id)) return
+    const n = writes.get(id) ?? 0
+    const a = await deps.source(rootOfServerTab(tab)).read(tab.rel)
+    if ((writes.get(id) ?? 0) !== n || writing.has(id)) return
+    // What is typed but not yet handed over counts as edited: a reload must not take it (second pass R2-1)
+    deps.flush()
+    const b = state.buffers[id]
+    if (!b) return
+    const r = onServerRevision(b, a, deps.permissionOf(tab.runtimeId), { outside: tab.outside })
+    if (r.action === 'ignore') return
+    setBuffer(id, r.buffer)
+    if (r.action === 'reload') deps.onReloaded(tab)
+  }
+
   const save = async (id: string, over?: { expect: string } | { create: true }): Promise<boolean> => {
     deps.flush()
     const tab = tabOf(id)
@@ -169,6 +198,14 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       const r = await source.read(tab.rel)
       if (r.ok) return save(id, { expect: r.value.revision })
       deps.toastError(deps.t('workspace.server.overwrite.unreadable', { detail: deps.describe(r.failure) }))
+      return false
+    }
+    if (outcome === 'failed' && a.failure.code === 'RUNTIME_OUTCOME_UNKNOWN') {
+      // It may have been saved, so it is not called a failed save: the file is looked at now, or once the link is back
+      // (onLinks). The lost answer itself says nothing of the link, and the read that follows does
+      lostSaid.get(id)?.()
+      lostSaid.set(id, deps.toastLost(deps.t('workspace.server.save.lost')))
+      void look(id)
       return false
     }
     if (outcome === 'failed') {
@@ -277,6 +314,12 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       if (moved.size === 0) return moved
       const buffers: Record<string, ServerBuffer> = {}
       for (const [k, v] of Object.entries(state.buffers)) buffers[moved.get(k) ?? k] = v
+      for (const [k, unsay] of [...lostSaid]) {
+        const to = moved.get(k)
+        if (to === undefined) continue
+        lostSaid.delete(k)
+        lostSaid.set(to, unsay)
+      }
       // A read or a write still out for the old path stays on the old id: it ends there, its answer finding no buffer
       // to change, and the moved tab is read again by its next poll
       set({ ...state, tabs, buffers })
@@ -284,36 +327,25 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     },
     tabsUnder: (root, rel) =>
       state.tabs.filter((t) => t.runtimeId === root.runtimeId && t.projectId === root.projectId && rebaseRel(t.rel, rel, rel) !== null).map((t) => t.id),
-    checkActive: async (id) => {
-      const tab = tabOf(id)
-      const buf = state.buffers[id]
-      if (!tab || !buf || buf.loading || buf.lock === 'waiting' || buf.lock === 'gone' || buf.error !== null) return
-      if (deps.linkOf(tab.runtimeId).down || writing.has(id) || reads.has(id)) return
-      const n = writes.get(id) ?? 0
-      const a = await deps.source(rootOfServerTab(tab)).read(tab.rel)
-      if ((writes.get(id) ?? 0) !== n || writing.has(id)) return
-      // What is typed but not yet handed over counts as edited: a reload must not take it (second pass R2-1)
-      deps.flush()
-      const b = state.buffers[id]
-      if (!b) return
-      const r = onServerRevision(b, a, deps.permissionOf(tab.runtimeId), { outside: tab.outside })
-      if (r.action === 'ignore') return
-      setBuffer(id, r.buffer)
-      if (r.action === 'reload') deps.onReloaded(tab)
-    },
+    checkActive: (id) => look(id),
     onLinks: () => {
       // What is typed but not yet handed over goes in first: a lock redraws the editor from this text (R2-1)
       deps.flush()
       // A dropped link locks its Runtime's open tabs as offline, their text kept; its return lifts that lock only
       let next: Record<string, ServerBuffer> | null = null
+      const lost: string[] = []
       for (const t of state.tabs) {
         const b: ServerBuffer | undefined = (next ?? state.buffers)[t.id]
         if (!b) continue
         const moved = lockedForLink(b, deps.linkOf(t.runtimeId).down)
-        if (moved !== b) next = { ...(next ?? state.buffers), [t.id]: moved }
+        if (moved === b) continue
+        next = { ...(next ?? state.buffers), [t.id]: moved }
+        if (moved.lock === null && moved.lostSave !== undefined) lost.push(t.id)
       }
       if (next) setBuffers(next)
       readWaitingTabs(false)
+      // What the person was told of a save whose answer was lost: it is looked for now, whichever tab is open
+      for (const id of lost) void look(id)
     },
     readWaiting: () => readWaitingTabs(true),
     takePaired: (list) => {

@@ -1047,6 +1047,7 @@ export const ko = {
   'workspace.server.conflict.reload': '원격 내용으로 바꾸기',
   'workspace.server.conflict.overwrite': '내 내용으로 덮어쓰기',
   'workspace.server.overwrite.unreadable': '원격 파일을 읽을 수 없어 덮어쓰지 못했습니다: {detail}',
+  'workspace.server.save.lost': '원격의 답을 받지 못했습니다. 다시 연결되면 저장됐는지 확인합니다.',
   'workspace.server.conflict.cancel': '취소',
   'workspace.server.quickOpen.update': '이 원격 컴퓨터의 Astera 를 업데이트하면 파일 이름으로 찾을 수 있습니다',
   'workspace.server.git.note': '원격 프로젝트에서는 마지막 커밋과의 차이만 봅니다. 커밋은 원격 터미널이나 에이전트에게 맡기세요.',

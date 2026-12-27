@@ -1040,6 +1040,7 @@ export const en: Record<keyof typeof ko, string> = {
   'workspace.server.conflict.reload': "Use the server's version",
   'workspace.server.conflict.overwrite': 'Overwrite with mine',
   'workspace.server.overwrite.unreadable': 'Could not read the server file, so it was not overwritten: {detail}',
+  'workspace.server.save.lost': "The server's answer was lost. Once connected again, the app checks whether it was saved.",
   'workspace.server.conflict.cancel': 'Cancel',
   'workspace.server.quickOpen.update': 'Update Astera on this server to find files by name',
   'workspace.server.git.note': "On a server project you see only what changed since the last commit. Leave commits to the server's terminal or an agent.",

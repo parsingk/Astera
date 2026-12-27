@@ -1403,6 +1403,10 @@ export default function App(): React.JSX.Element {
             confirmLabel: serverFlowTRef.current('common.close')
           }),
         toastError: (message) => void toast.error(message),
+        toastLost: (message) => {
+          const id = toast.error(message)
+          return () => dismiss(id)
+        },
         flush: flushPendingEdits,
         describe: (f) => describeServerFailure(f, serverFlowTRef.current),
         t: (key, p) => serverFlowTRef.current(key, p),
