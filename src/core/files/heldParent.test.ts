@@ -83,6 +83,23 @@ describe('inParent', () => {
     expect((await fs.readdir(moved)).sort()).toEqual(['b.txt', 'dir'])
   })
 
+  // Final review: a link in the folder's place as it was to be held left it unheld, and a swap back and forth went through
+  it.runIf(linux)('a link in its place as it is held stops it, though the folder is back for the look and gone again after it', async () => {
+    const { sub, outside, moved, swap } = await mk()
+    let ran = false
+    const r = await inParent({ asked: sub, real: sub }, async (h) => void (await fs.writeFile(h.at('a.txt'), 'x'), (ran = true)), {
+      beforeLookForTest: swap,
+      heldForTest: async () => {
+        await fs.unlink(sub)
+        await fs.rename(moved, sub)
+      },
+      afterLookForTest: swap
+    })
+    expect(r).toBe(PARENT_MOVED)
+    expect(ran).toBe(false)
+    expect(await fs.readdir(outside)).toEqual([])
+  })
+
   it.runIf(linux)('an error names the folder and not the handle, and the handle is closed', async () => {
     const { sub } = await mk()
     const before = openHandles()

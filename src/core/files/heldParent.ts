@@ -24,15 +24,18 @@ export interface HeldParent {
  *  the flag; the number is Linux's on every processor Astera is built for. */
 const O_PATH = 0o10000000
 
+/** What opening a folder says when a link, a file or nothing is where it was. */
+const NOT_THERE: ReadonlySet<string> = new Set(['ENOTDIR', 'ELOOP', 'ENOENT'])
+
 async function hold(real: string): Promise<{ handle: FileHandle; dir: string } | typeof PARENT_MOVED | null> {
   if (process.platform !== 'linux') return null
   let handle: FileHandle
   try {
     handle = await fs.open(real, O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-  } catch {
-    // A folder that is gone fails in the act itself, with its own words; anything else (a sandbox that knows no such
-    // handle) leaves the look before the act alone
-    return null
+  } catch (e) {
+    // Something else is in its place, or nothing. Any other failure (a sandbox that knows no such handle) leaves the look
+    // before the act alone
+    return NOT_THERE.has((e as NodeJS.ErrnoException).code ?? '') ? PARENT_MOVED : null
   }
   const dir = `/proc/self/fd/${handle.fd}`
   const where = await fs.readlink(dir).catch(() => null)
@@ -53,7 +56,7 @@ function named(e: unknown, dir: string, real: string): unknown {
 }
 
 /** What a test does to the disk around the look, where the race is. */
-export type HeldSeams = { beforeLookForTest?: () => Promise<void>; afterLookForTest?: () => Promise<void> }
+export type HeldSeams = { beforeLookForTest?: () => Promise<void>; heldForTest?: () => Promise<void>; afterLookForTest?: () => Promise<void> }
 
 /** Runs `act` in the folder judged to be `real`, which its caller reached by the name `asked`; PARENT_MOVED, with nothing
  *  run, when that name leads elsewhere now. */
@@ -65,6 +68,7 @@ export async function inParent<T>(
   const still = async (): Promise<boolean> => (await fs.realpath(p.asked).catch(() => null)) === p.real
   await o.beforeLookForTest?.()
   const held = await hold(p.real)
+  await o.heldForTest?.()
   if (held === PARENT_MOVED) return PARENT_MOVED
   try {
     if (!(await still())) return PARENT_MOVED
