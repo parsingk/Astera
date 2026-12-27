@@ -215,7 +215,8 @@ describe('linux-package.yml builds the Host package and starts it in clean conta
     const job = doc.jobs['windows-client']
     expect([job.needs].flat()).toEqual(['build'])
     expect(job['runs-on']).toBe('windows-latest')
-    expect(job['timeout-minutes']).toBe(30)
+    // With the app's own check behind it when it is asked for
+    expect(job['timeout-minutes']).toBe(45)
     const run = job.steps.map(runOf).join('\n')
     expect(run).toContain('npm ci')
     expect(run).toContain('npx electron-vite build')

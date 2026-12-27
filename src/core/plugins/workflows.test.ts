@@ -9,7 +9,7 @@ import { parse } from 'yaml'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const text = (f: string): string => readFileSync(path.join(root, f), 'utf8')
-type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, unknown> }
+type Step = { if?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, unknown> }
 type Job = { permissions?: unknown; environment?: unknown; if?: string; uses?: string; steps?: Step[] }
 type Workflow = { on: unknown; permissions?: unknown; jobs: Record<string, Job> }
 const workflow = (f: string): Workflow => parse(text(f)) as Workflow
@@ -99,6 +99,39 @@ describe('the app’s own workflows (spec §4.4)', () => {
     for (const s of w.jobs.attest.steps ?? []) expect(s.uses ?? 'run').toMatch(/^(actions\/(download-artifact|attest)@v\d+|run)$/)
     for (const [name, job] of Object.entries(w.jobs))
       if (name !== 'publish' && name !== 'attest') expect(Object.values((job.permissions ?? {}) as Record<string, string>), name).not.toContain('write')
+  })
+
+  // The app's whole flow on a remote (remote verification design §5): before every merge, and not in a release, which
+  // builds what was merged. Nothing it runs on may see a secret or keep the checkout's token
+  it('CI plays the app on a remote on three systems, a release does not, and what fails leaves its logs', () => {
+    const ci = workflow('.github/workflows/ci.yml')
+    const linux = workflow('.github/workflows/linux-package.yml')
+    const on = linux.on as Record<'workflow_call' | 'workflow_dispatch', { inputs?: Record<string, { type: string; default: boolean }> }>
+    for (const how of ['workflow_call', 'workflow_dispatch'] as const) expect(on[how].inputs?.app, how).toMatchObject({ type: 'boolean', default: false })
+    expect((ci.jobs['linux-package'] as Job & { with?: unknown }).with).toEqual({ app: true })
+    expect(text('.github/workflows/release.yml')).not.toMatch(/^\s+app:/m)
+
+    const plays = (job: Job | undefined, system: string): Step | undefined => (job?.steps ?? []).find((s) => s.run?.includes(`scripts/app-check/flow.mjs --on ${system}`))
+    const app = linux.jobs['app-linux'] as Job & { 'timeout-minutes'?: number }
+    expect(app.if).toBe('inputs.app')
+    expect(app['timeout-minutes']).toBeGreaterThan(0)
+    expect(plays(app, 'linux')).toBeDefined()
+    const windows = linux.jobs['windows-client']
+    expect(plays(windows, 'windows')?.if).toBe('inputs.app')
+    // The Ubuntu that the command line's check used is left up for the app's
+    expect((windows?.steps ?? []).find((s) => s.run?.includes('release-check/windows.mjs'))?.run).toContain('--keep')
+    const mac = plays(ci.jobs.build, 'macos') as Step & { 'timeout-minutes'?: number }
+    expect(mac.if).toBe("runner.os == 'macOS' && matrix.node == 24")
+    expect(mac['timeout-minutes']).toBeGreaterThan(0)
+    for (const job of [app, windows, ci.jobs.build]) {
+      const kept = (job?.steps ?? []).filter((s) => s.uses?.startsWith('actions/upload-artifact@'))
+      expect(kept.length).toBeGreaterThan(0)
+      for (const s of kept) {
+        expect(s.if).toMatch(/^failure\(\)/)
+        expect(s.with?.['retention-days']).toBe(7)
+      }
+    }
+    for (const job of [app, windows]) expect((job?.steps ?? []).find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false)
   })
 
   it('the release refuses a build whose trust root still holds test keys', () => {

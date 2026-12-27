@@ -289,7 +289,9 @@ describe('release.yml checks and attests a release before it is public (release 
   })
   it('a run on a branch or main builds and checks the Linux packages as a release does', () => {
     const ci = parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'))
-    expect(ci.jobs['linux-package']).toEqual({ uses: './.github/workflows/linux-package.yml' })
+    // The one thing it asks for that a release does not: the app itself played on a remote (remote verification design §5)
+    expect(ci.jobs['linux-package']).toEqual({ uses: './.github/workflows/linux-package.yml', with: { app: true } })
     expect(doc.jobs.linux.uses).toBe('./.github/workflows/linux-package.yml')
+    expect(doc.jobs.linux.with).toBeUndefined()
   })
 })

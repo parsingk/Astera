@@ -2,7 +2,9 @@
 // A real Windows that pairs with a real Ubuntu over SSH and works on it (release checks design §5.6). Run by
 // .github/workflows/linux-package.yml's `windows-client` job on a Windows runner, in a checkout with this commit built:
 //
-//   node scripts/release-check/windows.mjs --this <folder with the Host package> [--only W1,W2] [--logs <folder>]
+//   node scripts/release-check/windows.mjs --this <folder with the Host package> [--only W1,W2] [--logs <folder>] [--keep]
+//
+// `--keep` leaves the Ubuntu up for the app's own check, which comes after it (scripts/app-check/flow.mjs).
 //
 // The Ubuntu is a WSL2 distribution with systemd: another kernel and another disk, reached at 127.0.0.1:2222 by Windows'
 // own ssh through a Host entry in the runner's ~/.ssh/config. Not at 22: the runner has an sshd of its own there, which
@@ -12,19 +14,20 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { dataOf, errorOf, until } from './answers.mjs'
 import { computer, has, is, packageIn } from './computer.mjs'
 import { PERSON, execute, quoted, retry, wslMachine } from './machine.mjs'
-import { HOME, PROJECT, addAccount, asking, atWork, finished, letGo, logsOf, settle, startJob } from './person.mjs'
+import { HOME, PROJECT, asking, atWork, finished, letGo, logsOf, onDuty, startJob } from './person.mjs'
 import { runScenarios } from './runner.mjs'
 
 export const declared = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9']
 
-const DISTRO = 'Ubuntu-24.04'
-const ALIAS = 'release-box'
+export const DISTRO = 'Ubuntu-24.04'
+export const ALIAS = 'release-box'
+export const SSH_PORT = 2222
+export const KEY = join(homedir(), '.ssh', 'release-check')
 const NAME = 'ubuntu'
-const SSH_PORT = 2222
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 /** This commit's `astera` on this computer. */
@@ -44,15 +47,14 @@ async function ubuntu(now) {
     },
     'the installation of Ubuntu'
   )
-  const ssh = join(homedir(), '.ssh')
+  const ssh = dirname(KEY)
   mkdirSync(ssh, { recursive: true })
-  const key = join(ssh, 'release-check')
-  if (!existsSync(key)) await execute('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+  if (!existsSync(KEY)) await execute('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', KEY])
   appendFileSync(join(ssh, 'config'), `\nHost ${ALIAS}\n  HostName 127.0.0.1\n  Port ${SSH_PORT}\n  User ${PERSON}\n  IdentityFile ~/.ssh/release-check\n`)
   // The check's own logins keep the server's key to themselves: whether Astera knows it is what W1 looks at
   const m = wslMachine({ distro: DISTRO, alias: ALIAS, knownHosts: join(mkdtempSync(join(tmpdir(), 'release-check-')), 'known_hosts') })
   await m.on()
-  const pub = await execute('ssh-keygen', ['-y', '-f', key])
+  const pub = await execute('ssh-keygen', ['-y', '-f', KEY])
   await m.root(`systemctl is-system-running --wait || true
 useradd -m -s /bin/bash ${PERSON}
 install -d -o ${PERSON} -g ${PERSON} -m 700 ~${PERSON}/.ssh
@@ -67,13 +69,7 @@ systemctl enable ssh.service
 systemctl restart ssh.service`)
   await m.up()
   const c = computer(m)
-  await c.install(now.deb)
-  await settle(c, now)
-  c.account = await addAccount(c.ask)
-  await c.sh('systemctl --user daemon-reload && systemctl --user enable --now astera-runtime && loginctl enable-linger $USER')
-  await c.ask(['runtime', 'start'], { ms: 60_000 })
-  await c.running(now.version)
-  await c.ask(['projects', 'add', '--path', PROJECT])
+  c.account = await onDuty(c, now)
   return c
 }
 
@@ -91,7 +87,7 @@ const onThisDisk = () => {
   return names
 }
 
-function scenarios({ now, logs }) {
+function scenarios({ now, logs, keep }) {
   const cli = local()
   const far = (args, o) => cli(['--runtime', NAME, ...args], o)
   const ask = asking(far)
@@ -106,7 +102,7 @@ function scenarios({ now, logs }) {
     {
       name: `Windows, and ${DISTRO} in WSL2`,
       open: () => ubuntu(now),
-      close: (c) => c?.close(),
+      close: (c) => (keep ? undefined : c?.close()),
       dump: async (c) => {
         const text = await logsOf(c)
         if (logs) {
@@ -284,7 +280,7 @@ if (process.argv[1]?.endsWith('windows.mjs')) {
     process.exit(2)
   }
   const opt = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined)
-  const groups = scenarios({ now: packageIn(opt('--this')), logs: opt('--logs') })
+  const groups = scenarios({ now: packageIn(opt('--this')), logs: opt('--logs'), keep: process.argv.includes('--keep') })
   const only = opt('--only')?.split(',')
   const chosen = only ? groups.map((g) => ({ ...g, scenarios: g.scenarios.filter((x) => only.includes(x.id)) })) : groups
   process.exit(await runScenarios({ title: 'From Windows to Ubuntu over SSH', declared: only ?? declared, groups: chosen, summary: process.env.GITHUB_STEP_SUMMARY }))

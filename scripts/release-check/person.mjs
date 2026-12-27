@@ -1,5 +1,7 @@
-// What a person sets up on a server before they use it, and what the scenarios of both jobs ask of it (release checks
-// design §5.4 to §5.6): the stand-in agent, an account, a project whose path has a space and Hangul in it, Jobs.
+// What a person sets up on a server before they use it, and what the scenarios of the release checks and of the app check
+// ask of it (release checks design §5.4 to §5.6; remote verification design §5): the stand-in agent, an account, a project
+// whose path has a space and Hangul in it, Jobs. `m` is a computer of machine.mjs, or one of app-check/user.mjs, whose
+// person's home is elsewhere (`m.home`) and whose `astera` has a name of its own (`m.astera`).
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dataOf, until } from './answers.mjs'
@@ -11,19 +13,25 @@ export const PROJECT = `${HOME}/작업 공간/proj`
 export const GO = `${HOME}/release-check/go`
 export const PORT = 47831
 
+/** The project `settle` makes, on any computer. */
+export const projectOf = (m) => (m.home ? `${m.home}/작업 공간/proj` : PROJECT)
+
 /** `astera` on the machine, as its person runs it in a login shell. */
-export const cliOn = (m) => (args, o) => m.ssh(['astera', ...args].map(quoted).join(' '), o)
+export const cliOn = (m) => (args, o) => m.ssh([m.astera ?? 'astera', ...args].map(quoted).join(' '), o)
 
 /** `cli` as questions with answers: throws what went wrong. */
 export const asking = (cli) => async (args, o) => dataOf(await cli([...args, '--json'], o), `astera ${args.slice(0, 2).join(' ')}`)
 
 /** The stand-in agent and a project, with nothing of Astera asked yet. Its Node is the package's, taken out of the
- *  tarball, so that it runs the same whatever is installed. */
-export async function settle(m, { tarball }) {
-  await m.copy(tarball, `${HOME}/release-check/package.tar.gz`)
-  await m.copy(join(here, 'agent.mjs'), `${HOME}/release-check/agent.mjs`)
-  await m.sh(`cd ~/release-check && tar -xzf package.tar.gz --strip-components=3 --wildcards '*/node/bin/node' && rm package.tar.gz
-mkdir -p ~/.local/bin ${GO} ~/stand-in-account
+ *  tarball, so that it runs the same whatever is installed; or `node`, one that is on the computer. */
+export async function settle(m, { tarball, node }) {
+  const home = m.home ?? HOME
+  await m.copy(join(here, 'agent.mjs'), `${home}/release-check/agent.mjs`)
+  if (tarball) {
+    await m.copy(tarball, `${home}/release-check/package.tar.gz`)
+    await m.sh(`cd ~/release-check && tar -xzf package.tar.gz --strip-components=3 --wildcards '*/node/bin/node' && rm package.tar.gz`)
+  } else await m.sh(`ln -sf ${quoted(node)} ~/release-check/node`)
+  await m.sh(`mkdir -p ~/.local/bin ~/release-check/go ~/stand-in-account
 printf '#!/bin/sh\\nexec "$HOME/release-check/node" "$HOME/release-check/agent.mjs" "$@"\\n' > ~/.local/bin/claude
 chmod +x ~/.local/bin/claude
 chmod 700 ~/stand-in-account
@@ -31,7 +39,7 @@ echo '{}' > ~/stand-in-account/.credentials.json
 git config --global user.name 'Box Person'
 git config --global user.email 'box@example.invalid'
 git config --global init.defaultBranch main`)
-  await newProject(m, PROJECT)
+  await newProject(m, projectOf(m))
 }
 
 export async function newProject(m, folder) {
@@ -39,19 +47,32 @@ export async function newProject(m, folder) {
 }
 
 /** The account the stand-in works under, registered as a person registers one. */
-export const addAccount = async (ask) => (await ask(['accounts', 'add', '--provider', 'claude', '--label', 'stand-in', '--config-dir', `${HOME}/stand-in-account`])).id
+export const addAccount = async (ask, home = HOME) => (await ask(['accounts', 'add', '--provider', 'claude', '--label', 'stand-in', '--config-dir', `${home}/stand-in-account`])).id
+
+/** The Host package on a computer with a service manager, turned on in the order docs/remote-runtime.md gives, with the
+ *  stand-in agent, its account and the project. Gives the account. */
+export async function onDuty(c, now) {
+  await c.install(now.deb)
+  await settle(c, now)
+  const account = await addAccount(c.ask)
+  await c.sh('systemctl --user daemon-reload && systemctl --user enable --now astera-runtime && loginctl enable-linger $USER')
+  await c.ask(['runtime', 'start'], { ms: 60_000 })
+  await c.running(now.version)
+  await c.ask(['projects', 'add', '--path', PROJECT])
+  return account
+}
 
 /** A Job of one Task for each of `tasks`, started. A Task's `held: name` keeps it at work until `letGo(name)`. */
-export async function startJob(ask, { name, account, project = PROJECT, tasks, concurrency = 1, run = true }) {
+export async function startJob(ask, { name, account, project = PROJECT, go = GO, tasks, concurrency = 1, run = true }) {
   const job = (await ask(['jobs', 'create', '--objective', name, '--cwd', project, '--concurrency', String(concurrency)])).id
   for (const [i, t] of tasks.entries()) {
-    const todo = { write: `${name}-${i + 1}.txt`, text: `${name} ${i + 1}`, ...(t.held ? { waitFor: `${GO}/${t.held}` } : {}) }
+    const todo = { write: `${name}-${i + 1}.txt`, text: `${name} ${i + 1}`, ...(t.held ? { waitFor: `${go}/${t.held}` } : {}) }
     await ask(['tasks', 'add', '--job', job, '--title', `${name} ${i + 1}`, '--spec', `release-check: ${JSON.stringify(todo)}`, '--account', account])
   }
   return { job, run: run ? (await ask(['jobs', 'run', '--id', job])).id : null }
 }
-export const letGo = (m, name) => m.sh(`touch ${GO}/${name}`)
-export const holdAgain = (m, name) => m.sh(`rm -f ${GO}/${name}`)
+export const letGo = (m, name) => m.sh(`touch ~/release-check/go/${name}`)
+export const holdAgain = (m, name) => m.sh(`rm -f ~/release-check/go/${name}`)
 
 /** A Run's Tasks, by title. */
 export const tasksOf = async (ask, run) => {

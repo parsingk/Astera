@@ -11,9 +11,9 @@ export const PERSON = 'box'
 export const quoted = (s) => `'${s.replace(/'/g, `'\\''`)}'`
 
 /** Runs a program to its end. `input` is text, or `{ file }` for a file's bytes. */
-export const execute = (file, args, { input, ms = 120_000, env } = {}) =>
+export const execute = (file, args, { input, ms = 120_000, env, cwd } = {}) =>
   new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...(env ? { env } : {}) })
+    const child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...(env ? { env } : {}), ...(cwd ? { cwd } : {}) })
     const out = []
     const err = []
     const timer = setTimeout(() => {
@@ -48,9 +48,10 @@ export async function retry(times, step, what) {
   }
 }
 
-const sshMachine = ({ target, root, off, on }) => {
+/** `asPerson` makes a command one of the person's own login; a computer whose person is not its account has another. */
+export const sshMachine = ({ target, root, off, on, asPerson = (command) => `bash -lc ${quoted(command)}` }) => {
   /** As the person, in a login of its own. `login: false`: a bare `ssh host command`, with the short PATH that gets. */
-  const ssh = (command, { login = true, ...o } = {}) => execute('ssh', [...target, login ? `bash -lc ${quoted(command)}` : command], o)
+  const ssh = (command, { login = true, ...o } = {}) => execute('ssh', [...target, login ? asPerson(command) : command], o)
   const up = () => until(async () => ((await ssh('true', { ms: 20_000 })).code === 0 ? { value: true } : { seen: 'no login' }), { what: 'an ssh login', ms: 90_000 })
   return {
     ssh,
