@@ -17,7 +17,7 @@ import type { OrchCall } from '../core/host/orchProtocol'
 import { createLaneWriter } from '../core/remote/lanes'
 import { shellOwnerOf } from '../core/remote/serverShells'
 import { FRAME_CAP, parseLinkFrame, type GatewayLinkFrame, type HelloFrame, type HostLinkFrame } from '../core/remote/frames'
-import { CHUNK_THRESHOLD, REASSEMBLED_CAP, chunksOf } from '../core/remote/chunks'
+import { CHUNK_THRESHOLD, CONTROL_FRAME_MAX, REASSEMBLED_CAP, chunksOf } from '../core/remote/chunks'
 import type { PtyRegistry } from './registry'
 import type { PtyEvent } from './ptyRing'
 
@@ -169,7 +169,7 @@ export function attachGatewayLink(o: {
         body: { error: `the reply is ${bytes} bytes, over the 64 MiB a remote reply may be`, code: 'REMOTE_REPLY_TOO_LARGE' }
       })
     const lines = bytes <= CHUNK_THRESHOLD ? [`${line}\n`] : chunksOf(`h${++ref}`, line).map((c) => `${JSON.stringify({ ...c, conn: f.conn })}\n`)
-    if (f.t !== 'result' && lines.length === 1) return out.control(lines[0])
+    if (f.t !== 'result' && bytes <= CONTROL_FRAME_MAX) return out.control(lines[0])
     const asked = f.t === 'result' && requested.delete(keyOf(f.conn, f.id))
     if (out.reply(lines)) return
     if (f.t === 'result') return out.control(`${JSON.stringify({ t: 'result', conn: f.conn, id: f.id, status: 503, body: refusedAnswer(asked) })}\n`)

@@ -14,8 +14,9 @@ import { open, rename, rm, type FileHandle } from 'node:fs/promises'
 import { CHUNK_MAX_BYTES } from './remoteChunk'
 
 export const RESUME_WINDOW_MS = 300_000
-/** One piece: well under the 4 MiB a Runtime gives (CHUNK_MAX_BYTES), so a slow link answers a call within its time. */
-export const DOWNLOAD_PIECE_BYTES = Math.min(1024 * 1024, CHUNK_MAX_BYTES)
+/** One piece: well under the 4 MiB a Runtime gives (CHUNK_MAX_BYTES), so a slow link answers a call within its time; and as
+ *  base64 just under what goes as one frame (core/remote/chunks.ts CHUNK_THRESHOLD), so that it is not made base64 twice. */
+export const DOWNLOAD_PIECE_BYTES = Math.min(700 * 1024, CHUNK_MAX_BYTES)
 /** How long a dropped link is left before the piece is asked for again. */
 export const OFFLINE_RETRY_MS = 3_000
 

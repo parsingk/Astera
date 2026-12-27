@@ -2,7 +2,13 @@
 // carrying at most CHUNK_SIZE bytes as base64, so every frame stays under the 1 MiB frame cap whatever the text's
 // encoding. The receiver puts them back in order and refuses a body over the reassembly cap.
 
-export const CHUNK_THRESHOLD = 512 * 1024
+/** Just under the frame cap (1 MiB, which a line's bytes are never fewer than its characters): what fits one frame goes as
+ *  one. A piece of a file is base64 already, and in a chunk it was made so again: a download took 1.78 times its size over
+ *  the network and not 1.33 (remote verification, 2026-12-27). A reader of any age takes a frame up to the cap. */
+export const CHUNK_THRESHOLD = 1_000_000
+/** The largest frame of the control lane. A larger one that is no result goes on the replies' lane, whole or in chunks: a
+ *  few of them on control would pass its hard cap (security audit SEC-1). */
+export const CONTROL_FRAME_MAX = 512 * 1024
 export const CHUNK_SIZE = 512 * 1024
 export const REASSEMBLED_CAP = 64 << 20
 

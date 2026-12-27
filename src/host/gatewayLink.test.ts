@@ -223,7 +223,7 @@ ${JSON.stringify({ t: 'conn-closed', conn: 'c9' })}
 })
 
 describe('large replies on the link (Phase 3 review C1)', () => {
-  it('sends a result over 512 KiB as chunk frames that each fit the link cap', async () => {
+  it('sends a result too large for one frame as chunk frames that each fit the link cap', async () => {
     const body = { big: 'a'.repeat(1_600_000) }
     const s = await setup({ orch: async () => ({ status: 200, body }) })
     const c = await s.pairClient()
