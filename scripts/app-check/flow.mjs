@@ -332,6 +332,9 @@ END`)
       const r = x.remote
       const { run } = await jobOn(r, 'silent', [{ held: 'silent' }, {}])
       await atWork(r, r.ask, run, 'silent 1')
+      // The terminal A3 left would be shown, whatever the link does: what the button does without one is looked at below.
+      // Closed before anything is typed, as the press takes the cursor out of the editor
+      while ((await page.count({ css: '.server-shell-tab' })) > 0) await page.click({ css: '.server-shell-tab .bottom-tab-close' })
       await openFile(page, 'README.md')
       await jobsOf(page, NAME)
       await task(page, 'silent 1', 'dispatched')
@@ -341,6 +344,9 @@ END`)
       const more = '그 뒤에 쓴 글\n'
       await page.write(wrote)
       const status = `document.querySelector('.server-status')?.parentElement.textContent`
+      const tabs = () => page.count({ css: '.bottom-tab' })
+      const lost = `document.body.innerText.includes(${JSON.stringify(word('workspace.server.save.lost'))})`
+      let lostSaid = false
       try {
         r.link.hush()
         await page.key('Mod+S')
@@ -358,10 +364,17 @@ END`)
           const time = /Last read ([\d:]+(?: [AP]M)?)/.exec(now)?.[1]
           if (time && read && time !== read) throw new Error(`with no link the last read moved from ${read} to ${time}`)
           read ??= time ?? null
+          lostSaid ||= await page.ev(lost)
           await new Promise((d) => setTimeout(d, 250))
         }
         if (said === null || said > 75_000) throw new Error(`the app did not say within 75 s that the remote is not reached: ${await page.ev(status)}`)
         await page.sees(word('workspace.server.link.lost', { name: NAME }))
+        is(lostSaid, true, 'whether it was said that the answer to the save was lost')
+        // Pressed from the page, which leaves the cursor where the person has it: the save below is by the key alone
+        const before = await tabs()
+        await page.ev(`document.querySelector('.rail-btn[aria-label=${JSON.stringify(word('terminal.rail.open'))}]').click()`)
+        await page.sees(word('serverTerminal.off.down'))
+        is(await tabs(), before, 'the tabs of the bottom panel: no shell of this computer in the place of the remote’s')
         // The remote goes on by itself
         await letGo(r, 'silent')
         await finished(r, r.ask, run, 'silent', 2, r.project)
@@ -370,12 +383,16 @@ END`)
       }
       await page.until(`${status}.includes(${JSON.stringify(word('workspace.server.status.up'))})`, 'the link back by itself', 60_000)
       await jobDone(page, 'silent', ['silent 1', 'silent 2'])
+      // The app said it would look whether the file was saved: it did, and has nothing left to say
+      await page.until(`!(${lost})`, 'the lost save looked for', 30_000)
       // The editor was locked meanwhile, and is where it was left: the key alone saves, with no click before it
       is(await page.ev(UNSAVED), true, 'whether what was typed after the lost save is unsaved')
       await page.key('Mod+S')
       await page.until(`!(${UNSAVED})`, 'the file saved')
       is(await page.count({ css: '[role=dialog], .modal' }), 0, 'the questions asked about the person’s own text')
       is(`${await r.sh(`cat ${quoted(`${r.project}/README.md`)}`)}\n`, wrote + more, 'the file on the remote')
+      await page.click({ css: '.rail-btn', labelWord: 'terminal.rail.open' })
+      await page.until(`document.querySelector('.server-shell-tab')?.textContent.includes(${JSON.stringify(NAME)})`, 'the remote’s terminal, from the same button', 30_000)
     }
   },
   {
