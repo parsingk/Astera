@@ -1245,7 +1245,7 @@ list the newest Jobs or runs on that Runtime before trying again.
 
 A save in the app says so too, and the tab stays unsaved. The file is read again at once, or as soon as the link is back.
 When it holds the text of that save, it is taken as saved, the message goes, and only what you typed since is left to
-save. When it does not, the tab stays unsaved, and nothing is saved until you save it.
+save. When it does not, the app says that the file is unsaved, and nothing is saved until you save it.
 
 ## Revoke and remove
 

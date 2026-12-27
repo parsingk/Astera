@@ -229,6 +229,14 @@ export function onServerRevision(
   return { buffer: { ...b, changedOnServer: true, serverRevision: a.value.revision }, action: 'mark' }
 }
 
+/** Whether a read says that the tab's lost save was not made: the text the tab was read with is still there, somebody
+ *  else's is, or the file is gone. A changed file shown in part does not say. */
+export const lostSaveMissing = (b: ServerBuffer, a: ServerAnswer<ServerRead>): boolean =>
+  b.lostSave !== undefined &&
+  (a.ok
+    ? a.value.revision === b.revision || (!a.value.truncated && a.value.content !== undefined && toLf(a.value.content) !== b.lostSave)
+    : isGone(a.failure))
+
 /** A buffer as its Runtime's link moves: down locks one with no lock as `offline`, its text kept and nothing saved by
  *  itself; up lifts `offline` and no other lock. The same buffer when nothing changes. */
 export function lockedForLink(b: ServerBuffer, down: boolean): ServerBuffer {

@@ -13,6 +13,7 @@ import {
   goneFor,
   isServerDirty,
   lockedForLink,
+  lostSaveMissing,
   onServerRevision,
   overwriteArgs,
   rootOfServerTab,
@@ -25,7 +26,7 @@ import {
 } from './serverFile'
 import type { ServerLink } from './serverLinks'
 import { rebaseRel } from './serverOps'
-import type { ServerFailure, ServerSource } from './serverSource'
+import type { ServerAnswer, ServerFailure, ServerRead, ServerSource } from './serverSource'
 import { mappedOrSame, namedNow, type RemoteRoot } from './workspaceRoot'
 
 export type FlowState = { tabs: ServerFileTab[]; buffers: Record<string, ServerBuffer> }
@@ -38,7 +39,7 @@ export type FlowDeps = {
   askConflict(name: string): Promise<ConflictChoice>
   confirmClose(title: string | undefined): Promise<boolean>
   toastError(message: string): void
-  /** Says that a save's answer was lost, until the function it gives back is called. */
+  /** Says what is known of a save whose answer was lost, until the function it gives back is called. */
   toastLost(message: string): () => void
   /** Hands the editors' pending text over (each calls setContent): before anything replaces a buffer. */
   flush(): void
@@ -86,13 +87,13 @@ export interface ServerFileFlow {
 export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
   let state: FlowState = { tabs: [], buffers: {} }
   const listeners = new Set<() => void>()
-  /** What is on screen of each tab's lost save, by how to take it away: once it is found, saved again or its tab closed,
-   *  there is nothing left to say. */
-  const lostSaid = new Map<string, () => void>()
+  /** What is on screen of each tab's lost save, and how to take it away: once it is found, saved again or its tab closed,
+   *  there is nothing left to say. `missing`: it was looked for and is not there, which is what is said now. */
+  const lostSaid = new Map<string, { unsay: () => void; missing: boolean }>()
   const set = (next: FlowState): void => {
     if (next === state) return
     state = next
-    for (const [id, unsay] of [...lostSaid])
+    for (const [id, { unsay }] of [...lostSaid])
       if (state.buffers[id]?.lostSave === undefined) {
         lostSaid.delete(id)
         unsay()
@@ -142,6 +143,15 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     for (const t of state.tabs) if (state.buffers[t.id]?.lock === 'waiting' && (force || !deps.linkOf(t.runtimeId).down)) read(t)
   }
 
+  /** The file was read after a lost save of the tab: when it is not there, that is said in the place of "it will be looked
+   *  for", once. */
+  const sayMissing = (tab: ServerFileTab, b: ServerBuffer, a: ServerAnswer<ServerRead>): void => {
+    const said = lostSaid.get(tab.id)
+    if (said === undefined || said.missing || !lostSaveMissing(b, a)) return
+    said.unsay()
+    lostSaid.set(tab.id, { unsay: deps.toastLost(`${tab.title}: ${deps.t('explorer.tab.unsaved')}`), missing: true })
+  }
+
   /** One read of a tab's file while the person works, taken against what the tab holds when it lands. */
   const look = async (id: string): Promise<void> => {
     const tab = tabOf(id)
@@ -155,6 +165,7 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     deps.flush()
     const b = state.buffers[id]
     if (!b) return
+    sayMissing(tab, b, a)
     const r = onServerRevision(b, a, deps.permissionOf(tab.runtimeId), { outside: tab.outside })
     if (r.action === 'ignore') return
     setBuffer(id, r.buffer)
@@ -203,8 +214,8 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
     if (outcome === 'failed' && a.failure.code === 'RUNTIME_OUTCOME_UNKNOWN') {
       // It may have been saved, so it is not called a failed save: the file is looked at now, or once the link is back
       // (onLinks). The lost answer itself says nothing of the link, and the read that follows does
-      lostSaid.get(id)?.()
-      lostSaid.set(id, deps.toastLost(deps.t('workspace.server.save.lost')))
+      lostSaid.get(id)?.unsay()
+      lostSaid.set(id, { unsay: deps.toastLost(deps.t('workspace.server.save.lost')), missing: false })
       void look(id)
       return false
     }
@@ -222,6 +233,7 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
         deciding.delete(id)
         return false
       }
+      sayMissing(tab, b, r)
       const found = onServerRevision(b, r, deps.permissionOf(tab.runtimeId), { outside: tab.outside })
       if (b.lostSave !== undefined && found.action === 'mark' && found.buffer.lostSave === undefined) {
         deciding.delete(id)
@@ -314,11 +326,11 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       if (moved.size === 0) return moved
       const buffers: Record<string, ServerBuffer> = {}
       for (const [k, v] of Object.entries(state.buffers)) buffers[moved.get(k) ?? k] = v
-      for (const [k, unsay] of [...lostSaid]) {
+      for (const [k, said] of [...lostSaid]) {
         const to = moved.get(k)
         if (to === undefined) continue
         lostSaid.delete(k)
-        lostSaid.set(to, unsay)
+        lostSaid.set(to, said)
       }
       // A read or a write still out for the old path stays on the old id: it ends there, its answer finding no buffer
       // to change, and the moved tab is read again by its next poll

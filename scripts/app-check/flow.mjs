@@ -383,13 +383,15 @@ END`)
       }
       await page.until(`${status}.includes(${JSON.stringify(word('workspace.server.status.up'))})`, 'the link back by itself', 60_000)
       await jobDone(page, 'silent', ['silent 1', 'silent 2'])
-      // The app said it would look whether the file was saved: it did, and has nothing left to say
+      // The app said it would look whether the file was saved: it did. The save may have got there or not, and where it did
+      // not, that is what is said now
       await page.until(`!(${lost})`, 'the lost save looked for', 30_000)
       // The editor was locked meanwhile, and is where it was left: the key alone saves, with no click before it
       is(await page.ev(UNSAVED), true, 'whether what was typed after the lost save is unsaved')
       await page.key('Mod+S')
       await page.until(`!(${UNSAVED})`, 'the file saved')
       is(await page.count({ css: '[role=dialog], .modal' }), 0, 'the questions asked about the person’s own text')
+      is(await page.count({ css: '.toast', has: 'README.md' }), 0, 'what is still said of the file once it is saved')
       is(`${await r.sh(`cat ${quoted(`${r.project}/README.md`)}`)}\n`, wrote + more, 'the file on the remote')
       await page.click({ css: '.rail-btn', labelWord: 'terminal.rail.open' })
       await page.until(`document.querySelector('.server-shell-tab')?.textContent.includes(${JSON.stringify(NAME)})`, 'the remote’s terminal, from the same button', 30_000)

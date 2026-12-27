@@ -342,7 +342,8 @@ describe('server file flow', () => {
       s.flow.onLinks()
       expect(s.src.sent.filter((x) => x.op === 'read')).toHaveLength(reads)
     })
-    it('one that was never made stays unsaved and said', async () => {
+    // CI's A7: the save never got there, the app had looked, and it still said that it was going to
+    it('one that was never made stays unsaved, and that is what is said once it was looked for', async () => {
       const s = setup()
       const id = await lose(s)
       s.links.rt = down
@@ -352,11 +353,39 @@ describe('server file flow', () => {
       s.flow.onLinks()
       await settle()
       expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one', revision: 'r1', lock: null })
-      expect(s.lostSaid).toEqual(['workspace.server.save.lost'])
+      expect(s.lostSaid).toEqual(['a.ts: explorer.tab.unsaved'])
+      // Said once: the poll that reads the same again says nothing more
+      s.src.reply('read', read())
+      await s.flow.checkActive(id)
+      expect(s.lostSaid).toEqual(['a.ts: explorer.tab.unsaved'])
       // Saved after all: nothing is left to say
       s.src.reply('write', { ok: true, value: { revision: 'r2', size: 4 } })
       expect(await s.flow.save(id)).toBe(true)
       expect(s.lostSaid).toEqual([])
+    })
+    it('found late, after it was said not to be there: it is saved, and nothing is left to say', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.src.reply('read', read())
+      await s.flow.checkActive(id)
+      expect(s.lostSaid).toEqual(['a.ts: explorer.tab.unsaved'])
+      s.src.reply('read', read({ revision: 'r2', content: 'mine' }))
+      await s.flow.checkActive(id)
+      expect(s.buf(id)).toMatchObject({ savedContent: 'mine', revision: 'r2' })
+      expect(s.lostSaid).toEqual([])
+    })
+    it.each([
+      ['somebody else’s text is there', read({ revision: 'r2', content: 'theirs' }), 'a.ts: explorer.tab.unsaved'],
+      ['the file is gone', fail(404, 'FILE_NOT_FOUND'), 'a.ts: explorer.tab.unsaved'],
+      ['the remote does not say', fail(500, 'FILE_FAILED'), 'workspace.server.save.lost'],
+      ['only the start of the changed file is shown', read({ revision: 'r2', content: 'mi', truncated: true }), 'workspace.server.save.lost']
+    ])('looked for, and %s', async (_what, answer, said) => {
+      const s = setup()
+      const id = await lose(s)
+      s.src.reply('read', answer)
+      await s.flow.checkActive(id)
+      expect(s.lostSaid).toEqual([said])
+      expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one' })
     })
     it('is said no more once its tab is closed, and goes on being said under a new name', async () => {
       const s = setup()
@@ -416,6 +445,7 @@ describe('server file flow', () => {
       expect(await s.flow.save(id)).toBe(false)
       expect(asked).toEqual(['a.ts'])
       expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one' })
+      expect(s.lostSaid).toEqual(['a.ts: explorer.tab.unsaved'])
     })
   })
 
