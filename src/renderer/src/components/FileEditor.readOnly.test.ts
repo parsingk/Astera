@@ -33,7 +33,10 @@ describe('FileEditor lock changes', () => {
   // Remote verification (A7 plays it in the real app): the link back after a silence, the save key alone did nothing
   it('a lock that took the cursor away gives it back as it goes, unless the person is elsewhere', () => {
     const source = readFileSync(path.join(__dirname, 'FileEditor.tsx'), 'utf8')
-    expect(source).toMatch(/if \(readOnly\) lockTookFocus\.current = view\.hasFocus\s*view\.dispatch\(readOnlyChange\(readOnly\)\)\s*if \(!readOnly && lockTookFocus\.current && document\.activeElement === document\.body\) view\.focus\(\)/)
+    // By what is active in the page and not by CodeMirror's hasFocus, which is false while the person is in another window
+    expect(source).toMatch(/if \(readOnly && !view\.state\.readOnly\) lockTookFocus\.current = document\.activeElement === view\.contentDOM/)
+    // Whether the lock goes alone or with another text (the file read again as the link is back)
+    expect(source).toMatch(/bumpStateEpoch\(\)\s*\} else if \(view\.state\.readOnly !== readOnly\) \{\s*view\.dispatch\(readOnlyChange\(readOnly\)\)\s*\}\s*if \(!readOnly\) \{\s*if \(lockTookFocus\.current && document\.activeElement === document\.body\) view\.focus\(\)\s*lockTookFocus\.current = false/)
   })
   it('a cached state with another lock is reused, not rebuilt', () => {
     const s = edited()

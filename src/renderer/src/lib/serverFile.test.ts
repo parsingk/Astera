@@ -90,6 +90,8 @@ describe('serverFile', () => {
     expect(onServerRevision(buffer({ revision: 'r1' }), readOk({ revision: 'r2', content: 'srv' }))).toMatchObject({ action: 'reload', buffer: { content: 'srv', revision: 'r2' } })
     expect(onServerRevision(buffer({ revision: 'r1', content: 'mine', savedContent: 'old' }), readOk({ revision: 'r2' }))).toMatchObject({ action: 'mark', buffer: { content: 'mine', changedOnServer: true } })
     expect(onServerRevision(buffer({ revision: 'r1' }), readOk({ revision: 'r1' })).action).toBe('ignore')
+    // The server's text taken over a lost save: that save is over, and the same text coming back later is somebody's
+    expect(onServerRevision(buffer({ revision: 'r1', lostSave: 'mine' }), readOk({ revision: 'r2', content: 'srv' })).buffer.lostSave).toBeUndefined()
     expect(onServerRevision(buffer({ revision: 'r1' }), { ok: false, failure: { status: 503, code: 'RUNTIME_OFFLINE', message: '', offline: true } }).action).toBe('ignore')
   })
   it('a dropped link locks a buffer as offline with its text kept, and only offline is lifted when it is back', () => {

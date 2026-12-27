@@ -306,6 +306,24 @@ describe('server file flow', () => {
       ])
       expect(s.buf(id)).toMatchObject({ savedContent: 'mine and more', revision: 'r3' })
     })
+    // Final review: the save pressed while the file was read for it went out with the old revision, met a conflict of its
+    // own and asked after all
+    it('a save pressed while the file is looked at sends nothing of its own, and is in the one that follows', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+      const land = s.src.hold('read')
+      const first = s.flow.save(id)
+      await settle()
+      s.flow.setContent(id, 'mine and more')
+      expect(await s.flow.save(id)).toBe(false)
+      expect(s.src.sent.filter((x) => x.op === 'write')).toHaveLength(2)
+      s.src.reply('write', { ok: true, value: { revision: 'r3', size: 13 } })
+      land(read({ revision: 'r2', content: 'mine' }))
+      expect(await first).toBe(true)
+      expect(s.asked).toEqual([])
+      expect(s.buf(id)).toMatchObject({ savedContent: 'mine and more', revision: 'r3' })
+    })
     it('someone else’s text there is a change on the server as before, and is asked about', async () => {
       const s = setup()
       const id = await lose(s)

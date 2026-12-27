@@ -387,6 +387,9 @@ export function FileEditor({
       bumpStateEpoch()
       return
     }
+    // A lock takes the cursor out of the editor, and the save key goes to nobody until it is clicked again: given back as
+    // the lock goes, unless the person is somewhere else by then
+    if (readOnly && !view.state.readOnly) lockTookFocus.current = document.activeElement === view.contentDOM
     // 같은 비교가 여기에도 걸린다. 문자열을 그대로 비교하면 CRLF 파일은 매 렌더 새 상태로 갈아치워져
     // 되돌리기 이력이 계속 날아간다
     // Our own text coming back (final review C1): App's render can trail the keys typed since, and taking it for an
@@ -398,12 +401,11 @@ export function FileEditor({
       view.setState(makeState(sharedBase, content, path, readOnly))
       bumpStateEpoch()
     } else if (view.state.readOnly !== readOnly) {
-      // A lock takes the cursor out of the editor, and the save key goes to nobody until it is clicked again: given back
-      // as the lock goes, unless the person is somewhere else by then
-      if (readOnly) lockTookFocus.current = view.hasFocus
       view.dispatch(readOnlyChange(readOnly))
-      if (!readOnly && lockTookFocus.current && document.activeElement === document.body) view.focus()
-      if (!readOnly) lockTookFocus.current = false
+    }
+    if (!readOnly) {
+      if (lockTookFocus.current && document.activeElement === document.body) view.focus()
+      lockTookFocus.current = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, content, readOnly])

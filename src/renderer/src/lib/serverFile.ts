@@ -221,7 +221,7 @@ export function onServerRevision(
     const read = bufferOfRead(a.value, permission, o)
     const lock = b.lock === 'offline' ? b.lock : read.lock
     return {
-      buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, lock, changedOnServer: false, serverRevision: undefined },
+      buffer: { ...b, content: read.content, savedContent: read.content, eol: read.eol, revision: read.revision, lock, changedOnServer: false, serverRevision: undefined, lostSave: undefined },
       action: 'reload'
     }
   }
