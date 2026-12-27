@@ -2743,10 +2743,16 @@ async function filesCommand(deps: OrchServerDeps, caller: RuleCaller, cmd: Files
         (typeof since !== 'object' || since === null || typeof (since as { identity?: unknown }).identity !== 'string' || typeof (since as { size?: unknown }).size !== 'number')
       )
         return bad('--since is the identity and size the first piece gave')
+      if (args.bytes !== undefined && typeof args.bytes !== 'boolean') return bad('`bytes` is true or false')
       const r = await port.chunk(
         project.path,
         p.rel,
-        { offset: args.offset as number, length: args.length as number, ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}) },
+        {
+          offset: args.offset as number,
+          length: args.length as number,
+          ...(since !== undefined ? { since: since as { identity: string; size: number } } : {}),
+          ...(args.bytes === false ? { bytes: false } : {})
+        },
         { credentials }
       )
       return 'refused' in r ? filesRefused(r) : okBody(r)

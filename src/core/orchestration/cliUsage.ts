@@ -850,7 +850,7 @@ export const USAGE: Record<PublicCommand, CommandUsage> = {
   'files-chunk': {
     summary: 'read a piece of a file in a project (machine-facing)',
     detail:
-      'For a download: at most 4 MiB from `--offset`, as `base64` with its `sha256`, and the file\'s `identity` and `size` now. An offset past the end or a longer piece is 2 (`BAD_RANGE`). With `since` (the identity and size the first piece gave), another file under the name is 6 (`FILE_REPLACED`) and a smaller one 6 (`FILE_SHRANK`). The same rules as `files read`.',
+      'For a download: at most 4 MiB from `--offset`, as `base64` with its `sha256`, and the file\'s `identity` and `size` now. An offset past the end or a longer piece is 2 (`BAD_RANGE`). With `since` (the identity and size the first piece gave), another file under the name is 6 (`FILE_REPLACED`) and a smaller one 6 (`FILE_SHRANK`). With `bytes` false the piece\'s hash comes without its bytes. `changing` says that the file was written while the piece was read. The same rules as `files read`.',
     flags: [
       { name: 'root', value: '<projectId|name>', required: true, about: 'the project: its id, or a name only one project has' },
       { name: 'path', value: '<path>', required: true, about: 'the file, relative to the project, written with /' },

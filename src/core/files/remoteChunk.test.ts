@@ -57,6 +57,27 @@ describe('readChunk', () => {
     expect(typeof piece.mtimeMs).toBe('number')
   })
 
+  // Remote verification design F1: a download that saw the file change asks for its pieces again by their hashes
+  it('answers the hash alone when no bytes are asked for', async () => {
+    const root = await mk()
+    await fs.writeFile(path.join(root, 'f.bin'), '0123456789abcdef')
+    const r = ok(await readChunk(root, 'f.bin', { offset: 4, length: 6, bytes: false }, person))
+    expect(r.base64).toBe('')
+    expect(r.sha256).toBe(sha(Buffer.from('456789')))
+    expect(r).toMatchObject({ size: 16, offset: 4 })
+  })
+
+  it('says that the file was written while the piece was read', async () => {
+    const root = await mk()
+    const file = path.join(root, 'f.bin')
+    await fs.writeFile(file, '0123456789')
+    await fs.utimes(file, 1_700_000_000, 1_700_000_000)
+    const still = ok(await readChunk(root, 'f.bin', { offset: 0, length: 4 }, person))
+    expect('changing' in still).toBe(false)
+    const r = ok(await readChunk(root, 'f.bin', { offset: 0, length: 4 }, { ...person, beforeReadForTest: () => fs.appendFile(file, 'more') }))
+    expect(r.changing).toBe(true)
+  })
+
   it('answers an empty piece at the end of the file', async () => {
     const root = await mk()
     await fs.writeFile(path.join(root, 'f.bin'), 'abc')

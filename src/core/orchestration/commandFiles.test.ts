@@ -445,6 +445,10 @@ describe('files commands: changes to the tree, the watch and pieces', { timeout:
     const r = await handleCommand(deps, person, 'files-chunk', { root: 'web', path: 'src/a.ts', offset: 7, length: 5 })
     expect(r.status).toBe(200)
     expect(Buffer.from(String(body(r).base64), 'base64').toString()).toBe('const')
+    // Its hash without its bytes, for a download that compares what it has (remote verification design F1)
+    const hash = await handleCommand(deps, person, 'files-chunk', { root: 'web', path: 'src/a.ts', offset: 7, length: 5, bytes: false })
+    expect([hash.status, body(hash).base64, body(hash).sha256]).toEqual([200, '', body(r).sha256])
+    expect((await handleCommand(deps, person, 'files-chunk', { root: 'web', path: 'src/a.ts', offset: 7, length: 5, bytes: 'no' })).status).toBe(400)
   })
 
   it('a port without rm answers 409 NOT_OFFERED', async () => {
