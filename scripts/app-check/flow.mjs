@@ -45,11 +45,11 @@ async function pair(page, r, name) {
   is((await r.ask(['runtime', 'clients'])).clients.length, 1, 'the computers paired')
 }
 
-/** Its project chosen in the explorer: from the card that says it is connected, or from the explorer's own menu. */
-async function openProject(page, name, from) {
-  await page.click(from)
-  await page.click({ css: '.git-picker-item', has: name })
-  await page.click({ css: '.git-picker-item', has: 'proj' })
+/** Its project chosen from the card that says it is connected: the one under its own name in the list, where another
+ *  remote may have one of the same name at the same path. */
+async function openProject(page, r, name) {
+  await page.click({ word: 'settings.remote.connect.done.open' })
+  await page.click({ css: `.server-head[data-runtime="${(await r.ask(['runtime', 'status'])).runtimeId}"] + li .git-picker-item`, has: 'proj' })
   await page.until(`document.querySelector('.fx-root-btn')?.textContent.includes('proj') && document.querySelector('.server-chip')?.textContent === ${JSON.stringify(name)}`, `the project of ${name} in the explorer`)
 }
 
@@ -170,7 +170,7 @@ const scenarios = [
     run: async (x) => {
       const { page } = x.app
       const r = x.remote
-      await openProject(page, NAME, { word: 'settings.remote.connect.done.open' })
+      await openProject(page, r, NAME)
       await openFile(page, 'README.md')
       await page.click({ css: '.cm-content' })
       await page.key('Mod+A')
@@ -415,7 +415,7 @@ END`)
       await page.click({ css: '.rail-settings' })
       await page.click({ css: '.settings-nav-item', word: 'settings.tab.remote' })
       await pair(page, two, 'other')
-      await openProject(page, 'other', { word: 'settings.remote.connect.done.open' })
+      await openProject(page, two, 'other')
       await openFile(page, 'README.md')
       const before = await one.sh(`cat ${quoted(`${one.project}/README.md`)}`)
       await page.click({ css: '.cm-content', nth: 'last' })
