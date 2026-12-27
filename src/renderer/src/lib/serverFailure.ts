@@ -1,5 +1,6 @@
 /** How a server failure reads to the person (remote workspace polish design, M9 and M6): a link out of the project,
- *  an answer this app could not read and a write on a full disk in our words; any other as the Host said it. */
+ *  an answer this app could not read, one that was lost and a write on a full disk in our words; any other as the Host
+ *  said it. */
 import type { MessageKey, MessageParams } from '../../../core/i18n'
 import type { ServerFailure } from './serverSource'
 
@@ -14,5 +15,7 @@ export function describeServerFailure(f: ServerFailure, t: T): string {
   if (isDiskFull(f)) return t('remote.diskFull')
   if (f.code === 'OUTSIDE_ROOT') return t('workspace.server.outsideLink')
   if (f.code === 'BAD_ANSWER') return t('workspace.server.badAnswer')
+  // It may have been done: the Git view's words for the same
+  if (f.code === 'RUNTIME_OUTCOME_UNKNOWN') return t('serverGit.fail.unknown')
   return f.message || f.code
 }

@@ -9,6 +9,7 @@ describe('describeServerFailure', () => {
   it('OUTSIDE_ROOT and BAD_ANSWER read in our words, anything else as the Host said', () => {
     expect(describeServerFailure(f('OUTSIDE_ROOT', 'outside the project'), t as never)).toBe('<workspace.server.outsideLink>')
     expect(describeServerFailure(f('BAD_ANSWER'), t as never)).toBe('<workspace.server.badAnswer>')
+    expect(describeServerFailure(f('RUNTIME_OUTCOME_UNKNOWN', 'the answer to files-write was lost'), t as never)).toBe('<serverGit.fail.unknown>')
     expect(describeServerFailure(f('FILE_NOT_FOUND', 'no such file'), t as never)).toBe('no such file')
     expect(describeServerFailure(f('FILE_NOT_FOUND'), t as never)).toBe('FILE_NOT_FOUND')
   })

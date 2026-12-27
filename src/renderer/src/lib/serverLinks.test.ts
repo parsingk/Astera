@@ -205,6 +205,17 @@ describe('a disconnected Runtime', () => {
     expect(noteServerCode('rt_d4', 'RUNTIME_DISCONNECTED')).toBe(true)
     expect(serverLinkOf('rt_d4')).toMatchObject({ down: true, disconnected: true })
   })
+  // Remote verification (A7): while the network was silent a save's lost answer counted as the Runtime answering, so the
+  // banner went away for a moment and "Last read" gave a time at which nothing was read
+  it('the lost answer to a change is no answer: the link stays as it was, down or up', () => {
+    noteServerAnswer('rt_lost1', false, 1_000)
+    noteServerAnswer('rt_lost1', true, 2_000)
+    expect(noteServerCode('rt_lost1', 'RUNTIME_OUTCOME_UNKNOWN')).toBe(true)
+    expect(serverLinkOf('rt_lost1')).toMatchObject({ down: true, lastReadAt: 1_000, disconnected: false })
+    noteServerAnswer('rt_lost2', false, 1_000)
+    noteServerCode('rt_lost2', 'RUNTIME_OUTCOME_UNKNOWN')
+    expect(serverLinkOf('rt_lost2')).toMatchObject({ down: false, disconnected: false })
+  })
   it('a ping, or a turn-on, answered with the code marks it rather than "does not answer"', () => {
     noteServerPing('rt_d5', { ok: false, code: 'RUNTIME_DISCONNECTED' })
     expect(serverLinkOf('rt_d5')).toMatchObject({ down: true, disconnected: true, hostOff: false })

@@ -272,6 +272,53 @@ describe('server file flow', () => {
     expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one' })
   })
 
+  // Remote verification (A7): only the answer to the save was lost. The file on the server is then the person's own text,
+  // and they were asked whether to keep it or the server's
+  describe('a save whose answer was lost', () => {
+    const lost = fail(409, 'RUNTIME_OUTCOME_UNKNOWN')
+    const lose = async (s: ReturnType<typeof setup>, text = 'mine') => {
+      const id = await opened(s)
+      s.flow.setContent(id, text)
+      s.src.reply('write', lost)
+      expect(await s.flow.save(id)).toBe(false)
+      expect(s.buf(id)).toMatchObject({ content: text, savedContent: 'one', revision: 'r1' })
+      return id
+    }
+    it('is saved once the file is read again and holds that text', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.src.reply('read', read({ revision: 'r2', content: 'mine' }))
+      await s.flow.checkActive(id)
+      expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'mine', revision: 'r2', changedOnServer: false })
+    })
+    it('saved again before that: no question, and what was typed since goes over it', async () => {
+      const s = setup()
+      const id = await lose(s)
+      s.flow.setContent(id, 'mine and more')
+      s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+      s.src.reply('read', read({ revision: 'r2', content: 'mine' }))
+      s.src.reply('write', { ok: true, value: { revision: 'r3', size: 13 } })
+      expect(await s.flow.save(id)).toBe(true)
+      expect(s.src.sent.filter((x) => x.op === 'write').map((x) => [x.text, x.o])).toEqual([
+        ['mine', { expect: 'r1' }],
+        ['mine and more', { expect: 'r1' }],
+        ['mine and more', { expect: 'r2' }]
+      ])
+      expect(s.buf(id)).toMatchObject({ savedContent: 'mine and more', revision: 'r3' })
+    })
+    it('someone else’s text there is a change on the server as before, and is asked about', async () => {
+      const s = setup()
+      const id = await lose(s)
+      const asked: string[] = []
+      s.deps.askConflict = async (name) => (asked.push(name), 'cancel')
+      s.src.reply('write', fail(409, 'REVISION_CONFLICT', { current: 'r2' }))
+      s.src.reply('read', read({ revision: 'r2', content: 'theirs' }))
+      expect(await s.flow.save(id)).toBe(false)
+      expect(asked).toEqual(['a.ts'])
+      expect(s.buf(id)).toMatchObject({ content: 'mine', savedContent: 'one' })
+    })
+  })
+
   // Deferred ruling, now fixed: a second Ctrl+S while the conflict choice was open wrote again, met the conflict again
   // and replaced the choice the first save was waiting on, which then never ended
   it('a second save while the conflict choice is open sends nothing, and the one choice decides', async () => {

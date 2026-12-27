@@ -175,6 +175,17 @@ export function createServerFileFlow(deps: FlowDeps): ServerFileFlow {
       deps.toastError(deps.t('files.save.failed', { detail: deps.describe(a.failure) }))
       return false
     }
+    // The file may have changed by this tab's own save, whose answer was lost: then there is nothing to choose
+    if (buffer.lostSave !== undefined && !over) {
+      const r = await source.read(tab.rel)
+      const b = state.buffers[id]
+      if (!b) return false
+      const found = onServerRevision(b, r, deps.permissionOf(tab.runtimeId), { outside: tab.outside }).buffer
+      if (b.lostSave !== undefined && found.lostSave === undefined && r.ok && found.revision === r.value.revision) {
+        setBuffer(id, found)
+        return save(id)
+      }
+    }
     deciding.add(id)
     const choice = await askConflict(id, tab.title).finally(() => deciding.delete(id))
     if (choice === 'overwrite') return save(id, overwriteArgs(a.failure))

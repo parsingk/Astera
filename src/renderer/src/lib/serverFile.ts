@@ -24,6 +24,9 @@ export type ServerBuffer = {
   /** While `changedOnServer`: the revision the read that marked it saw, null when the file was gone (server file
    *  operations design: the waiting watch sends it, so a change already shown is not answered again). */
   serverRevision?: string | null
+  /** The text of a save whose answer was lost: found on the server later, it was saved after all, and is no change of
+   *  somebody else's (remote verification, A7). */
+  lostSave?: string
 }
 export type Permission = 'read-only' | 'full-control'
 
@@ -173,7 +176,8 @@ export function afterWrite(
   sent: string,
   a: ServerAnswer<{ revision: string }>
 ): { buffer: ServerBuffer; outcome: 'saved' | 'conflict' | 'failed' } {
-  if (a.ok) return { buffer: { ...b, savedContent: sent, revision: a.value.revision, changedOnServer: false }, outcome: 'saved' }
+  if (a.ok) return { buffer: { ...b, savedContent: sent, revision: a.value.revision, changedOnServer: false, lostSave: undefined }, outcome: 'saved' }
+  if (a.failure.code === 'RUNTIME_OUTCOME_UNKNOWN') return { buffer: { ...b, lostSave: sent }, outcome: 'failed' }
   // A file deleted on the server meanwhile is a conflict too, one with no current revision: the choice it offers
   // creates the file again (overwriteArgs)
   return { buffer: b, outcome: a.failure.code === 'REVISION_CONFLICT' || isGone(a.failure) ? 'conflict' : 'failed' }
@@ -208,6 +212,9 @@ export function onServerRevision(
     if (b.changedOnServer && b.serverRevision !== undefined) return { buffer: { ...b, changedOnServer: false, serverRevision: undefined }, action: 'mark' }
     return { buffer: b, action: 'ignore' }
   }
+  // The save whose answer was lost was made: what was typed since is all there is to save
+  if (b.lostSave !== undefined && !a.value.truncated && a.value.content !== undefined && toLf(a.value.content) === b.lostSave)
+    return { buffer: { ...b, savedContent: b.lostSave, revision: a.value.revision, changedOnServer: false, serverRevision: undefined, lostSave: undefined }, action: 'mark' }
   if (b.content === b.savedContent) {
     // The new read's lock: a file now binary, not UTF-8 or past 1 MiB is read-only, as one opened so would be; the
     // link's own lock is the link's to lift

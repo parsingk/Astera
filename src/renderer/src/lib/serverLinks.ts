@@ -74,9 +74,14 @@ export function noteServerDisconnected(runtimeId: string, on: boolean): void {
   for (const fn of [...listeners]) fn()
 }
 
+/** The answer to a change was lost. This computer says so itself when the link went, and a Runtime says so of a request it
+ *  no longer knows: nothing in it tells which, and what is said of the link stays as it was. */
+const LOST_ANSWER_CODE = 'RUNTIME_OUTCOME_UNKNOWN'
+
 /** A refusal's code, heard before the refusal is taken for the Runtime answering: true when it is the disconnect's, which
- *  marks the link. Any other code, or none, says nothing here. */
+ *  marks the link, or a lost answer's, which says nothing of it. Any other code, or none, says nothing here. */
 export function noteServerCode(runtimeId: string, code: string | undefined): boolean {
+  if (code === LOST_ANSWER_CODE) return true
   if (code !== DISCONNECTED_CODE) return false
   noteServerDisconnected(runtimeId, true)
   return true
