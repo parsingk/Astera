@@ -2754,6 +2754,8 @@ export const es: Catalog = {
   'setup.failed': 'La instalación no terminó.',
   'setup.failedHelp': 'Puedes ejecutar tú mismo el comando de abajo y reiniciar la aplicación.',
   'setup.unsupported': 'Todavía no se conoce un instalador para este sistema. Instálalo tú mismo y reinicia la aplicación.',
+  'setup.remote.name': 'Usar un equipo remoto',
+  'setup.remote.what': 'Los agentes solo tienen que estar en el equipo remoto',
   'setup.language': 'Idioma',
   'session.new.bypassPermissions': 'Ejecutar sin comprobar permisos (bypass permissions)',
   'session.new.start': 'Iniciar',

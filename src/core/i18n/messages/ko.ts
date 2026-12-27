@@ -2903,6 +2903,8 @@ export const ko = {
   'setup.failed': '설치하지 못했습니다.',
   'setup.failedHelp': '아래 명령어를 직접 실행한 뒤 앱을 다시 시작해도 됩니다.',
   'setup.unsupported': '이 운영체제용 설치 방법은 아직 없습니다. 직접 설치한 뒤 앱을 다시 시작하세요.',
+  'setup.remote.name': '원격 컴퓨터에서 쓰기',
+  'setup.remote.what': '에이전트는 원격 컴퓨터에만 있어도 됩니다',
   'setup.language': '언어',
   'session.new.bypassPermissions': '권한 확인 없이 실행 (bypass permissions)',
   'session.new.start': '시작',

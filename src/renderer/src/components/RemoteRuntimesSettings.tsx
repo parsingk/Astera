@@ -49,6 +49,7 @@ type Made = { pairing: string; expiresAt: string; permission: string; pairingId?
 export function RemoteRuntimesSettings({
   onChanged,
   focusRuntimeId,
+  toConnect,
   onOpenProjects,
   previewsOf,
   onClosePreview
@@ -57,6 +58,9 @@ export function RemoteRuntimesSettings({
   onChanged?: () => void
   /** The Runtime a finding's button opened this tab for (remote governance design §6.3): its detail opens. */
   focusRuntimeId?: string
+  /** The install screen's [연결] opened this tab (remote verification design F5): the connect form takes the focus, once the
+   *  sections above it stand as they will. */
+  toConnect?: boolean
   /** 프로젝트 열기 after connecting (remote workspace screens design §2.3): the App shows the explorer's picker there. */
   onOpenProjects?: (runtimeId: string) => void
   /** This app's own preview tabs of a Runtime, which "지금" lists beside what runs there (remote status design §7.7). */
@@ -578,6 +582,7 @@ export function RemoteRuntimesSettings({
       )}
 
       <RuntimeConnectCard
+        takeFocus={toConnect === true && mine !== undefined && paired !== null}
         onConnected={() => {
           reload()
           onChanged?.()

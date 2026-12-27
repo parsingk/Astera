@@ -2781,6 +2781,8 @@ export const en: Record<keyof typeof ko, string> = {
   'setup.failed': 'The install did not finish.',
   'setup.failedHelp': 'You can run the command below yourself, then restart the app.',
   'setup.unsupported': 'No installer is known for this system yet. Install it yourself, then restart the app.',
+  'setup.remote.name': 'Use a remote computer',
+  'setup.remote.what': 'The agents only need to be on the remote computer',
   'setup.language': 'Language',
   'session.new.bypassPermissions': 'Run without permission checks (bypass permissions)',
   'session.new.start': 'Start',

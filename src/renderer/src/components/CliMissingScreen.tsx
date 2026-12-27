@@ -31,8 +31,9 @@ const AGENTS = TERMINAL_PRESET_ORDER.map((preset) => {
 
 /**
  * The screen shown when neither program is installed and no registered agent can be picked either,
- * which is the one state this app has nothing to do in: with both missing and no other
- * agent to start, there is nothing to run (the gate is App.tsx's, with lib/appEntry.ts).
+ * with no remote computer paired either: with both missing and no other agent to start, there is
+ * nothing to run here (the gate is App.tsx's, with lib/appEntry.ts). Its last row is for a person whose
+ * agents are all on another computer (remote verification design F5).
  *
  * It installs them rather than only naming them, with each vendor's own native installer for this
  * platform (core/install/cliInstall.ts holds the commands and why they are the native ones).
@@ -49,7 +50,8 @@ const AGENTS = TERMINAL_PRESET_ORDER.map((preset) => {
  */
 export function CliMissingScreen({
   onFound,
-  onSearchAgain
+  onSearchAgain,
+  onRemote
 }: {
   /** A fresh CLI check, once an install has made one appear. Handing it up is what takes this screen
    *  off the screen: App renders the workbench as soon as either one is present.
@@ -63,6 +65,8 @@ export function CliMissingScreen({
   /** After [다시 찾기] ran main's search again: App reads what can be picked now, and answers true when that takes this
    *  screen away (an agent New Session can pick, as the gate in App.tsx asks, or Claude Code or Codex found after all). */
   onSearchAgain: () => Promise<boolean>
+  /** [연결] on the last row: into the app, with Settings › Remote open (remote verification design F5). */
+  onRemote: () => void
 }): React.JSX.Element {
   const { t, lang, setLang } = useI18n()
   const [shown, setShown] = useState<string | null>(null) // whose command is expanded
@@ -181,6 +185,18 @@ export function CliMissingScreen({
                 </div>
               )
             })}
+          </div>
+          {/* The agents may all be on another computer, and then nothing has to be installed on this one */}
+          <div className="cli-missing-row">
+            <div className="cli-missing-head">
+              <div>
+                <div className="cli-missing-name">{t('setup.remote.name')}</div>
+                <div className="cli-missing-what">{t('setup.remote.what')}</div>
+              </div>
+              <button type="button" disabled={running} onClick={onRemote}>
+                {t('settings.remote.connect.button')}
+              </button>
+            </div>
           </div>
         </div>
       )}

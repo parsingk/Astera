@@ -84,11 +84,12 @@ const api = {
 }
 const onFound = vi.fn()
 const onSearchAgain = vi.fn(async () => false)
+const onRemote = vi.fn()
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
-const draw = (): El => hooks.render(() => CliMissingScreen({ onFound, onSearchAgain })) as El
+const draw = (): El => hooks.render(() => CliMissingScreen({ onFound, onSearchAgain, onRemote })) as El
 const rowsOf = (tree: El): El[] => elements(tree).filter((e) => e.props.className === 'cli-missing-row')
 const nameOf = (row: El): string => textOf(elements(row).find((e) => e.props.className === 'cli-missing-name'))
 const rowOf = (tree: El, name: string): El => {
@@ -111,7 +112,7 @@ beforeEach(() => {
   api.platform = 'win32'
   refreshAnswer = Promise.resolve({ presets: {}, commandExists: {}, searchedAt: null })
   cli.phase = { state: 'idle' }
-  for (const f of [api.agentAccounts.refresh, api.system.openExternal, api.system.relaunch, api.system.checkCli, onFound, onSearchAgain, cli.install]) f.mockClear()
+  for (const f of [api.agentAccounts.refresh, api.system.openExternal, api.system.relaunch, api.system.checkCli, onFound, onSearchAgain, onRemote, cli.install]) f.mockClear()
   onSearchAgain.mockImplementation(async () => false)
   ;(globalThis as { window?: unknown }).window = { api }
 })
@@ -119,7 +120,7 @@ beforeEach(() => {
 describe('the install screen › the agents a person installs themselves', () => {
   it('draws them in two columns below Claude Code and Codex, each with its logo, its name and who makes it, and no install button', () => {
     const tree = draw()
-    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness', 'Hermes Agent', 'OpenCode'])
+    expect(rowsOf(tree).map(nameOf)).toEqual(['Claude Code', 'Codex', 'Antigravity', 'GitHub Copilot', 'Grok Build', 'Kimi Code', 'Qwen Code', 'Pi', 'DeepSeek Harness', 'Hermes Agent', 'OpenCode', 'setup.remote.name'])
     const small = elements(tree).find((e) => e.props.className === 'cli-missing-agents')!
     expect(rowsOf(small)).toHaveLength(9)
     for (const [name, kind, what] of [['Antigravity', 'antigravity', 'Google'], ['GitHub Copilot', 'copilot', 'GitHub'], ['Grok Build', 'grok', 'xAI'], ['Kimi Code', 'kimi', 'Moonshot AI'], ['Qwen Code', 'qwen', 'Alibaba'], ['Pi', 'pi', 'setup.manyModels'], ['DeepSeek Harness', 'deepseek-harness', 'DeepSeek'], ['Hermes Agent', 'hermes', 'Nous Research'], ['OpenCode', 'opencode', 'setup.manyModels']]) {
@@ -160,6 +161,34 @@ describe('the install screen › the agents a person installs themselves', () =>
     expect(elements(row).some((e) => e.type === 'code')).toBe(false)
     await press(row, 'agentList.docs')
     expect(api.system.openExternal).toHaveBeenCalledWith('https://opencode.ai/docs')
+  })
+})
+
+// Remote verification design F5: the agents may all be on another computer
+describe('the install screen › a remote computer', () => {
+  it('is the last row, in the look of the two at the top, and its button leaves for Settings › Remote', async () => {
+    const tree = draw()
+    const row = rowsOf(tree).at(-1)!
+    expect(nameOf(row)).toBe('setup.remote.name')
+    expect(textOf(elements(row).find((e) => e.props.className === 'cli-missing-what'))).toBe('setup.remote.what')
+    expect(buttonsOf(row).map(textOf)).toEqual(['settings.remote.connect.button'])
+    expect(buttonsOf(row)[0].props.className).toBeUndefined()
+    // Not one of the small ones
+    expect(rowsOf(elements(tree).find((e) => e.props.className === 'cli-missing-agents')!)).toHaveLength(9)
+    await press(row, 'settings.remote.connect.button')
+    expect(onRemote).toHaveBeenCalledTimes(1)
+    expect(cli.install).not.toHaveBeenCalled()
+  })
+  it('is held while something is being installed, as the install buttons are', () => {
+    cli.phase = { state: 'running', cli: 'claude' }
+    expect(buttonsOf(rowOf(draw(), 'setup.remote.name'))[0].props.disabled).toBe(true)
+  })
+  it('says it as approved, in Korean and English', () => {
+    mocks.lang = 'ko'
+    expect(textOf(rowsOf(draw()).at(-1))).toBe('원격 컴퓨터에서 쓰기에이전트는 원격 컴퓨터에만 있어도 됩니다연결')
+    hooks.reset()
+    mocks.lang = 'en'
+    expect(textOf(rowsOf(draw()).at(-1))).toBe('Use a remote computerThe agents only need to be on the remote computerConnect')
   })
 })
 

@@ -57,6 +57,22 @@ describe('the entry gate in App', () => {
     expect(body).not.toMatch(/checkCli\(/)
   })
 
+  // Remote verification design F5
+  it('asks once whether a remote is paired, and a list that cannot be read counts as none', () => {
+    const body = effectFrom('void window.api.remote.list().then(\n      (list) => {\n        if (alive) setAgentEntry(')
+    expect(body).toContain('paired: list.length > 0')
+    expect(body).toContain('paired: false')
+    expect(app).toMatch(/pickableAfter: false, paired: null, toRemote: false \}\)/)
+  })
+
+  it('Connect on the install screen lets the person in with Settings › Remote open', () => {
+    const at = app.indexOf('<CliMissingScreen')
+    const screen = app.slice(at, app.indexOf('/>', at))
+    expect(screen).toMatch(/onRemote=\{\(\) => \{\s*setAgentEntry\(\(e\) => \(\{ \.\.\.e, toRemote: true \}\)\)\s*setSettingsTab\('remote'\)\s*setShowSettings\(true\)\s*setToConnect\(true\)\s*\}\}/)
+    expect(app).toContain('{...(toConnect ? { toConnect: true } : {})}')
+    expect(app).toMatch(/if \(!showSettings \|\| settingsTab !== 'remote'\) \{\s*setRuntimeFocus\(null\)\s*setToConnect\(false\)\s*\}/)
+  })
+
   it('the same answer opens New Session: canStartSession hears whether an agent can be picked', () => {
     expect(app).toContain('const agentsPickable = agentEntry.pickableNow === true || agentEntry.pickableAfter')
     expect(app).toContain('canStartSession({ cliInstalled: anyCliInstalled, pairedRuntimes: pairedRuntimes.length, agents: agentsPickable })')

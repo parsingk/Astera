@@ -432,6 +432,8 @@ never read from an argument or an environment variable.
   permission. A server key seen for the first time is chosen from the keys the server offers; a Remote that is off is
   turned on when you say so, on the server's own 127.0.0.1 only. Each failure says what to fix in one line. The list
   of paired Runtimes says how each is reached: SSH and its destination, or the pairing string's address.
+  On a computer with no agent of its own the app opens on a list of agents to install; its last row, **Use a remote
+  computer**, leads here, and with a Runtime paired that list no longer shows.
 - **Jobs.** The Jobs view has a runtime selector: pick the Runtime, then one of its projects. Its Jobs, Runs, Tasks,
   timeline, completion checks and questions show as they are on the Runtime; with a full-control pairing you create,
   run, pause, resume, merge and delete them there. A read-only pairing shows the same screens with the controls off
@@ -439,7 +441,8 @@ never read from an argument or an environment variable.
 - **Changed files.** A Run's detail lists the files it changed, from git on the Runtime, beside what its workers
   reported, and opens a file's diff.
 - **Sessions.** In the new session dialog, choose where it runs. On a Runtime you open one of its running sessions or
-  start a terminal or chat session in one of its projects, on one of its accounts. A remote tab streams the Runtime's
+  start a terminal or chat session in one of its projects, on one of its accounts. An account whose agent is not
+  installed there starts nothing, and says so. A remote tab streams the Runtime's
   terminal or conversation; closing the tab leaves the session running there. A roll to another account moves the tab
   with it, and a session that starts waiting for you notifies you here. A terminal session open on both machines has
   one size: the window of the side that typed last. The other side shows the whole screen at a smaller font and says

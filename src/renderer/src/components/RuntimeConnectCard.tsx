@@ -1,7 +1,7 @@
 // Settings › Remote's connect card (remote workspace screens design §1.3, artboards 1 to 4): an SSH destination or a
 // pairing string, a server key to choose, Remote to turn on, the result with the server's checks, or one card per
 // failure with the form kept under it. RuntimeConnectView draws a step; RuntimeConnectCard holds it and asks main.
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { MessageKey } from '../../../core/i18n'
 import { destinationError, destinationHost } from '../../../core/remote/sshDestination'
 import { useI18n } from '../i18n/I18nProvider'
@@ -32,6 +32,8 @@ export interface RuntimeConnectViewProps {
   /** 프로젝트 열기 on the done card: the explorer's picker opens at this Runtime (remote workspace screens design §2.3).
    *  Without it the button is not shown. */
   onOpenProjects?(runtimeId: string): void
+  /** The field for the remote's address. */
+  addressRef?: RefObject<HTMLInputElement | null>
 }
 
 /** The name the card calls the server by: the one typed, else the destination's host. */
@@ -184,6 +186,7 @@ export function RuntimeConnectView(p: RuntimeConnectViewProps): React.JSX.Elemen
           <label className="remote-connect-field">
             <span className="settings-field-label">{tt('settings.remote.connect.server')}</span>
             <input
+              ref={p.addressRef}
               className="settings-gen-input"
               value={form.destination}
               placeholder="user@host"
@@ -298,8 +301,19 @@ function FailureCard(p: { step: Extract<ConnectStep, { kind: 'failed' }>; host: 
 }
 
 /** The card with its step: one request in flight at a time, and only its answer moves the step (Review Focus 1). */
-export function RuntimeConnectCard(p: { onConnected(): void; onOpenProjects?(runtimeId: string): void }): React.JSX.Element {
+export function RuntimeConnectCard(p: {
+  onConnected(): void
+  onOpenProjects?(runtimeId: string): void
+  /** The person came here to connect (remote verification design F5): the address field is brought into view and focused. */
+  takeFocus?: boolean
+}): React.JSX.Element {
   const { t } = useI18n()
+  const address = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (p.takeFocus !== true) return
+    address.current?.scrollIntoView({ block: 'center' })
+    address.current?.focus({ preventScroll: true })
+  }, [p.takeFocus])
   const [form, setForm] = useState<ConnectForm>(EMPTY_FORM)
   const [step, setStep] = useState<ConnectStep>({ kind: 'form' })
   const requests = useRef(0)
@@ -331,6 +345,7 @@ export function RuntimeConnectCard(p: { onConnected(): void; onOpenProjects?(run
 
   return (
     <RuntimeConnectView
+      addressRef={address}
       form={form}
       step={step}
       onForm={(f) => {

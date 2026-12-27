@@ -10,7 +10,7 @@ const NEITHER = { claude: false, codex: false }
 const CLAUDE = { claude: true, codex: false }
 const CODEX = { claude: false, codex: true }
 const BOTH = { claude: true, codex: true }
-const facts = (over: Partial<EntryFacts>): EntryFacts => ({ cliInstalled: NEITHER, pickableNow: null, searchDone: false, pickableAfter: false, ...over })
+const facts = (over: Partial<EntryFacts>): EntryFacts => ({ cliInstalled: NEITHER, pickableNow: null, searchDone: false, pickableAfter: false, paired: false, toRemote: false, ...over })
 
 describe('entryOf', () => {
   it('Claude or Codex present: the workbench with no wait, whatever the agent reads have answered', () => {
@@ -44,18 +44,36 @@ describe('entryOf', () => {
     expect(entryOf(facts({ pickableNow: false, searchDone: true, pickableAfter: true }))).toBe('workbench')
   })
 
+  // Remote verification design F5: a person whose agents are all on a remote has nothing to install here
+  it('a paired remote: the workbench, with no agent here and no wait for the search', () => {
+    expect(entryOf(facts({ paired: true }))).toBe('workbench')
+    expect(entryOf(facts({ paired: true, pickableNow: false, searchDone: true }))).toBe('workbench')
+  })
+  it('until the paired list was read, never the install screen', () => {
+    expect(entryOf(facts({ paired: null, pickableNow: false, searchDone: true }))).toBe('searching')
+    expect(entryOf(facts({ paired: null, pickableNow: false, searchDone: true, pickableAfter: true }))).toBe('workbench')
+  })
+  it('Connect pressed on the install screen: the workbench for this run, and the install screen again at the next start with nothing paired', () => {
+    expect(entryOf(facts({ pickableNow: false, searchDone: true, toRemote: true }))).toBe('workbench')
+    expect(entryOf(facts({ pickableNow: false, searchDone: true, paired: false }))).toBe('install')
+  })
+
   it('every combination answers by the rules above', () => {
     let n = 0
     for (const cliInstalled of [null, NEITHER, CLAUDE, CODEX, BOTH])
       for (const pickableNow of [null, false, true])
         for (const searchDone of [false, true])
-          for (const pickableAfter of [false, true]) {
-            const present = cliInstalled === null || cliInstalled.claude || cliInstalled.codex
-            const want = present || pickableNow === true ? 'workbench' : !searchDone ? 'searching' : pickableAfter ? 'workbench' : 'install'
-            expect(entryOf({ cliInstalled, pickableNow, searchDone, pickableAfter }), JSON.stringify({ cliInstalled, pickableNow, searchDone, pickableAfter })).toBe(want)
-            n++
-          }
-    expect(n).toBe(60)
+          for (const pickableAfter of [false, true])
+            for (const paired of [null, false, true])
+              for (const toRemote of [false, true]) {
+                const f = { cliInstalled, pickableNow, searchDone, pickableAfter, paired, toRemote }
+                const present = cliInstalled === null || cliInstalled.claude || cliInstalled.codex
+                const want =
+                  present || pickableNow === true || paired === true || toRemote ? 'workbench' : !searchDone ? 'searching' : pickableAfter ? 'workbench' : paired === null ? 'searching' : 'install'
+                expect(entryOf(f), JSON.stringify(f)).toBe(want)
+                n++
+              }
+    expect(n).toBe(360)
   })
 
   // Ruling R17: step 1 asks main at once whether the registration's command file is there (agentAccounts.peek, whose rule

@@ -925,7 +925,7 @@ export default function App(): React.JSX.Element {
   // The entry gate's other half (agents screen design 4.4): whether New Session has an agent to pick, read at once and
   // again after the startup search (lib/appEntry.ts says what each part means). With Claude or Codex present it decides
   // nothing, so nothing waits on it.
-  const [agentEntry, setAgentEntry] = useState<Omit<EntryFacts, 'cliInstalled'>>({ pickableNow: null, searchDone: false, pickableAfter: false })
+  const [agentEntry, setAgentEntry] = useState<Omit<EntryFacts, 'cliInstalled'>>({ pickableNow: null, searchDone: false, pickableAfter: false, paired: null, toRemote: false })
   const [appVersion, setAppVersion] = useState('')
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
   /** What the Host says it is holding, or null while it has not said — which is the state this
@@ -1150,8 +1150,13 @@ export default function App(): React.JSX.Element {
   /** The paired Runtime a finding's button opened Settings › Remote Runtimes for (remote governance design §6.3), whose
    *  detail opens there, until the tab changes or Settings closes. */
   const [runtimeFocus, setRuntimeFocus] = useState<string | null>(null)
+  /** The install screen's [연결] opened Settings › Remote Runtimes, to connect one (remote verification design F5). */
+  const [toConnect, setToConnect] = useState(false)
   useEffect(() => {
-    if (!showSettings || settingsTab !== 'remote') setRuntimeFocus(null)
+    if (!showSettings || settingsTab !== 'remote') {
+      setRuntimeFocus(null)
+      setToConnect(false)
+    }
   }, [showSettings, settingsTab])
   /** Settings › Plugins opened at the left rail section, from the rail's More plugins menu, until the tab changes or it
    *  closes. */
@@ -3812,6 +3817,22 @@ export default function App(): React.JSX.Element {
     void pickableAtOnce(window.api).then((now) => {
       if (alive) setAgentEntry((e) => ({ ...e, pickableNow: now }))
     })
+    return () => {
+      alive = false
+    }
+  }, [])
+  // Whether a remote is paired: its agents are the ones a person with none here works with (remote verification design F5).
+  // Read once, from this computer's own list; nothing is asked of a remote
+  useEffect(() => {
+    let alive = true
+    void window.api.remote.list().then(
+      (list) => {
+        if (alive) setAgentEntry((e) => ({ ...e, paired: list.length > 0 }))
+      },
+      () => {
+        if (alive) setAgentEntry((e) => ({ ...e, paired: false }))
+      }
+    )
     return () => {
       alive = false
     }
@@ -8600,6 +8621,9 @@ export default function App(): React.JSX.Element {
   // Before the machine answers about Claude and Codex the workbench is drawn, as it always was, so a
   // person who has either one waits for nothing.
   //
+  // A paired remote lets the person in too, and [연결] on the install screen goes to Settings › Remote to pair one (remote
+  // verification design F5): someone whose agents are all on another computer has nothing to install here.
+  //
   // [다시 찾기] on the install screen, after main's search ran again: the agents read again, and Claude
   // and Codex asked of the machine's PATH again and handed back as onFound hands an install back (a
   // program installed by hand from the shown command is found the same way). Either one found takes
@@ -8637,6 +8661,12 @@ export default function App(): React.JSX.Element {
               void window.api.system.checkCli().then(setCli)
             }}
             onSearchAgain={searchAgainOnInstallScreen}
+            onRemote={() => {
+              setAgentEntry((e) => ({ ...e, toRemote: true }))
+              setSettingsTab('remote')
+              setShowSettings(true)
+              setToConnect(true)
+            }}
           />
         )}
       </div>
@@ -10643,6 +10673,7 @@ export default function App(): React.JSX.Element {
                     }
                     onClosePreview={closeWorkbenchTab}
                     {...(runtimeFocus !== null ? { focusRuntimeId: runtimeFocus } : {})}
+                    {...(toConnect ? { toConnect: true } : {})}
                   />
                 )}
                 {settingsTab === 'plugins' && <PluginsSettings hasRemote={pairedRuntimes.length > 0} rail={{ views: railOrdered, hidden: pluginRail.hidden, onToggle: togglePluginRailView, onMove: movePluginRailView, focus: railFocus }} />}

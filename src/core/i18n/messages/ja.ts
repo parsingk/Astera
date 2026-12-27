@@ -2740,6 +2740,8 @@ export const ja: Catalog = {
   'setup.failed': 'インストールが完了しませんでした。',
   'setup.failedHelp': '下のコマンドを自分で実行してから、アプリを再起動してもかまいません。',
   'setup.unsupported': 'このシステム向けのインストーラーはまだありません。自分でインストールしてから、アプリを再起動してください。',
+  'setup.remote.name': 'リモートのコンピューターで使う',
+  'setup.remote.what': 'エージェントはリモートのコンピューターだけにあれば大丈夫です',
   'setup.language': '言語',
   'session.new.bypassPermissions': '権限確認なしで実行 (bypass permissions)',
   'session.new.start': '開始',

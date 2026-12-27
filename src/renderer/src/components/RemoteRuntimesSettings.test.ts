@@ -53,6 +53,7 @@ import { RemoteRuntimesSettings, RuntimeDetailView } from './RemoteRuntimesSetti
 import { RemoteDiagnostics, RemoteDiagnosticsWindows } from './RemoteDiagnostics'
 import { ServerDownloadsStrip } from './ServerDownloads'
 import { RemoteNowSection } from './RemoteNowSection'
+import { RuntimeConnectCard } from './RuntimeConnectCard'
 import { toast } from '../lib/toast'
 import { noteServerAnswer, noteServerDisconnected, serverLinkOf } from '../lib/serverLinks'
 
@@ -154,6 +155,17 @@ describe('Settings › Remote Runtimes reads', () => {
     expect(button.focus).toHaveBeenCalledTimes(1)
     // The scroll above already moved the screen: focus must not scroll it a second time
     expect(button.focus).toHaveBeenCalledWith({ preventScroll: true })
+  })
+
+  // Remote verification design F5: who comes from the install screen comes to connect, and the button that stands out
+  // above lets others connect to this computer
+  it('opened to connect: the form is told to take the focus, once what is above it has been read', async () => {
+    const card = (tree: ReactElement) => elements(tree).find((e) => e.type === RuntimeConnectCard)!.props as { takeFocus?: boolean }
+    mount({ toConnect: true })
+    expect(card(hooks.render(RemoteRuntimesSettings, { toConnect: true })).takeFocus).toBe(false)
+    await settle()
+    expect(card(hooks.render(RemoteRuntimesSettings, { toConnect: true })).takeFocus).toBe(true)
+    expect(card(hooks.render(RemoteRuntimesSettings, {})).takeFocus).toBe(false)
   })
 
   it('says the detail is being read in words, while it is', async () => {
