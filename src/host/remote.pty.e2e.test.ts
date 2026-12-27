@@ -243,6 +243,27 @@ describe('Remote Runtime Phase 8 acceptance (design §6 Phase 8, X1-02)', { time
     expect(c.resets.at(-1)?.pending).toBe(`${ESC}[3`)
   })
 
+  // RW-21 (docs/remote-checks.md): characters two cells wide, one made of several, and one whose halves came apart
+  it('Hangul, Hanja and emoji printed before, during and after a drop stand in the cells they would have had', async () => {
+    const wide = `가나다 漢字 👩‍💻 ✓ e\u0301 ${ESC}[32m한글 색${ESC}[0m|`
+    for (const scrollback of [2_000, 1_000_000]) {
+      const rt = await runtime({ scrollback })
+      const c = await controller(rt)
+      rt.out(`${wide}${CRLF}`)
+      await c.view(await lastSeqOf(rt))
+      await c.offline()
+      // Past the edge of the 40 columns, where a wide character does not fit in the last cell
+      for (let i = 0; i < 40; i++) rt.out(`${i} ${'가'.repeat(25)}${CRLF}`)
+      rt.out('끊긴 동안 \ud83d')
+      c.online()
+      rt.out(`\udc69 뒤${CRLF}${wide}`)
+      const seen = await c.view(await lastSeqOf(rt))
+      expect(seen).toEqual(await rt.reference())
+      expect(JSON.stringify(seen)).toContain('가나다 漢字')
+      expect(JSON.stringify(seen)).toContain('👩 뒤')
+    }
+  })
+
   it('an alternate-screen program painted while disconnected', async () => {
     const rt = await runtime({ scrollback: 2_000 })
     const c = await controller(rt)

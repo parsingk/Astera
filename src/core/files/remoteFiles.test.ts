@@ -169,6 +169,29 @@ describe('readFile', () => {
     expect(r.content).toBeUndefined()
   })
 
+  // RW-18 (docs/remote-checks.md). A whole read would take the 512 MiB; what else runs in this process is far below 128
+  it('opens a 512 MiB file by its head alone: a binary one sends nothing, a text one its first MiB', { timeout: 60_000 }, async () => {
+    const { root } = await mk()
+    const grown = async (name: string, head: Buffer): Promise<void> => {
+      await fs.writeFile(path.join(root, name), head)
+      await fs.truncate(path.join(root, name), 512 * 1024 * 1024)
+    }
+    await grown('video.mp4', Buffer.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70]))
+    await grown('big.log', Buffer.alloc(FILE_MAX_BYTES + 4096, 0x61))
+    const before = process.memoryUsage().rss
+    let most = 0
+    for (let i = 0; i < 3; i++) {
+      const video = ok(await readFile(root, 'video.mp4', person))
+      expect(video).toMatchObject({ binary: true, size: 512 * 1024 * 1024 })
+      expect(video.content).toBeUndefined()
+      const log = ok(await readFile(root, 'big.log', person))
+      expect(log).toMatchObject({ truncated: true, binary: false, size: 512 * 1024 * 1024 })
+      expect(Buffer.byteLength(log.content ?? '')).toBe(FILE_MAX_BYTES)
+      most = Math.max(most, process.memoryUsage().rss - before)
+    }
+    expect(most).toBeLessThan(128 * 1024 * 1024)
+  })
+
   it('sends no text for bytes that are not UTF-8, so a lossy decode cannot be written back', async () => {
     const { root } = await mk()
     await fs.writeFile(path.join(root, 'old.txt'), Buffer.from([0x41, 0xc3, 0x28]))
