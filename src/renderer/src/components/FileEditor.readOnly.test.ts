@@ -1,5 +1,7 @@
 // Remote workspace polish design, M2: a tab whose lock changes (a link that drops and comes back, a pairing's
 // permission) keeps its document, cursor and undo history; only the editability moves.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { EditorSelection } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -27,6 +29,11 @@ describe('FileEditor lock changes', () => {
     expect(open.readOnly).toBe(false)
     expect(open.facet(EditorView.editable)).toBe(true)
     expect(undoDepth(open)).toBe(1)
+  })
+  // Remote verification (A7 plays it in the real app): the link back after a silence, the save key alone did nothing
+  it('a lock that took the cursor away gives it back as it goes, unless the person is elsewhere', () => {
+    const source = readFileSync(path.join(__dirname, 'FileEditor.tsx'), 'utf8')
+    expect(source).toMatch(/if \(readOnly\) lockTookFocus\.current = view\.hasFocus\s*view\.dispatch\(readOnlyChange\(readOnly\)\)\s*if \(!readOnly && lockTookFocus\.current && document\.activeElement === document\.body\) view\.focus\(\)/)
   })
   it('a cached state with another lock is reused, not rebuilt', () => {
     const s = edited()

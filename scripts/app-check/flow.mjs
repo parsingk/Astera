@@ -338,11 +338,14 @@ END`)
       await page.click({ css: '.cm-content' })
       await page.key('Mod+A')
       const wrote = '끊긴 동안 쓴 글\n'
+      const more = '그 뒤에 쓴 글\n'
       await page.write(wrote)
       const status = `document.querySelector('.server-status')?.parentElement.textContent`
       try {
         r.link.hush()
         await page.key('Mod+S')
+        // Behind the save that is on its way: nothing but another save can take it there
+        await page.write(more)
         const at = Date.now()
         // Longer than what finds a silent link (45 s without an answer), and what it said is looked at all the while
         let said = null
@@ -367,13 +370,12 @@ END`)
       }
       await page.until(`${status}.includes(${JSON.stringify(word('workspace.server.status.up'))})`, 'the link back by itself', 60_000)
       await jobDone(page, 'silent', ['silent 1', 'silent 2'])
-      if (await page.ev(UNSAVED)) {
-        await page.click({ css: '.cm-content' })
-        await page.key('Mod+S')
-      }
+      // The editor was locked meanwhile, and is where it was left: the key alone saves, with no click before it
+      is(await page.ev(UNSAVED), true, 'whether what was typed after the lost save is unsaved')
+      await page.key('Mod+S')
       await page.until(`!(${UNSAVED})`, 'the file saved')
       is(await page.count({ css: '[role=dialog], .modal' }), 0, 'the questions asked about the person’s own text')
-      is(`${await r.sh(`cat ${quoted(`${r.project}/README.md`)}`)}\n`, wrote, 'the file on the remote')
+      is(`${await r.sh(`cat ${quoted(`${r.project}/README.md`)}`)}\n`, wrote + more, 'the file on the remote')
     }
   },
   {

@@ -356,6 +356,7 @@ export function FileEditor({
     if (focused) viewRef.current?.focus()
   }, [focused, path])
 
+  const lockTookFocus = useRef(false)
   // Handling path/content/readOnly changes:
   //  - switching to a different file: save the previous state and scroll, then either restore the target
   //    file's state (only when the cache matches the current content) or build a new one
@@ -380,6 +381,7 @@ export function FileEditor({
       view.setState(restored.state)
       hideLive(prev, view)
       curPathRef.current = path
+      lockTookFocus.current = false
       showLive(path, view)
       if (restored.scroll) view.dispatch({ effects: restored.scroll })
       bumpStateEpoch()
@@ -396,7 +398,12 @@ export function FileEditor({
       view.setState(makeState(sharedBase, content, path, readOnly))
       bumpStateEpoch()
     } else if (view.state.readOnly !== readOnly) {
+      // A lock takes the cursor out of the editor, and the save key goes to nobody until it is clicked again: given back
+      // as the lock goes, unless the person is somewhere else by then
+      if (readOnly) lockTookFocus.current = view.hasFocus
       view.dispatch(readOnlyChange(readOnly))
+      if (!readOnly && lockTookFocus.current && document.activeElement === document.body) view.focus()
+      if (!readOnly) lockTookFocus.current = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, content, readOnly])
