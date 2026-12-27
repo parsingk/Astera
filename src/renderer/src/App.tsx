@@ -367,7 +367,7 @@ import { KubeLogView } from './components/kube/logs/KubeLogView'
 import { KubeShellView } from './components/kube/shell/KubeShellView'
 import { RemoteTerminalView } from './components/RemoteTerminalView'
 import { useServerShells, type ShellPlace } from './hooks/useServerShells'
-import { serverShellSession, serverTerminalOff } from './lib/serverShellTabs'
+import { serverShellSession, serverTerminalOff, terminalButtonDoes } from './lib/serverShellTabs'
 import { useClusterView } from './hooks/useClusterView'
 import type { ManifestMatch, ObjectRef } from '../../core/kube/cluster/types'
 import type { GitBlameTarget, GitDiffTarget } from '../../core/git/panelTypes'
@@ -4650,12 +4650,15 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     for (const id of [...serverRunSources.current.keys()]) if (!serverRuns.rows.some((r) => r.runId === id)) serverRunSources.current.delete(id)
   }, [serverRuns.rows])
-  /** Why a terminal cannot open on that server, said, or null when it can. */
+  /** Why a terminal cannot open on that server, or null when it can (or there is none in view). */
+  const shellServerOff =
+    shellServerRoot === null ? null : serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId), shellServerLink.down)
+  /** The same, said. */
   const workspaceShellOff = ((): string | null => {
     if (shellServerRoot === null) return null
     // Disconnected on this computer (remote status design §7.8): said as that, not as a server that cannot be reached
     if (shellServerLink.disconnected) return t('settings.remote.now.disconnected.state')
-    const off = serverTerminalOff(pairedRuntimes.find((r) => r.runtimeId === shellServerRoot.runtimeId), shellServerLink.down)
+    const off = shellServerOff
     return off === null ? null : t(off === 'readOnly' ? 'serverTerminal.off.readOnly' : off === 'down' ? 'serverTerminal.off.down' : 'serverTerminal.off.update')
   })()
   const workspaceShellPlace = (root: RemoteRoot): ShellPlace => ({ runtimeId: root.runtimeId, serverName: root.runtimeName, projectId: root.projectId })
@@ -8409,17 +8412,23 @@ export default function App(): React.JSX.Element {
 
   // The rail terminal button: opens the panel, creates a terminal if this project has none, and otherwise just focuses
   const openTerminal = async (): Promise<void> => {
-    // A server project in view (server terminal design 1.3; the explorer's, else the workspace root's): its live server terminal is shown, else one is opened there;
-    // where none can open (a read-only pairing, a link that is down, an older server) a local one opens, as it always has
+    // A server project in view (server terminal design 1.3; the explorer's, else the workspace root's): its live server
+    // terminal is shown, else one is opened there. Out of reach, nothing opens and the button says why; where the server
+    // gives no terminal at all (a read-only pairing, an older server) a local one opens, as it always has
     if (shellServerRoot !== null) {
       const root = shellServerRoot
       const live = serverShells.tabs.find((x) => x.runtimeId === root.runtimeId && x.projectId === root.projectId && x.ended === null)
+      const does = terminalButtonDoes(live !== undefined, shellServerOff)
       if (live !== undefined) {
         setBottomTab(live.key)
         setRunPanelOpen(true)
         return
       }
-      if (workspaceShellOff === null) {
+      if (does === 'say') {
+        toast.info(t('serverTerminal.off.down'))
+        return
+      }
+      if (does === 'server') {
         await serverShells.open(workspaceShellPlace(root))
         return
       }

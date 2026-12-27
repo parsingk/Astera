@@ -13,6 +13,7 @@ import {
   serverShellSession,
   serverShellTabKey,
   serverTerminalOff,
+  terminalButtonDoes,
   shellGoneByRestart,
   serversToRestore,
   shellRowsOf,
@@ -116,6 +117,19 @@ describe('server shell tabs', () => {
     expect(serverTerminalOff({ permission: 'full-control' }, false)).toBe('update')
     expect(serverTerminalOff({ permission: 'full-control', capabilities: caps }, false)).toBeNull()
     expect(serverTerminalOff(undefined, false)).toBe('update')
+  })
+
+  // The person's decision (12-27): with the server out of reach a shell of this computer opened in its place, and what was
+  // meant for the server could be typed there
+  it('the terminal button opens no shell of this computer while the server is out of reach', () => {
+    expect(terminalButtonDoes(false, 'down')).toBe('say')
+    expect(terminalButtonDoes(false, null)).toBe('server')
+    // A terminal it has is shown, with what it says of the link
+    expect(terminalButtonDoes(true, 'down')).toBe('show')
+    expect(terminalButtonDoes(true, null)).toBe('show')
+    // No terminal for this pairing whatever the link does: this computer's, as it always has
+    expect(terminalButtonDoes(false, 'readOnly')).toBe('local')
+    expect(terminalButtonDoes(false, 'update')).toBe('local')
   })
 
   it('reads an opened shell and a list from the Runtime, or nothing', () => {

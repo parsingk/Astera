@@ -487,8 +487,10 @@ never read from an argument or an environment variable.
 - **Terminal.** With a full-control pairing, the bottom panel opens a shell on the Runtime beside this computer's
   terminals, marked with the Runtime's name. Opened while a server project is in view, it starts in that project's
   folder, as the Runtime's user. It keeps running there when the link drops or the app closes, and its tab attaches
-  again with the output in between. Closing the tab ends the shell, and so does a restart of Astera on the Runtime. A
-  read-only pairing opens none, and neither does an agent or an MCP client.
+  again with the output in between. Closing the tab ends the shell, and so does a restart of Astera on the Runtime. While
+  the Runtime is out of reach the terminal button opens nothing and says so, so that nothing meant for the Runtime is
+  typed into a shell of this computer; the panel's **+** still opens one here. A read-only pairing opens none, and neither
+  does an agent or an MCP client.
 - **Problems.** TypeScript, JavaScript and Python files of a server project that are open in the editor are checked by
   language servers on the Runtime, and their problems show in the Problems tab while that project is in view.
   Settings › **Language servers** installs, removes and restarts a Runtime's servers from here, with the same approval

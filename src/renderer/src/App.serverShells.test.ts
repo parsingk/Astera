@@ -55,6 +55,17 @@ describe('server terminal tabs in App', () => {
     expect(app).toMatch(/newTerminalMenu=\{\s*shellServerRoot === null/)
     expect(app).toMatch(/if \(shellServerRoot !== null\) \{\s*const root = shellServerRoot/)
   })
+  // The person's decision (12-27). Before anything of this computer's is opened, and by the link itself: a server this
+  // computer disconnected from is out of reach too
+  it('the terminal button says why while the server is out of reach, and opens nothing', () => {
+    const button = app.slice(app.indexOf('const openTerminal = async (): Promise<void> => {'))
+    const said = button.indexOf("if (does === 'say') {")
+    expect(said).toBeGreaterThan(0)
+    expect(button.slice(said, said + 140)).toMatch(/toast\.info\(t\('serverTerminal\.off\.down'\)\)\s*return/)
+    expect(said).toBeLessThan(button.indexOf('await newTerminal()'))
+    expect(button.slice(0, said)).toContain('terminalButtonDoes(live !== undefined, shellServerOff)')
+    expect(app).toMatch(/const shellServerOff =[\s\S]{0,200}serverTerminalOff\([\s\S]{0,120}shellServerLink\.down\)/)
+  })
   // Real check: a tab closed while its server was down kept its shell running there, as nothing else asked that server
   // again. While a close is held for it, a down server is asked every 10 s, as the workspace server is, until it answers
   it('asks a down server with closes held for it until it answers', () => {
