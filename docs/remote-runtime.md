@@ -50,6 +50,14 @@ the three can be a controller.
 Use a private network: your LAN, a VPN, or Tailscale. Do not forward the Runtime's port to the internet. Astera offers
 no relay and opens no port for you.
 
+### What has been checked
+
+Before every change is merged, the app itself is started on Linux, Windows and macOS and works on a remote over SSH:
+paired, a file edited, a terminal, a dev server's preview, a render played, a download and a Job through a network that
+goes silent, the app closed and opened. The remote there is Ubuntu with the Host package, except from macOS, where it is
+the Mac itself; the agent is one that stands in for Claude. [What has been checked of remote work](remote-checks.md) lists
+each promise with what holds it, the times that were measured, and what nobody has seen yet.
+
 ## Set up the Runtime
 
 On the machine that will do the work, in the Astera app: Settings › Remote Runtimes › This computer. Choose the address
@@ -740,7 +748,8 @@ preview tab by forwarding the port over SSH.
   fails to bind does not count against the preview, and does not end its connection, whatever `ExitOnForwardFailure`
   says in your config. `LogLevel` there is not used either: the app reads what ssh says about a forward.
 - **The port number.** The tab's address is this computer's: the same number as on the remote when that port is free
-  here, and another free port when it is not. The Runtime's name beside the address then carries the remote's number
+  here, and another free port when it is not. It is another one too when the remote shares this computer's ports, as WSL2
+  does with mirrored networking: that number is then the dev server's to take. The Runtime's name beside the address then carries the remote's number
   too (`build-box :5173`), and its tooltip says the port moved.
 - **Reach.** The forward listens on this computer's loopback only (`127.0.0.1`, and `::1` where this computer has it).
   Any program on this computer can reach it while the tab is open, your own browser included (**Open in browser**).
@@ -1165,7 +1174,10 @@ happens to the link. What changes is what this computer can see.
   name a link's target, and a name is taken only as its folder lists it (another case, or a Windows short name, is
   not found). A read-only pairing lists, reads, searches and finds files and reads a project's changes; writing needs full
   control, and a write lands only on the revision the controller read, checked again just before the file is
-  replaced (a program on the Runtime that writes the file between that check and the replace is not seen). A
+  replaced (a program on the Runtime that writes the file between that check and the replace is not seen). A folder that
+  is swapped for a link out of the project while a file in it is written, renamed or removed does not lead the act
+  outside: a Runtime on Linux acts in the folder it checked, whatever stands in its place, and one on macOS or Windows
+  looks again right before the act, which leaves the moment between that look and the act. A
   controller that does not say it is a person (an MCP client, a CLI in an agent session, an older CLI) gets no
   credential file, such as `.env` or a private key. It has no command to run a shell on the Runtime. A Run's changed
   files and diffs come from git, by file ids the Runtime gave.
@@ -1228,6 +1240,9 @@ controller reconnects (waiting 1 s, 2 s, 5 s, 10 s, then 30 s, with jitter) and 
 same id, marked as a retry. The Runtime then answers with what the first attempt did, and never runs it twice. When it
 cannot say (the first attempt never arrived, or the Runtime restarted since), the answer is `RUNTIME_OUTCOME_UNKNOWN`:
 list the newest Jobs or runs on that Runtime before trying again.
+
+A save in the app says so too, and the tab stays unsaved. When the file is read again and holds the text of that save, it
+is taken as saved, and only what you typed since is left to save.
 
 ## Revoke and remove
 

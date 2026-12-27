@@ -516,12 +516,14 @@ measured not to disturb the ad-hoc code signature, and the app still launches an
 Nothing is attached to a release page until every job here is green. A failure stops the whole release, the Windows and
 macOS files with it, and there is no switch past one: fix what it found, or take a wrong check out in a commit.
 
-The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release:
+The Linux packages ([linux-package.yml](../.github/workflows/linux-package.yml)), on every CI run as well as at a release.
+A CI run also plays the app itself on a remote, from Linux, Windows and macOS (`scripts/app-check/flow.mjs`); a release
+does not do that again, since it is built from what CI passed.
 
 | Job | What it holds the packages to |
 |---|---|
 | `build` | the packages, their feed and their sums against each other, and the Host package's SBOM against what it ships |
-| `verify` | both debs install in clean containers, and every ELF file finds its libraries |
+| `verify` | both debs install in clean containers, the Host package's by the commands docs/remote-runtime.md gives, which refuse one with a byte changed; and every ELF file finds its libraries |
 | `service` | the Host package under a real systemd, on Ubuntu 22.04 and 24.04: turned on, logged out of, killed, rebooted, changed to a newer version with a Job at work, refused as an older one, gone back from, removed; and the last release's records opened by the next version, and this build's as they will be once it is the last release |
 | `windows-client` | a real Windows pairs over SSH with an Ubuntu in WSL2 and works on it: files, Git, a Job, a lost link, a reboot, a changed host key |
 | `not-x64` | a real ARM computer is told that the package is for x64 |
@@ -539,6 +541,7 @@ To run the Linux ones on a branch before there is a tag:
 
 ```bash
 gh workflow run linux-package.yml --ref <branch>
+gh workflow run linux-package.yml --ref <branch> -f app=true   # and the app on a remote
 ```
 
 A failed scenario prints what it expected, what came, and the logs of the machine it ran on; the logs are also kept with
