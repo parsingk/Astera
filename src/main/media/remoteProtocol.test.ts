@@ -230,6 +230,88 @@ describe('createRemoteMedia', () => {
     expect(calls).toHaveLength(after)
   })
 
+  // Remote verification: moving in a video took 1.7 s at 20 ms there and back, since each piece was asked for only once
+  // the one before it had come
+  describe('pieces asked for ahead', () => {
+    /** A remote whose pieces come when the test says. */
+    const slow = () => {
+      const held: Array<{ offset: number; give(a?: Answer): void }> = []
+      const call: RemoteMediaCall = async (_rt, _cmd, args) => {
+        if (args.length === 0) return pieceOf(data, args)
+        return new Promise<Answer>((r) => held.push({ offset: args.offset as number, give: (a) => r(a ?? pieceOf(data, args)) }))
+      }
+      return { held, media: createRemoteMedia({ call, pieceBytes: 100 }) }
+    }
+    const offsets = (held: Array<{ offset: number }>): number[] => held.map((h) => h.offset)
+
+    it('grow with what is read: none beside the first, one with the second, two from then on', async () => {
+      const { held, media } = slow()
+      const reader = (await media.handle(get())).body!.getReader()
+      await tick()
+      expect(offsets(held)).toEqual([0])
+      held[0].give()
+      expect((await reader.read()).value).toEqual(data.subarray(0, 100))
+      await tick()
+      expect(offsets(held)).toEqual([0, 100, 200])
+      held[1].give()
+      expect((await reader.read()).value).toEqual(data.subarray(100, 200))
+      await tick()
+      expect(offsets(held)).toEqual([0, 100, 200, 300, 400])
+      await reader.cancel()
+    })
+    it('are given in order, however they come', async () => {
+      const { held, media } = slow()
+      const all = media.handle(get('bytes=0-499')).then(body)
+      await tick()
+      held[0].give()
+      await tick()
+      held[2].give()
+      await tick()
+      held[1].give()
+      await tick()
+      for (const h of held.slice(3).reverse()) h.give()
+      expect(await all).toEqual(data.subarray(0, 500))
+      expect(offsets(held)).toEqual([0, 100, 200, 300, 400])
+    })
+    it('that begin past a piece shorter than asked are asked for again from its end', async () => {
+      const { held, media } = slow()
+      const all = media.handle(get('bytes=0-399')).then(body)
+      await tick()
+      held[0].give()
+      await tick()
+      expect(offsets(held)).toEqual([0, 100, 200])
+      held[1].give(pieceOf(data, { offset: 100, length: 40 }))
+      await tick()
+      held[2].give()
+      await tick()
+      expect(offsets(held).slice(3)).toEqual([140, 240, 340])
+      for (const h of held.slice(3)) h.give()
+      expect(await all).toEqual(data.subarray(0, 400))
+    })
+    it('end the stream when one of them is refused, once those before it were given', async () => {
+      const { held, media } = slow()
+      const reader = (await media.handle(get())).body!.getReader()
+      await tick()
+      held[0].give()
+      await reader.read()
+      await tick()
+      held[2].give({ status: 409, body: { code: 'FILE_REPLACED' } })
+      held[1].give()
+      expect((await reader.read()).value).toEqual(data.subarray(100, 200))
+      await expect(reader.read()).rejects.toThrow('FILE_REPLACED')
+    })
+    it('are asked for no more once the stream has ended, in an offline spell of theirs either', async () => {
+      const sleeps: Array<() => void> = []
+      const { call, calls } = fakeRemote(data, { fail: (n) => (n === 3 ? { status: 409, body: { code: 'FILE_REPLACED' } } : n > 3 ? offline : null) })
+      await expect(body(await createRemoteMedia({ call, pieceBytes: 100, sleep: () => new Promise<void>((r) => sleeps.push(r)) }).handle(get()))).rejects.toThrow('FILE_REPLACED')
+      const asked = calls.length
+      expect(sleeps.length).toBeGreaterThan(0)
+      sleeps.forEach((wake) => wake())
+      await tick()
+      expect(calls).toHaveLength(asked)
+    })
+  })
+
   it('a piece with the wrong checksum errors the stream', async () => {
     const { call } = fakeRemote(data, {
       fail: (n, args) => (n === 2 ? { status: 200, body: { ...(pieceOf(data, args).body as object), sha256: 'x' } } : null)
@@ -261,7 +343,8 @@ describe('createRemoteMedia', () => {
   it.each(['FILE_REPLACED', 'FILE_SHRANK'])('a file that answers %s errors the stream', async (code) => {
     const { call, calls } = fakeRemote(data, { fail: (n) => (n === 3 ? { status: 409, body: { code } } : null) })
     await expect(body(await createRemoteMedia({ call, pieceBytes: 300 }).handle(get()))).rejects.toThrow(code)
-    expect(calls).toHaveLength(3)
+    // The look, the first piece, the one refused and the one asked for beside it
+    expect(calls).toHaveLength(4)
   })
 
   it('any other refusal of a piece errors the stream at once', async () => {

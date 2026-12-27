@@ -1,8 +1,8 @@
 // A remote video or image, answered by range (remote render and outputs design §7.3). The player asks astera-media://
 // for byte ranges as it does for a file of this computer; here each range is a pull stream that reads the next piece
 // from the file's Runtime with `files-chunk`, the command a download uses. Nothing of the file is kept: a piece is
-// decoded, checked against its SHA-256, handed to the player and forgotten, so a file of any size costs a piece or two
-// of memory (A1). This reader never opens a path of this computer (A2): all it has is the call main gives it, and an
+// decoded, checked against its SHA-256, handed to the player and forgotten, so a file of any size costs a few pieces of
+// memory (A1). This reader never opens a path of this computer (A2): all it has is the call main gives it, and an
 // address that names this computer as its Runtime (`local`, which main's router would run on this computer's own
 // Host) is refused before that call is made.
 
@@ -22,6 +22,9 @@ export const MEDIA_OFFLINE_GIVE_UP_MS = 60_000
 /** Reads of one file in flight at once; a further one waits its turn. A player opens a second range for a file whose
  *  index is at its end and a new one at each seek, and this keeps a burst of them from filling the link. */
 export const MEDIA_READS_PER_FILE = 4
+/** Pieces of one stream asked for behind the one the player waits for. Without them each piece is asked for only once
+ *  the one before it has come, and moving in a large video waits for every way there and back. */
+export const MEDIA_AHEAD = 2
 
 export type RemoteMediaCall = (runtimeId: string, cmd: 'files-chunk', args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>
 
@@ -106,20 +109,29 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
 
     /** The bytes `start..end` (inclusive), a piece per pull. */
     const open = (start: number, end: number): ReadableStream<Uint8Array> => {
-      let offset = start
+      type Piece = { offset: number; want: number; dropped: boolean; bytes: Promise<Uint8Array | null> }
+      /** Asked for and not given yet, in order, and where the one after them starts. */
+      let asked: Piece[] = []
+      let from = start
+      let pulls = 0
       let cancelled = false
-      /** The next piece, an offline spell waited out; null once the stream is cancelled. Throws what ends the stream. */
-      const next = async (): Promise<Uint8Array | null> => {
-        const want = Math.min(pieceBytes, end - offset + 1)
+      const drop = (): void => {
+        for (const p of asked) p.dropped = true
+        asked = []
+      }
+      /** One piece, an offline spell waited out; null once nobody waits for it. Throws what ends the stream. */
+      const read = async (p: Piece): Promise<Uint8Array | null> => {
+        const { offset, want } = p
+        const gone = (): boolean => cancelled || p.dropped
         let offlineSince: number | null = null
         for (;;) {
-          const r = await inTurn(key, () => cancelled, () => ask(t.runtimeId, { ...file, offset, length: want, since }))
-          if (r === null || cancelled) return null
+          const r = await inTurn(key, gone, () => ask(t.runtimeId, { ...file, offset, length: want, since }))
+          if (r === null || gone()) return null
           if (isOffline(r)) {
             offlineSince ??= now()
             if (now() - offlineSince >= MEDIA_OFFLINE_GIVE_UP_MS) throw new Error(`${t.path}: its Runtime could not be reached`)
             await sleep(MEDIA_OFFLINE_RETRY_MS)
-            if (cancelled) return null
+            if (gone()) return null
             continue
           }
           // FILE_REPLACED and FILE_SHRANK come here too: the file was written again, and the viewer's look finds the new one
@@ -135,13 +147,30 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
       return new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const bytes = await next()
+            // Nothing beside the first: a player often reads the start of a range and lets the rest go
+            pulls += 1
+            while (asked.length <= Math.min(MEDIA_AHEAD, pulls - 1) && from <= end) {
+              const p: Piece = { offset: from, want: Math.min(pieceBytes, end - from + 1), dropped: false, bytes: Promise.resolve(null) }
+              p.bytes = read(p)
+              // What it throws is told when its turn comes, or never when the stream ended before
+              p.bytes.catch(() => {})
+              asked.push(p)
+              from += p.want
+            }
+            const p = asked.shift()!
+            const bytes = await p.bytes
             // A read in flight when the player cancelled is let finish and dropped
             if (bytes === null) return
             controller.enqueue(bytes)
-            offset += bytes.length
+            const offset = p.offset + bytes.length
+            if (bytes.length < p.want) {
+              // Shorter than asked: what was asked for behind it starts elsewhere
+              drop()
+              from = offset
+            }
             if (offset > end) controller.close()
           } catch (e) {
+            drop()
             if (!cancelled) controller.error(e)
           }
         },
