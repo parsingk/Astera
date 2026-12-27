@@ -44,7 +44,8 @@ function fakeForward(): FakeForward {
 
 const sshErr = (reason: string): RemoteError => new RemoteError(reason === 'ssh-auth' ? 'RUNTIME_AUTH_FAILED' : 'RUNTIME_OFFLINE', reason, { reason })
 const SSH: SshTarget = { destination: 'build-box', knownHostsFile: '/p/runtimes/ssh_known_hosts' }
-const OK: PreviewGate = { ok: true, name: 'build-box', ssh: SSH, offline: false }
+const GATEWAY = { port: 47831, pin: 'pin' }
+const OK: PreviewGate = { ok: true, name: 'build-box', ssh: SSH, gateway: GATEWAY, offline: false }
 
 function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {}) {
   let ready = o.ready ?? true
@@ -56,6 +57,7 @@ function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {})
   const gateAsks: string[] = []
   const busy = new Set<number>()
   const listening = new Set<number>()
+  const here = new Set<PreviewGate>()
   let free = 40000
   /** What the system hands out as free next, when a test says: it may name the same number twice. */
   const frees: number[] = []
@@ -83,6 +85,7 @@ function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {})
       return frees.shift() ?? ++free
     },
     ipv6: async () => true,
+    seenHere: async (g) => (expect(g).toEqual(GATEWAY), here.size > 0),
     listening: async (p) => listening.has(p),
     emit: (m) => emitted.push(m),
     now: () => Date.now()
@@ -97,6 +100,7 @@ function harness(o: { ready?: boolean; probeMs?: number; gateMs?: number } = {})
     gateAsks,
     busy,
     frees,
+    here,
     listening,
     open,
     states,
@@ -174,6 +178,16 @@ describe('the forward’s start (§7.4)', () => {
   it('takes another port when that number is taken here', async () => {
     const h = harness()
     h.busy.add(5173)
+    const a = await up(h)
+    expect(a.local).toBe(40001)
+    expect(h.starts[0].f).toMatchObject({ local: 40001, port: 5173 })
+  })
+  // Remote verification (A4 on a Mac paired with itself): the forward took the dev server's port a moment before the
+  // server did, which then said "Port 5179 is already in use" and ended. WSL2 with mirrored networking shares its ports
+  // with Windows in the same way
+  it('takes another port when the remote’s ports are this computer’s own, though the number is free yet', async () => {
+    const h = harness()
+    h.here.add(OK)
     const a = await up(h)
     expect(a.local).toBe(40001)
     expect(h.starts[0].f).toMatchObject({ local: 40001, port: 5173 })

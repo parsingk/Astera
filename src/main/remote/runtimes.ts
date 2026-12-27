@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { openRemoteLink, targetOf, type RemoteLink, type RemoteTarget, type SshTarget } from '../../core/remote/link'
 import type { PreviewGate } from './previewForwards'
+import type { GatewayPlace } from './seenHere'
 import { disconnectedMessage, factsNoter, registryStamp, seenRecorder, SNAPSHOT_TOO_LARGE, type RuntimeRegistry } from '../../core/runtimes/registry'
 import type { HelloFrame } from '../../core/remote/frames'
 import os from 'node:os'
@@ -287,7 +288,7 @@ export function createRemoteRuntimes(a: {
   const sshGate = async (
     runtimeId: string
   ): Promise<
-    { ok: true; name: string; ssh: SshTarget } | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'; message: string }
+    { ok: true; name: string; ssh: SshTarget; gateway: GatewayPlace } | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'; message: string }
   > => {
     const r = await reg()
     const found = (await r.list()).find((p) => p.runtimeId === runtimeId)
@@ -296,10 +297,10 @@ export function createRemoteRuntimes(a: {
     if (found.disconnected) return { ok: false, ...noteCut(found, await registryStamp(registryDir)) }
     // Seen connected, so a later mark is a new disconnect and is said again
     cut.delete(runtimeId)
-    const ssh = targetOf(found, '', a.profileDir).ssh
+    const { ssh, port, fingerprint } = targetOf(found, '', a.profileDir)
     if (!ssh) return { ok: false, code: 'RUNTIME_SSH_ONLY', message: `${found.name} is not reached over SSH` }
     if (found.permission !== 'full-control') return { ok: false, code: 'RUNTIME_READ_ONLY', message: `${found.name} is paired read-only` }
-    return { ok: true, name: found.name, ssh }
+    return { ok: true, name: found.name, ssh, gateway: { port, pin: fingerprint } }
   }
 
   return {

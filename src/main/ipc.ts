@@ -186,6 +186,7 @@ import { readGitFacts } from '../core/recovery/git'
 import { createRecoveryOwner } from './host/recoveryOwner'
 import { createRemoteRuntimes } from './remote/runtimes'
 import { createPreviewForwards } from './remote/previewForwards'
+import { seenHere } from './remote/seenHere'
 import { createRemoteGuests, type RemoteGuests } from './preview/remoteGuests'
 import { guardRemoteFrames } from './preview/remoteFrames'
 import { anyFreeLoopbackPort, hasIpv6Loopback, isListening, realLoopbackProbe } from './net/localPort'
@@ -5497,6 +5498,7 @@ export function registerIpc(
     probe: realLoopbackProbe,
     anyFree: anyFreeLoopbackPort,
     ipv6: hasIpv6Loopback,
+    seenHere,
     listening: isListening,
     emit: (m) => send('remote:preview', m),
     now: Date.now

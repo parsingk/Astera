@@ -9,11 +9,12 @@ import { forwardKey, forwardLineKind } from '../../core/remote/previewForward'
 import type { SshPortForward } from '../../core/remote/sshTransport'
 import type { PreviewFailure, PreviewForwardMessage, PreviewForwardState, PreviewJoinAnswer, PreviewOpenAnswer } from '../../core/types'
 import type { PortProbe } from '../net/localPort'
+import type { GatewayPlace } from './seenHere'
 
 /** Whether a Runtime may have a preview opened on it now, and how it is reached. `offline` is what this app last heard
  *  of its link: true when it is known to be down, null when nothing was asked of it yet. */
 export type PreviewGate =
-  | { ok: true; name: string; ssh: SshTarget; offline: boolean | null }
+  | { ok: true; name: string; ssh: SshTarget; gateway: GatewayPlace; offline: boolean | null }
   | { ok: false; code: 'RUNTIME_NOT_FOUND' | 'RUNTIME_SSH_ONLY' | 'RUNTIME_READ_ONLY' | 'RUNTIME_DISCONNECTED'; message: string }
 
 /** A dropped forward's first restart. */
@@ -106,6 +107,8 @@ export function createPreviewForwards(deps: {
   anyFree(): Promise<number>
   /** Whether this computer has an IPv6 loopback to listen on. */
   ipv6(): Promise<boolean>
+  /** Whether the Runtime's loopback is this computer's too, so that both take their ports from one set (seenHere.ts). */
+  seenHere(gateway: GatewayPlace): Promise<boolean>
   /** Whether something accepts on 127.0.0.1:<local> now: how a started ssh is known to listen. */
   listening(local: number): Promise<boolean>
   emit(m: PreviewForwardMessage): void
@@ -421,7 +424,8 @@ export function createPreviewForwards(deps: {
       byId.set(e.id, e)
       e.picked = (async () => {
         e.ipv6 = await deps.ipv6()
-        const local = await pickOrNone(a.port, e)
+        // Its own number, unless that would take it from the server it is for
+        const local = await pickOrNone((await deps.seenHere(gate.gateway)) ? null : a.port, e)
         if (local !== null) return void (e.local = local)
         // Nothing to start it on: forgotten, so the next ask for the same address starts afresh
         e.noPort = true

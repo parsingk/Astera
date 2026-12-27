@@ -792,6 +792,7 @@ describe('createRemoteRuntimes: who may have a preview opened', () => {
       ok: true,
       name: 'build-box',
       ssh: { destination: 'build-box', remoteCommand: '/opt/a', knownHostsFile: path.join(dir, 'runtimes', 'ssh_known_hosts') },
+      gateway: { port: 47831, pin: FP },
       // Nothing was asked of it yet: not known to be down
       offline: null
     })
