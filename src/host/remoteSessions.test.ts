@@ -56,7 +56,7 @@ type Turn = { alive: boolean; state: 'working' | 'waiting' | 'unknown'; prompt: 
 type Who = Pick<ControllerPrincipal, 'kind' | 'surface'>
 const PERSON: Who = { kind: 'person', surface: 'desktop' }
 
-const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn } = {}) => {
+const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?: boolean; app?: boolean; turn?: Turn; appSays?: unknown; answering?: () => Promise<void> } = {}) => {
   const pty = fakePty()
   const ptys = new PtyRegistry({ spawn: () => pty as unknown as RegistryPty, log: () => {}, bootId: 'b' })
   const procs = new ProcRegistry({ spawn: fakeProc, log: () => {} })
@@ -66,6 +66,7 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
   const answered: unknown[] = []
   const killed: string[] = []
   const acts: unknown[] = []
+  const logged: string[] = []
   /** The chat's open card, offering two of the three decisions. */
   const card = { id: 'r1', kind: 'approval' as const, about: { tool: 'Bash' }, decisions: ['accept', 'decline'] }
   const remote = createRemoteSessions({
@@ -74,7 +75,8 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
     sessions: o.turn ? { ...sessions, sessionTurn: async () => o.turn! } : sessions,
     holdersOf: () => (o.held === null ? null : o.held ? [3] : []),
     hasApp: () => o.app === true,
-    askApp: async (act: string, args: unknown[]) => (acts.push([act, args]), { answered: true }),
+    askApp: async (act: string, args: unknown[]) => (acts.push([act, args]), o.appSays ?? { answered: true }),
+    log: (m) => void logged.push(m),
     statusLinePayload: async () => (o.transcript ? { transcript_path: o.transcript, session_id: 'x' } : null),
     accounts: async () => accounts,
     chats: {
@@ -85,7 +87,10 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
       has: () => o.hostWrites !== false,
       isWriter: () => o.hostWrites !== false,
       kill: (id: string) => void killed.push(id),
-      answerCard: async (id: string, req: string, answer: unknown) => void answered.push([id, req, answer])
+      answerCard: async (id: string, req: string, answer: unknown) => {
+        await o.answering?.()
+        answered.push([id, req, answer])
+      }
     } as never
   })
   const orch = createHostOrch({
@@ -106,7 +111,7 @@ const rig = async (o: { held?: boolean | null; transcript?: string; hostWrites?:
     ({ role: 'controller', principal: { clientId, name: 'laptop', permission, ...who }, toOthers: () => {} }) as OrchCaller
   const ask = (cmd: string, args: Record<string, unknown>, permission: 'read-only' | 'full-control' = 'full-control', request?: string, clientId?: string, who?: Who) =>
     orch.call({ cmd, args, sessionId: '', from: as(permission, clientId, who), ...(request ? { request } : {}) })
-  return { pty, ptys, ask, answered, killed, acts, remote }
+  return { pty, ptys, ask, answered, killed, acts, remote, logged }
 }
 
 describe('remote sessions through the Host (Phase 9a)', () => {
@@ -223,6 +228,37 @@ describe('remote sessions through the Host (Phase 9a)', () => {
     expect(withApp.answered).toEqual([])
     const none = await rig({ hostWrites: false, app: false })
     expect((await none.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).status).toBe(503)
+  })
+
+  // Remote verification design F4: a card is found closed in three places, and each says so by the word the app knows
+  it('sessions-answer says `not-open` of a card that is closed, wherever that shows', async () => {
+    const answer = { kind: 'approval', decision: 'accept' }
+    const unknown = await rig()
+    expect(await unknown.ask('sessions-answer', { id: 'chat-1', request: 'r9', answer })).toMatchObject({ status: 409, body: { reason: 'not-open' } })
+    const meanwhile = await rig({ answering: async () => Promise.reject(new Error('no open request: r1 (answered already)')) })
+    expect(await meanwhile.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).toMatchObject({ status: 409, body: { reason: 'not-open' } })
+    const there = await rig({ hostWrites: false, app: true, appSays: { answered: false, reason: 'not-open' } })
+    expect(await there.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).toMatchObject({ status: 409, body: { reason: 'not-open' } })
+    // What could not be answered for another reason is not called closed
+    const failed = await rig({ answering: async () => Promise.reject(new Error('the pipe is gone')) })
+    expect(await failed.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer })).toMatchObject({ status: 409, body: { reason: 'not-held' } })
+  })
+
+  it('the log says which computer answered, what, and what was refused, and no word of a question’s answer', async () => {
+    const h = await rig()
+    await h.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer: { kind: 'approval', decision: 'accept' } })
+    await h.ask('sessions-answer', { id: 'chat-1', request: 'r9', answer: { kind: 'approval', decision: 'decline', message: 'my own words' } })
+    await h.ask('sessions-answer', { id: 'chat-1', request: 'r1', answer: { kind: 'question', answers: [{ picks: [], other: 'my own words' }] } })
+    expect(h.logged).toEqual([
+      'answer to "r1" of session "chat-1" by laptop: approval accept',
+      'answer to "r9" of session "chat-1" by laptop: approval decline, refused: not-open',
+      'answer to "r1" of session "chat-1" by laptop: question, refused: 400'
+    ])
+    // Asked again with the same request id it is the same answer, and one line
+    const again = { id: 'chat-1', request: 'r1', answer: { kind: 'approval', decision: 'accept' } }
+    await h.ask('sessions-answer', again, 'full-control', 'req-1')
+    await h.ask('sessions-answer', again, 'full-control', 'req-1')
+    expect(h.logged).toHaveLength(4)
   })
 
   // Phase 9a review M4: the answer is checked against the card, the session against the Runtime's.

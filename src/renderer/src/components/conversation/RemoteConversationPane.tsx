@@ -14,6 +14,7 @@ import { SentFileOpenContext, ToolRow, ToolRowGroup } from "./ToolRow";
 import { ChatRequestCard } from "./ChatRequestCard";
 import { asThreadMessage, composerTextOf, toThreadMessages } from "./ConversationPane";
 import { RunningNotice } from "./PendingBanner";
+import type { Message } from "../../../../core/i18n";
 import { useI18n } from "../../i18n/I18nProvider";
 import { reconnectingKey, serverLinkOf, useServerLink } from "../../lib/serverLinks";
 import { toast } from "../../lib/toast";
@@ -441,7 +442,8 @@ export function RemoteConversationPane({
   );
 
   const answer = useMemo(() => {
-    const send = acp ? createAcpAnswer(run, sessionId, (m) => tm(m) ?? "") : createRemoteAnswer(remoteCall, runtimeId, sessionId);
+    const word = (m: Message): string => tm(m) ?? "";
+    const send = acp ? createAcpAnswer(run, sessionId, word) : createRemoteAnswer(remoteCall, runtimeId, sessionId, word);
     // The card goes, and the mark comes back, with the read that follows the answer
     return async (requestId: string, a: ChatAnswer): Promise<void> => {
       await send(requestId, a);

@@ -647,6 +647,25 @@ describe('createHostChats — Slack card answers (Slack in the Host Task 7, P10)
   })
 })
 
+// RW-32 (docs/remote-checks.md): a computer still shows the card of a Host that was started again since, and its agent asks
+// anew. The old card's number answers nothing, least of all the new card.
+describe('createHostChats — a card from before the Host was started again', () => {
+  it('is refused, and the card that is open stays open', async () => {
+    const line = (id: string): string => `${JSON.stringify({ ...(JSON.parse(F.CAN_USE_TOOL_WRITE) as object), request_id: id })}\n`
+    const before = rig()
+    before.procs[0].emit(line('old-request'))
+    before.chats.adopt(before.entry())
+    expect(before.chats.requests('c1').map((r) => r.id)).toEqual(['old-request'])
+    const now = rig()
+    now.procs[0].emit(line('new-request'))
+    now.chats.adopt(now.entry())
+    const sent = now.procs[0].sent.length
+    await expect(now.chats.answerCard('c1', 'old-request', { kind: 'approval', decision: 'accept' })).rejects.toThrow(/^no open request/)
+    expect(now.procs[0].sent.length).toBe(sent)
+    expect(now.chats.requests('c1').map((r) => r.id)).toEqual(['new-request'])
+  })
+})
+
 // `sessions send --wait` (CLI spec §15): where the turn is, as this Host's adapter decodes it, writer or
 // reader alike.
 describe('createHostChats — turnOf', () => {

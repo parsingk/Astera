@@ -363,11 +363,22 @@ describe('createRemoteAnswer', () => {
     const answer = createRemoteAnswer(async (runtimeId, cmd, args) => {
       asked.push([runtimeId, cmd, args])
       return { status, body: status === 200 ? {} : { error: 'no such request' } }
-    }, 'rt', 'c1')
+    }, 'rt', 'c1', (m) => `worded:${m.key}`)
     await answer('r1', { kind: 'approval', decision: 'accept' } as never)
     expect(asked).toEqual([['rt', 'sessions-answer', { id: 'c1', request: 'r1', answer: { kind: 'approval', decision: 'accept' } }]])
     status = 404
     await expect(answer('r1', { kind: 'approval', decision: 'accept' } as never)).rejects.toThrow('no such request')
+  })
+
+  // Remote verification design F4: answered on another computer first, which is no English sentence of the Host's
+  it('says that a card is no longer open in the app’s words, of an older Host too', async () => {
+    const said = (body: unknown, status = 409): Promise<void> =>
+      createRemoteAnswer(async () => ({ status, body }), 'rt', 'c1', (m) => `worded:${m.key}`)('r1', { kind: 'approval', decision: 'accept' })
+    await expect(said({ error: 'no open card r1 on session c1', reason: 'not-open' })).rejects.toThrow('worded:acp.session.answerClosed')
+    await expect(said({ error: 'no open card r1 on session c1' })).rejects.toThrow('worded:acp.session.answerClosed')
+    await expect(said({ error: 'no open request: r1 (answered already)' })).rejects.toThrow('worded:acp.session.answerClosed')
+    await expect(said({ error: 'the pipe is gone', reason: 'not-held' })).rejects.toThrow('the pipe is gone')
+    await expect(said({ error: 'card r1 offers accept' }, 400)).rejects.toThrow('card r1 offers accept')
   })
 })
 

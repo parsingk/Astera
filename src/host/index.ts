@@ -2053,7 +2053,8 @@ async function main(): Promise<void> {
       acp,
       // An agent terminal session's usage and model in its facts (S5b Task 5), and its stop and resume (Task 6); its status
       // comes through `sessions`
-      agentTerminals
+      agentTerminals,
+      log: (m) => log.write(m)
     })),
     // Whether a caller's session runs in the sandbox, from its pty's or chat proc's note: what it starts then starts in
     // the sandbox too (final fix pass, C3)

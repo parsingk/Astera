@@ -330,12 +330,24 @@ export function answerFailedMessage(err: unknown): Message {
   return { key: 'chat.answer.failed', params: { message: callErrorText(err) } }
 }
 
+/** Whether a refused answer means that the card is closed: answered on another computer, or its turn over. A Host from
+ *  before the word (`reason`) says it in one of two sentences. */
+const cardClosed = (body: { error?: unknown; reason?: unknown } | null): boolean =>
+  body?.reason === 'not-open' || (body?.reason === undefined && typeof body?.error === 'string' && /^no open (card|request)\b/.test(body.error))
+
 /** A remote chat card's answer, as the Runtime's `sessions-answer`; a refusal is thrown with its message, which the
- *  card shows (review M7). */
-export function createRemoteAnswer(call: Call, runtimeId: string, sessionId: string): (request: string, answer: unknown) => Promise<void> {
+ *  card shows (review M7): in the app's own words (`word`) for a card that is closed, as an agent session's is. */
+export function createRemoteAnswer(
+  call: Call,
+  runtimeId: string,
+  sessionId: string,
+  word: (m: Message) => string
+): (request: string, answer: unknown) => Promise<void> {
   return async (request, answer) => {
     const r = await call(runtimeId, 'sessions-answer', { id: sessionId, request, answer })
-    if (r.status !== 200) throw new Error(String((r.body as { error?: unknown } | null)?.error ?? r.status))
+    if (r.status === 200) return
+    const body = r.body as { error?: unknown; reason?: unknown } | null
+    throw new Error(r.status === 409 && cardClosed(body) ? word({ key: 'acp.session.answerClosed' }) : String(body?.error ?? r.status))
   }
 }
 
