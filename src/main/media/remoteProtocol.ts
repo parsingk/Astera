@@ -11,8 +11,8 @@ import { mediaMime, remoteOfMediaUrl } from '../../core/files/media'
 import { isLocalRuntime } from '../remote/orchRouter'
 import { parseRange } from './protocol'
 
-/** One read of the file. Well under the transport's 512 KiB answer split, so a seek gets its first bytes after one
- *  short call rather than after a megabyte has crossed the link. */
+/** One read of the file. Well under what the transport cuts an answer at (core/remote/chunks.ts), so a seek gets its
+ *  first bytes after one short call rather than after a megabyte has crossed the link. */
 export const MEDIA_PIECE_BYTES = 256 * 1024
 /** A read answered offline is asked again after this long. */
 export const MEDIA_OFFLINE_RETRY_MS = 3_000
@@ -109,7 +109,7 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
 
     /** The bytes `start..end` (inclusive), a piece per pull. */
     const open = (start: number, end: number): ReadableStream<Uint8Array> => {
-      type Piece = { offset: number; want: number; dropped: boolean; bytes: Promise<Uint8Array | null> }
+      type Piece = { offset: number; want: number; dropped: boolean; gaveUp: boolean; bytes: Promise<Uint8Array | null> }
       /** Asked for and not given yet, in order, and where the one after them starts. */
       let asked: Piece[] = []
       let from = start
@@ -129,7 +129,10 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
           if (r === null || gone()) return null
           if (isOffline(r)) {
             offlineSince ??= now()
-            if (now() - offlineSince >= MEDIA_OFFLINE_GIVE_UP_MS) throw new Error(`${t.path}: its Runtime could not be reached`)
+            if (now() - offlineSince >= MEDIA_OFFLINE_GIVE_UP_MS) {
+              p.gaveUp = true
+              throw new Error(`${t.path}: its Runtime could not be reached`)
+            }
             await sleep(MEDIA_OFFLINE_RETRY_MS)
             if (gone()) return null
             continue
@@ -150,7 +153,7 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
             // Nothing beside the first: a player often reads the start of a range and lets the rest go
             pulls += 1
             while (asked.length <= Math.min(MEDIA_AHEAD, pulls - 1) && from <= end) {
-              const p: Piece = { offset: from, want: Math.min(pieceBytes, end - from + 1), dropped: false, bytes: Promise.resolve(null) }
+              const p: Piece = { offset: from, want: Math.min(pieceBytes, end - from + 1), dropped: false, gaveUp: false, bytes: Promise.resolve(null) }
               p.bytes = read(p)
               // What it throws is told when its turn comes, or never when the stream ended before
               p.bytes.catch(() => {})
@@ -158,6 +161,8 @@ export function createRemoteMedia(d: { call: RemoteMediaCall; pieceBytes?: numbe
               from += p.want
             }
             const p = asked.shift()!
+            // Given up before anybody waited for it: that spell may be over
+            if (p.gaveUp) p.bytes = read(p)
             const bytes = await p.bytes
             // A read in flight when the player cancelled is let finish and dropped
             if (bytes === null) return

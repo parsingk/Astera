@@ -300,6 +300,25 @@ describe('createRemoteMedia', () => {
       expect((await reader.read()).value).toEqual(data.subarray(100, 200))
       await expect(reader.read()).rejects.toThrow('FILE_REPLACED')
     })
+    // Final review: a player that paused, a link that was gone for a minute meanwhile, and the video ended with an old error
+    it('that were given up while nobody waited for them are asked for again when their turn comes', async () => {
+      let t = 0
+      let down = false
+      const { call, calls } = fakeRemote(data, { fail: (_n, args) => (down && args.offset === 200 ? offline : null) })
+      const media = createRemoteMedia({ call, pieceBytes: 100, now: () => t, sleep: async (ms) => void ((t += ms), await tick()) })
+      const reader = (await media.handle(get('bytes=0-399'))).body!.getReader()
+      await tick()
+      down = true
+      expect((await reader.read()).value).toEqual(data.subarray(0, 100))
+      while (t < MEDIA_OFFLINE_GIVE_UP_MS) await tick()
+      await tick()
+      down = false
+      const before = calls.length
+      expect((await reader.read()).value).toEqual(data.subarray(100, 200))
+      expect((await reader.read()).value).toEqual(data.subarray(200, 300))
+      expect((await reader.read()).value).toEqual(data.subarray(300, 400))
+      expect(calls.slice(before).filter((c) => c.offset === 200)).toHaveLength(1)
+    })
     it('are asked for no more once the stream has ended, in an offline spell of theirs either', async () => {
       const sleeps: Array<() => void> = []
       const { call, calls } = fakeRemote(data, { fail: (n) => (n === 3 ? { status: 409, body: { code: 'FILE_REPLACED' } } : n > 3 ? offline : null) })
