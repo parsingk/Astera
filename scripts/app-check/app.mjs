@@ -211,6 +211,7 @@ export async function attach({ port, inspectPort, pid, gone = () => null, logs, 
     },
     /** Ended as a person ends it, by its own way out. */
     async quit() {
+      if (gone()) return
       // After this connection is gone, for the same reason; and with it goes the `require` it was given
       await inMain(`((app) => void setTimeout(() => app.quit(), 300))(require('electron').app)`)
       await until(async () => (gone() ? { value: true } : { seen: 'it runs' }), { what: 'the app’s end', ms: 30_000 })

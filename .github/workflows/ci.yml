@@ -41,6 +41,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # 22.12 is a hard floor (the Node 22 leg uses the latest 22.x), not a preference: @electron/rebuild and node-abi — which
       # `electron-builder install-app-deps` runs from postinstall — declare >=22.12.0.

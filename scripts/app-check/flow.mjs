@@ -441,7 +441,9 @@ END`)
   },
   {
     id: 'A10',
-    name: 'a project of this computer is opened, edited and run here, and none of it on a remote',
+    name: 'a project of this computer is opened, edited and run here, and none of it on a remote; and the app ends',
+    // The last one everywhere: an app that could not be ended would leave a check that is green
+    ends: true,
     run: async (x) => {
       const { page, main } = x.app
       const here = join(mkdtempSync(join(tmpdir(), 'app-check-here-')), 'local-proj')
@@ -475,6 +477,7 @@ const unbroken = (s) => ({
   run: async (x) => {
     await s.run(x)
     is([...x.app.errors.splice(0), ...(await x.app.main.broke())], [], 'the errors nobody caught in the app')
+    if (s.ends) await x.app.quit()
   }
 })
 

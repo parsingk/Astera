@@ -131,7 +131,7 @@ describe('the app’s own workflows (spec §4.4)', () => {
         expect(s.with?.['retention-days']).toBe(7)
       }
     }
-    for (const job of [app, windows]) expect((job?.steps ?? []).find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false)
+    for (const job of [app, windows, ci.jobs.build]) expect((job?.steps ?? []).find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false)
   })
 
   it('the release refuses a build whose trust root still holds test keys', () => {
