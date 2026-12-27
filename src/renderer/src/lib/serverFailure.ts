@@ -2,7 +2,7 @@
  *  an answer this app could not read, one that was lost and a write on a full disk in our words; any other as the Host
  *  said it. */
 import type { MessageKey, MessageParams } from '../../../core/i18n'
-import { LINK_FAILURE_KEYS } from '../../../core/remote/linkFailures'
+import { linkFailureOf, linkFailureText } from '../../../core/remote/linkFailures'
 import type { ServerFailure } from './serverSource'
 
 type T = (key: MessageKey, params?: MessageParams) => string
@@ -19,6 +19,7 @@ export function describeServerFailure(f: ServerFailure, t: T): string {
   // It may have been done: the Git view's words for the same
   if (f.code === 'RUNTIME_OUTCOME_UNKNOWN') return t('serverGit.fail.unknown')
   // What answered there is not it, or does not take this pairing: the sentence Settings › Remote has for it
-  if (Object.hasOwn(LINK_FAILURE_KEYS, f.code)) return t(LINK_FAILURE_KEYS[f.code])
+  const failed = linkFailureOf(f.code, f.reason)
+  if (failed !== null) return linkFailureText(failed, t)
   return f.message || f.code
 }

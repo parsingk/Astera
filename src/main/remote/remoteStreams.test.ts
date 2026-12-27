@@ -104,6 +104,10 @@ describe('createRemoteStreams', () => {
     await r.streams.attach('rt_1', 's1', 'pty-1')
     r.rt().subs[0].h.onGone?.('RUNTIME_PTY_NOT_FOUND', 'no such pty')
     expect(r.sent).toEqual([['session:remote-gone', { sessionId: 'rt_1:s1', code: 'RUNTIME_PTY_NOT_FOUND', message: 'no such pty' }]])
+    // Why ssh did not get there goes along: a refused login has the code of a pairing taken back
+    await r.streams.attach('rt_1', 's1', 'pty-1')
+    r.rt().subs.at(-1)!.h.onGone?.('RUNTIME_AUTH_FAILED', 'refused', 'ssh-auth')
+    expect(r.sent.at(-1)).toEqual(['session:remote-gone', { sessionId: 'rt_1:s1', code: 'RUNTIME_AUTH_FAILED', message: 'refused', reason: 'ssh-auth' }])
   })
 
   // Phase 9b review I2: a stream kept past a renderer reload must not hand the new view a tail with no checkpoint before

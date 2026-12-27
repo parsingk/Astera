@@ -1,5 +1,6 @@
 // Remote workspace screens design §2.8: whether a Runtime's link is down, and when the screen last read from it.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { linkFailureOf } from '../../../core/remote/linkFailures'
 import {
   DISCONNECTED_CODE,
   canTurnOnServer,
@@ -223,12 +224,12 @@ describe('a disconnected Runtime', () => {
       const id = `rt_${code}`
       noteServerAnswer(id, false, 1_000)
       expect(noteServerCode(id, code)).toBe(true)
-      expect(serverLinkOf(id)).toEqual({ down: true, lastReadAt: 1_000, hostOff: false, disconnected: false, refused: code })
+      expect(serverLinkOf(id)).toEqual({ down: true, lastReadAt: 1_000, hostOff: false, disconnected: false, refused: linkFailureOf(code) })
       // The list says only that it is offline: why was heard from the answer
       noteServerList([{ runtimeId: id, offline: true }])
-      expect(serverLinkOf(id).refused).toBe(code)
+      expect(serverLinkOf(id).refused).toBe(linkFailureOf(code))
       noteServerPing(id, { ok: false, code })
-      expect(serverLinkOf(id).refused).toBe(code)
+      expect(serverLinkOf(id).refused).toBe(linkFailureOf(code))
       // It does not answer now, whoever it was
       noteServerPing(id, { ok: false, code: 'RUNTIME_OFFLINE', reason: 'ssh-network' })
       expect(serverLinkOf(id)).toEqual({ down: true, lastReadAt: 1_000, hostOff: false, disconnected: false })
@@ -236,6 +237,15 @@ describe('a disconnected Runtime', () => {
       noteServerAnswer(id, false, 2_000)
       expect(serverLinkOf(id)).toEqual({ down: false, lastReadAt: 2_000, hostOff: false, disconnected: false })
     }
+  })
+  it('a login that ssh refused is not a pairing taken back, and a tunnel that is blocked is no answer', () => {
+    noteServerCode('rt_ssh', 'RUNTIME_AUTH_FAILED', 'ssh-auth')
+    expect(serverLinkOf('rt_ssh').refused).toBe(linkFailureOf('RUNTIME_AUTH_FAILED', 'ssh-auth'))
+    noteServerPing('rt_ssh', { ok: false, code: 'RUNTIME_AUTH_FAILED', reason: 'ssh-auth' })
+    expect(serverLinkOf('rt_ssh').refused).toBe(linkFailureOf('RUNTIME_AUTH_FAILED', 'ssh-auth'))
+    expect(noteServerCode('rt_ssh', 'RUNTIME_PERMISSION_DENIED', 'ssh-forwarding-refused')).toBe(true)
+    // The Runtime's own refusal of a command is its answer
+    expect(noteServerCode('rt_ssh', 'RUNTIME_PERMISSION_DENIED')).toBe(false)
   })
   it('a ping, or a turn-on, answered with the code marks it rather than "does not answer"', () => {
     noteServerPing('rt_d5', { ok: false, code: 'RUNTIME_DISCONNECTED' })

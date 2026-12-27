@@ -58,7 +58,7 @@ describe('docs/remote-runtime.md', () => {
   // Host package design §5: installing the Host package, checking it, and upgrading it, in its own section
   const install = '## Install on a server with no desktop'
   const installSays: Array<[string, RegExp]> = [
-    ['the checksum check', /sha256sum -c[^\n]*SHA256SUMS/],
+    ['the checksum check of the file that is installed', /grep ' astera-host_<version>_amd64\.deb\$' SHA256SUMS \| sha256sum -c -/],
     ['the signature check', /gpg --verify SHA256SUMS\.asc SHA256SUMS/],
     // Release checks design §5.7, §5.9: a person reads these against what their own computer says
     ["the key's fingerprint", /76DC F5D1 1BF5 0EB7 F759 {2}9EFB D8F7 7D17 A38B 2F09/],

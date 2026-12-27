@@ -63,7 +63,7 @@ export interface RemoteLink {
 export interface PtyStreamHandlers {
   onReset(c: RemoteCheckpoint): void
   onEvents(events: RemotePtyEvent[]): void
-  onGone?(code: string, message: string): void
+  onGone?(code: string, message: string, reason?: string): void
   /** The stream's connection dropped (`down`; the link is reconnecting it) or it is answered again (`up`). Not called
    *  for the first subscription (Phase 9b review I1: a tab says it is reconnecting meanwhile). */
   onLinkState?(state: 'down' | 'up'): void
@@ -384,7 +384,7 @@ export function openRemoteLink(a: {
         if (FINAL.has(link.code) || link.code === DISCONNECTED) {
           for (const s of [...streams.values()]) {
             streams.delete(s.id)
-            s.h.onGone?.(link.code, link.message)
+            s.h.onGone?.(link.code, link.message, link.reason)
           }
           return
         }

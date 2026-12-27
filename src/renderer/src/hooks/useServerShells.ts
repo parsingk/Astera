@@ -45,9 +45,9 @@ function noteAnswer(runtimeId: string, r: { status: number; body: unknown }): { 
   const message = typeof b.error === 'string' ? b.error : ''
   // Refused because this computer disconnected from the server (remote status design §7.8), or what answered is not it:
   // not reached, and the link says which rather than "does not answer"
-  if (noteServerCode(runtimeId, code)) return { offline: isUnreached(code), code, message }
-  const offline = OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504))
   const reason = typeof b.reason === 'string' ? b.reason : undefined
+  if (noteServerCode(runtimeId, code, reason)) return { offline: isUnreached(code, reason), code, message }
+  const offline = OFFLINE_CODES.has(code) || (code === '' && (r.status === 503 || r.status === 504))
   noteServerAnswer(runtimeId, offline, Date.now(), offline && reason !== undefined ? isHostOff(code, reason) : undefined)
   return { offline, code, message }
 }

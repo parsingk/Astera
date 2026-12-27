@@ -1134,7 +1134,7 @@ export interface CoreEvents {
    *  for later): the tab shows the pty whole when it does not own the size. */
   'session:pty-size': { sessionId: string; cols: number; rows: number; /** Whether this machine owns the size. */ owned: boolean }
   'session:remote-exit': { sessionId: string; code: number }
-  'session:remote-gone': { sessionId: string; code: string; message: string }
+  'session:remote-gone': { sessionId: string; code: string; message: string; reason?: string }
   /** A remote tab's connection dropped (`down`, reconnecting) or is back (`up`) (Phase 9b review I1). */
   'session:remote-link': { sessionId: string; state: 'down' | 'up' }
   'session:exit': { sessionId: string; exitCode: number }

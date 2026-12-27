@@ -32,6 +32,12 @@ describe('RemoteTerminalView for a server shell', () => {
     expect(src).toContain('noteServerAnswer(runtimeId, false)')
     expect(src).toMatch(/if \(shellRef\.current === undefined\) return[\s\S]{0,300}noteServerAnswer/)
   })
+  // Final review: a stream that ended "reconnecting" because another computer answered was told as the link's return, so
+  // the lock of the files left for a moment and "Last read" gave a time at which nothing was read
+  it('a stream given up is not the link’s return, and says why to the link store', () => {
+    expect(src).toMatch(/if \(!now && wasReconnecting\.current && banner\?\.kind !== 'gone'\) noteServerAnswer\(runtimeId, false\)/)
+    expect(src).toMatch(/if \(outcome === 'final'\) \{\s*noteServerCode\(runtimeId, e\.code, e\.reason\)/)
+  })
   // Final review I1: what was queued for a shell before its link dropped is not typed after it comes back
   it("empties a shell's queued input when its link drops or it ends, and after a lost send", () => {
     expect(src).toMatch(/new InputCoalescer\([\s\S]{0,250}dropAfterFailure: shellRef\.current !== undefined/)
@@ -47,7 +53,7 @@ describe('RemoteTerminalView for a server shell', () => {
     // Said as a restart only when the server no longer has the pty; otherwise the reason, as a session's tab says it
     expect(src).toMatch(/if \(shellGoneByRestart\(e\.code\)\) setBanner\(\{ kind: 'shellGone' \}\)\s*else setBanner\(\{ kind: 'gone', message: goneWhy \}\)/)
     // Another computer at the address, or a pairing taken back, in the app's words
-    expect(src).toMatch(/const goneWhy = linkLine\(e\.code, t as never\) \?\? e\.message/)
+    expect(src).toMatch(/const goneWhy = linkLine\(e\.code, t as never, e\.reason\) \?\? e\.message/)
     expect(src).toContain("shellRef.current?.onEnded({ kind: 'exit', code: e.code })")
   })
 })

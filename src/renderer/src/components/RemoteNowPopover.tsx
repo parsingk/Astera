@@ -5,7 +5,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref 
 import type { RemoteRuntimeInfo } from '../../../core/types'
 import type { MessageKey } from '../../../core/i18n'
 import { cpuLevel, diskLevel, memoryLevel, type Level } from '../../../core/remote/overview'
-import { LINK_FAILURE_KEYS } from '../../../core/remote/linkFailures'
 import { LevelMark } from './RemoteNowMark'
 import { useI18n } from '../i18n/I18nProvider'
 import { toast } from '../lib/toast'
@@ -82,7 +81,7 @@ export function RemoteNowPopoverView(p: {
   const line: { text: string; warn?: true } | null = link.disconnected
     ? { text: t('settings.remote.now.disconnected.state') }
     : link.down
-      ? { text: t(link.refused !== undefined ? LINK_FAILURE_KEYS[link.refused] : link.hostOff ? 'workspace.server.status.hostOff' : 'workspace.server.status.down') }
+      ? { text: t(link.refused !== undefined ? link.refused.title : link.hostOff ? 'workspace.server.status.hostOff' : 'workspace.server.status.down') }
       : state.phase === 'reading'
         ? { text: t('settings.remote.now.reading') }
         : state.phase === 'older'

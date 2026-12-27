@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ServerLinkBanner } from './ServerLinkBanner'
+import { linkFailureOf } from '../../../core/remote/linkFailures'
 
 vi.mock('../i18n/I18nProvider', () => ({
   useI18n: () => ({ lang: 'ko', t: (key: string, p?: Record<string, unknown>) => (p ? `${key}${JSON.stringify(p)}` : key), tm: (m: unknown) => String(m) })
@@ -19,11 +20,16 @@ describe('ServerLinkBanner', () => {
   })
   // Remote verification (V4): what to do about it, in the words Settings › Remote has for it, and no "reconnecting"
   it('says that another computer answered rather than that it reconnects', () => {
-    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, refused: 'RUNTIME_IDENTITY_CHANGED' }))
+    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, refused: { title: 'settings.remote.link.identityChanged' } }))
     expect(html).toContain('settings.remote.link.identityChanged')
     expect(html).not.toContain('workspace.server.link.lost')
     expect(html).not.toContain('workspace.server.link.stale')
     expect(html).toMatch(/<button[^>]*>workspace\.server\.link\.reconnect<\/button>/)
+  })
+  it('says what to do about a login that ssh refused on the second line', () => {
+    const html = renderToStaticMarkup(React.createElement(ServerLinkBanner, { name: 'build-box', onReconnect: () => {}, refused: linkFailureOf('RUNTIME_AUTH_FAILED', 'ssh-auth')! }))
+    expect(html).toContain('settings.remote.connect.fail.ssh-auth.title')
+    expect(html).toMatch(/server-link-stale">settings\.remote\.connect\.fail\.ssh-auth\.body</)
   })
   // R3 gap 2: the server's Astera is off; a person with full control over SSH can turn it on, anyone else is told how
   it('says the server Astera is off and offers to turn it on', () => {

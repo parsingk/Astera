@@ -8,7 +8,7 @@ import { mediaUrl, remoteMediaUrl, type MediaLook, type MediaStat } from '../../
 import { parentDir } from '../../../core/files/paths'
 import type { RemoteFileTarget } from '../../../core/panes/tabId'
 import { mediaFactsOf, type MediaFacts } from '../../../core/remote/outputs'
-import { remoteCall } from './remoteSessions'
+import { reasonOf, remoteCall } from './remoteSessions'
 import { DISCONNECTED_CODE, noteServerAnswer, noteServerCode } from './serverLinks'
 
 export interface MediaSource {
@@ -83,7 +83,7 @@ export function remoteMediaSource(t: RemoteFileTarget, call: (runtimeId: string,
       const look = remoteLookOf(r)
       // A look is an answer from the Runtime like any other: it says when the link drops, and when it is back. One refused
       // because this computer disconnected from the Runtime says that instead
-      if (r === 'failed' || !noteServerCode(t.runtimeId, codeOf(r))) noteServerAnswer(t.runtimeId, look === 'unknown')
+      if (r === 'failed' || !noteServerCode(t.runtimeId, codeOf(r), reasonOf(r))) noteServerAnswer(t.runtimeId, look === 'unknown')
       return look
     },
     url: (version, retry) => remoteMediaUrl(t, version, retry)

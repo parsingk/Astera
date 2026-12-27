@@ -143,7 +143,6 @@ import {
   type WorkspaceRoot
 } from './lib/workspaceRoot'
 import { canTurnOnServer, downServers, linkUsable, noteServerList, noteServerPing, pingDue, pingServer, reconnectServer, serverLinkOf, subscribeServerLinks, useServerLink } from './lib/serverLinks'
-import { LINK_FAILURE_KEYS } from '../../core/remote/linkFailures'
 import { serverDotClass, serverStatusParts } from './lib/serverStatus'
 import { BAR_POLL_MS, nowWindowFor, overviewAsk, watchBarWarning, type BarWarning } from './lib/remoteNow'
 import { startFailure } from './lib/remoteUpdate'
@@ -5738,7 +5737,7 @@ export default function App(): React.JSX.Element {
             : buf.lock === 'outside'
               ? t('workspace.server.file.outside')
               : buf.lock === 'offline'
-                ? t(LINK_FAILURE_KEYS[serverLinkOf(f.runtimeId).refused ?? ''] ?? 'workspace.server.link.stale')
+                ? t(serverLinkOf(f.runtimeId).refused?.title ?? 'workspace.server.link.stale')
                 : buf.lock === 'gone'
                   ? t('workspace.server.file.gone')
                   : null

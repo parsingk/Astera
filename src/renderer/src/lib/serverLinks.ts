@@ -6,13 +6,13 @@
  *  `disconnected` (remote status design §7.8): this computer disconnected from the Runtime on purpose. Such a link is down
  *  for every screen, and no answer moves it: only the paired list or a reconnect clears it, and nothing asks it meanwhile. */
 import { useSyncExternalStore } from 'react'
-import { LINK_FAILURE_KEYS } from '../../../core/remote/linkFailures'
+import { linkFailureOf, type LinkFailure } from '../../../core/remote/linkFailures'
 
 /** `hostOff`: down because SSH reached the server and nothing listens on its Gateway, "the server's Astera is off"
- *  (R3 gap 2); false while up. `refused`: down because of what answered there and not for want of an answer, by its code
- *  (core/remote/linkFailures.ts has the sentence): another computer at the address, a pairing taken back, a protocol the
- *  two do not share. It is asked again all the same, as the right computer may be back. */
-export type ServerLink = { down: boolean; lastReadAt: number | null; hostOff: boolean; disconnected: boolean; refused?: string }
+ *  (R3 gap 2); false while up. `refused`: down because of what answered there and not for want of an answer, with what is
+ *  said of it (core/remote/linkFailures.ts): another computer at the address, a pairing taken back, a protocol the two do
+ *  not share, a login ssh refused. It is asked again all the same, as the cause may be gone by then. */
+export type ServerLink = { down: boolean; lastReadAt: number | null; hostOff: boolean; disconnected: boolean; refused?: LinkFailure }
 
 const UNKNOWN: ServerLink = { down: false, lastReadAt: null, hostOff: false, disconnected: false }
 
@@ -52,7 +52,7 @@ const lastAnswer = new Map<string, number>()
 const listeners = new Set<() => void>()
 
 /** `hostOff` undefined: the failure did not say why, and the link keeps what it knew. `refused` likewise; null is none. */
-function goDown(runtimeId: string, hostOff: boolean | undefined, refused: string | null | undefined): void {
+function goDown(runtimeId: string, hostOff: boolean | undefined, refused: LinkFailure | null | undefined): void {
   const prev = links.get(runtimeId) ?? UNKNOWN
   // Nothing is known of a Runtime nobody asks: a late failure does not say its Astera is off
   if (prev.disconnected) return
@@ -88,19 +88,20 @@ export function noteServerDisconnected(runtimeId: string, on: boolean): void {
  *  no longer knows: nothing in it tells which, and what is said of the link stays as it was. */
 const LOST_ANSWER_CODE = 'RUNTIME_OUTCOME_UNKNOWN'
 
-/** Whether a code means that the Runtime was not reached: this computer disconnected from it, or what answered was not
- *  it. */
-export const isUnreached = (code: string): boolean => code === DISCONNECTED_CODE || Object.hasOwn(LINK_FAILURE_KEYS, code)
+/** Whether a code, with ssh's reason when it has one, means that the Runtime was not reached: this computer disconnected
+ *  from it, or what answered was not it. */
+export const isUnreached = (code: string, reason?: string): boolean => code === DISCONNECTED_CODE || linkFailureOf(code, reason) !== null
 
 /** A refusal's code, heard before the refusal is taken for the Runtime answering: true when it is the disconnect's or a
  *  link failure's, which mark the link, or a lost answer's, which says nothing of it. Any other code, or none, says
  *  nothing here. */
-export function noteServerCode(runtimeId: string, code: string | undefined): boolean {
+export function noteServerCode(runtimeId: string, code: string | undefined, reason?: string): boolean {
   if (code === LOST_ANSWER_CODE) return true
-  if (code === undefined || !isUnreached(code)) return false
+  if (code === undefined) return false
   if (code !== DISCONNECTED_CODE) {
-    goDown(runtimeId, false, code)
-    return true
+    const refused = linkFailureOf(code, reason)
+    if (refused !== null) goDown(runtimeId, false, refused)
+    return refused !== null
   }
   noteServerDisconnected(runtimeId, true)
   return true
@@ -133,7 +134,7 @@ export function noteServerList(list: ReadonlyArray<{ runtimeId: string; offline:
 export function noteServerPing(runtimeId: string, r: { ok?: unknown; code?: string; reason?: string } | null | undefined, at: number = Date.now()): void {
   const up = r?.ok === true
   // Refused because this computer disconnected from it: that, not "does not answer"
-  if (!up && noteServerCode(runtimeId, r?.code)) return
+  if (!up && noteServerCode(runtimeId, r?.code, r?.reason)) return
   noteServerAnswer(runtimeId, !up, at, up ? undefined : hostOffOf(r?.code, r?.reason))
 }
 

@@ -19,6 +19,7 @@ import {
   versionLine
 } from './remoteRuntimesText'
 import { localTime } from './findingsText'
+import { linkFailureOf } from '../../../core/remote/linkFailures'
 import { t as tr, type MessageKey } from '../../../core/i18n'
 
 /** A t that shows the key and its params, so each assertion names the sentence it expects. */
@@ -39,6 +40,9 @@ describe('Settings › Remote Runtimes text (remote runtime design Phase 6)', ()
     expect(pingLine({ ok: false, code: 'RUNTIME_OFFLINE', message: 'connect refused' }, t)).toBe('settings.remote.paired.offline {"code":"RUNTIME_OFFLINE"}')
     // R3 gap 2: SSH reached the server and its Astera is off
     expect(pingLine({ ok: false, code: 'RUNTIME_OFFLINE', message: 'refused', reason: 'gateway-closed' }, t)).toBe('settings.remote.paired.hostOff')
+    // Final review: the key is not in ssh-agent; the pairing is as good as it was
+    expect(pingLine({ ok: false, code: 'RUNTIME_AUTH_FAILED', message: 'no', reason: 'ssh-auth' }, t)).toBe('settings.remote.connect.fail.ssh-auth.title. settings.remote.connect.fail.ssh-auth.body')
+    expect(answerLine({ answering: null, refusal: { code: 'RUNTIME_AUTH_FAILED', message: 'no', reason: 'ssh-auth' }, snapshot: null }, t)).toBe('settings.remote.connect.fail.ssh-auth.title. settings.remote.connect.fail.ssh-auth.body')
     expect(pairedStateLine({ offline: true, offlineReason: 'gateway-closed' }, t)).toBe('settings.remote.paired.hostOff')
     expect(answerLine({ answering: false, refusal: { code: 'RUNTIME_OFFLINE', message: 'm', reason: 'gateway-closed' } } as never, t)).toBe('settings.remote.paired.hostOff')
     // Ruling R17-1: the same plain words the detail gives, never "does not answer" for a computer that did answer
@@ -58,8 +62,8 @@ describe('a paired Runtime state line', () => {
   it('says it did not answer only when the last call went unanswered', () => {
     expect(pairedStateLine({ offline: true }, t)).toBe('settings.remote.paired.notAnswering')
     // What answered there is not it (remote verification, V4): that, rather than that it did not answer
-    expect(pairedStateLine({ offline: true }, t, 'RUNTIME_IDENTITY_CHANGED')).toBe('settings.remote.link.identityChanged')
-    expect(pairedStateLine({ offline: false }, t, 'RUNTIME_AUTH_FAILED')).toBe('settings.remote.link.authFailed')
+    expect(pairedStateLine({ offline: true }, t, linkFailureOf('RUNTIME_IDENTITY_CHANGED')!)).toBe('settings.remote.link.identityChanged')
+    expect(pairedStateLine({ offline: false }, t, linkFailureOf('RUNTIME_AUTH_FAILED')!)).toBe('settings.remote.link.authFailed')
     expect(pairedStateLine({ offline: false }, t)).toBeNull()
     expect(pairedStateLine({ offline: null }, t)).toBeNull()
   })

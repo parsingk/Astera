@@ -141,8 +141,8 @@ describe("an answer that carries the disconnect's code", () => {
     }
     before('./lib/serverSource.ts', 'noteServerCode(root.runtimeId,', 'noteServerAnswer(root.runtimeId, failure.offline')
     before('./lib/mediaSource.ts', 'noteServerCode(t.runtimeId,', 'noteServerAnswer(t.runtimeId,')
-    before('./hooks/useServerShells.ts', 'if (noteServerCode(runtimeId, code)) return', 'noteServerAnswer(runtimeId, offline')
-    expect(read('./lib/remoteSessions.ts')).toContain('noteServerCode(runtimeId, codeOf(r))')
+    before('./hooks/useServerShells.ts', 'if (noteServerCode(runtimeId, code, reason)) return', 'noteServerAnswer(runtimeId, offline')
+    expect(read('./lib/remoteSessions.ts')).toContain('noteServerCode(runtimeId, codeOf(r), reasonOf(r))')
   })
   it("the shells' restore at start leaves a disconnected Runtime waiting, unasked", () => {
     const hook = read('./hooks/useServerShells.ts')

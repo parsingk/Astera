@@ -11,7 +11,8 @@ import { DISCONNECTED_CODE, isHostOff, noteServerAnswer, noteServerCode } from '
 import type { RemoteRoot } from './workspaceRoot'
 
 /** `path`: the file a refusal names (a discard too large to keep a copy of, server Git writes). */
-export type ServerFailure = { status: number; code: string; message: string; current?: string; path?: string; offline: boolean }
+/** `reason`: the case of a failure that is the link's (ssh's own, core/remote/linkFailures.ts). */
+export type ServerFailure = { status: number; code: string; message: string; reason?: string; current?: string; path?: string; offline: boolean }
 export type ServerAnswer<T> = { ok: true; value: T } | { ok: false; failure: ServerFailure }
 
 export type ServerEntry = { name: string; kind: 'file' | 'dir' | 'link'; size?: number; mtime: string; target?: 'file' | 'dir'; outside?: true }
@@ -88,7 +89,7 @@ function failureOf(status: number, body: unknown): ServerFailure {
   const code = typeof b.code === 'string' ? b.code : ''
   const message = typeof b.error === 'string' ? b.error : ''
   const offline = OFFLINE_CODES.has(code) || (code === '' && (status === 503 || status === 504))
-  return { status, code, message, ...(typeof b.current === 'string' ? { current: b.current } : {}), ...(typeof b.path === 'string' ? { path: b.path } : {}), offline }
+  return { status, code, message, ...(typeof b.reason === 'string' ? { reason: b.reason } : {}), ...(typeof b.current === 'string' ? { current: b.current } : {}), ...(typeof b.path === 'string' ? { path: b.path } : {}), offline }
 }
 
 /** What a screen reads from each answer (review M6): a 2xx body without it is a Runtime answering in a shape this app
@@ -140,7 +141,7 @@ export function serverSource(root: RemoteRoot, call: Call = remoteCall): ServerS
     // The reason an offline answer carries says whether the server's Astera is off (R3 gap 2); none keeps what was known
     const reason = (r.body as { reason?: unknown } | null)?.reason
     // The disconnect's refusal is not the Runtime failing to answer: the link store hears that first
-    if (!noteServerCode(root.runtimeId, failure.code))
+    if (!noteServerCode(root.runtimeId, failure.code, failure.reason))
       noteServerAnswer(root.runtimeId, failure.offline, Date.now(), failure.offline && typeof reason === 'string' ? isHostOff(failure.code, reason) : undefined)
     return { ok: false, failure }
   }

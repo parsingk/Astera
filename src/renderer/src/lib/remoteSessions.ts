@@ -180,7 +180,7 @@ export function remoteCall(runtimeId: string, cmd: string, args: Record<string, 
   return forgettingFacts(readFacts, runtimeId, cmd, args, window.api.orch.command('', cmd, args, runtimeId)).then((r) => {
     // Refused because this computer disconnected from the Runtime (remote status design §7.8): the link store hears it
     // whoever asked, so every view of that Runtime stops asking
-    noteServerCode(runtimeId, codeOf(r))
+    noteServerCode(runtimeId, codeOf(r), reasonOf(r))
     return r
   })
 }
@@ -189,6 +189,11 @@ export function remoteCall(runtimeId: string, cmd: string, args: Record<string, 
 const codeOf = (r: unknown): string | undefined => {
   const code = ((r as { body?: unknown } | null | undefined)?.body as { code?: unknown } | null | undefined)?.code
   return typeof code === 'string' ? code : undefined
+}
+/** Which case of it a failure of ssh's is, if it says. */
+export const reasonOf = (r: unknown): string | undefined => {
+  const reason = ((r as { body?: unknown } | null | undefined)?.body as { reason?: unknown } | null | undefined)?.reason
+  return typeof reason === 'string' ? reason : undefined
 }
 
 /** The new remote session form as `sessions-create` takes it (core/orchestration/command.ts): the account is `account`,

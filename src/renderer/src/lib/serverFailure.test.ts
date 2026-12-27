@@ -12,6 +12,7 @@ describe('describeServerFailure', () => {
     expect(describeServerFailure(f('RUNTIME_OUTCOME_UNKNOWN', 'the answer to files-write was lost'), t as never)).toBe('<serverGit.fail.unknown>')
     expect(describeServerFailure(f('RUNTIME_IDENTITY_CHANGED', 'the Runtime presented a different identity'), t as never)).toBe('<settings.remote.link.identityChanged>')
     expect(describeServerFailure(f('RUNTIME_AUTH_FAILED', 'no'), t as never)).toBe('<settings.remote.link.authFailed>')
+    expect(describeServerFailure({ ...f('RUNTIME_AUTH_FAILED', 'no'), reason: 'ssh-auth' }, t as never)).toBe('<settings.remote.connect.fail.ssh-auth.title>. <settings.remote.connect.fail.ssh-auth.body>')
     expect(describeServerFailure(f('FILE_NOT_FOUND', 'no such file'), t as never)).toBe('no such file')
     expect(describeServerFailure(f('FILE_NOT_FOUND'), t as never)).toBe('FILE_NOT_FOUND')
   })
