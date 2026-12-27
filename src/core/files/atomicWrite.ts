@@ -13,10 +13,12 @@
 // - The directory the file sits in is resolved for real before anything is written. `isPathWithin`
 //   is lexical, and a directory link inside the root (`cfg -> ~/.ssh`) would put both the temporary
 //   file and the rename outside it. Compared realpath against realpath, as files.readDataUrl does:
-//   on macOS the root itself commonly sits under /var or /tmp, which are links.
+//   on macOS the root itself commonly sits under /var or /tmp, which are links. A folder swapped for such a link after
+//   that is what heldParent.ts is for: the write is in the folder that was resolved, or it is not made.
 import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { PARENT_MOVED, inParent, type HeldSeams } from './heldParent'
 import { isPathWithin } from './tree'
 
 /** The error message when the file's real directory is not inside the root's real directory. */
@@ -34,13 +36,36 @@ export async function writeWithinRoot(
      *  rename, so the file never shows another mode. */
     mode?: number
     /** Runs after the content is written and before the rename: a throw leaves the target as it was, removes the
-     *  temporary file and is thrown on. The remote file write checks the revision here once more. */
+     *  temporary file and is thrown on. The remote file write checks the revision here once more. `target` names it in the
+     *  folder the write is in. */
     beforeRename?: (target: string) => Promise<void>
+    /** The folder's name as the caller was asked for it, when `filePath` already is a real path. */
+    asked?: string
+    heldForTest?: HeldSeams
   } = {}
 ): Promise<void> {
   const [realDir, realRoot] = await Promise.all([fs.realpath(path.dirname(filePath)), fs.realpath(root)])
   if (!isPathWithin(realRoot, realDir)) throw new Error(`${OUTSIDE_ROOT}: ${filePath}`)
-  const target = path.join(realDir, path.basename(filePath))
+  const done = await inParent(
+    { asked: deps.asked ?? path.dirname(filePath), real: realDir },
+    async (held) => {
+      const target = held.at(path.basename(filePath))
+      await writeBeside(target, content, deps, async () => {
+        if (!(await held.still())) throw new Error(`${OUTSIDE_ROOT}: ${filePath}`)
+      })
+    },
+    deps.heldForTest
+  )
+  if (done === PARENT_MOVED) throw new Error(`${OUTSIDE_ROOT}: ${filePath}`)
+}
+
+/** The content in a temporary file beside `target`, renamed over it once `last` has let it. */
+async function writeBeside(
+  target: string,
+  content: string,
+  deps: { tmpName?: (filePath: string) => string; mode?: number; beforeRename?: (target: string) => Promise<void> },
+  last: () => Promise<void>
+): Promise<void> {
   const tmp = (deps.tmpName ?? ((p) => `${p}.${randomUUID().slice(0, 8)}.cmtmp`))(target)
   if (await fs.lstat(tmp).then(() => true, () => false)) throw new Error(`${TMP_TAKEN}: ${tmp}`)
   try {
@@ -54,6 +79,7 @@ export async function writeWithinRoot(
   try {
     if (deps.mode !== undefined) await fs.chmod(tmp, deps.mode)
     await deps.beforeRename?.(target)
+    await last()
     await fs.rename(tmp, target)
   } catch (e) {
     // Clean up so a failed rename (antivirus, a lock, the disk) or a refused check leaves no temporary file behind, then

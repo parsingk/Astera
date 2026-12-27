@@ -133,7 +133,7 @@ describe('copyTree', () => {
 // files.remove 의 본체. 파일 수 상한을 넘으면 스냅샷 없이 지우고 'too-large' 로 알린다 — 렌더러는
 // 이 값으로 "Local History 에 남기지 않았다" 를 보인다.
 describe('removeWithSnapshot', () => {
-  it('runs beforeRemove after the snapshot and before the removal, and a throw keeps the target', async () => {
+  it('leaves the removal to `around` after the snapshot, and a throw before it keeps the target', async () => {
     const root = await tmp('astera-rws-hook-')
     const history = new LocalHistoryStore(path.join(root, 'lh'))
     await history.load()
@@ -147,7 +147,7 @@ describe('removeWithSnapshot', () => {
         targetPath: target,
         history,
         onEntry: (s) => seen.push(s),
-        beforeRemove: async () => {
+        around: async () => {
           seen.push('hook')
           throw new Error('moved')
         }

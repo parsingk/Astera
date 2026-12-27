@@ -306,6 +306,40 @@ describe('writeFile', () => {
     expect(await fs.readdir(root)).toEqual(['a.txt'])
   })
 
+  // Remote verification design F2
+  describe('a parent swapped for a link out of the project', () => {
+    const inSub = async () => {
+      const { root, outside } = await mk()
+      await fs.mkdir(path.join(root, 'sub'))
+      await fs.writeFile(path.join(root, 'sub', 'a.txt'), 'old\n')
+      await fs.writeFile(path.join(outside, 'a.txt'), 'old\n')
+      const swap = async (): Promise<void> => {
+        await fs.rename(path.join(root, 'sub'), path.join(root, 'moved'))
+        await fs.symlink(outside, path.join(root, 'sub'), 'junction')
+      }
+      const left = async () => ({
+        outside: [await fs.readdir(outside), await fs.readFile(path.join(outside, 'a.txt'), 'utf8')],
+        moved: [await fs.readdir(path.join(root, 'moved')), await fs.readFile(path.join(root, 'moved', 'a.txt'), 'utf8')]
+      })
+      return { root, swap, left }
+    }
+    const untouched = { outside: [['a.txt'], 'old\n'], moved: [['a.txt'], 'old\n'] }
+
+    it('before the last look: refused, and nothing is written anywhere', async () => {
+      const { root, swap, left } = await inSub()
+      const r = await writeFile(root, 'sub/a.txt', 'new\n', { expect: sha('old\n'), ...person, heldForTest: { beforeLookForTest: swap } })
+      expect(codeOf(r)).toBe('OUTSIDE_ROOT')
+      expect(await left()).toEqual(untouched)
+    })
+    it('while the content was written: refused, and the temporary file is gone', async () => {
+      const { root, swap, left } = await inSub()
+      const r = await writeFile(root, 'sub/a.txt', 'new\n', { expect: sha('old\n'), ...person, beforeRenameForTest: swap })
+      expect(codeOf(r)).toBe('OUTSIDE_ROOT')
+      if (process.platform === 'linux') expect(await left()).toEqual(untouched)
+      else expect((await left()).outside).toEqual(untouched.outside)
+    })
+  })
+
   it('refuses a target that is a link, and touches neither the link nor what it names', async () => {
     const { root } = await seed()
     await fs.symlink(path.join(root, 'a.txt'), path.join(root, 'alias.txt'))

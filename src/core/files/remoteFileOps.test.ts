@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { LocalHistoryStore } from '../localHistory/store'
 import { listHistory, makeFolder, removeEntry, renameEntry, restoreEntry } from './remoteFileOps'
+import type { HeldSeams } from './heldParent'
 import type { Refused } from './remoteFiles'
 
 let bases: string[] = []
@@ -192,5 +193,68 @@ describe('removeEntry and restoreEntry', () => {
     })
     expect(codeOf(r)).toBe('OUTSIDE_ROOT')
     expect(await fs.readFile(path.join(outside, 'a.txt'), 'utf8')).toBe('out')
+  })
+})
+
+// Remote verification design F2: every command judges the parent of what it changes and then acts on a name in it
+describe('a parent swapped for a link out of the project', () => {
+  const seed = async () => {
+    const m = await mk()
+    const sub = path.join(m.root, 'sub')
+    await fs.mkdir(sub)
+    await fs.writeFile(path.join(sub, 'a.txt'), 'in')
+    await fs.writeFile(path.join(m.root, 'top.txt'), 'top')
+    await fs.writeFile(path.join(m.outside, 'a.txt'), 'out')
+    const swap = async (): Promise<void> => {
+      await fs.rename(sub, path.join(m.root, 'moved'))
+      await fs.symlink(m.outside, sub, 'junction')
+    }
+    return { ...m, sub, swap }
+  }
+  type Seeded = Awaited<ReturnType<typeof seed>>
+  /** Each command, what it needs first, and what the folder that was looked at holds once it was done there. */
+  const commands: Array<{ name: string; first?: (m: Seeded) => Promise<string>; run: (m: Seeded, held: HeldSeams, id: string) => Promise<object>; left: string[] }> = [
+    { name: 'mkdir', run: (m, heldForTest) => makeFolder(m.root, 'sub/new', { ...person, heldForTest }), left: ['a.txt', 'new'] },
+    { name: 'rename out of it', run: (m, heldForTest) => renameEntry(m.root, 'sub/a.txt', 'b.txt', { ...person, heldForTest }), left: [] },
+    { name: 'rename into it', run: (m, heldForTest) => renameEntry(m.root, 'top.txt', 'sub/b.txt', { ...person, heldForTest }), left: ['a.txt', 'b.txt'] },
+    { name: 'rm', run: (m, heldForTest) => removeEntry(m.root, 'sub/a.txt', { ...person, history: m.history, heldForTest }), left: [] },
+    {
+      name: 'restore',
+      first: async (m) => (ok(await removeEntry(m.root, 'sub/a.txt', { ...person, history: m.history })).history as { id: string }).id,
+      run: (m, heldForTest, id) => restoreEntry(m.root, id, { ...person, history: m.history, heldForTest }),
+      left: ['a.txt']
+    }
+  ]
+
+  for (const c of commands) {
+    it(`before the last look: ${c.name} is refused and writes nothing anywhere`, async () => {
+      const m = await seed()
+      const id = (await c.first?.(m)) ?? ''
+      const had = await fs.readdir(m.sub)
+      expect(codeOf(await c.run(m, { beforeLookForTest: m.swap }, id))).toBe('OUTSIDE_ROOT')
+      expect(await fs.readdir(m.outside)).toEqual(['a.txt'])
+      expect(await fs.readFile(path.join(m.outside, 'a.txt'), 'utf8')).toBe('out')
+      expect(await fs.readdir(path.join(m.root, 'moved'))).toEqual(had)
+      expect(await fs.readFile(path.join(m.root, 'top.txt'), 'utf8')).toBe('top')
+    })
+
+    it.runIf(process.platform === 'linux')(`after the last look: ${c.name} is done in the folder that was looked at`, async () => {
+      const m = await seed()
+      const id = (await c.first?.(m)) ?? ''
+      ok((await c.run(m, { afterLookForTest: m.swap }, id)) as Refused)
+      expect(await fs.readdir(m.outside)).toEqual(['a.txt'])
+      expect(await fs.readFile(path.join(m.outside, 'a.txt'), 'utf8')).toBe('out')
+      expect((await fs.readdir(path.join(m.root, 'moved'))).sort()).toEqual(c.left)
+    })
+  }
+
+  it('a folder on the way to a restored file is made in the project or not at all', async () => {
+    const m = await seed()
+    await fs.mkdir(path.join(m.sub, 'deep', 'er'), { recursive: true })
+    await fs.writeFile(path.join(m.sub, 'deep', 'er', 'x.txt'), 'x')
+    const id = (ok(await removeEntry(m.root, 'sub/deep/er/x.txt', { ...person, history: m.history })).history as { id: string }).id
+    await fs.rm(path.join(m.sub, 'deep'), { recursive: true })
+    expect(codeOf(await restoreEntry(m.root, id, { ...person, history: m.history, heldForTest: { beforeLookForTest: m.swap } }))).toBe('OUTSIDE_ROOT')
+    expect(await fs.readdir(m.outside)).toEqual(['a.txt'])
   })
 })

@@ -336,7 +336,10 @@ export class LocalHistoryStore {
   async restore(
     projectPath: string,
     id: string,
-    validateDest?: (dest: string) => Promise<void>
+    validateDest?: (dest: string) => Promise<void>,
+    /** The copy, left to the caller: `copy` writes the entry at `dest`, under another name for it when one is given (the
+     *  Host's remote restore names it in the parent it holds, core/files/heldParent.ts). */
+    around?: (dest: string, copy: (at?: string) => Promise<void>) => Promise<void>
   ): Promise<string> {
     const key = this.adopt(projectPath)
     const entry = (this.byProject[key] ?? []).find((e) => e.id === id)
@@ -375,7 +378,8 @@ export class LocalHistoryStore {
       id,
       path.basename(entry.originalPath)
     )
-    await fs.cp(snapshotPath, dest, { recursive: entry.isDir, errorOnExist: true, force: false })
+    const copy = (at: string = dest): Promise<void> => fs.cp(snapshotPath, at, { recursive: entry.isDir, errorOnExist: true, force: false })
+    await (around ? around(dest, copy) : copy())
     // The snapshot is not removed — there has to be something left to fall back on if the restore
     // fails, and the same history entry may be restored twice. The retention policy (the
     // selectEvictions call in snapshot()) cleans it up on its own.

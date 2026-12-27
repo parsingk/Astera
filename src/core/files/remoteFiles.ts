@@ -27,6 +27,7 @@ import path from 'node:path'
 import { isPathWithin, sortEntries } from './tree'
 import { isGitSegment, relPathRefusal, relSegments } from './relPath'
 import { OUTSIDE_ROOT, TMP_TAKEN, writeWithinRoot } from './atomicWrite'
+import type { HeldSeams } from './heldParent'
 import { readBounded, statFile } from './fileStat'
 import { imageMime } from './imageMime'
 import { QUICK_OPEN_MATCHES, type FileIndex, type FileIndexAnswer } from './fileIndex'
@@ -415,6 +416,7 @@ async function writeOnDisk(
     credentials: boolean
     /** Test seam: runs inside the last check, before the revision is read again. */
     beforeRenameForTest?: () => Promise<void>
+    heldForTest?: HeldSeams
   }
 ): Promise<{ revision: string; size: number } | Refused> {
   const lex = lexical(rel, false)
@@ -431,9 +433,10 @@ async function writeOnDisk(
   if (miss && miss.at < segments.length - 1) return folderMissing
   if (miss?.alias)
     return o.create ? refuse(409, 'FILE_EXISTS', `${shown(rel)} names a file that exists under another name: write that one`) : notFound(rel)
+  const asked = path.join(realRoot, ...segments.slice(0, -1))
   let realParent: string
   try {
-    realParent = await fs.realpath(path.join(realRoot, ...segments.slice(0, -1)))
+    realParent = await fs.realpath(asked)
   } catch {
     return folderMissing
   }
@@ -457,6 +460,8 @@ async function writeOnDisk(
   } else if (!o.create) return notFound(rel)
   try {
     await writeWithinRoot(realRoot, target, text, {
+      asked,
+      ...(o.heldForTest ? { heldForTest: o.heldForTest } : {}),
       // On Windows the only bit is read-only, and a read-only target refuses the rename anyway
       ...(existing && process.platform !== 'win32' ? { mode: existing.mode & 0o7777 } : {}),
       beforeRename: async (t) => {

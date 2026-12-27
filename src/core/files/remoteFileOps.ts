@@ -4,7 +4,8 @@
 // The rules are remoteFiles.ts's, in its order: the lexical ones, the real root, credential files closed to an agent,
 // every segment listed under the name sent, the real parent inside the real root, `.git` and credential files again on
 // the real path. **The entry acted on is the real parent joined with the last segment, never the entry's own real
-// path:** a link is renamed or deleted as the link, and what it points to is never touched.
+// path:** a link is renamed or deleted as the link, and what it points to is never touched. Every change is made in that
+// parent as it was judged: one swapped for another folder meanwhile is refused (heldParent.ts, remote verification F2).
 //
 // An agent (`folders: false`) may not remove, rename or restore a folder: a folder can hold credential files or a
 // nested `.git`, and walking it on every call is not worth it (design, Agents).
@@ -12,6 +13,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { LocalHistoryStore } from '../localHistory/store'
 import { removeWithSnapshot } from './fsTree'
+import { PARENT_MOVED, inParent, type HeldSeams } from './heldParent'
 import { relSegments } from './relPath'
 import { isCredentialFile } from './textMatch'
 import { isPathWithin } from './tree'
@@ -65,23 +67,25 @@ async function entryOf(
 
 const lstatBig = (p: string) => fs.lstat(p, { bigint: true })
 
-/** Where a new entry goes: its real parent (which must exist and be a folder inside the root) and its full path. */
-async function placeFor(realRoot: string, rel: string, credentials: boolean): Promise<{ dest: string } | Refused> {
+/** Where a new entry goes: its real parent (which must exist and be a folder inside the root), as it was asked for and as
+ *  it is, and its name there. */
+async function placeFor(realRoot: string, rel: string, credentials: boolean): Promise<{ parent: { asked: string; real: string }; name: string } | Refused> {
   const segs = relSegments(rel)
+  const asked = path.join(realRoot, ...segs.slice(0, -1))
   let realParent: string
   try {
-    realParent = await fs.realpath(path.join(realRoot, ...segs.slice(0, -1)))
+    realParent = await fs.realpath(asked)
   } catch {
     return folderMissing(rel)
   }
   if (!isPathWithin(realRoot, realParent)) return outside(rel)
   if (!(await fs.stat(realParent)).isDirectory()) return folderMissing(rel)
-  const dest = path.join(realParent, segs[segs.length - 1])
-  const again = realPathRefusal(rel, realRoot, dest, credentials)
-  return again ?? { dest }
+  const name = segs[segs.length - 1]
+  const again = realPathRefusal(rel, realRoot, path.join(realParent, name), credentials)
+  return again ?? { parent: { asked, real: realParent }, name }
 }
 
-async function makeFolderOnDisk(root: string, rel: string, o: { credentials: boolean }): Promise<Record<string, never> | Refused> {
+async function makeFolderOnDisk(root: string, rel: string, o: { credentials: boolean; heldForTest?: HeldSeams }): Promise<Record<string, never> | Refused> {
   const lex = lexical(rel, false)
   if (lex) return lex
   const realRoot = await realRootOf(root)
@@ -94,7 +98,7 @@ async function makeFolderOnDisk(root: string, rel: string, o: { credentials: boo
   const place = await placeFor(realRoot, rel, o.credentials)
   if ('refused' in place) return place
   try {
-    await fs.mkdir(place.dest)
+    if ((await inParent(place.parent, (held) => fs.mkdir(held.at(place.name)), o.heldForTest)) === PARENT_MOVED) return outside(rel)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return exists(rel)
     throw e
@@ -106,7 +110,7 @@ async function renameOnDisk(
   root: string,
   rel: string,
   to: string,
-  o: { credentials: boolean; folders: boolean }
+  o: { credentials: boolean; folders: boolean; heldForTest?: HeldSeams }
 ): Promise<Record<string, never> | Refused> {
   const lex = lexical(rel, false) ?? lexical(to, false)
   if (lex) return lex
@@ -132,14 +136,23 @@ async function renameOnDisk(
   }
   const place = await placeFor(realRoot, to, o.credentials)
   if ('refused' in place) return place
-  await fs.rename(source.target, place.dest)
-  return {}
+  // Both ends held, one within the other: what is moved and where it goes
+  const origin = { asked: path.join(realRoot, ...source.parentSegs), real: source.realParent }
+  const moved = await inParent(
+    origin,
+    (src) =>
+      inParent(place.parent, (dst) => fs.rename(src.at(path.basename(source.target)), dst.at(place.name)), {
+        afterLookForTest: o.heldForTest?.afterLookForTest
+      }),
+    { beforeLookForTest: o.heldForTest?.beforeLookForTest }
+  )
+  return moved === PARENT_MOVED ? outside(rel) : {}
 }
 
 async function removeOnDisk(
   root: string,
   rel: string,
-  o: { credentials: boolean; folders: boolean; history: OpsHistory; beforeRemoveForTest?: () => Promise<void> }
+  o: { credentials: boolean; folders: boolean; history: OpsHistory; beforeRemoveForTest?: () => Promise<void>; heldForTest?: HeldSeams }
 ): Promise<{ history: { id: string } | { skipped: 'too-large' | 'failed' } } | Refused> {
   const lex = lexical(rel, false)
   if (lex) return lex
@@ -154,12 +167,13 @@ async function removeOnDisk(
       projectRoot: realRoot,
       targetPath: entry.target,
       history: o.history,
-      // The parent's real path again, right before the removal: a folder swapped for a link out of the root meanwhile
+      // The parent looked at again, right before the removal: a folder swapped for a link out of the root meanwhile
       // removes nothing
-      beforeRemove: async () => {
+      around: async (remove) => {
         await o.beforeRemoveForTest?.()
-        const now = await fs.realpath(path.join(realRoot, ...entry.parentSegs)).catch(() => null)
-        if (now !== entry.realParent) throw new Refusal(outside(rel))
+        const parent = { asked: path.join(realRoot, ...entry.parentSegs), real: entry.realParent }
+        if ((await inParent(parent, (held) => remove(held.at(path.basename(entry.target))), o.heldForTest)) === PARENT_MOVED)
+          throw new Refusal(outside(rel))
       }
     })
     return { history: r.snapshotId !== null ? { id: r.snapshotId } : { skipped: r.snapshotSkipped ?? 'failed' } }
@@ -180,10 +194,25 @@ async function historyOnDisk(root: string, o: { credentials: boolean; history: O
   return { entries }
 }
 
+/** Makes the folders of `segs` that are not there, each in the parent above it as that was judged to be inside the root;
+ *  true when one of them led elsewhere. The snapshot store would make them all in one go, through whatever is there. */
+async function makeParents(realRoot: string, segs: string[], seams: HeldSeams | undefined): Promise<boolean> {
+  let once = seams
+  for (let i = 0; i < segs.length; i++) {
+    const asked = path.join(realRoot, ...segs.slice(0, i))
+    if (await fs.stat(path.join(asked, segs[i])).then(() => true, () => false)) continue
+    const real = await fs.realpath(asked)
+    if (!isPathWithin(realRoot, real)) return true
+    if ((await inParent({ asked, real }, (held) => fs.mkdir(held.at(segs[i])), once)) === PARENT_MOVED) return true
+    once = undefined
+  }
+  return false
+}
+
 async function restoreOnDisk(
   root: string,
   id: string,
-  o: { credentials: boolean; folders: boolean; history: OpsHistory }
+  o: { credentials: boolean; folders: boolean; history: OpsHistory; heldForTest?: HeldSeams }
 ): Promise<{ path: string } | Refused> {
   const realRoot = await realRootOf(root)
   if (typeof realRoot !== 'string') return realRoot
@@ -210,7 +239,16 @@ async function restoreOnDisk(
     if (again) throw new Refusal(again)
   }
   try {
-    const dest = await o.history.restore(realRoot, id, validateDest)
+    await validateDest(path.dirname(path.join(realRoot, ...relSegments(rel))))
+    const lost = await makeParents(realRoot, relSegments(rel).slice(0, -1), o.heldForTest)
+    if (lost) return outside(rel)
+    const dest = await o.history.restore(realRoot, id, validateDest, async (to, copy) => {
+      const asked = path.dirname(to)
+      const real = await fs.realpath(asked)
+      const again = isPathWithin(realRoot, real) ? realPathRefusal(rel, realRoot, path.join(real, path.basename(to)), o.credentials) : outside(rel)
+      if (again) throw new Refusal(again)
+      if ((await inParent({ asked, real }, (held) => copy(held.at(path.basename(to))), o.heldForTest)) === PARENT_MOVED) throw new Refusal(outside(rel))
+    })
     return { path: relOfReal(realRoot, dest) }
   } catch (e) {
     if (e instanceof Refusal) return e.answer
