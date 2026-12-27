@@ -89,6 +89,8 @@ export interface LspManager {
   refresh(): void
   /** Starts a server for a root again, a failed one included. */
   restart(server: LspServerId, root: string): void
+  /** Every server that runs for the root, started again with its open files: what changed there was not all heard. */
+  restartRoot(root: string): void
   /** Runs `fn` (a removal) once that server is stopped everywhere, before anything queued after it. */
   withServerStopped(id: LspServerId, fn: () => Promise<void>): Promise<void>
   status(): LspServerStatus[]
@@ -528,6 +530,12 @@ export function createLspManager(d: {
       void enqueue(async () => {
         const srv = [...servers.values()].find((s) => s.server === server && fold(s.root) === fold(root))
         if (srv) await stopSrv(srv, { remove: true })
+        await apply(lastOpen)
+      })
+    },
+    restartRoot(root) {
+      void enqueue(async () => {
+        for (const srv of [...servers.values()]) if (srv.session !== null && fold(srv.root) === fold(root)) await stopSrv(srv, { remove: true })
         await apply(lastOpen)
       })
     },

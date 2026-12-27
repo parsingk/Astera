@@ -229,6 +229,7 @@ import { createLspProblemStore } from './lsp/problemStore'
 import { isPathWithin } from '../core/files/tree'
 import type { LspServerStatus } from '../core/lsp/model'
 import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './lsp/rootWatch'
+import { watchTurn } from '../core/files/watchTurn'
 import { createInterpreterLookup, pathInterpreters, venvInterpreterFor } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
@@ -1459,11 +1460,12 @@ async function main(): Promise<void> {
     watch: (root, on, failed) => {
       let h: { close(): void } | null = null
       let closed = false
-      void watchTree(root, LSP_WATCH_SKIP, on, failed).then((x) => {
+      const ready = watchTree(root, LSP_WATCH_SKIP, on, failed).then((x) => {
         if (closed) x.close()
         else h = x
       })
       return {
+        ready,
         close: () => {
           closed = true
           h?.close()
@@ -1493,6 +1495,15 @@ async function main(): Promise<void> {
       lspRootWatch.follow(servers.filter((s) => (s.status === 'running' || s.status === 'starting') && theirs.has(s.root)).map((s) => s.root))
     },
     log: (m) => log.write(m)
+  })
+  // More files changed at once than the system can tell of (remote verification design F3): watched anew first, so that
+  // nothing changed after the servers read the disk again goes unheard
+  watchTurn.onLost(() => {
+    void lspRootWatch.again().then((roots) => {
+      if (roots.length === 0) return
+      for (const root of roots) lspManager.restartRoot(root)
+      log.write(`files changed faster than they could be followed: the language servers of ${roots.length} project(s) were started again`)
+    })
   })
   // Server language servers (design §5.1): the app's open files and each paired computer's, joined for the manager; a
   // computer's root gets this machine's own Python (design §5.3), found by looking, never by running anything

@@ -3,6 +3,7 @@
 // core/hooks/eventWatcher.ts, without chokidar, because the Host imports these (src/host/importFence.test.ts).
 import { watch, statSync, promises as fsp, type FSWatcher } from 'node:fs'
 import { dirIdentity, dirIdentityAsync, namesAPath } from '../../files/watchedDir'
+import { watchTurn } from '../../files/watchTurn'
 
 /** How often the sweep runs. fs.watch sometimes delivers nothing at all (measured on macOS, see
  *  HookEventWatcher.sweep), so the sweep is what bounds the delay of a dropped event. */
@@ -132,6 +133,7 @@ export function dirWatch(
       if (id === null) return notWatchable('the directory is not there')
       try {
         const w = watchFn(dir, (_event, filename) => {
+          watchTurn.heard(filename)
           // A null filename names nothing this watch can filter on; the sweep covers that platform.
           if (!filename) return
           const name = filename.toString()

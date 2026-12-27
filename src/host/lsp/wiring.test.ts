@@ -35,7 +35,9 @@ describe('the language servers in the Host', () => {
   it('tells the servers about its own writes and watches a paired computer’s running roots only', () => {
     expect(index).toMatch(/lspChanged: \(c\) => \{\s*const again = c\.all \? lspOpenSets\.all\(\)\.filter\(\(f\) => isPathWithin\(c\.root, f\.path\)\)\.map\(\(f\) => f\.path\) : \[\]\s*lspManager\.saved\(\[\.\.\.new Set\(\[\.\.\.c\.paths, \.\.\.again\]\)\], c\.deleted\)/)
     expect(index).toMatch(/const theirs = new Set\(lspOpenSets\.controllerRoots\(\)\)\s*lspRootWatch\.follow\(servers\.filter\(\(s\) => \(s\.status === 'running' \|\| s\.status === 'starting'\) && theirs\.has\(s\.root\)\)/)
-    expect(index).toMatch(/void watchTree\(root, LSP_WATCH_SKIP, on, failed\)/)
+    expect(index).toMatch(/const ready = watchTree\(root, LSP_WATCH_SKIP, on, failed\)/)
+    // More changes at once than the system can tell of: watched anew first, then the servers read the disk again
+    expect(index).toMatch(/watchTurn\.onLost\(\(\) => \{\s*void lspRootWatch\.again\(\)\.then\(\(roots\) => \{[\s\S]{0,120}for \(const root of roots\) lspManager\.restartRoot\(root\)/)
     expect(index).toMatch(/saved: \(paths, deleted\) => lspManager\.saved\(paths, deleted\)/)
   })
 

@@ -1,9 +1,11 @@
 // Server language servers (design §5.1): a running root's changes made outside Astera (the server terminal, a Job's
 // agent) reach its language servers through a watch of the root that skips the usual heavy folders
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { watchTurn } from '../../core/files/watchTurn'
 import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './rootWatch'
 
 function rig(existing: string[] = [], failAtOnce: string[] = []) {
@@ -103,6 +105,41 @@ describe('createLspRootWatch, a watch that fails before it returns', () => {
   })
 })
 
+// Remote verification design F3: events were lost, in any folder
+describe('createLspRootWatch, watched anew', () => {
+  it('closes every watch and makes it again, one that could not start included, and answers when they are up', async () => {
+    const made: Array<{ root: string; closed: boolean; up: () => void }> = []
+    let refuse = true
+    const w = createLspRootWatch({
+      watch: (root, _on, failed) => {
+        if (root === '/r' && refuse) failed(new Error('no space'))
+        let up = (): void => {}
+        const ready = new Promise<void>((r) => (up = r))
+        const h = { root, closed: false, up }
+        made.push(h)
+        return { close: () => void (h.closed = true), ready }
+      },
+      exists: async () => true,
+      saved: () => {}
+    })
+    w.follow(['/p', '/q', '/r'])
+    expect([...w.unwatched()]).toEqual(['/r'])
+    refuse = false
+    let answered: string[] | null = null
+    const again = w.again().then((r) => (answered = r))
+    expect(made.slice(0, 3).map((h) => h.closed)).toEqual([true, true, true])
+    expect(made.slice(3).map((h) => h.root).sort()).toEqual(['/p', '/q', '/r'])
+    await new Promise((r) => setTimeout(r, 10))
+    expect(answered).toBeNull()
+    for (const h of made.slice(3)) h.up()
+    await again
+    expect((answered as string[] | null)?.sort()).toEqual(['/p', '/q', '/r'])
+    expect([...w.unwatched()]).toEqual([])
+    w.close()
+    expect(made.every((h) => h.closed)).toBe(true)
+  })
+})
+
 describe('withWatchNotes', () => {
   it('marks the servers of a root the Host could not watch, once', () => {
     const s = [
@@ -164,6 +201,45 @@ describe('watchTree', { timeout: 15_000 }, () => {
       await until(() => heard.includes('src/deep/a.ts'))
     } finally {
       h.close()
+    }
+  })
+
+  // Measured 2026-12-27 on Ubuntu 22.04: with the Host busy for 0.3 s, 20,972 of 40,000 names never came, with no error,
+  // and a change in another folder was lost with them
+  it.runIf(process.platform === 'linux')('more changes than Linux can hold are noticed, and the folder made meanwhile is heard once it is watched anew', { timeout: 60_000 }, async () => {
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'astera-lspwatch-')))
+    const [a, b] = [path.join(root, 'a'), path.join(root, 'b')]
+    for (let i = 0; i < 200; i++) await fs.mkdir(path.join(a, `d${i}`), { recursive: true })
+    await fs.mkdir(b)
+    const saved: string[] = []
+    const w = createLspRootWatch({
+      watch: (r, on, failed) => {
+        let h: { close(): void } | null = null
+        let closed = false
+        const ready = watchTree(r, LSP_WATCH_SKIP, on, failed).then((x) => void (closed ? x.close() : (h = x)))
+        return { close: () => void ((closed = true), h?.close()), ready }
+      },
+      exists: async () => true,
+      saved: (paths) => void saved.push(...paths)
+    })
+    let lost = 0
+    const off = watchTurn.onLost(() => void lost++)
+    try {
+      w.follow([a, b])
+      await w.again()
+      // This process hears nothing until the other one is done: 40,000 files, a folder, and last one file in the other root
+      const program = `const fs=require('fs');for(let f=0;f<200;f++)for(let d=0;d<200;d++)fs.writeFileSync(${JSON.stringify(a)}+'/d'+d+'/f'+f,'x');fs.mkdirSync(${JSON.stringify(a)}+'/late');fs.writeFileSync(${JSON.stringify(b)}+'/one','x')`
+      execFileSync(process.execPath, ['-e', program])
+      await until(() => lost > 0, 20_000)
+      expect(saved).not.toContain(path.join(b, 'one'))
+      saved.length = 0
+      expect((await w.again()).sort()).toEqual([a, b])
+      await fs.writeFile(path.join(a, 'late', 'x.py'), 'x')
+      await fs.writeFile(path.join(b, 'two.py'), 'x')
+      await until(() => saved.includes(path.join(a, 'late', 'x.py')) && saved.includes(path.join(b, 'two.py')))
+    } finally {
+      off()
+      w.close()
     }
   })
 })

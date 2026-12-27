@@ -9,6 +9,7 @@
 import { watch as fsWatch } from 'node:fs'
 import path from 'node:path'
 import { relSegments } from './relPath'
+import { watchTurn } from './watchTurn'
 import { answering, lexical, listFiles, realRootOf, refuse, revisionAt, type Refused } from './remoteFiles'
 
 export const WATCH_MAX_WAIT_MS = 25_000
@@ -31,7 +32,10 @@ export type WatchAnswer = { dirs: string[]; files: string[]; timedOut: boolean }
 export type DirWatcher = (dir: string, onEvent: () => void) => { close(): void }
 
 const realWatchDir: DirWatcher = (dir, onEvent) => {
-  const w = fsWatch(dir, { persistent: false }, () => onEvent())
+  const w = fsWatch(dir, { persistent: false }, (_event, name) => {
+    watchTurn.heard(name)
+    onEvent()
+  })
   // A watched folder that goes away errors on some platforms: a hint like any event
   w.on('error', () => onEvent())
   return { close: () => w.close() }

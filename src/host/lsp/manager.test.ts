@@ -400,6 +400,26 @@ describe('createLspManager', () => {
     await one.m.stopAll()
   })
 
+  // Remote verification design F3: a root's changes were lost, so every server of it reads the disk again
+  it('starts every running server of a root again with its open files, and leaves another root alone', async () => {
+    const [A, B] = ['ra', 'rb'].map((n) => path.resolve(n))
+    const files = { [at(A, 'a.ts')]: 'x', [at(A, 'a.py')]: 'y', [at(B, 'b.ts')]: 'z' }
+    const r = rig({ files })
+    r.m.sync([{ path: at(A, 'a.ts'), root: A }, { path: at(A, 'a.py'), root: A }, { path: at(B, 'b.ts'), root: B }], {})
+    await r.m.settled()
+    expect(r.sessions).toHaveLength(3)
+    r.m.restartRoot(A)
+    await r.m.settled()
+    expect(r.sessions).toHaveLength(5)
+    expect(r.sessions.slice(0, 3).map((s) => s.shutdowns)).toEqual([1, 1, 0])
+    expect(r.sessions.slice(3).flatMap((s) => s.opens.map(([p]) => p)).sort()).toEqual([at(A, 'a.py'), at(A, 'a.ts')])
+    expect(r.m.status().map((s) => s.root).sort()).toEqual([A, A, B])
+    r.m.restartRoot(path.resolve('nobody'))
+    await r.m.settled()
+    expect(r.sessions).toHaveLength(5)
+    await r.m.stopAll()
+  })
+
   // Final review M1
   it('keeps to four servers when a crashed one restarts', async () => {
     const roots = ['r1', 'r2', 'r3', 'r4', 'r5'].map((n) => path.resolve(n))

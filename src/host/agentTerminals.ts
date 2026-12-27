@@ -72,6 +72,7 @@ import { kimiModeOf } from '../core/agents/kimiMode'
 import { agentLastAnswer } from '../core/agentHistory/lastAnswer'
 import { opencodeDbPath } from '../core/agentHistory/opencodeStore'
 import { isAgentHistoryKind } from '../core/agentHistory/types'
+import { watchTurn } from '../core/files/watchTurn'
 import { readOpencodeUsage, type OpencodeUsage } from '../core/agentHistory/opencodeUsage'
 import { redactAgentText } from '../core/acp/shared'
 import type { AgentHistoryStore } from '../core/agentHistory/types'
@@ -352,7 +353,10 @@ export function createAgentTerminals(d: AgentTerminalDeps): AgentTerminalManager
   const watchDir =
     d.watch ??
     ((dir: string, cb: (event: string, name: string | null) => void): StatusWatch => {
-      const w = fsWatch(dir, (event, name) => cb(event, name === null ? null : String(name)))
+      const w = fsWatch(dir, (event, name) => {
+        watchTurn.heard(name)
+        cb(event, name === null ? null : String(name))
+      })
       // A watch is no reason for the Host to stay up
       w.unref()
       return w

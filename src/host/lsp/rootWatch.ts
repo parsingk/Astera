@@ -6,8 +6,13 @@
 // folders with these skipped, 3492 without. Changes are gathered for 200 ms and sent once, a path no longer there as
 // deleted. A watch that cannot start (the system's limit) leaves the server running and the root listed as unwatched,
 // which the paired computer hears as a note: changes made outside Astera show after the next save or reopen.
+//
+// More changes at once than the system can hold are lost without a word (core/files/watchTurn.ts, which hears of it). Then
+// every root is watched anew (`again`): a folder made meanwhile is not watched, nor is anything below it, and nothing that
+// happens in it would ever be heard.
 import { promises as fs, watch as fsWatch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
+import { watchTurn } from '../../core/files/watchTurn'
 import type { LspServerStatus } from '../../core/lsp/model'
 import { underRoot } from './rootPath'
 
@@ -18,6 +23,8 @@ export interface LspRootWatch {
   follow(roots: readonly string[]): void
   /** Roots whose watch could not start. */
   unwatched(): ReadonlySet<string>
+  /** Every root's watch closed and made again; answers the roots, once each watch is up. */
+  again(): Promise<string[]>
   close(): void
 }
 
@@ -31,7 +38,8 @@ export function withWatchNotes(servers: readonly LspServerStatus[], unwatched: R
 const skipped = (rel: string): boolean => rel.split(/[\\/]/).some((seg) => LSP_WATCH_SKIP.includes(seg))
 
 export function createLspRootWatch(d: {
-  watch(root: string, on: (rel: string) => void, failed: (e: unknown) => void): { close(): void }
+  /** `ready` settles once every folder of the root is watched. */
+  watch(root: string, on: (rel: string) => void, failed: (e: unknown) => void): { close(): void; ready?: Promise<void> }
   exists(abs: string): Promise<boolean>
   saved(paths: string[], deleted: string[]): void
   /** The unwatched set changed: the paired computers' notes are due again. */
@@ -46,7 +54,7 @@ export function createLspRootWatch(d: {
       const t = setTimeout(fn, ms)
       return { cancel: () => clearTimeout(t) }
     })
-  const watches = new Map<string, { close(): void }>()
+  const watches = new Map<string, { close(): void; ready?: Promise<void> }>()
   const unwatched = new Set<string>()
   const pending = new Set<string>()
   let timer: Timer | null = null
@@ -70,7 +78,7 @@ export function createLspRootWatch(d: {
     watches.delete(root)
   }
 
-  return {
+  const self: LspRootWatch = {
     follow(roots) {
       const want = new Set(roots)
       let notes = false
@@ -111,6 +119,14 @@ export function createLspRootWatch(d: {
       if (notes) d.unwatchedChanged?.()
     },
     unwatched: () => unwatched,
+    async again() {
+      const roots = [...watches.keys(), ...unwatched]
+      for (const root of [...watches.keys()]) stop(root)
+      unwatched.clear()
+      self.follow(roots)
+      await Promise.all([...watches.values()].map((w) => w.ready))
+      return roots
+    },
     close() {
       for (const root of [...watches.keys()]) stop(root)
       timer?.cancel()
@@ -118,6 +134,7 @@ export function createLspRootWatch(d: {
       pending.clear()
     }
   }
+  return self
 }
 
 /**
@@ -152,6 +169,7 @@ export async function watchTree(root: string, skip: readonly string[], on: (rel:
     let w: FSWatcher
     try {
       w = fsWatch(dir, { persistent: false }, (event, name) => {
+        watchTurn.heard(name)
         if (closed || name === null) return
         const abs = path.join(dir, name.toString())
         on(path.relative(root, abs))
