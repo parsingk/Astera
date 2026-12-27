@@ -64,6 +64,7 @@ import { serverImageKeyPrefix, serverImages } from './lib/serverImages'
 import { relOfServerPath } from './lib/serverPath'
 import { createServerFileFlow, useServerFileFlow } from './lib/serverFileFlow'
 import { createWatchLoop, emitWatch, setWatchActive, watchActive, watchedDirsOf, watchesTab, watchFiles, watchKeyOf } from './lib/serverWatch'
+import { isSeedFile, seedsTouched } from './lib/runSeeds'
 import { describeServerFailure } from './lib/serverFailure'
 import { ServerConflictDialog, type ConflictChoice } from './components/ServerConflictDialog'
 import { ServerExplorer } from './components/ServerExplorer'
@@ -4574,6 +4575,13 @@ export default function App(): React.JSX.Element {
   const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
   const serverRunRoot = runServerRoot !== null && serverCaps(serverRunRuntime).run ? runServerRoot : null
   const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
+  /** Its configurations read again: when the watch names a file they are found from, as this computer's own are, and as
+   *  the menu opens, since the watch does not follow a file that is in no tab. */
+  const serverSeedsRef = useRef<{ key: string | null; read(): void }>({ key: null, read: () => {} })
+  serverSeedsRef.current = { key: serverRunRoot === null ? null : watchKeyOf(serverRunRoot), read: () => void serverRuns.reloadConfigs() }
+  useEffect(() => {
+    if (runMenuOpen) serverSeedsRef.current.read()
+  }, [runMenuOpen])
   const serverRunRows = useRef(serverRuns.rows)
   serverRunRows.current = serverRuns.rows
   /** That server project's Tests tab is its own when its Runtime also keeps test results, `remote.tests` (server runs
@@ -6698,6 +6706,7 @@ export default function App(): React.JSX.Element {
         onChanged: (c) => {
           emitWatch(key, c.dirs)
           for (const tab of serverFlow.getState().tabs) if (watchKeyOf(tab) === key && c.files.includes(tab.rel)) void serverFlow.checkActive(tab.id)
+          if (seedsTouched(c) && serverSeedsRef.current.key === key) serverSeedsRef.current.read()
         },
         linkUp: () => linkUsable(serverLinkOf(root.runtimeId)),
         paused: () => document.hidden,
@@ -7537,23 +7546,8 @@ export default function App(): React.JSX.Element {
   }, [runs, selectedRunId])
 
   // Re-detects run configurations when a seed source at the project root changes.
-  // On the JVM side the build file **body** feeds the verdict too — adding the Spring Boot plugin to
-  // build.gradle has to produce a bootRun seed, so a content change is as much a trigger as a creation.
-  // Wrapper files are included as well: whether they exist changes the launcher choice (gradlew.bat,
-  // ./gradlew, or gradle).
+  // Which files those are: lib/runSeeds.ts.
   useEffect(() => {
-    const SEED_FILES = new Set([
-      'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'Cargo.toml', 'go.mod',
-      'build.gradle', 'build.gradle.kts', 'gradlew', 'gradlew.bat',
-      'pom.xml', 'mvnw', 'mvnw.cmd',
-      // These two do not seed a config (python/pytest have none — see hasPythonProject), but their
-      // presence is what flips RunTypePicker's "detected" grouping, so they still belong in this set.
-      // A root-level *.py file flips it too, but that is any of countless names and does not fit a
-      // fixed set — the picker just does not update live for that trigger until the project reopens.
-      'pyproject.toml', 'requirements.txt',
-      // Same situation for 'dockerfile' — no seed, but its presence flips the picker's detection (hasDockerfile)
-      'Dockerfile'
-    ])
     const norm = (p: string): string => foldPathCase(p.replace(/\\/g, '/'), window.api.platform)
     // A batch is one watcher window — seed files touched together (a git checkout) re-read the run list once
     const off = onFileChanges((batch) => {
@@ -7561,7 +7555,7 @@ export default function App(): React.JSX.Element {
       if (!root) return
       const touchesSeed = batch.changes.some((c) => {
         const base = c.path.split(/[\\/]/).pop() ?? ''
-        return SEED_FILES.has(base) && norm(parentDir(c.path)) === norm(root)
+        return isSeedFile(base) && norm(parentDir(c.path)) === norm(root)
       })
       if (!touchesSeed) return
       void window.api.run.list(root).then((r) => {

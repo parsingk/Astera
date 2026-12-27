@@ -26,6 +26,13 @@ describe('App: a server project\'s runs', () => {
     expect(app).toMatch(/const runAvailable = currentProject !== null \|\| serverRunRoot !== null/)
   })
 
+  // Remote verification: a script an agent added to package.json there was in no menu until the project was opened again
+  it('reads the configurations again when a file they are found from may have changed, and as the menu opens', () => {
+    expect(between('return createWatchLoop({', 'linkUp:')).toMatch(/if \(seedsTouched\(c\) && serverSeedsRef\.current\.key === key\) serverSeedsRef\.current\.read\(\)/)
+    expect(app).toMatch(/serverSeedsRef\.current = \{ key: serverRunRoot === null \? null : watchKeyOf\(serverRunRoot\), read: \(\) => void serverRuns\.reloadConfigs\(\) \}/)
+    expect(app).toMatch(/if \(runMenuOpen\) serverSeedsRef\.current\.read\(\)\s*\}, \[runMenuOpen\]\)/)
+  })
+
   it('picks the toolbar\'s configuration with serverRunPick, the running one when nothing was picked', () => {
     expect(app).toMatch(/const serverRunLiveConfig = serverRuns\.rows\.find\(\(r\) => r\.status !== 'exited'\)\?\.configId/)
     const pick = between('const serverRunLiveConfig = ', '\n  const applyServerRunSelection')
