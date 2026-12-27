@@ -101,8 +101,8 @@ apt refuses the deb.
 It is for a machine without the app. On one with the app, turn its command line on instead (Settings › CLI). The Host
 package has no Desk.
 
-Download it into one folder with `SHA256SUMS` and `SHA256SUMS.asc`, and run what follows in that folder. First whether the
-checksums are the release's:
+Download it into an empty folder with `SHA256SUMS` and `SHA256SUMS.asc`, and run what follows in that folder: beside the
+checksums of an older release the commands below refuse. First whether the checksums are the release's:
 
 ```text
 gpg --verify SHA256SUMS.asc SHA256SUMS
@@ -130,7 +130,7 @@ gh attestation verify astera-host_<version>_amd64.deb --repo parsingk/Astera \
 Install the deb. It is installed only when it is the file the checksums are of:
 
 ```text
-sha256sum -c --ignore-missing SHA256SUMS &&
+grep ' astera-host_<version>_amd64.deb$' SHA256SUMS | sha256sum -c - &&
   sudo apt install ./astera-host_<version>_amd64.deb
 ```
 
@@ -138,7 +138,7 @@ It recommends `git`, `bubblewrap`, `socat` and `ripgrep`: git for projects and R
 Claude Task's checks. apt adds them unless recommends are off. Or unpack the tarball and link its command:
 
 ```text
-sha256sum -c --ignore-missing SHA256SUMS &&
+grep ' astera-host-<version>-linux-x64.tar.gz$' SHA256SUMS | sha256sum -c - &&
   mkdir -p ~/.local/opt ~/.local/bin &&
   tar -xzf astera-host-<version>-linux-x64.tar.gz -C ~/.local/opt &&
   ln -s ~/.local/opt/astera-host-<version>-linux-x64/bin/astera ~/.local/bin/astera

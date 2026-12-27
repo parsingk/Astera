@@ -49,6 +49,13 @@ flip "$(ls /tmp/changed-deb/astera-host_*.deb)"
 if (cd /tmp/changed-deb && DEBIAN_FRONTEND=noninteractive bash "$BLOCKS/deb.sh"); then fail "a deb with a byte changed was installed"; fi
 [ ! -e /usr/bin/astera ] && [ ! -e /opt/astera-host ] || fail "a deb with a byte changed left something behind"
 
+# As in a folder with an older SHA256SUMS, where what is listed is there and good and what is installed is not listed
+step "the page's commands install no deb that the checksums do not name"
+download /tmp/unlisted-deb
+sed -i '/_amd64\.deb$/d' /tmp/unlisted-deb/SHA256SUMS
+if (cd /tmp/unlisted-deb && DEBIAN_FRONTEND=noninteractive bash "$BLOCKS/deb.sh"); then fail "a deb that SHA256SUMS does not name was installed"; fi
+[ ! -e /usr/bin/astera ] && [ ! -e /opt/astera-host ] || fail "a deb that SHA256SUMS does not name left something behind"
+
 step "install the deb with the page's commands"
 download /tmp/deb
 (cd /tmp/deb && DEBIAN_FRONTEND=noninteractive bash "$BLOCKS/deb.sh") || fail "the page's commands could not install the deb"
@@ -95,7 +102,10 @@ useradd -m -s /bin/bash smoke3
 download /tmp/changed-tarball
 flip "$(ls /tmp/changed-tarball/astera-host-*-linux-x64.tar.gz)"
 if as_user smoke3 "cd /tmp/changed-tarball && bash '$BLOCKS/tarball.sh'"; then fail "a tarball with a byte changed was unpacked"; fi
-[ -z "$(ls -A /home/smoke3/.local 2>/dev/null)" ] || fail "a tarball with a byte changed left something behind"
+download /tmp/unlisted-tarball
+sed -i '/\.tar\.gz$/d' /tmp/unlisted-tarball/SHA256SUMS
+if as_user smoke3 "cd /tmp/unlisted-tarball && bash '$BLOCKS/tarball.sh'"; then fail "a tarball that SHA256SUMS does not name was unpacked"; fi
+[ -z "$(ls -A /home/smoke3/.local 2>/dev/null)" ] || fail "a tarball that was refused left something behind"
 as_user smoke3 "cd /tmp/deb && bash '$BLOCKS/tarball.sh' && ~/.local/bin/astera version --json > /tmp/page-version.json" || fail "the page's commands did not unpack and link the tarball"
 expect_json /tmp/page-version.json "the tarball's astera, through the page's link" 'typeof d.cli === "string" && d.cli !== ""'
 

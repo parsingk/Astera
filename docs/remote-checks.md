@@ -18,7 +18,7 @@ In all of them an agent that stands in for Claude does the Jobs' work.
 | RW-01 | A project of this computer works as before, with remotes paired | held | A10<br>M1<br>`src/main/remote/orchRouter.test.ts` "sends a call with no runtime, or 'local', to the local handlers exactly as given" |
 | RW-02 | An Ubuntu without a desktop runs the Host | held | L1, L2<br>job `verify` |
 | RW-03 | The tarball runs without root | held | L11<br>`scripts/host-package-smoke.sh` |
-| RW-04 | A package whose checksum is wrong is not installed | held | job `verify`<br>`scripts/release-check/page.test.mjs` "each block begins with the checksum, and every line but the last waits for it"<br>`scripts/release-assets.test.mjs` "names a line SHA256SUMS lacks, and a file that is not the one it lists" |
+| RW-04 | A package whose checksum is wrong is not installed | held | job `verify`<br>`scripts/release-check/page.test.mjs` "each block begins with the checksum of the very file it installs, and every line but the last waits for it"<br>`scripts/release-assets.test.mjs` "names a line SHA256SUMS lacks, and a file that is not the one it lists" |
 | RW-05 | Another processor architecture is told so | held | job `not-x64` |
 | RW-06 | A server seen for the first time shows its key before anything is paired | held | A1, W1<br>`src/cli/sshRuntime.e2e.test.ts` "an unknown host key is refused with its fingerprint, then confirmed and paired" |
 | RW-07 | A server whose key changed is refused | held | W7<br>`src/cli/sshRuntime.e2e.test.ts` "a changed host key is refused" |

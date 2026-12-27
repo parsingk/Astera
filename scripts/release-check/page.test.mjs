@@ -12,16 +12,19 @@ describe('installBlocks', () => {
   /** The commands of a block, and that each runs only when the one before it went well. */
   const steps = (block) => block.trim().split(/\s*&&\s*/)
 
-  it('each block begins with the checksum, and every line but the last waits for it', () => {
+  // Not any file of the list that is there: an older package beside an older SHA256SUMS would pass for the one that is
+  // installed, which is what a folder holds that something was downloaded into before
+  it('each block begins with the checksum of the very file it installs, and every line but the last waits for it', () => {
+    expect(steps(blocks.deb)[0]).toBe("grep ' astera-host_<version>_amd64.deb$' SHA256SUMS | sha256sum -c -")
+    expect(steps(blocks.tarball)[0]).toBe("grep ' astera-host-<version>-linux-x64.tar.gz$' SHA256SUMS | sha256sum -c -")
     for (const block of [blocks.deb, blocks.tarball]) {
-      expect(steps(block)[0]).toBe('sha256sum -c --ignore-missing SHA256SUMS')
       for (const line of block.trim().split('\n').slice(0, -1)) expect(line, block).toMatch(/ &&$/)
     }
   })
   it('the deb is installed, and the tarball unpacked and linked', () => {
     expect(steps(blocks.deb)).toHaveLength(2)
     expect(steps(blocks.deb)[1]).toBe('sudo apt install ./astera-host_<version>_amd64.deb')
-    expect(steps(blocks.tarball).map((s) => s.split(' ')[0])).toEqual(['sha256sum', 'mkdir', 'tar', 'ln'])
+    expect(steps(blocks.tarball).map((s) => s.split(' ')[0])).toEqual(['grep', 'mkdir', 'tar', 'ln'])
   })
   it('a page with none or two of a kind is no page to install by', () => {
     expect(() => installBlocks('nothing')).toThrow('the page has 0 blocks that install the deb, not one')
