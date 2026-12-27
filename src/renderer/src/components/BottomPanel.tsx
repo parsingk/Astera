@@ -25,6 +25,7 @@ import { AgentBadge } from './ProviderBadge'
 import { isTerminalPreset } from '../../../core/agents/detect'
 import { DECLARED_AGENT_KEY } from '../../../core/agents/declaredKey'
 import { localRunSource, type RunConsoleSource } from '../lib/runConsoleSource'
+import { ServerShellBanner, type ServerShellBannerState } from './ServerShellBanner'
 
 
 /**
@@ -126,6 +127,9 @@ export function BottomPanel({
     source(runId: string): RunConsoleSource
     byOther(runId: string): boolean
     offline: boolean
+    /** What the console of a run at work says while the server is out of reach: what it shows is what was heard last. */
+    lost: ServerShellBannerState | null
+    onReconnect: () => void
     readOnly: boolean
     /** A path link in a server run's console, relative to its project root (a terminal's links stay `onOpenFile`). */
     onOpenFile: (rel: string, at: { line?: number; col?: number }) => void
@@ -626,6 +630,11 @@ export function BottomPanel({
                       const o = serverRun.outputs(r.runId)
                       return o === null ? null : <RunOutputs outputs={o.outputs} incomplete={o.incomplete} onOpen={serverRun.onOpenOutput} onDownload={serverRun.onDownloadOutput} />
                     })()}
+                    {serverRun !== undefined && serverRun.lost !== null && r.status !== 'exited' && (
+                      <div className="remote-session-banners">
+                        <ServerShellBanner state={serverRun.lost} onReconnect={serverRun.onReconnect} onReopen={serverRun.onReconnect} />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

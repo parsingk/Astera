@@ -26,6 +26,12 @@ describe('App: a server project\'s runs', () => {
     expect(app).toMatch(/const runAvailable = currentProject !== null \|\| serverRunRoot !== null/)
   })
 
+  it('says over the console of a run at work that the link is lost, with the terminal’s way back', () => {
+    const run = between('serverRun={', 'onOpenFile={openLinkedPath}')
+    expect(run).toMatch(/lost: !serverRunLink\.down \? null : serverRunLink\.disconnected \? \{ kind: 'disconnected', name: serverRunRoot\.runtimeName \} : \{ kind: 'down', hostOff: serverRunLink\.hostOff, run: true \}/)
+    expect(run).toMatch(/onReconnect: \(\) => void \(serverRunLink\.disconnected \? reconnectServer\(serverRunRoot\.runtimeId/)
+  })
+
   // Remote verification: a script an agent added to package.json there was in no menu until the project was opened again
   it('reads the configurations again when a file they are found from may have changed, and as the menu opens', () => {
     expect(between('return createWatchLoop({', 'linkUp:')).toMatch(/if \(seedsTouched\(c\) && serverSeedsRef\.current\.key === key\) serverSeedsRef\.current\.read\(\)/)

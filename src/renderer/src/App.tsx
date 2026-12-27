@@ -4575,6 +4575,7 @@ export default function App(): React.JSX.Element {
   const serverRunRuntime = runServerRoot === null ? undefined : pairedRuntimes.find((r) => r.runtimeId === runServerRoot.runtimeId)
   const serverRunRoot = runServerRoot !== null && serverCaps(serverRunRuntime).run ? runServerRoot : null
   const serverRuns = useServerRuns(serverRunRoot, { enabled: serverRunRoot !== null })
+  const serverRunLink = useServerLink(serverRunRoot?.runtimeId ?? null)
   /** Its configurations read again: when the watch names a file they are found from, as this computer's own are, and as
    *  the menu opens, since the watch does not follow a file that is in no tab. */
   const serverSeedsRef = useRef<{ key: string | null; read(): void }>({ key: null, read: () => {} })
@@ -9535,6 +9536,8 @@ export default function App(): React.JSX.Element {
                             source: serverRunSourceOf,
                             byOther: (id) => serverRuns.rows.some((r) => r.runId === id && r.byOther),
                             offline: serverRuns.offline,
+                            lost: !serverRunLink.down ? null : serverRunLink.disconnected ? { kind: 'disconnected', name: serverRunRoot.runtimeName } : { kind: 'down', hostOff: serverRunLink.hostOff, run: true },
+                            onReconnect: () => void (serverRunLink.disconnected ? reconnectServer(serverRunRoot.runtimeId, (why) => toast.error(failureLine({ ok: false, ...why }, t as never))) : pingServer(serverRunRoot.runtimeId)),
                             readOnly: serverRunReadOnly,
                             onOpenFile: (rel, at) => openServerFile(serverRunRoot, rel, at.line !== undefined ? { line: at.line, ...(at.col !== undefined ? { col: at.col } : {}) } : undefined),
                             onOpenUrl: openServerRunUrl,

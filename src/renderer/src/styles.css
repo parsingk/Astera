@@ -4240,7 +4240,7 @@ input[type="radio"]:focus-visible { outline: none; border-color: var(--accent); 
 .run-tabstrip-cmd { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-tabstrip-time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .run-consoles { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.run-console { flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.run-console { position: relative; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
 .run-console > .run-panel-body { flex: 1; height: auto; min-height: 0; }
 /* A finished remote run's outputs, under its console (remote render and outputs design §7.4): the console keeps what
    is left, the strip takes at most a third and scrolls past that */

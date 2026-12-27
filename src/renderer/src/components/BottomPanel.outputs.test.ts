@@ -39,11 +39,11 @@ describe('BottomPanel drawn with a remote run\'s outputs', async () => {
   const run = (runId: string): Props['runs'][number] =>
     ({ runId, projectPath: '/srv/app', projectName: 'app', configId: 'c1', configName: 'render', command: 'npx remotion render', seq: 1, status: 'exited', exitCode: 0, startedAt: 1, exitedAt: 2 }) as Props['runs'][number]
   const outputs = { total: 1, cut: false, files: [{ rel: 'out/launch.mp4', kind: 'video' as const, size: 13_002_342, mtimeMs: 1 }] }
-  const draw = (serverRun: Props['serverRun']): string =>
+  const draw = (serverRun: Props['serverRun'], live: Partial<Props['runs'][number]> = {}): string =>
     renderToStaticMarkup(
       React.createElement(BottomPanel, {
         runAvailable: true,
-        runs: [run('r1'), run('r2')],
+        runs: [{ ...run('r1'), ...live }, run('r2')],
         configIds: ['c1'],
         selectedRunId: 'r1',
         onSelectRun: noop,
@@ -102,6 +102,8 @@ describe('BottomPanel drawn with a remote run\'s outputs', async () => {
     source: () => source,
     byOther: () => false,
     offline: false,
+    lost: null,
+    onReconnect: noop,
     readOnly: false,
     onOpenFile: noop,
     onOpenUrl: noop,
@@ -125,6 +127,16 @@ describe('BottomPanel drawn with a remote run\'s outputs', async () => {
   })
   // (a run of this computer is never asked: the text above holds `serverRun !== undefined &&`)
   it('a remote run that made nothing has none', () => expect(draw(serverRun({}))).not.toContain('run-outputs'))
+  // Remote verification: what is on the console is what was heard last, and says so only while more could be heard
+  it('while the remote is out of reach, the console of a run at work says so, and that of an ended one does not', () => {
+    const lost = { ...serverRun({}), offline: true, lost: { kind: 'down' as const, hostOff: false, run: true as const } }
+    const html = draw(lost, { status: 'running', exitCode: null, exitedAt: null } as never)
+    expect(html.match(/remote-session-banner has-action/g)).toHaveLength(1)
+    expect(html.indexOf('remote-session-banner has-action')).toBeLessThan(html.indexOf('class="run-console"', html.indexOf('class="run-console"') + 1))
+    expect(draw(lost)).not.toContain('remote-session-banner')
+    expect(draw(serverRun({}), { status: 'running' } as never)).not.toContain('remote-session-banner')
+    expect(css).toMatch(/\.run-console \{[^}]*position: relative/)
+  })
   it('the strip belongs to its run: another run\'s console does not get it', () => {
     const html = draw(serverRun({ r2: outputs }))
     const second = html.indexOf('class="run-console"', html.indexOf('class="run-console"') + 1)

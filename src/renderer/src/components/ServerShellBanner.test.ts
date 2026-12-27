@@ -25,6 +25,14 @@ describe('ServerShellBanner', () => {
     expect(html).toContain('원격 Astera 가 꺼져 있어 이 터미널에 닿지 않습니다.')
     expect(html).not.toContain('셸은 원격에서 계속 돕니다')
   })
+  // Remote verification: the console of a remote render stood at frame 299 for 90 s and said nothing of the lost link
+  it('over a run’s console it says that the remote is out of reach, in the words its ▶ says it', () => {
+    const html = draw({ kind: 'down', hostOff: false, run: true })
+    expect(html).toContain('원격에 닿지 않습니다')
+    expect(html).not.toContain('셸')
+    expect(buttons(html)).toEqual(['지금 다시 연결'])
+    expect(buttons(draw({ kind: 'down', hostOff: true, run: true }))).toEqual([])
+  })
   it('an exit says its code, with reopen', () => {
     const zero = draw({ kind: 'ended', end: { kind: 'exit', code: 0 } })
     expect(zero).toContain('셸이 끝났습니다 (종료 코드 0).')
