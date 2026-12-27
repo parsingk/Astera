@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { RemoteErrorCode } from '../orchestration/cliOutput'
+import { redactSecrets } from './redact'
 
 /** Which case a failure is, in `details.reason` (managed SSH design §5). The code is SSH_REASON_CODE's. */
 export type SshReason =
@@ -149,8 +150,10 @@ const programWord = (program: string): string => (program.startsWith('~/') ? `"$
 /** The line ssh hands the server's shell (design §1): the program and every argument quoted, never pasted. */
 export const remoteLine = (program: string, args: readonly string[]): string => [programWord(program), ...args.map(quoteSh)].join(' ')
 
-/** The stderr line that matched, as plain text only: Windows says the rest of some lines in the system's language. */
-const plain = (line: string): string => line.replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim()
+/** A line of ssh's stderr as it is shown: plain text only, since Windows says the rest of some lines in the system's
+ *  language, and without the secrets known by their shape, since a ProxyCommand of the person's own prints there too
+ *  (remote verification design F7). */
+export const plainSshLine = (line: string): string => redactSecrets(line.replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim())
 
 const RULES: ReadonlyArray<{ reason: SshReason; test: RegExp; message(dest: string, line: string): string }> = [
   {
@@ -207,9 +210,9 @@ export function classifySsh(o: { exitCode: number; stderr: string; destination?:
   const lines = o.stderr.split(/\r?\n/)
   for (const r of RULES) {
     const line = lines.find((l) => r.test.test(l))
-    if (line !== undefined) return { reason: r.reason, message: r.message(dest, plain(line)) }
+    if (line !== undefined) return { reason: r.reason, message: r.message(dest, plainSshLine(line)) }
   }
-  const first = plain(lines.find((l) => plain(l) !== '') ?? '')
+  const first = plainSshLine(lines.find((l) => plainSshLine(l) !== '') ?? '')
   return { reason: 'ssh-network', message: `could not reach ${dest} over SSH${first === '' ? '' : `: ${first}`}` }
 }
 

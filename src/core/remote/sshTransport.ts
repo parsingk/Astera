@@ -15,6 +15,7 @@ import {
   optionWord,
   parseKeyscan,
   parseSshG,
+  plainSshLine,
   remoteLine,
   SSH_REASON_CODE,
   sshForwardOptions,
@@ -103,7 +104,7 @@ export async function sshConfigOf(r: SshRunner, destination: string): Promise<Ss
   if (ran.timedOut) return new RemoteError('REMOTE_TIMEOUT', `ssh -G ${destination} did not finish within ${SSH_G_MS / 1000} s`)
   if (ran.code !== 0) {
     const line = ran.stderr.split(/\r?\n/).find((l) => l.trim() !== '') ?? ''
-    return sshError('ssh-network', `ssh could not read its configuration for ${destination}: ${line.replace(/[^\x20-\x7e]+/g, ' ').trim()}`)
+    return sshError('ssh-network', `ssh could not read its configuration for ${destination}: ${plainSshLine(line)}`)
   }
   return parseSshG(ran.stdout)
 }

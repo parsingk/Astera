@@ -120,6 +120,29 @@ describe('parseSshG', () => {
   })
 })
 
+// Remote verification design F7: a ProxyCommand of the person's own prints what it likes on ssh's stderr
+describe('classifySsh: a secret in what ssh printed', () => {
+  const PLANTED = ['ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789', 'hunter2hunter2']
+  const lines = [`proxy: token=${PLANTED[0]}`, `proxy: Authorization: Bearer ${PLANTED[1]}`, `proxy: through http://me:${PLANTED[2]}@proxy.corp:8080`]
+  it('is hidden in a failure Astera does not know, whose first line is shown', () => {
+    for (const [i, line] of lines.entries()) {
+      const r = classifySsh({ exitCode: 255, stderr: `${line}\nkex_exchange_identification: Connection closed by remote host\n`, destination: 'build-box' })
+      expect(r?.reason, line).toBe('ssh-network')
+      expect(r?.message, line).not.toContain(PLANTED[i])
+      expect(r?.message, line).toMatch(/^could not reach build-box over SSH: proxy: /)
+    }
+  })
+  it('is nowhere in one it knows', () => {
+    const r = classifySsh({ exitCode: 255, stderr: `${lines.join('\n')}\nu@build-box: Permission denied (publickey).\n`, destination: 'build-box' })
+    expect(r?.reason).toBe('ssh-auth')
+    for (const p of PLANTED) expect(JSON.stringify(r)).not.toContain(p)
+  })
+  it('leaves what ssh itself says as it is', () => {
+    const r = classifySsh({ exitCode: 255, stderr: 'kex_exchange_identification: Connection closed by remote host\n', destination: 'build-box' })
+    expect(r?.message).toBe('could not reach build-box over SSH: kex_exchange_identification: Connection closed by remote host')
+  })
+})
+
 describe('classifySsh: real OpenSSH lines (Ubuntu 22.04 OpenSSH 8.9, Windows OpenSSH 9.5)', () => {
   const at = (stderr: string, exitCode = 255) => classifySsh({ exitCode, stderr, destination: 'build-box' })?.reason ?? null
   it('tells each failure apart', () => {

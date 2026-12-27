@@ -46,6 +46,8 @@ function server(o: {
   hostDown?: boolean
   /** It is an ARM computer with the Host package's tarball on it. */
   notX64?: boolean
+  /** ssh itself fails, and prints this. */
+  unreachable?: string
   /** Its `runtime start` waited for the service, which started the Host. */
   startedByService?: boolean
 } = {}) {
@@ -74,6 +76,10 @@ function server(o: {
       if (key === 'changed') return new RemoteError('RUNTIME_IDENTITY_CHANGED', "build-box's SSH host key has changed", { reason: 'ssh-host-key-changed' })
       if (o.missing) {
         const c = classifySsh({ exitCode: 127, stderr: 'bash: line 1: astera: command not found\n', destination: t.destination })!
+        return new RemoteError(SSH_REASON_CODE[c.reason], c.message, { reason: c.reason })
+      }
+      if (o.unreachable) {
+        const c = classifySsh({ exitCode: 255, stderr: o.unreachable, destination: t.destination })!
         return new RemoteError(SSH_REASON_CODE[c.reason], c.message, { reason: c.reason })
       }
       const a = args.join(' ')
@@ -334,6 +340,14 @@ describe('runtimes add --ssh (managed SSH design §3)', () => {
   // Release checks design §5.11: a Host this command started is not the service's, which only watches it; restarting the
   // unit left it as it was, with the short PATH of an SSH command. Lingering before the service: without it the service, and
   // the Host with it, ends at the logout from the very login these are typed in (final review I2)
+  // RW-08 (docs/remote-checks.md): a login that fails says so with nothing of what a proxy command printed
+  it('a login that fails shows no secret that ssh printed, in no part of the answer', async () => {
+    const s = server({ unreachable: 'proxy: token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\nConnection closed by UNKNOWN port 65535\n' })
+    const r = await add({ ssh: 'build-box' }, deps(s).d)
+    expect(r).toMatchObject({ ok: false, error: { details: { reason: 'ssh-network' } } })
+    expect(JSON.stringify(r)).not.toContain('ghp_')
+    expect(JSON.stringify(r)).toContain('could not reach build-box over SSH')
+  })
   // The package's own word on a computer it is not for (release checks design §5.7): installing it there again is no way out
   it('a server that is not x64 is told as that, and not sent to install the package', async () => {
     const r = await add({ ssh: 'pi' }, deps(server({ notX64: true })).d)

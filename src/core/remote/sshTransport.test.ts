@@ -70,8 +70,9 @@ class FakeChild extends EventEmitter {
 const G = 'user u\nhostname build-box\nport 22\nproxyjump none\nuserknownhostsfile /home/u/.ssh/known_hosts\n'
 const ssh: SshTarget = { destination: 'build-box', knownHostsFile: '/p/runtimes/ssh_known_hosts' }
 
-/** A runner whose `ssh -G` answers G and whose every other ssh is `run(child, argv)`. ENOENT when `missing`. */
-function runner(run: (c: FakeChild, argv: string[]) => void, o: { missing?: boolean } = {}) {
+/** A runner whose `ssh -G` answers G and whose every other ssh is `run(child, argv)`. ENOENT when `missing`; a
+ *  configuration ssh cannot read, which it says as `configSays`. */
+function runner(run: (c: FakeChild, argv: string[]) => void, o: { missing?: boolean; configSays?: string } = {}) {
   const calls: Array<{ cmd: string; argv: string[] }> = []
   const children: FakeChild[] = []
   const r: SshRunner = {
@@ -84,6 +85,7 @@ function runner(run: (c: FakeChild, argv: string[]) => void, o: { missing?: bool
         if (o.missing) return void c.emit('error', Object.assign(new Error(`spawn ${cmd} ENOENT`), { code: 'ENOENT' }))
         c.emit('spawn')
         if (argv.includes('-G')) {
+          if (o.configSays !== undefined) return void c.finish(255, o.configSays)
           c.stdout.write(G)
           c.finish(0)
         } else run(c, argv)
@@ -334,6 +336,13 @@ describe('runOverSsh (managed SSH design §3)', () => {
   it('sshConfigOf reads ssh -G, and no ssh is ssh-missing', async () => {
     expect(await sshConfigOf(runner(() => {}).r, 'build-box')).toMatchObject({ hostname: 'build-box', port: 22, proxyJump: null })
     expect(await sshConfigOf(runner(() => {}, { missing: true }).r, 'build-box')).toMatchObject({ code: 'RUNTIME_OFFLINE', reason: 'ssh-missing' })
+  })
+  // Remote verification design F7
+  it('sshConfigOf shows what ssh said of a configuration it cannot read, without a secret in it', async () => {
+    const r = await sshConfigOf(runner(() => {}, { configSays: '/home/u/.ssh/config line 3: Bad option token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' }).r, 'build-box')
+    expect(r).toMatchObject({ reason: 'ssh-network' })
+    expect((r as Error).message).toContain('ssh could not read its configuration for build-box: /home/u/.ssh/config line 3: Bad option')
+    expect((r as Error).message).not.toContain('ghp_')
   })
 })
 
