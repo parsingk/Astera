@@ -483,7 +483,7 @@ export function RemoteRuntimesSettings({
                 ) : pings[r.runtimeId] ? (
                   <span className="settings-hint"> · {pings[r.runtimeId]}</span>
                 ) : (
-                  pairedStateLine(r, t as never) && <span className="settings-hint"> · {pairedStateLine(r, t as never)}</span>
+                  pairedStateLine(r, t as never, serverLinkOf(r.runtimeId).refused) && <span className="settings-hint"> · {pairedStateLine(r, t as never, serverLinkOf(r.runtimeId).refused)}</span>
                 )}
                 {/* An older Runtime says so on its row (§4.3); a newer one is shown in its detail, not flagged here */}
                 {r.older && r.asteraVersion !== undefined && appVersion !== '' && (

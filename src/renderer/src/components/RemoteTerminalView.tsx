@@ -20,6 +20,7 @@ import { copyTextFor } from '../../../core/terminal/copy'
 import { goneOutcome, InputCoalescer, remoteCall, type RemoteSessionRef } from '../lib/remoteSessions'
 import { activationFocusHeld } from '../lib/focusHold'
 import { ServerShellBanner } from './ServerShellBanner'
+import { linkLine } from './remoteRuntimesText'
 import { attachConsoleLinks } from '../terminalLinks'
 import { shellGoneByRestart, type ShellEnd } from '../lib/serverShellTabs'
 
@@ -271,16 +272,17 @@ export function RemoteTerminalView({
         return
       }
       if (outcome === 'final') {
+        const goneWhy = linkLine(e.code, t as never) ?? e.message
         // A server shell its server no longer has ended with it: its Astera restarted (server terminal design 1.3). One whose
         // pairing was refused ended too (removing a pairing ends its shells), and says why as a session's tab does
         if (shellRef.current !== undefined) {
           ended = true
           if (shellGoneByRestart(e.code)) setBanner({ kind: 'shellGone' })
-          else setBanner({ kind: 'gone', message: e.message })
+          else setBanner({ kind: 'gone', message: goneWhy })
           shellRef.current?.onEnded({ kind: 'gone' })
           return
         }
-        setBanner({ kind: 'gone', message: e.message })
+        setBanner({ kind: 'gone', message: goneWhy })
         return
       }
       // The Runtime cannot be reached, or the pty is not there yet: try again, while the tab is open.

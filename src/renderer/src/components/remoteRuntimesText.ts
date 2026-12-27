@@ -33,8 +33,10 @@ export function pingLine(p: Ping, t: T): string {
   return tt('settings.remote.paired.online', { version: p.hello?.asteraVersion ?? '?', platform: p.hello?.platform ?? '?' })
 }
 
-/** A paired Runtime that did not answer the last time this app asked it, or null (review minor). */
-export function pairedStateLine(r: { offline: boolean | null; offlineReason?: string | null }, t: T): string | null {
+/** A paired Runtime that did not answer the last time this app asked it, or null (review minor). `refused`: what answered
+ *  instead of it, as its link knows (lib/serverLinks.ts). */
+export function pairedStateLine(r: { offline: boolean | null; offlineReason?: string | null }, t: T, refused?: string): string | null {
+  if (refused !== undefined) return linkLine(refused, t)
   if (r.offline === true && isHostOff('RUNTIME_OFFLINE', r.offlineReason)) return (t as (k: string) => string)('settings.remote.paired.hostOff')
   return r.offline === true ? (t as (k: string) => string)('settings.remote.paired.notAnswering') : null
 }

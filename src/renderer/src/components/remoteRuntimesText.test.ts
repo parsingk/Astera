@@ -57,6 +57,9 @@ describe('Settings › Remote Runtimes text (remote runtime design Phase 6)', ()
 describe('a paired Runtime state line', () => {
   it('says it did not answer only when the last call went unanswered', () => {
     expect(pairedStateLine({ offline: true }, t)).toBe('settings.remote.paired.notAnswering')
+    // What answered there is not it (remote verification, V4): that, rather than that it did not answer
+    expect(pairedStateLine({ offline: true }, t, 'RUNTIME_IDENTITY_CHANGED')).toBe('settings.remote.link.identityChanged')
+    expect(pairedStateLine({ offline: false }, t, 'RUNTIME_AUTH_FAILED')).toBe('settings.remote.link.authFailed')
     expect(pairedStateLine({ offline: false }, t)).toBeNull()
     expect(pairedStateLine({ offline: null }, t)).toBeNull()
   })
