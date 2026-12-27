@@ -13,7 +13,8 @@ import {
   FINISHED_RUN_GRACE_MS,
   REAP_GONE_CHECK_MS,
   createDispatchLoop, type DispatchLoop, type DispatchLoopContext,
-  idleWorkersOf
+  idleWorkersOf,
+  saidBy
 } from './dispatchLoop'
 import { coordinatorReleaseOf } from './releaseDefer'
 import { handleCommand, type OrchServerDeps } from '../command'
@@ -392,6 +393,14 @@ describe('createDispatchLoop', () => {
     await h.settle()
     expect(h.state().tasks.filter((t) => t.status === 'blocked')).toHaveLength(1)
     expect(h.startWorker).toHaveBeenCalledTimes(2)
+    // The question is a sentence, not the reply it came in (remote verification design, RW-25)
+    expect(h.state().gates.map((g) => g.question)).toEqual(['이 Task 를 시작하지 못했습니다: failed to start worker: spawn 0 failed'])
+  })
+
+  it('saidBy gives a refusal’s sentence, and the whole reply when it has none', () => {
+    expect(saidBy({ error: 'no', code: 'X' })).toBe('no')
+    expect(saidBy({ code: 'X' })).toBe('{"code":"X"}')
+    expect(saidBy({ error: '' })).toBe('{"error":""}')
   })
 
   // B4: concurrency 1, both Tasks fail and their Gates are refused. The rollbacks commit, the commit

@@ -27,6 +27,8 @@ const ENFORCE =
 // are a CLI's.
 const SANDBOX_ACP = /SANDBOX_UNAVAILABLE:\s*acp-agent\b/
 const SANDBOX_AGENT_TERMINAL = /SANDBOX_UNAVAILABLE:\s*agent-terminal\b/
+// The account's Claude Code or Codex is not on the computer the session would run on (core/sessions/requireCli.ts)
+const CLI_MISSING = /\bCLI_MISSING:/
 const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
 // A continue in another Claude or Codex account from History (release step 7, Task 5: main's continueSpawn) that started
 // nothing: nothing of the conversation could be read, the history no longer has the row, whether the row is Claude's or
@@ -86,6 +88,7 @@ export function spawnErrorMessage(raw: string): Message {
   // The sandbox's refusals (sandbox design §6, E5), read where a roll's tab line reads them too
   const sandbox = sandboxRefusalMessage(raw)
   if (sandbox) return sandbox
+  if (CLI_MISSING.test(raw)) return { key: 'session.new.blocked.cliMissing' }
   const background = IN_BACKGROUND.exec(raw)
   if (background)
     return { key: background[1] === 'busy' ? 'session.spawn.inBackgroundBusy' : 'session.spawn.inBackground' }

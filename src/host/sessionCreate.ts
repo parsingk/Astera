@@ -52,6 +52,8 @@ export function createHostSessionStarter(d: {
   /** The session folder, probed off the Host's one thread and within the probe limit
    *  (core/sessions/pathProbe.ts); `timeout` refuses it as not reachable. */
   probeCwd(p: string): Promise<ProbeResult>
+  /** Refuses a chat whose agent is not on this computer, as the spawner refuses a terminal session's. Absent, none is. */
+  requireCli?(name: 'claude' | 'codex'): void
   /** Tells the apps that take chat sessions back about a new chat proc. Never throws. */
   announceProc(procId: string): void
   /** The Host's session rows, `sessions list`'s. */
@@ -125,6 +127,7 @@ export function createHostSessionStarter(d: {
       // win32: a CLI installed since this Host started, found on the Path Windows keeps (windowsPath.ts)
       await ensureOnWindowsPath([providerOf(account)])
       await ensureInstallDirOnPath([providerOf(account)]) // macOS and Linux: Claude Code installed since this process started (installDirPath.ts)
+      d.requireCli?.(providerOf(account))
       // The profile it names, as the spawner resolves a terminal session's: its id and its permission's bypass
       if (d.profileDir !== undefined)
         profile = await profileSpawn({ profileDir: d.profileDir, agentProfileId: o.agentProfileId, appWideYolo: d.bypass, log: d.log })

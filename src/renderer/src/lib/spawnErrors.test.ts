@@ -18,6 +18,11 @@ describe('spawnErrorMessage', () => {
     })
   })
 
+  // RW-25 (docs/remote-checks.md): the Host's refusal of an account whose agent is not on its computer
+  it('says in the app’s words that the account’s agent is not there', () => {
+    expect(spawnErrorMessage('CLI_MISSING: claude is not on the PATH the Astera Host runs with, so nothing was started.')).toEqual({ key: 'session.new.blocked.cliMissing' })
+  })
+
   // Enforce (enforce design E5): a session that cannot be protected does not start, and says why
   it('says why an Enforce session did not start, with the CLI and its versions', () => {
     const raw = (code: string): string => `Error invoking remote method 'sessions.spawn': Error: ENFORCE_UNAVAILABLE: ${code}`

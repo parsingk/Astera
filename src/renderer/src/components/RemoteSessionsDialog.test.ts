@@ -2,6 +2,8 @@
 // CLI's sandbox, and how, the way a session tab's marker does (WorkbenchTabs.tsx): the same icon, titled with the same
 // words, and none for a session outside the sandbox.
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { RemoteSessionList } from './RemoteSessionsDialog'
@@ -78,5 +80,14 @@ describe('the sandbox on the remote sessions screen', () => {
     expect(html).toContain('<span class="remote-session-name">b</span>')
     expect(html).toContain('session.kind.terminal · codex · /w')
     expect(html.match(/<button/g)).toHaveLength(2)
+  })
+})
+
+// RW-25 (docs/remote-checks.md). The dialog asks its Runtime from an effect, which this suite's markup does not run, so
+// the wiring is pinned by its text; the words are lib/spawnErrors.test.ts's
+describe('a start the Runtime refused', () => {
+  it('is said in the app’s words where it has them', () => {
+    const src = readFileSync(fileURLToPath(new URL('./RemoteSessionsDialog.tsx', import.meta.url)), 'utf8')
+    expect(src).toContain('setStartError(tm(spawnErrorMessage(errorOf(r))) ?? errorOf(r))')
   })
 })

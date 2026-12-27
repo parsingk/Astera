@@ -127,6 +127,12 @@ const nextTry = (prev: Retry | undefined, nowMs: number): { entry: Retry; wait: 
   return { entry: { tries, nextAt: nowMs + wait, capped, gaveUp: false }, wait }
 }
 
+/** What a refused command said, for a question a person reads: its sentence, and the whole body only when it has none. */
+export const saidBy = (body: unknown): string => {
+  const error = (body as { error?: unknown } | null | undefined)?.error
+  return typeof error === 'string' && error !== '' ? error : JSON.stringify(body)
+}
+
 /** A refused fire's reason for its log line: the reply's `error`, and the file to repair when it names one (`repair`, a
  *  store that cannot be read). Empty when the reply says neither. */
 const failureOf = (body: unknown): string => {
@@ -630,8 +636,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         if (created.status >= 400) {
           return {
             kind: 'gate',
-            reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${JSON.stringify(created.body)}`,
-            why: `the integration task that merges the worktrees it depends on could not be made: ${JSON.stringify(created.body)}`
+            reason: `워크트리를 합칠 통합 Task 를 만들지 못했습니다: ${saidBy(created.body)}`,
+            why: `the integration task that merges the worktrees it depends on could not be made: ${saidBy(created.body)}`
           }
         }
         log(`scheduler: integration task created for task=${at.taskId} — ${integration.reason}`)
@@ -672,8 +678,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
     if (started.status >= 400)
       return {
         kind: 'gate',
-        reason: `GitHub 전달을 시작하지 못했습니다: ${JSON.stringify(started.body)}`,
-        why: `the GitHub lifecycle could not start: ${JSON.stringify(started.body)}`
+        reason: `GitHub 전달을 시작하지 못했습니다: ${saidBy(started.body)}`,
+        why: `the GitHub lifecycle could not start: ${saidBy(started.body)}`
       }
     log(`scheduler: lifecycle task=${l.taskId} checks its run's root`)
     return null
@@ -708,8 +714,8 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
         if (set.status >= 400)
           return {
             kind: 'gate',
-            reason: `Run 워크트리를 기록하지 못했습니다: ${JSON.stringify(set.body)}`,
-            why: `the run worktree could not be recorded: ${JSON.stringify(set.body)}`
+            reason: `Run 워크트리를 기록하지 못했습니다: ${saidBy(set.body)}`,
+            why: `the run worktree could not be recorded: ${saidBy(set.body)}`
           }
         log(`scheduler: run=${run.id} works in ${created}`)
         // **상태를 다시 읽는다 — run 만이 아니라 state 도.** run 은 아래 runRoot 와 limit
@@ -1122,7 +1128,7 @@ export function createDispatchLoop(c: DispatchLoopContext): DispatchLoop {
             }
             if (end.kind === 'gate') await gateSlot(slot.taskId, end.reason)
             else if (end.kind === 'refused')
-              await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${JSON.stringify(end.reply.body)}`)
+              await gateSlot(slot.taskId, `이 Task 를 시작하지 못했습니다: ${saidBy(end.reply.body)}`)
             // Held by the command layer's gate after this loop's own look let it through (another start took the
             // place, or the disk filled meanwhile): the slot waits, and the others of this round are still tried
             else if (end.kind === 'held') noteWaiting(1, end.hold)

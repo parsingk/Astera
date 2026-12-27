@@ -56,6 +56,7 @@ const rig = (over: {
   claudeVersion?: HostSpawnerDeps['claudeVersion']
   codexVersion?: HostSpawnerDeps['codexVersion']
   checkRunnerPath?: string
+  requireCli?: HostSpawnerDeps['requireCli']
 } & LocateHooks = {}) => {
   const spawned: Spawned[] = []
   const logs: string[] = []
@@ -86,6 +87,7 @@ const rig = (over: {
     codexWindowsReady: over.codexWindowsReady ?? (async () => 'ready'),
     ...(over.claudeVersion ? { claudeVersion: over.claudeVersion } : {}),
     ...(over.checkRunnerPath ? { checkRunnerPath: over.checkRunnerPath } : {}),
+    ...(over.requireCli ? { requireCli: over.requireCli } : {}),
     // codex at the sandbox's floor unless a case says otherwise: the real probe runs the codex on this machine
     codexVersion: over.codexVersion ?? Object.assign(() => '0.160.0', { warm: async () => {} }),
     // A sandboxed Claude start makes npm's cache in the temp folder and asks git for the excludes file: the fixture's
@@ -1470,6 +1472,28 @@ describe('createHostSpawner — createSession', () => {
       expect(touched).toEqual(['ap_b'])
       expect(h.logs.some((l) => l.includes('store locked'))).toBe(true)
     })
+  })
+
+  // RW-25 (docs/remote-checks.md): off Windows node-pty forks before it runs the program, so a missing one would be a
+  // session answered as started that had already ended
+  it('an agent that is not on this computer starts nothing, for a session, a worker and a roll', async () => {
+    const seed = seeded()
+    const asked: string[] = []
+    const h = rig({
+      state: () => seed.s,
+      requireCli: (name) => {
+        asked.push(name)
+        throw new Error(`CLI_MISSING: ${name} is not here`)
+      }
+    })
+    const session = await h.spawner!.createSession({ accountId: 'acc1', cwd: repo, rollAccountIds: [] }).catch((e: unknown) => e)
+    expect(String(session)).toContain('CLI_MISSING: claude is not here')
+    expect(wasRefusedBeforeActing(session)).toBe(true)
+    await expect(h.spawner!.startWorker(startArgs(seed.taskId, seed.dispatchId))).rejects.toThrow('CLI_MISSING: claude is not here')
+    const account = JSON.parse(await fs.readFile(path.join(profile, 'accounts.json'), 'utf8')).accounts[0]
+    await expect(h.spawner!.prepareRollSpawn(account, repo)).rejects.toThrow('CLI_MISSING: claude is not here')
+    expect(asked).toEqual(['claude', 'claude', 'claude'])
+    expect(h.spawned).toHaveLength(0)
   })
 
   it('a folder that does not exist, or an unknown account, starts nothing and is tagged as such', async () => {

@@ -230,6 +230,7 @@ import { isPathWithin } from '../core/files/tree'
 import type { LspServerStatus } from '../core/lsp/model'
 import { LSP_WATCH_SKIP, createLspRootWatch, watchTree, withWatchNotes } from './lsp/rootWatch'
 import { watchTurn } from '../core/files/watchTurn'
+import { requireCli } from '../core/sessions/requireCli'
 import { createInterpreterLookup, pathInterpreters, venvInterpreterFor } from '../core/lsp/interpreter'
 import { utf8CtypeFor } from '../core/terminal/utf8Locale'
 
@@ -739,6 +740,7 @@ async function main(): Promise<void> {
   const captureNode = process.versions.electron ? undefined : process.execPath
   const spawner = createHostSpawner({
     profileDir,
+    requireCli,
     // Synced first, so a spawn right after an import finds the listener open
     gatewayPort: () => mcpGateway.sync(),
     env: process.env,
@@ -2067,6 +2069,7 @@ async function main(): Promise<void> {
     // a chat one (sessionCreate.ts). Without a spawner both refuse with 6.
     createSession: createHostSessionStarter({
       spawner,
+      requireCli,
       chats: rollingWiring?.chats ?? null,
       rolling: rollingWiring?.rolling ?? null,
       readAccounts: () => readAccountEntries(path.join(profileDir, 'accounts.json')),

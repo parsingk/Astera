@@ -146,6 +146,9 @@ export interface HostSpawnerDeps {
    *  Task's check runs under srt through it on macOS and Linux, and a sandboxed Codex Task's check on Windows (fix round
    *  2), from the Host runtime's copy beside host.js. Absent or not built, such a check is refused (`no-check-runner`). */
   checkRunnerPath?: string
+  /** Refuses a start whose agent is not on this computer (core/sessions/requireCli.ts), given by the Host itself. Absent (a
+   *  test's spawner, whose terminals run nothing), no program is looked for. */
+  requireCli?(name: 'claude' | 'codex'): void
   /** Each prompt write of a worker this Host's coordinator starts (Host journal, A19 lifted). Isolated: a
    *  throw is logged and the start goes on. */
   onPromptWrite?(e: PromptWriteEvent): void
@@ -791,6 +794,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     // Before prepare, which keys what it finds by the PATH it sees.
     await ensureOnWindowsPath([providerOf(account)])
     await ensureInstallDirOnPath([providerOf(account)]) // macOS and Linux: Claude Code installed since this process started (installDirPath.ts)
+    d.requireCli?.(providerOf(account))
     // The profile's sandbox switch (sandbox design §6): the prepare reads the folder for it, and the spawn starts in it.
     // What a sandboxed session asked for, or the work it made, starts in it whatever the profile says (final fix pass,
     // C3), and must have it (`sandboxRequired`): a Claude start on Windows whose shell has no route into Codex's sandbox is
@@ -869,6 +873,7 @@ export function createHostSpawner(d: HostSpawnerDeps): HostSpawner | null {
     // the synchronous rollSpawn below will use, so that spawn looks at nothing on disk.
     await ensureOnWindowsPath([providerOf(account)]) // before prepare, which keys what it finds by PATH
     await ensureInstallDirOnPath([providerOf(account)]) // macOS and Linux: Claude Code installed since this process started (installDirPath.ts)
+    d.requireCli?.(providerOf(account)) // before the kill: the old session lives on
     // The chain's profile id as the session holds it (already resolved when it was started): its capabilities, as at a spawn.
     // A chain started in the sandbox keeps it (the coordinator carries the flag): its folder is read for it before the kill,
     // into the layouts the Host's chat sessions read too; a chat's respawn is an app-server, which needs no --no-daemon. A
