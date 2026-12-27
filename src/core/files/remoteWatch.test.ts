@@ -90,6 +90,9 @@ describe('createWatchService', () => {
   it('waits, then answers with the folder an event changed after the settle', async () => {
     const root = await mk()
     await fs.mkdir(path.join(root, 'src'))
+    // An hour old: made and written into within one tick of the file system's clock, its time would not move
+    const old = Date.now() / 1000 - 3600
+    await fs.utimes(path.join(root, 'src'), old, old)
     const f = fakes()
     const svc = createWatchService({ watchDir: f.watchDir, setTimer: f.setTimer })
     const p = svc.watch(root, { watch: 'w1', dirs: [{ path: '', stamp: await stampOf(root, '') }, { path: 'src', stamp: await stampOf(root, 'src') }], files: [], wait: 1000 }, person)
